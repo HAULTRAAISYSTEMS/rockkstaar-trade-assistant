@@ -10427,6 +10427,16 @@ def _build_today_pulse(mkt: dict) -> dict:
     return pulse
 
 
+def _setup_card(data):
+    """The setup card (plan, 30-point score, decision, age) for one row."""
+    try:
+        import setup_cards
+        return setup_cards.build_card(data or {})
+    except Exception as exc:
+        logger.debug("setup card: %s", exc)
+        return {}
+
+
 def _command_center_context() -> dict:
     """The four things the command centre used to link to instead of showing.
 
@@ -10630,6 +10640,7 @@ def _command_center_context() -> dict:
             "score": data.get("swing_score") or data.get("setup_score"),
             "setup": setup,
             "grade": data.get("swing_confidence") or "",
+            "card": _setup_card(data),
         })
     try:
         context["watchlist"] = rows

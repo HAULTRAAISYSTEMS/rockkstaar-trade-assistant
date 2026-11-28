@@ -252,14 +252,39 @@
       </div>
       <div data-cc-panel="setups">
         {% if setups %}
-        <div class="cmd27-rows2">
-          {% for r in setups[:5] %}
-          <a class="cmd27-setup" href="{{ url_for('stock_detail', ticker=r.ticker) }}">
-            <b>{{ r.ticker }}</b><span>{{ r.setup or 'Setup forming' }}</span>
-            <em class="cmd27-grade g-{{ (r.grade or 'A')|replace('+', 'plus')|lower }}">{{ r.grade or ('A+' if r.score and r.score >= 8 else 'A') }}</em>
+        {# Each setup is a plan: entry zone, stop and targets on a ladder with
+           the live price on it, the 30-point score and ENTER / WAIT / AVOID,
+           held to the Game Plan's market gate (setup_cards.js). #}
+        <div class="sx-gate" id="sx-gate" hidden></div>
+        <div class="sx-list" id="sx-list">
+          {% for r in setups[:5] %}{% set c = r.card or {} %}
+          <a class="sx is-{{ (c.decision or 'WAIT')|lower }}{{ ' is-stale' if c.stale }}" href="{{ url_for('stock_detail', ticker=r.ticker) }}"
+             data-sx data-sym="{{ r.ticker }}" data-dir="{{ c.dir or 1 }}" data-total="{{ c.total if c.total is not none else '' }}" data-base="{{ c.decision or 'WAIT' }}"
+             {% if c.has_plan %}data-lo="{{ c.lo }}" data-hi="{{ c.hi }}" data-stop="{{ c.stop }}" data-t1="{{ c.t1 }}" data-t2="{{ c.t2 if c.t2 is not none else '' }}"{% endif %}
+             data-px="{{ r.price if r.price else '' }}" title="{{ c.reason }}">
+            <div class="sx-top">
+              <b>{{ r.ticker }}</b><span class="sx-type">{{ r.setup or 'Setup forming' }}</span>
+              <em class="sx-dec" data-sx-dec>{{ c.decision or 'WAIT' }}</em>
+            </div>
+            {% if c.has_plan %}
+            <div class="sx-ladder" aria-hidden="true">
+              <i class="sx-rail"></i><i class="sx-zone" data-sx-zone></i>
+              <i class="sx-mk is-stop" data-sx-mk="stop"></i><i class="sx-mk is-t1" data-sx-mk="t1"></i>{% if c.t2 is not none %}<i class="sx-mk is-t2" data-sx-mk="t2"></i>{% endif %}
+              <i class="sx-dot" data-sx-dot></i>
+            </div>
+            <div class="sx-levels"><span>Stop <b>{{ '%.2f'|format(c.stop) }}</b></span><span>Entry <b>{{ '%.2f'|format(c.lo) }}–{{ '%.2f'|format(c.hi) }}</b></span><span>T1 <b>{{ '%.2f'|format(c.t1) }}</b></span>{% if c.t2 is not none %}<span>T2 <b>{{ '%.2f'|format(c.t2) }}</b></span>{% endif %}</div>
+            {% endif %}
+            <div class="sx-meta">
+              <span class="sx-live" data-sx-live>{{ 'Plan pending' if not c.has_plan else '' }}</span>
+              <span class="sx-px" data-sx-px>{% if r.price %}{{ '%.2f'|format(r.price) }}{% endif %}</span>
+              {% if c.rr %}<span>R:R <b>{{ c.rr }}</b></span>{% endif %}
+              {% if c.total is not none %}<span class="sx-score" title="Catalyst · Setup · Volume, each out of 10">C{{ c.cat }} · S{{ c.setup }} · V{{ c.vol }} = <b>{{ c.total }}</b>/30</span>{% endif %}
+              {% if c.age %}<span class="sx-age{{ ' is-stale' if c.stale }}">{{ c.age }}{{ ' · stale' if c.stale }}</span>{% endif %}
+            </div>
           </a>
           {% endfor %}
         </div>
+        <script src="{{ url_for('static', filename='js/setup_cards.js') }}" defer></script>
         {% else %}<p class="cc-empty">No A+ setups right now. The scanner adds them as they form.</p>{% endif %}
         <div class="cmd27-foot"><a href="{{ url_for('dashboard') }}">Setups board →</a><a href="{{ url_for('terminal') }}">Terminal →</a></div>
       </div>

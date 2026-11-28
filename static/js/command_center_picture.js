@@ -568,6 +568,7 @@
       var box = $('#gp-verdict'); if (!box) return;
       if (!d || !d.ok) { box.className = 'cmd27-verdict is-pending'; $('#gp-word').textContent = 'No read'; $('#gp-rule').textContent = 'Market data is unavailable right now — the check will retry.'; return; }
       box.className = 'cmd27-verdict is-' + d.verdict.toLowerCase();
+      window.__cmd27Gameplan = d; document.dispatchEvent(new CustomEvent('cmd27:gameplan', { detail: d }));
       $('#gp-word').textContent = WORD[d.verdict] || d.verdict;
       $('#gp-rule').textContent = d.rule;
       box.title = (d.reasons || []).join('\n');
