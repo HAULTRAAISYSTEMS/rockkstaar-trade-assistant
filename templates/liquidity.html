@@ -363,6 +363,28 @@
       </ul>
       {% else %}<p class="cc-empty">No upcoming events were returned.</p>{% endif %}
     </section>
+
+    {# Full-width row under the intel cards. Fear & Greed: multi-week crowd sentiment (market_mood.py). Filled by market_mood.js. #}
+    <section class="cc-card cmd27-card fg-card" id="fg-card" data-ptab="Plan" aria-labelledby="fg-title" data-url="/api/market-mood">
+      <div class="cmd27-card__head">
+        <h2 id="fg-title"><span aria-hidden="true">◐</span> Fear &amp; Greed</h2>
+        <span class="cmd27-badge" id="fg-trend">Loading</span>
+      </div>
+      <div class="fg-body">
+        <div class="fg-dial">
+          <svg viewBox="0 0 260 150" class="fg-gauge" role="img" aria-labelledby="fg-read"><g id="fg-bands"></g>
+            <line id="fg-needle" x1="130" y1="130" x2="130" y2="40" /><circle cx="130" cy="130" r="7" class="fg-hub" />
+            <text x="18" y="148" class="fg-end">Extreme fear</text><text x="242" y="148" text-anchor="end" class="fg-end">Extreme greed</text></svg>
+          <p class="fg-read" id="fg-read" aria-live="polite"><b id="fg-score">—</b> <span id="fg-label">Reading the market…</span></p>
+          <p class="fg-hist" id="fg-hist"></p>
+        </div>
+        <div class="fg-side">
+          <ul class="fg-parts" id="fg-parts"></ul>
+          <div class="fg-note" id="fg-note" hidden></div>
+        </div>
+      </div>
+      <p class="fg-foot" id="fg-foot">Tradestaar's index, built with CNN's method from daily market prices.</p>
+    </section>
   </div>
   </div>
 
@@ -382,4 +404,5 @@ document.addEventListener('click', function (e) {
 });
 </script>
 <script defer src="{{ url_for('static', filename='js/command_center_picture.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/market_mood.js') }}"></script>
 {% endblock %}
