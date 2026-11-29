@@ -740,7 +740,7 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
 
     # ── 6. Cash flow ─────────────────────────────────────────────────────────
     ocf = _on_timeline(["NetCashProvidedByUsedInOperatingActivities",
-                   "CashFlowsFromUsedInOperatingActivities"], _timeline)   # IFRS
+                   "CashFlowsFromUsedInOperatingActivities"], _timeline, merge=True)   # IFRS
     # The IFRS element is PurchaseOf..., not AcquisitionOf.... Getting that one
     # name wrong cost a 20-F filer three rows: with no capex there is no free
     # cash flow, and with no free cash flow the FCF-positive test, the earnings
@@ -750,15 +750,23 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
     # gone rather than standing in for capex. The not-yet-paid accrual moves
     # last: it is a small non-cash disclosure, and preferring it over the real
     # figure made free cash flow look far larger than it was.
+    # merge=True: filers rename this line. Arista tagged it
+    # PaymentsToAcquirePropertyPlantAndEquipment for older years and
+    # PaymentsToAcquireProductiveAssets ("property, equipment and intangible
+    # assets") for recent ones. Stopping at the first concept found returned
+    # only the old years, so the newest year had no capex and the three
+    # FCF rows read N/A. The accrual stays a last resort outside the merge.
     cap = _on_timeline(["PaymentsToAcquirePropertyPlantAndEquipment",
                    "PaymentsToAcquireProductiveAssets",
                    # IFRS equivalents
                    "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
                    "PurchaseOfPropertyPlantAndEquipment",
-                   "AcquisitionOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
-                   "CapitalExpendituresIncurredButNotYetPaid"], _timeline)
+                   "AcquisitionOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"],
+                  _timeline, merge=True)
+    if not any(c is not None for c in cap):
+        cap = _on_timeline(["CapitalExpendituresIncurredButNotYetPaid"], _timeline)
     fin = _on_timeline(["NetCashProvidedByUsedInFinancingActivities",
-                   "CashFlowsFromUsedInFinancingActivities"], _timeline)   # IFRS
+                   "CashFlowsFromUsedInFinancingActivities"], _timeline, merge=True)   # IFRS
 
     cap_abs = [abs(c) if c is not None else None for c in cap]
     # Both sides now sit on the same timeline, so index i really is one fiscal
