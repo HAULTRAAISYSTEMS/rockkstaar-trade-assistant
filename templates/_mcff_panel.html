@@ -70,6 +70,18 @@
     if (d.pending) d = {ok: false, error: 'Still running after 2½ minutes — reopen the page in a minute to see it.'};
     if (!d.ok) { open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.textContent = d.error ? 'AI draft unavailable: ' + d.error : ''; }); return; }
     Object.entries(d.drafts || {}).forEach(([g, x]) => applyAI(g, x));
+    // Notes are about the company, not one gate: show them once, above the cards.
+    const notes = d.notes || (Object.values(d.drafts || {})[0] || {}).notes || [];
+    showNotes(notes);
+  }
+  function showNotes(notes) {
+    let box = root.querySelector('[data-ai-notes]');
+    if (!notes.length) { if (box) box.remove(); return; }
+    const html = '<details class="wa-card wa-ai-notes" data-ai-notes open><summary>✦ Analyst notes <small>' + notes.length +
+      ' — data checks and one-time items from the AI research</small></summary><ul>' + notes.map(n => '<li>' + WA.esc(n) + '</li>').join('') + '</ul></details>';
+    if (box) { box.outerHTML = html; return; }
+    const gates = root.querySelector('.wa-gates');
+    if (gates) gates.insertAdjacentHTML('beforebegin', html);
   }
   function applyAI(g, x) {
     const sec = root.querySelector('.wa-gate[data-g="' + g + '"]');
@@ -106,8 +118,7 @@
     }
     if (all) { all.dataset.confirmAll = JSON.stringify(pending); all.textContent = 'Confirm ' + pending.length + ' AI draft' + (pending.length > 1 ? 's' : ''); }
     const note = sec.querySelector('[data-draft-note]');
-    if (note) note.innerHTML = ((x.notes || []).length ? '<b>Analyst notes:</b> ' + x.notes.map(WA.esc).join(' · ') + '<br>' : '') +
-      ((x.check || []).length ? 'Verify before confirming: ' + x.check.map(WA.esc).join(' · ') : '');
+    if (note) note.innerHTML = (x.check || []).length ? '<b>Verify before confirming:</b><ul class="wa-check">' + x.check.map(c => '<li>' + WA.esc(c) + '</li>').join('') + '</ul>' : '';
   }
   const fmtPct = v => v == null ? '' : (v * 100).toFixed(1);
   function judged(g, n) {

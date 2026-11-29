@@ -335,3 +335,8 @@
 @media (max-width:640px){.fp-ladder{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .wa-status-banner [data-research]{margin-left:auto;align-self:center;white-space:nowrap}
 .wa-status-banner [data-research]+[data-confirm-all]{margin-left:8px}
+.wa-ai-notes{margin:12px 0}
+.wa-ai-notes summary{cursor:pointer;font-weight:700;color:#6fe6ff}
+.wa-ai-notes summary small{font-weight:400;color:#8fb0c8;margin-left:6px}
+.wa-ai-notes ul{margin:8px 0 0;padding-left:18px;display:grid;gap:6px;font-size:13px;line-height:1.45;color:var(--elite-copy,#d6e4ee)}
+.wa-check{margin:4px 0 0;padding-left:18px;display:grid;gap:3px}
