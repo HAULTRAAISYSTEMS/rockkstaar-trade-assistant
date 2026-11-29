@@ -1610,8 +1610,6 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         import os
         return bool(os.environ.get("ANTHROPIC_API_KEY"))
 
-    _AUTO = {}
-    _JOBS = {}
     _JOBS_LOCK = threading.Lock()
 
     def _ai_work(t, m, want):
@@ -1664,16 +1662,17 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                          if body.get("all") or not m["evaluation"]["gates"][g].get("counted")]
         if not want:
             return jsonify({"ok": True, "drafts": {}})
-        key = (user_id, t)
-        hit = _AUTO.get(key)
-        if hit and not body.get("refresh") and _time.time() - hit[0] < 12 * 3600 and all(g in hit[1] for g in want):
-            return jsonify({"ok": True, "drafts": {g: hit[1][g] for g in want}, "cached": True})
+        now = _time.time()
+        if not body.get("refresh"):
+            cached = wealth_store.ai_job_latest(user_id, t, now - 12 * 3600)
+            if cached and all(g in cached for g in want):
+                return jsonify({"ok": True, "drafts": {g: cached[g] for g in want}, "cached": True})
         with _JOBS_LOCK:
-            for jid, j in _JOBS.items():
-                if j["key"] == key and j["status"] == "running":
-                    return jsonify({"ok": False, "pending": True, "job": jid})
+            running = wealth_store.ai_job_running(user_id, t, now - 300)
+            if running:
+                return jsonify({"ok": False, "pending": True, "job": running})
             jid = _uuid.uuid4().hex[:12]
-            _JOBS[jid] = {"key": key, "status": "running", "started": _time.time(), "result": None}
+            wealth_store.ai_job_start(jid, user_id, t, now)
 
         def run():
             try:
@@ -1681,25 +1680,24 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             except Exception as exc:
                 logger.warning("mcff ai job %s: %s", t, exc)
                 res = {"ok": False, "drafts": {}, "error": _ai_error(exc)}
-            if res.get("ok"):
-                prev = (_AUTO.get(key) or (0, {}))[1]
-                _AUTO[key] = (_time.time(), {**prev, **res["drafts"]})
-            with _JOBS_LOCK:
-                _JOBS[jid].update(status="done", result=res)
-                for old in [k for k, j in _JOBS.items() if _time.time() - j["started"] > 3600]:
-                    _JOBS.pop(old, None)
+            try:
+                wealth_store.ai_job_finish(jid, res)
+            except Exception as exc:
+                logger.warning("mcff ai job save %s: %s", t, exc)
         threading.Thread(target=run, daemon=True, name=f"mcff-ai-{t}").start()
         return jsonify({"ok": False, "pending": True, "job": jid})
 
     @bp.get("/api/wealth/mcff/<ticker>/autodraft/<job>")
     def mcff_autodraft_status(ticker, job):
-        j = _JOBS.get(str(job))
-        if not j or j["key"] != (uid(), _tk(ticker)):
+        import time as _time
+        j = wealth_store.ai_job(str(job)[:40])
+        if not j or j["user_id"] != uid() or j["ticker"] != _tk(ticker):
             return jsonify({"ok": False, "error": "That AI run is no longer available — run it again."}), 404
         if j["status"] == "running":
-            return jsonify({"ok": False, "pending": True, "job": job,
-                            "seconds": int(__import__("time").time() - j["started"])})
-        return jsonify(j["result"])
+            if _time.time() - j["started"] > 300:
+                return jsonify({"ok": False, "error": "The AI run stopped (the server restarted) — run it again."})
+            return jsonify({"ok": False, "pending": True, "job": job, "seconds": int(_time.time() - j["started"])})
+        return jsonify(j["result"] or {"ok": False, "error": "No result."})
 
     @bp.post("/api/wealth/mcff/<ticker>/draft")
     def mcff_draft(ticker):

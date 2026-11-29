@@ -524,3 +524,66 @@ def value_log(user_id: int, scope: str, limit: int = 3650) -> list[dict]:
     finally:
         conn.close()
     return [dict(r) for r in reversed(rows)]
+
+
+# ── M.C.F.F. AI jobs (shared across web workers) ────────────────────────────
+def ai_job_start(job_id: str, user_id: int, ticker: str, started: float) -> None:
+    conn = get_db()
+    try:
+        conn.execute("DELETE FROM wa_ai_jobs WHERE started < ?", (started - 3600,))
+        conn.execute("INSERT INTO wa_ai_jobs (id, user_id, ticker, status, result, started) VALUES (?, ?, ?, 'running', NULL, ?)",
+                     (job_id, user_id, ticker, started))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def ai_job_finish(job_id: str, result: dict) -> None:
+    import json as _json
+    conn = get_db()
+    try:
+        conn.execute("UPDATE wa_ai_jobs SET status = 'done', result = ? WHERE id = ?", (_json.dumps(result), job_id))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def ai_job(job_id: str) -> dict | None:
+    import json as _json
+    conn = get_db()
+    try:
+        r = conn.execute("SELECT id, user_id, ticker, status, result, started FROM wa_ai_jobs WHERE id = ?", (job_id,)).fetchone()
+    finally:
+        conn.close()
+    if not r:
+        return None
+    d = dict(r)
+    d["result"] = _json.loads(d["result"]) if d.get("result") else None
+    return d
+
+
+def ai_job_running(user_id: int, ticker: str, since: float) -> str | None:
+    conn = get_db()
+    try:
+        r = conn.execute("SELECT id FROM wa_ai_jobs WHERE user_id = ? AND ticker = ? AND status = 'running' AND started > ? "
+                         "ORDER BY started DESC LIMIT 1", (user_id, ticker, since)).fetchone()
+    finally:
+        conn.close()
+    return dict(r)["id"] if r else None
+
+
+def ai_job_latest(user_id: int, ticker: str, since: float) -> dict | None:
+    """The newest finished, successful run — the 12-hour cache, shared by workers."""
+    import json as _json
+    conn = get_db()
+    try:
+        rows = conn.execute("SELECT result FROM wa_ai_jobs WHERE user_id = ? AND ticker = ? AND status = 'done' AND started > ? "
+                            "ORDER BY started DESC LIMIT 5", (user_id, ticker, since)).fetchall()
+    finally:
+        conn.close()
+    merged = {}
+    for r in reversed(rows):
+        res = _json.loads(dict(r)["result"] or "{}")
+        if res.get("ok"):
+            merged.update(res.get("drafts") or {})
+    return merged or None

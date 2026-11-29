@@ -1088,6 +1088,18 @@ def init_db():
             PRIMARY KEY (user_id, scope, day)
         )
     """))
+    # M.C.F.F. AI research jobs. Shared through the database because the web
+    # service runs two workers: the job may start on one and be polled on the other.
+    cursor.execute(_adapt_ddl("""
+        CREATE TABLE IF NOT EXISTS wa_ai_jobs (
+            id TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            ticker TEXT NOT NULL,
+            status TEXT NOT NULL,
+            result TEXT,
+            started REAL NOT NULL
+        )
+    """))
     cursor.execute(_adapt_ddl("""
         CREATE TABLE IF NOT EXISTS schwab_account_preferences (
             user_id INTEGER NOT NULL,
