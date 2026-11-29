@@ -255,6 +255,15 @@
       {% endif %}
       </div>
       <div id="what-changed" class="cc-what-changed"><h3>What changed for you</h3></div>
+      {# The story above, shown: where money moved, and how your holdings did against their sector (command_boards.js). #}
+      <div class="cb-block" id="cb-heat-wrap">
+        <h3 class="cb-lbl">Where money moved today <small id="cb-heat-note"></small></h3>
+        <div class="cb-heat" id="cb-heat"><span class="cc-empty">Reading sector funds…</span></div>
+      </div>
+      <div class="cb-block" id="cb-hold-wrap" hidden>
+        <h3 class="cb-lbl">Your holdings vs their sector</h3>
+        <ul class="cb-hold" id="cb-hold"></ul>
+      </div>
       <div class="cm-voice cmd27-voice">
         <button type="button" class="cm-play" id="cm-play"><span class="cm-play-ico">▶</span><span id="cm-play-text">Play 60-sec briefing</span></button>
         <div class="cm-wave" id="cm-wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
@@ -366,8 +375,12 @@
 
     <section class="cc-card cmd27-card cmd27-events" data-ptab="Economy">
       <div class="cmd27-card__head">
-        <h2><span aria-hidden="true">▦</span> Economy This Week</h2>
+        <h2><span aria-hidden="true">▦</span> Economy &amp; Markets This Week</h2>
         <a class="cmd27-badge is-link" href="{{ url_for('catalyst_calendar') }}">Calendar</a>
+      </div>
+      <div class="cb-block cb-block--top">
+        <h3 class="cb-lbl">What the data moves <small>5-day trend</small></h3>
+        <div class="cb-macro" id="cb-macro"><span class="cc-empty">Loading rates, dollar, oil, gold and bitcoin…</span></div>
       </div>
       {% set evs = (([next_up] if next_up and next_up.kind != 'EARNINGS' else []) + ((week | rejectattr('title', 'equalto', next_up.title if next_up else '') | rejectattr('kind', 'equalto', 'EARNINGS') | list) if week else [])) %}
       {% set nx_ev = (week | selectattr('kind', 'ne', 'EARNINGS') | selectattr('impact', 'equalto', 'HIGH') | list | first) if week else None %}
@@ -384,6 +397,10 @@
         {% endfor %}
       </ul>
       {% else %}<p class="cc-empty">No upcoming events were returned.</p>{% endif %}
+      <div class="cb-block">
+        <h3 class="cb-lbl">Biggest movers on your watchlists <small id="cb-movers-note"></small></h3>
+        <div class="cb-movers" id="cb-movers"><span class="cc-empty">Checking your watchlists…</span></div>
+      </div>
     </section>
   </div>
   </div>
@@ -405,4 +422,5 @@ document.addEventListener('click', function (e) {
 </script>
 <script defer src="{{ url_for('static', filename='js/command_center_picture.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/market_mood.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/command_boards.js') }}"></script>
 {% endblock %}
