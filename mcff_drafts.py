@@ -115,24 +115,39 @@ def moat(fund):
             idx = len(gm) - 1 - gm.index(lo)          # history index of the weakest year
             risks.append(f"Gross margin swung from {_pct(lo)} ({_period(fund, idx)}) to {_pct(max(gm))}. "
                          "Check whether the dip was a one-time charge (write-down, export ban) before reading it as weak pricing power.")
+    om = _series(fund, "operating_margin_num")
+    gaap_loss = bool(om) and om[-1] < 0
     roic = _f((fund or {}).get("roic"))
     if roic is not None and abs(roic) > 1.5:      # the scorecard reports ROIC in percent
         roic = roic / 100
+    label = "same figure as the Financials card"
+    rs = _series(fund, "roic_num")
+    if roic is not None and gaap_loss and roic > 0.08 and rs:
+        # A provider ROIC far above zero while the company loses money on a
+        # GAAP basis is an adjusted (non-GAAP) figure; it would flatter the moat.
+        risks.append(f"The provider's ROIC ({_pct(roic)}) is an adjusted figure that contradicts the GAAP "
+                     f"operating loss; the year-end GAAP ROIC ({_pct(rs[-1])}) is used instead.")
+        roic, label = rs[-1], "year-end, GAAP"
     if roic is None:
-        rs = _series(fund, "roic_num")
         roic = rs[-1] if rs else None
+        label = "year-end"
     if roic is not None:
         p = 3 if roic >= 0.20 else 2 if roic >= 0.12 else 1 if roic >= 0.08 else 0
         pts += p
-        sig.append({"text": f"Return on invested capital {_pct(roic)} (same figure as the Financials card)", "pts": p, "max": 3})
+        sig.append({"text": f"Return on invested capital {_pct(roic)} ({label})", "pts": p, "max": 3})
         if p == 0:
             risks.append(f"ROIC {_pct(roic)} is near or below the cost of capital.")
-    om = _series(fund, "operating_margin_num")
+    if gaap_loss:
+        risks.append(f"Operating margin is {_pct(om[-1])} on a GAAP basis — the advantage is not yet showing up as profit.")
     if om:
         p = 2 if om[-1] >= 0.25 else 1 if om[-1] >= 0.15 else 0
         pts += p
         sig.append({"text": f"Operating margin {_pct(om[-1])} ({_period(fund)})", "pts": p, "max": 2})
-    return _finish("moat", pts, sig, risks)
+    out = _finish("moat", pts, sig, risks)
+    if out.get("available") and gaap_loss and out["score"] > 6.5:
+        out["score"] = 6.5      # an unprofitable business has not proven its moat yet
+        out["capped"] = "Capped at 6.5 while the company loses money on a GAAP basis."
+    return out
 
 
 def ceo(fund):
@@ -142,17 +157,22 @@ def ceo(fund):
     if len(rs) >= 2:
         d = rs[-1] - rs[0]
         p = 2 if d >= 0.02 else 1 if d >= -0.02 else 0
+        word = 'rising' if p == 2 else 'holding' if p == 1 else 'falling'
+        if rs[-1] < 0 and p == 2:
+            p, word = 1, "improving but still negative"
         pts += p
-        sig.append({"text": f"Year-end ROIC {_pct(rs[0])} ({_oldest_period(fund)}) → {_pct(rs[-1])} ({_period(fund)}), {'rising' if p == 2 else 'holding' if p == 1 else 'falling'}", "pts": p, "max": 2})
+        sig.append({"text": f"Year-end ROIC {_pct(rs[0])} ({_oldest_period(fund)}) → {_pct(rs[-1])} ({_period(fund)}), {word}", "pts": p, "max": 2})
         if p == 0:
             risks.append("Returns on capital are falling — check where new money is going.")
     dil = rows.get("share_dilution") or {}
     if dil.get("passed") is not None:
-        p = 2 if dil["passed"] else 0
+        # Weighted 3: stock pay that grows the share count every year is the
+        # clearest capital-allocation signal a filing shows.
+        p = 3 if dil["passed"] else 0
         pts += p
-        sig.append({"text": f"Share count: {dil.get('value') or ('not diluting' if dil['passed'] else 'diluting')}", "pts": p, "max": 2})
+        sig.append({"text": f"Share count: {dil.get('value') or ('not diluting' if dil['passed'] else 'diluting')}", "pts": p, "max": 3})
         if not dil["passed"]:
-            risks.append("Shareholders are being diluted.")
+            risks.append(f"Shareholders are being diluted ({dil.get('value') or 'share count rising'}) — check how much of pay is in stock.")
     rev = _series(fund, "revenue_num")
     if len(rev) >= 3:
         ups = sum(1 for a, b in zip(rev, rev[1:]) if b > a)

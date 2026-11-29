@@ -73,3 +73,23 @@ def test_autodraft_fills_unscored_gates_once_and_caches(monkeypatch):
     assert '"/api/wealth/mcff/<ticker>/autodraft"' in src and "12 * 3600" in src
     panel = open("templates/_mcff_panel.html", encoding="utf-8").read()
     assert "autodraft" in panel and "Confirm AI draft" in panel and "data-unconfirmed" in panel
+
+
+def test_unprofitable_company_is_not_flattered_by_adjusted_roic():
+    """CRWD-shaped: high gross margin, GAAP operating loss, provider ROIC 110%."""
+    fund = {"roic": 110.0, "sections": [{"rows": [
+                {"key": "share_dilution", "passed": False, "value": "+2.8%"},
+                {"key": "debt_to_equity", "passed": True, "value": "0.15"}]}],
+            "history": [{"year_offset": i, "period_end": f"{2026 - i}-01-31", "gross_margin_num": 0.747,
+                         "operating_margin_num": -0.061 + 0.0 * i, "roic_num": -0.034 - 0.012 * i,
+                         "revenue_num": 4e9 / (1.3 ** i)} for i in range(5)]}
+    m = mcff_drafts.moat(fund)
+    assert m["score"] <= 6.5                     # was 8.0 on the adjusted ROIC
+    assert any("adjusted figure" in r for r in m["risks"])
+    assert any("GAAP" in s["text"] for s in m["signals"])
+    c = mcff_drafts.ceo(fund)
+    roic_line = next(s for s in c["signals"] if "ROIC" in s["text"])
+    assert "still negative" in roic_line["text"] and roic_line["pts"] <= 1
+    dil = next(s for s in c["signals"] if "Share count" in s["text"])
+    assert dil["pts"] == 0 and dil["max"] == 3
+    assert c["score"] < 8
