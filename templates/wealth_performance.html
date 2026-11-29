@@ -4,7 +4,7 @@
 {% block title %}Portfolio Performance Command Center — Tradestaar Elite{% endblock %}
 {% block workspace_chrome %}{% endblock %}
 {% block body_class %}performance-page{% endblock %}
-{% block late_css %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wealth_performance.css') }}">{% endblock %}
+{% block late_css %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wealth_performance.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/wealth_outlook.css') }}">{% endblock %}
 {% macro panel_title(icon, label) %}
 <h2><span class="pc-icon" aria-hidden="true">{{ rm_icon(icon) }}</span>{{ label }}</h2>
 {% endmacro %}
@@ -176,6 +176,67 @@
       <p id="pc-funding-readout" aria-live="polite"></p>
     </figure>
     <a data-account-link data-plan-link href="{{ url_for('wealth.planner_page', p=current.id if current else None) }}">Open Seasonal Wealth Planner</a>
+  </section>
+
+  {# ── Outlook & predictions (wealth_outlook.js): works from today's holdings,
+     so it is useful before the transaction history is complete. ── #}
+  <section class="pc-outlook" id="pc-outlook" data-api="{{ url_for('wealth.outlook_api') }}"
+           data-holdings-api="{{ url_for('wealth.outlook_holdings_api') }}" aria-labelledby="po-title">
+    <header class="po-head">
+      <div><h2 id="po-title">{{ rm_icon('spark') }} Outlook &amp; predictions</h2>
+        <p>Ranges and odds from your current holdings — not a forecast of one price.</p></div>
+      <label class="po-contrib">Yearly contribution <span>$</span><input type="number" id="po-contrib" min="0" step="100" inputmode="decimal"></label>
+    </header>
+    <div class="po-grid">
+      <section class="pc-panel po-cone">
+        <div class="pc-panel-head">{{ panel_title('pulse', 'Wealth Projection') }}
+          <div class="po-horizon" role="group" aria-label="Horizon">
+            {% for y in (5, 10, 20, 30) %}<button type="button" data-po-years="{{ y }}"{% if y == 10 %} class="is-on"{% endif %}>{{ y }}y</button>{% endfor %}
+          </div>
+        </div>
+        <div class="po-readout" id="po-readout">Loading projection…</div>
+        <svg class="po-chart" id="po-cone" viewBox="0 0 640 260" preserveAspectRatio="none" role="img" aria-label="Projected portfolio value range"></svg>
+        <ul class="pc-legend po-legend"><li class="is-mid">Middle path</li><li class="is-band">Likely range (25th–75th)</li><li class="is-wide">Wide range (10th–90th)</li><li class="is-paid">What you put in</li></ul>
+      </section>
+      <section class="pc-panel po-goals">
+        {{ panel_title('target', 'Goal Odds') }}
+        <ul class="po-goal-list" id="po-goals"><li class="po-muted">Loading…</li></ul>
+        <form class="po-goal-form" id="po-goal-form">
+          <label>Target <span>$</span><input type="number" id="po-target" min="1000" step="1000" placeholder="100000" required></label>
+          <label>By <input type="number" id="po-by" min="2027" max="2056" step="1" placeholder="2036" required></label>
+          <button type="submit">Check odds</button>
+        </form>
+      </section>
+      <section class="pc-panel po-stress">
+        {{ panel_title('pulse', 'Stress Test') }}
+        <p class="po-muted">What today’s mix would have lost in past sell-offs.</p>
+        <div id="po-stress"><p class="po-muted">Loading…</p></div>
+      </section>
+      <section class="pc-panel po-mix">
+        {{ panel_title('pie', 'Mix & Concentration') }}
+        <div class="po-gauge" id="po-gauge"></div>
+        <div id="po-sectors" class="po-bars"></div>
+        <h3 class="po-sub">Gain / loss by holding</h3>
+        <div id="po-pl" class="po-bars"></div>
+      </section>
+      <section class="pc-panel po-holdings">
+        {{ panel_title('star', 'Holdings Outlook') }}
+        <div class="pc-scroll"><table class="pc-table po-table">
+          <thead><tr><th>Holding</th><th>Weight</th><th>Expected / yr</th><th>Swing (vol)</th><th>Value zone</th><th>Price needs</th><th>Has delivered</th></tr></thead>
+          <tbody id="po-holdings"><tr><td colspan="7" class="po-muted">Loading…</td></tr></tbody>
+        </table></div>
+      </section>
+      <section class="pc-panel po-track">
+        {{ panel_title('calendar', 'Value Record') }}
+        <p class="po-muted" id="po-track-note">Your value is recorded each day you open this page, so this chart fills in from today.</p>
+        <svg class="po-chart po-chart--sm" id="po-track" viewBox="0 0 640 140" preserveAspectRatio="none" role="img" aria-label="Recorded portfolio value"></svg>
+        {{ panel_title('bank', 'Income') }}
+        <div id="po-income" class="po-income"></div>
+      </section>
+    </div>
+    <details class="pc-panel po-assume"><summary>How these ranges are made</summary>
+      <p id="po-assume-text">Each holding’s volatility, beta and correlation come from its own daily history. Its expected return blends that history with a market baseline (4% plus beta × 5%), weighting history at most 35% and less when it is short, capped between −2% and +20% a year. Four thousand simulated markets add your yearly contribution at the start of each year. Stress tests use each holding’s real drop when its history covers the period, otherwise beta × the market’s drop (marked est.). None of this is advice.</p>
+    </details>
   </section>
 
   <div class="pc-grid pc-grid--primary" id="pc-returns">
@@ -364,4 +425,5 @@
 {% block scripts %}
 <script defer src="{{ url_for('static', filename='js/wealth_performance_history.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/wealth_performance.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/wealth_outlook.js') }}"></script>
 {% endblock %}

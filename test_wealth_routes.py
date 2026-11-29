@@ -564,3 +564,24 @@ def test_schwab_cash_loads_the_summary_when_this_process_has_none(env, monkeypat
     monkeypatch.setattr(legacy, "_get_schwab_data", fetch)
     d = client(app, 5).get("/api/wealth/today").get_json()
     assert calls == [5] and d["cash"] == pytest.approx(76.66)
+
+
+def test_outlook_api_projects_records_value_and_checks_a_goal(env):
+    app, *_ = env
+    c = client(app, 1)
+    pid = make_portfolio(c)
+    prev = c.post("/api/wealth/import/preview", json={"text": SCHWAB}).get_json()
+    c.post("/api/wealth/import/commit", json={"portfolio_id": pid, "transactions": prev["transactions"]})
+    d = c.get(f"/api/wealth/outlook?p={pid}&target=50000&by=2040&contribution=2700").get_json()
+    assert d["ok"] and d["contribution"] == 2700 and len(d["projection"]["bands"]["p50"]) == 31
+    assert d["goals"][0]["target"] == 50000 and len(d["stress"]) == 3
+    assert d["value_log"] and d["value_log"][-1]["value"] == pytest.approx(d["value"])
+    h = c.get(f"/api/wealth/outlook/holdings?p={pid}").get_json()
+    assert h["ok"] and h["holdings"][0]["ticker"] == "KLAC"
+
+
+def test_performance_page_has_the_outlook_and_cash_fix():
+    tpl = open("templates/wealth_performance.html", encoding="utf-8").read()
+    assert 'id="pc-outlook"' in tpl and "js/wealth_outlook.js" in tpl and 'id="po-cone"' in tpl
+    js = open("static/js/wealth_performance.js", encoding="utf-8").read()
+    assert "pc-fix-cash" in js and 'type: "DEPOSIT"' in js and "window.confirm(" in js

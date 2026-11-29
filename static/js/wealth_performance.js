@@ -201,6 +201,40 @@
         review.textContent = "Review transfers";
         actions.append(review);
       }
+      // One-tap fix for the commonest blocker: Schwab holds more cash than
+      // the ledger because the ledger starts mid-history. Record the gap as
+      // opening cash the day before the ledger starts (asks first).
+      if (check.has_transactions && !check.cash_matches && finite(check.cash_difference)
+          && check.cash_difference > 0.005 && check.ledger_start) {
+        const fix = document.createElement("button");
+        fix.type = "button";
+        fix.className = "pc-fix-cash";
+        const day = new Date(check.ledger_start + "T12:00:00Z");
+        day.setUTCDate(day.getUTCDate() - 1);
+        const iso = day.toISOString().slice(0, 10);
+        fix.textContent = "Add " + money(check.cash_difference) + " opening cash on " + iso;
+        fix.addEventListener("click", async () => {
+          if (!window.confirm("Record " + money(check.cash_difference) + " as opening cash on " + iso
+              + " for " + check.account + "?\n\nUse this when the ledger starts after money was already in the account."
+              + " If the gap is missing dividends or trades, import those instead.")) return;
+          fix.disabled = true;
+          try {
+            const r = await fetch("/api/wealth/transactions", {method: "POST", credentials: "same-origin",
+              headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({portfolio_id: check.portfolio_id, date: iso, type: "DEPOSIT",
+                                    amount: Number(check.cash_difference.toFixed(2)),
+                                    note: "Opening cash (Schwab reconciliation)"})});
+            const d = await r.json().catch(() => ({}));
+            if (!r.ok || !d.ok) throw new Error(d.error || "Could not add it.");
+            fix.textContent = "Added — refreshing…";
+            location.reload();
+          } catch (err) {
+            fix.disabled = false;
+            fix.textContent = String(err.message || err);
+          }
+        });
+        actions.prepend(fix);
+      }
       details.append(actions);
       panel.append(details);
     }
