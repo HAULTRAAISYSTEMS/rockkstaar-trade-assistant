@@ -1475,7 +1475,9 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             logger.debug("mcff zone %s: %s", ticker, exc)
             zone = None
         fin = wealth_mcff.financials_gate(fund, fetched_at=fetched)
-        ev = wealth_mcff.evaluate(research, fin, price=price, value_zone=zone)
+        import mcff_drafts
+        drafts = mcff_drafts.drafts(fund)
+        ev = wealth_mcff.evaluate(research, fin, price=price, value_zone=zone, drafts=drafts)
         pe = ((fund or {}).get("valuation") or {}).get("pe")
         defaults = wealth_mcff.default_assumptions(fund, pe)
         assumptions = research.get("assumptions") or {}
@@ -1489,6 +1491,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                 "value_zone": zone, "evaluation": ev, "research": research,
                 "assumptions": merged, "defaults": defaults,
                 "scenarios": wealth_mcff.scenarios(price, pe, merged),
+                "drafts": drafts,
                 "prompts": wealth_mcff.GATE_PROMPTS, "labels": wealth_mcff.GATE_LABELS}
 
     def _tk(ticker):
@@ -1558,6 +1561,8 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             # Keep the record that a write-up started as an AI draft.
             if (request.get_json(silent=True) or {}).get(g, {}).get("drafted_by_ai") or (prev.get(g) or {}).get("drafted_by_ai"):
                 data[g]["drafted_by_ai"] = True
+            if (request.get_json(silent=True) or {}).get(g, {}).get("drafted_by_data") or (prev.get(g) or {}).get("drafted_by_data"):
+                data[g]["drafted_by_data"] = True
         wealth_store.save_research(user_id, t, data)
         return jsonify({"ok": True, **mcff_for(user_id, t, data)})
 
@@ -1580,7 +1585,8 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                 ev = m["evaluation"]
                 return {"ticker": t, "status": ev["status"], "reasons": ev["reasons"], "price": m["price"],
                         "gates": {g: ev["gates"][g]["passed"] for g in wealth_mcff.GATES},
-                        "zone_text": ev["valuation"]["zone_text"], "researched": t in researched}
+                        "zone_text": ev["valuation"]["zone_text"], "researched": t in researched,
+                        "draft_preview": ev.get("draft_preview")}
             except Exception as exc:
                 logger.debug("mcff status %s: %s", t, exc)
                 return {"ticker": t, "status": None, "researched": t in researched}
@@ -1591,6 +1597,46 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
     def _ai_configured():
         import os
         return bool(os.environ.get("ANTHROPIC_API_KEY"))
+
+    _AUTO = {}
+
+    @bp.post("/api/wealth/mcff/<ticker>/autodraft")
+    def mcff_autodraft(ticker):
+        """AI drafts for every judged gate the investor has not scored yet,
+        written in parallel and kept for 12 hours so reopening a company
+        costs nothing. Drafts never count until confirmed."""
+        import time as _time
+        user_id = uid()
+        t = _tk(ticker)
+        m = mcff_for(user_id, t)
+        want = [g for g in ("moat", "ceo", "future")
+                if not m["evaluation"]["gates"][g].get("counted")]
+        if not want:
+            return jsonify({"ok": True, "drafts": {}})
+        key = (user_id, t)
+        hit = _AUTO.get(key)
+        fresh = (request.get_json(silent=True) or {}).get("refresh")
+        if hit and not fresh and _time.time() - hit[0] < 12 * 3600:
+            return jsonify({"ok": True, "drafts": {g: hit[1][g] for g in want if g in hit[1]}, "cached": True})
+        drafter = ai_draft or _anthropic_draft
+
+        def one(g):
+            try:
+                return g, drafter(t, g, m)
+            except Exception as exc:
+                logger.warning("mcff autodraft %s %s: %s", t, g, exc)
+                return g, (None, "The AI draft failed.")
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            results = list(pool.map(one, want))
+        out, why = {}, None
+        for g, (d, reason) in results:
+            if d:
+                out[g] = d
+            else:
+                why = why or reason
+        if out:
+            _AUTO[key] = (_time.time(), out)
+        return jsonify({"ok": bool(out), "drafts": out, "error": None if out else (why or "No draft.")})
 
     @bp.post("/api/wealth/mcff/<ticker>/draft")
     def mcff_draft(ticker):
@@ -1833,11 +1879,17 @@ def _anthropic_draft(ticker: str, gate: str, m: dict):
         return None, "The anthropic package is not installed on this server."
     fin = m["evaluation"]["gates"]["financials"]
     facts = [f"{e['label']}: {e['value']} ({'pass' if e['passed'] else 'fail'})" for e in fin.get("evidence") or []][:20]
+    dd = (m.get("drafts") or {}).get(gate) or {}
+    anchor = ""
+    if dd.get("available"):
+        anchor = ("\n\nTHE APP'S DATA DRAFT FOR THIS GATE (scored only from the filings, " + f"{dd['score']}/10):\n" +
+                  "\n".join(f"- {x['text']}" for x in dd.get("signals") or []) +
+                  "\nStart from this. Move the score more than 2 points away only with a stated reason.")
     prompt = f"""Company: {m.get('company') or ticker} ({ticker}); sector: {m.get('sector') or 'unknown'}.
 Gate to draft: {wealth_mcff.GATE_LABELS[gate]} — {wealth_mcff.GATE_PROMPTS[gate]}
 
 VERIFIED FACTS FROM THE APP (SEC filings via the Fundamentals Engine):
-{chr(10).join(facts) or 'none available'}
+{chr(10).join(facts) or 'none available'}{anchor}
 
 Write JSON only, with keys:
   "score": a number 0-10 for this gate,

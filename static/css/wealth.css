@@ -298,3 +298,14 @@
 @keyframes sa-live { 0% { box-shadow: 0 0 0 0 rgba(34,227,154,.55); } 70% { box-shadow: 0 0 0 7px rgba(34,227,154,0); } 100% { box-shadow: 0 0 0 0 rgba(34,227,154,0); } }
 .sa-pos-px { display: block; margin-top: 2px; font: 600 11px var(--font-mono, ui-monospace, monospace); color: #8ea3c2; font-variant-numeric: tabular-nums; }
 @media (prefers-reduced-motion: reduce) { .sa-live-dot { animation: none; } }
+/* M.C.F.F. data drafts: scored from filings, not counted until confirmed */
+.wa-origin.draft{border:1px dashed #ffc857;color:#ffc857}
+.wa-gate.is-draft{border-style:dashed!important;border-color:rgba(255,200,87,.45)!important}
+.wa-gate.is-draft .wa-gate-score b{color:#ffc857}
+.wa-sig{list-style:none;margin:0 0 10px;padding:0;display:grid;gap:4px}
+.wa-sig li{display:flex;justify-content:space-between;gap:10px;font-size:12.5px;color:var(--text-dim,#a9bccb);padding:4px 8px;border-radius:8px;background:rgba(255,255,255,.03)}
+.wa-sig li b{font-family:var(--font-mono,monospace);color:#2ef59a;flex:none}
+.wa-status-banner [data-confirm-all]{margin-left:auto;align-self:center;white-space:nowrap}
+.wa-ai-busy{color:#6fe6ff;animation:wa-pulse 1.4s ease-in-out infinite}
+@keyframes wa-pulse{50%{opacity:.45}}
+.wa-gate.is-draft .wa-origin.ai{border-color:#6fe6ff;color:#6fe6ff}
