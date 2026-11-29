@@ -90,3 +90,53 @@ def test_fair_price_bar_scale_covers_the_fair_band():
     panel = open("templates/_mcff_panel.html", encoding="utf-8").read()
     assert "Math.max(...pts, F.fair * 1.15)" in panel and "Math.min(100, Math.max(0," in panel
     assert "function plain(t)" in panel and "plain(r.evidence)" in panel
+
+
+class Seq:
+    """Fake client returning queued responses and recording each request."""
+    def __init__(self, *responses):
+        self.queue, self.calls = list(responses), []
+        outer = self
+
+        class messages:
+            @staticmethod
+            def create(**kw):
+                outer.calls.append(kw)
+                return outer.queue.pop(0)
+        self.messages = messages
+
+
+def test_pause_turn_is_continued():
+    first = NS(content=[NS(type="server_tool_use")], stop_reason="pause_turn")
+    c = Seq(first, NS(content=content(), stop_reason="end_turn"))
+    r = mr.run(c, "claude-haiku-5-5", "NVDA", M, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS, searches=2)
+    assert r["ok"] and len(c.calls) == 2 and c.calls[1]["messages"][1]["role"] == "assistant"
+
+
+def test_prose_answer_is_turned_into_grades_by_a_tool_call():
+    prose_only = NS(content=[NS(type="web_search_tool_result", content=[NS(url="https://sec.gov/x", title="10-K")]),
+                             NS(type="text", text="NVIDIA has a wide moat. I would grade it 9.")], stop_reason="end_turn")
+    tool = NS(content=[NS(type="tool_use", input={
+        "moat": {"score": 9, "evidence": "Wide moat.", "risks": "China.", "confidence": "high", "check": ["10-K"]},
+        "ceo": {"score": 8, "evidence": "Founder-led.", "risks": "Key person.", "confidence": "medium"},
+        "future": {"score": 8.5, "evidence": "AI demand.", "risks": "Cycle.", "confidence": "medium"}})])
+    c = Seq(prose_only, tool)
+    r = mr.run(c, "claude-haiku-5-5", "NVDA", M, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS, searches=2)
+    assert r["ok"] and set(r["drafts"]) == {"moat", "ceo", "future"} and r["drafts"]["moat"]["score"] == 9.0
+    assert c.calls[1]["tool_choice"] == {"type": "tool", "name": "submit_grades"}
+    assert "NVIDIA has a wide moat" in c.calls[1]["messages"][0]["content"]
+    assert r["drafts"]["moat"]["sources"] == [{"label": "10-K", "url": "https://sec.gov/x"}]
+
+
+def test_empty_answer_says_what_happened():
+    c = Seq(NS(content=[NS(type="server_tool_use")], stop_reason="max_tokens"))
+    r = mr.run(c, "m", "NVDA", M, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS)
+    assert not r["ok"] and "without writing an answer" in r["error"] and "max_tokens" in r["error"]
+
+
+def test_submit_reads_the_tool_input():
+    c = Seq(NS(content=[NS(type="text", text="ok"), NS(type="tool_use", input={"moat": {"score": 7}})]))
+    data, _ = mr.submit(c, "m", "sys", "grade it", ["moat"])
+    assert data == {"moat": {"score": 7}}
+    schema = c.calls[0]["tools"][0]["input_schema"]
+    assert schema["required"] == ["moat"] and "confidence" in schema["properties"]["moat"]["properties"]

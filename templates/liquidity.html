@@ -283,7 +283,7 @@
           <a class="sx is-{{ (c.decision or 'WAIT')|lower }}{{ ' is-stale' if c.stale }}" href="{{ url_for('stock_detail', ticker=r.ticker) }}"
              data-sx data-sym="{{ r.ticker }}" data-dir="{{ c.dir or 1 }}" data-total="{{ c.total if c.total is not none else '' }}" data-base="{{ c.decision or 'WAIT' }}"
              {% if c.has_plan %}data-lo="{{ c.lo }}" data-hi="{{ c.hi }}" data-stop="{{ c.stop }}" data-t1="{{ c.t1 }}" data-t2="{{ c.t2 if c.t2 is not none else '' }}"{% endif %}
-             data-px="{{ r.price if r.price else '' }}" title="{{ c.reason }}">
+             data-px="{{ r.price if r.price else '' }}" data-reason="{{ c.reason }}" title="{{ c.reason }}">
             <div class="sx-top">
               <b>{{ r.ticker }}</b><span class="sx-type">{{ r.setup or 'Setup forming' }}</span>
               <em class="sx-dec" data-sx-dec>{{ c.decision or 'WAIT' }}</em>
@@ -294,7 +294,7 @@
               <i class="sx-mk is-stop" data-sx-mk="stop"></i><i class="sx-mk is-t1" data-sx-mk="t1"></i>{% if c.t2 is not none %}<i class="sx-mk is-t2" data-sx-mk="t2"></i>{% endif %}
               <i class="sx-dot" data-sx-dot></i>
             </div>
-            <div class="sx-levels"><span>Stop <b>{{ '%.2f'|format(c.stop) }}</b></span><span>Entry <b>{{ '%.2f'|format(c.lo) }}–{{ '%.2f'|format(c.hi) }}</b></span><span>T1 <b>{{ '%.2f'|format(c.t1) }}</b></span>{% if c.t2 is not none %}<span>T2 <b>{{ '%.2f'|format(c.t2) }}</b></span>{% endif %}</div>
+            <div class="sx-levels"><span class="sx-l is-stop">Stop <b>{{ '%.2f'|format(c.stop) }}</b></span><span class="sx-l is-entry">Entry <b>{{ '%.2f'|format(c.lo) }}–{{ '%.2f'|format(c.hi) }}</b></span><span class="sx-l is-t1">T1 <b>{{ '%.2f'|format(c.t1) }}</b></span>{% if c.t2 is not none %}<span class="sx-l is-t2">T2 <b>{{ '%.2f'|format(c.t2) }}</b></span>{% endif %}</div>
             {% endif %}
             <div class="sx-meta">
               <span class="sx-live" data-sx-live>{{ 'Plan pending' if not c.has_plan else '' }}</span>

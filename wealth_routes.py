@@ -2077,23 +2077,22 @@ Write JSON only, with keys:
     client = anthropic.Anthropic(api_key=key, timeout=45.0, max_retries=0)
     import mcff_research
     draft_model = os.environ.get("MCFF_MODEL") or mcff_research.DEPTHS["quick"]["model"]
+    # The grade comes back as a required tool call's JSON (mcff_research.submit),
+    # so it is always readable — no prose, no code fences.
+    system = ("You draft investment research notes for an individual investor. You are careful, "
+              "plain-spoken, and you never fabricate data or sources.")
     try:
-        resp = client.messages.create(model=draft_model, max_tokens=900,
-                                      system="You draft investment research notes for an individual investor. You are careful, plain-spoken, and you never fabricate data or sources.",
-                                      messages=[{"role": "user", "content": prompt}])
+        data, resp = mcff_research.submit(client, draft_model, system, prompt + "\n\nRecord the grade with submit_grades.",
+                                          [gate], max_tokens=1200)
     except anthropic.NotFoundError:
         draft_model = MODEL
-        resp = client.messages.create(model=MODEL, max_tokens=900,
-                                      system="You draft investment research notes for an individual investor. You are careful, plain-spoken, and you never fabricate data or sources.",
-                                      messages=[{"role": "user", "content": prompt}])
-    text = "".join(getattr(b, "text", "") for b in resp.content).strip()
-    match = re.search(r"\{.*\}", text, re.S)
-    if not match:
+        data, resp = mcff_research.submit(client, MODEL, system, prompt + "\n\nRecord the grade with submit_grades.",
+                                          [gate], max_tokens=1200)
+    out = (data or {}).get(gate) if isinstance(data, dict) else None
+    if not isinstance(out, dict):
+        text = "".join(getattr(b, "text", "") or "" for b in resp.content or [])
+        logger.warning("mcff draft %s %s unreadable (stop=%s): %r", ticker, gate, getattr(resp, "stop_reason", None), text[:300])
         return None, "The AI answered in a form the app could not read."
-    try:
-        out = _json.loads(match.group(0))
-    except ValueError:
-        return None, "The AI answer would not parse."
     try:
         score = max(0.0, min(10.0, float(out.get("score"))))
     except (TypeError, ValueError):

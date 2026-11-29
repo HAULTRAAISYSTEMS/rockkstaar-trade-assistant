@@ -7,7 +7,7 @@
      Hit T2 · Stopped
    The decision (ENTER / WAIT / AVOID, from the scanner) is held to the Game
    Plan's market gate: CAUTION needs 22+/30, RISK-OFF 27+/30. A setup under
-   the bar is dimmed and marked Gated; ENTER becomes WAIT. */
+   the bar is marked Gated (violet edge and badge); ENTER becomes WAIT. */
 (function () {
   'use strict';
   var cards = [].slice.call(document.querySelectorAll('[data-sx]'));
@@ -58,6 +58,7 @@
       var under = bar && (total == null || total < bar);
       var dec = base === 'ENTER' && under ? 'WAIT' : base;
       card.classList.toggle('is-gated', !!under);
+      if (under) card.title = 'Gated: scores ' + (total == null ? '?' : total) + '/30, this market needs ' + bar + '+. ' + (card.getAttribute('data-reason') || '');
       card.classList.remove('is-enter', 'is-wait', 'is-avoid'); card.classList.add('is-' + dec.toLowerCase());
       set(card.querySelector('[data-sx-dec]'), under ? 'GATED' : dec);
       if (under) gated++;
@@ -71,7 +72,12 @@
     }
   }
 
-  cards.forEach(function (card) { paint(card, n(card.getAttribute('data-px'))); });
+  // Score tier colours the 30-point chip: 24+ high, 15-23 medium, under 15 low.
+  cards.forEach(function (card) {
+    var t = n(card.getAttribute('data-total'));
+    card.setAttribute('data-tier', t == null ? '' : t >= 24 ? 'high' : t >= 15 ? 'mid' : 'low');
+    paint(card, n(card.getAttribute('data-px')));
+  });
   document.addEventListener('tradestaar:tape', function (e) {
     var items = Array.isArray(e.detail) ? e.detail : [];
     var by = {}; items.forEach(function (i) { if (i && i.symbol) by[String(i.symbol).toUpperCase()] = i; });
