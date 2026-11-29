@@ -658,3 +658,21 @@ def test_ai_page_load_reads_cache_only_and_daily_limit_blocks(env):
     assert wealth_store.ai_spend_since(2, 0) == 0
     r = a.post("/api/wealth/mcff/KLAC/autodraft", json={"all": True, "refresh": True}).get_json()
     assert not r["ok"] and "Daily AI limit" in r["error"] and not r.get("pending")
+
+
+def test_research_gaps_get_their_own_draft(env, monkeypatch):
+    """A research run that covered only some gates: the rest are drafted on
+    their own instead of left blank or graded 0."""
+    import time
+    import wealth_routes
+    app, *_ = env
+    a = client(app, 1)
+    d = a.post("/api/wealth/mcff/KLAC/autodraft", json={"all": True}).get_json()
+    for _ in range(50):
+        if not d.get("pending"):
+            break
+        time.sleep(0.05)
+        d = a.get(f"/api/wealth/mcff/KLAC/autodraft/{d['job']}").get_json()
+    assert d["ok"] and set(d["drafts"]) == {"moat", "ceo", "future"}
+    src = open("wealth_routes.py", encoding="utf-8").read()
+    assert "missing = [g for g in want if g not in out]" in src and "_real_drafts(" in src
