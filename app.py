@@ -10763,6 +10763,15 @@ def api_mood():
     return resp
 
 
+@app.route("/api/market-mood")
+def api_market_mood():
+    """Fear & Greed (market_mood.py): multi-week sentiment, 0-100."""
+    import market_mood as _mm
+    resp = jsonify(_mm.current())
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 _GAMEPLAN_CACHE: dict = {"at": 0.0, "data": None}
 
 

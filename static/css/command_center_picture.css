@@ -957,3 +957,48 @@ html[data-earn-strip="0"] .es { display: none; }
 .sx-age.is-stale { color: #f5c451; }
 .sx.is-stale .sx-ladder { opacity: .6; }
 @media (prefers-reduced-motion: reduce) { .sx-dot { transition: none; } }
+
+/* ── Fear & Greed card (market_mood.js) ───────────────────────────────── */
+.fg-card { --fg-xf: #ff5d6c; --fg-f: #ffa94d; --fg-n: #8fb0c8; --fg-g: #8fe07a; --fg-xg: #2ef59a; min-height: 0; }
+.fg-body { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 18px; align-items: center; }
+.fg-dial { text-align: center; }
+.fg-gauge { width: 100%; max-width: 300px; display: block; margin: 0 auto; overflow: visible; }
+.fg-band { fill: none; stroke-width: 18; stroke-linecap: butt; opacity: .85; }
+.fg-band.fg-xf { stroke: var(--fg-xf); } .fg-band.fg-f { stroke: var(--fg-f); } .fg-band.fg-n { stroke: var(--fg-n); }
+.fg-band.fg-g { stroke: var(--fg-g); } .fg-band.fg-xg { stroke: var(--fg-xg); }
+#fg-needle { stroke: var(--c-txt, #e6f0f7); stroke-width: 3.5; stroke-linecap: round; transition: all .9s cubic-bezier(.2, .8, .2, 1); filter: drop-shadow(0 0 6px rgba(111, 230, 255, .6)); }
+.fg-hub { fill: var(--c-txt, #e6f0f7); }
+.fg-end { font: 600 10.5px var(--font-mono, monospace); fill: var(--c-mute, #8fb0c8); }
+.fg-read { margin: -4px 0 0; font-size: 15px; font-weight: 700; color: var(--c-txt, #e6f0f7); }
+.fg-read b { font: 800 34px/1 var(--font-mono, monospace); margin-right: 4px; vertical-align: -4px; }
+.fg-is-xf .fg-read span { color: var(--fg-xf); } .fg-is-f .fg-read span { color: var(--fg-f); } .fg-is-n .fg-read span { color: var(--fg-n); }
+.fg-is-g .fg-read span { color: var(--fg-g); } .fg-is-xg .fg-read span { color: var(--fg-xg); }
+.fg-hist { display: flex; justify-content: center; gap: 16px; margin: 8px 0 0; }
+.fg-hist span { display: flex; flex-direction: column; align-items: center; }
+.fg-hist small { font-size: 10.5px; color: var(--c-mute, #8fb0c8); }
+.fg-hist b { font: 700 15px var(--font-mono, monospace); }
+.fg-t-xf { color: var(--fg-xf); } .fg-t-f { color: var(--fg-f); } .fg-t-n { color: var(--fg-n); } .fg-t-g { color: var(--fg-g); } .fg-t-xg { color: var(--fg-xg); }
+.fg-parts { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.fg-parts li { display: grid; grid-template-columns: minmax(0, 1fr) 90px 92px; gap: 10px; align-items: center; font-size: 13px; }
+.fg-parts li span b { display: block; color: var(--c-txt, #e6f0f7); }
+.fg-parts li span small { display: block; font-size: 11px; color: var(--c-mute, #8fb0c8); }
+.fg-parts em { font-style: normal; font-weight: 700; font-size: 12px; text-align: right; white-space: nowrap; }
+.fg-meter { display: block; height: 6px; border-radius: 99px; background: rgba(255, 255, 255, .07); overflow: hidden; }
+.fg-meter i { display: block; height: 100%; border-radius: 99px; }
+.fg-meter .fg-xf { background: var(--fg-xf); } .fg-meter .fg-f { background: var(--fg-f); } .fg-meter .fg-n { background: var(--fg-n); }
+.fg-meter .fg-g { background: var(--fg-g); } .fg-meter .fg-xg { background: var(--fg-xg); }
+.fg-note { margin-top: 12px; padding: 10px 12px; border-radius: 12px; border: 1px solid var(--c-line, #28475f); background: rgba(111, 230, 255, .04); font-size: 12.5px; line-height: 1.5; color: var(--c-mute, #8fb0c8); }
+.fg-note p { margin: 0; } .fg-note p + p { margin-top: 5px; }
+.fg-names a { display: inline-block; margin-left: 4px; padding: 1px 8px; border-radius: 99px; border: 1px solid var(--fg-g); color: var(--fg-g); font: 700 11.5px var(--font-mono, monospace); text-decoration: none; }
+.fg-foot { margin: 4px 0 0; font-size: 11px; color: var(--c-mute, #8fb0c8); }
+.fg-foot a { color: var(--c-cy, #6fe6ff); }
+@media (max-width: 760px) {
+  .fg-body { grid-template-columns: 1fr; }
+  .fg-parts li { grid-template-columns: minmax(0, 1fr) 60px 84px; }
+}
+.cmd27-intel > .fg-card { grid-column: 1 / -1; }
+@media (min-width: 1100px) {
+  .fg-card .fg-body { grid-template-columns: minmax(0, 300px) minmax(0, 1.3fr) minmax(0, 1fr); }
+  .fg-card .fg-side { display: contents; }
+  .fg-card .fg-note { margin-top: 0; align-self: center; }
+}
