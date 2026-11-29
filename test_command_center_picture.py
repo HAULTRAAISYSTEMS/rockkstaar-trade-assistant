@@ -45,7 +45,7 @@ def test_breadth_says_not_ok_without_quotes(client, monkeypatch):
 def test_page_has_the_picture_sections(client):
     html = client.get("/").get_data(as_text=True)
     for s in ("<title>Command Center — Tradestaar</title>", ">Command Center<sup>", "Your AI Market Intelligence Briefing", "Game Plan",
-              "AI Market Briefing", "A+ Setups Today", "Watchlist Signals", "Economy This Week",
+              "AI Market Briefing", "A+ Setups Today", "Watchlist Signals", "Markets This Week",
               'id="cmd27-orbit"', 'id="cmd27-money"', 'id="gp-verdict"', "Next up for you",
               "command_center_picture.css", "command_center_picture.js"):
         assert s in html, s
@@ -430,7 +430,7 @@ def test_phone_tabs_and_no_duplicate_sections():
     for t in ("Globe", "Plan", "Money", "Signals", "Economy"):
         assert 'data-ptab="%s"' % t in cmd
     # Next catalyst: once (on Economy This Week), not also in the Game Plan.
-    assert cmd.count('id="gp-next"') == 1 and cmd.index('id="gp-next"') > cmd.index("Economy This Week")
+    assert cmd.count('id="gp-next"') == 1 and cmd.index('id="gp-next"') > cmd.index("Markets This Week")
     assert cmd.count('id="nx-panel"') == 1 and "Top 3 for you" not in cmd
     term = (root / "templates/terminal.html").read_text(encoding="utf-8")
     assert 'data-ptabs-bar="Chart,List,Trade,Positions,Intel"' in term

@@ -11083,6 +11083,93 @@ def api_today_breadth():
     return resp
 
 
+_MACRO_BOARD: dict = {"at": 0.0, "data": None}
+_MACRO_SYMS = (("^TNX", "10Y yield", "yield"), ("DX-Y.NYB", "Dollar", "index"), ("CL=F", "Oil", "usd"),
+               ("GC=F", "Gold", "usd"), ("BTC-USD", "Bitcoin", "usd"))
+
+
+@app.route("/api/command/macro")
+def api_command_macro():
+    """The markets economic data moves: 10Y yield, dollar, oil, gold, bitcoin.
+    Last price, 1-day and 5-day change and a month of closes for a trend
+    line. Daily closes, refreshed every 5 minutes."""
+    now = _time.time()
+    if _MACRO_BOARD["data"] is None or now - _MACRO_BOARD["at"] > 300:
+        try:
+            from market_engine import _fetch_prices_chart
+            closes = _fetch_prices_chart([s for s, _l, _k in _MACRO_SYMS], period="1mo") or {}
+        except Exception as exc:
+            logger.debug("macro board: %s", exc)
+            closes = {}
+        rows = []
+        for sym, label, kind in _MACRO_SYMS:
+            c = [float(x) for x in (closes.get(sym) or []) if x]
+            if len(c) < 2:
+                rows.append({"symbol": sym, "label": label, "kind": kind, "price": None})
+                continue
+            # ^TNX is the yield x10 on some feeds (42.1 = 4.21%).
+            scale = 0.1 if sym == "^TNX" and c[-1] > 20 else 1.0
+            c = [x * scale for x in c]
+            d5 = c[-6] if len(c) >= 6 else c[0]
+            rows.append({"symbol": sym, "label": label, "kind": kind, "price": round(c[-1], 4),
+                         "chg_1d": c[-1] - c[-2], "pct_1d": (c[-1] / c[-2] - 1) * 100,
+                         "chg_5d": c[-1] - d5, "pct_5d": (c[-1] / d5 - 1) * 100, "spark": [round(x, 4) for x in c[-22:]]})
+        _MACRO_BOARD.update(at=now if any(r["price"] for r in rows) else now - 240,
+                            data={"ok": any(r["price"] for r in rows), "rows": rows})
+    resp = jsonify(_MACRO_BOARD["data"])
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+@app.route("/api/command/movers")
+def api_command_movers():
+    """Biggest movers today across all of this user's watchlists."""
+    uid = current_user_id()
+    try:
+        tickers = list(get_user_tracked_tickers(uid) or [])[:80]
+    except Exception:
+        tickers = []
+    try:
+        from market_engine import live_quotes as _lq
+        q = _lq(tickers) or {}
+    except Exception:
+        q = {}
+    rows = []
+    for t in tickers:
+        chg = (q.get(t) or {}).get("change_pct")
+        try:
+            chg = float(chg)
+        except (TypeError, ValueError):
+            continue
+        rows.append({"ticker": t, "change_pct": round(chg, 2), "price": (q.get(t) or {}).get("price")})
+    rows.sort(key=lambda r: -r["change_pct"])
+    up = [r for r in rows if r["change_pct"] > 0][:4]
+    down = [r for r in reversed(rows) if r["change_pct"] < 0][:4]
+    resp = jsonify({"ok": bool(rows), "up": up, "down": down, "count": len(rows), "tracked": len(tickers)})
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
+_SEMIS = {"NVDA", "AMD", "AVGO", "TSM", "MU", "INTC", "QCOM", "TXN", "ASML", "AMAT", "LRCX", "KLAC", "MRVL",
+          "ARM", "ON", "ADI", "NXPI", "MCHP", "SKHY", "SMCI", "CRDO", "ALAB", "MPWR", "TER", "ENTG", "SNPS", "CDNS"}
+
+
+@app.route("/api/command/holding-sectors")
+def api_command_holding_sectors():
+    """Each holding's sector fund (built-in map, never a slow lookup)."""
+    from market_engine import get_sector_for_ticker
+    out = {}
+    for t in (request.args.get("tickers") or "").upper().split(",")[:40]:
+        t = t.strip()
+        if t and len(t) <= 10:
+            etf, name = get_sector_for_ticker(t)
+            # Chip makers are compared with the semiconductor fund, not broad tech.
+            if t in _SEMIS:
+                etf, name = "SMH", "Semiconductors"
+            out[t] = {"etf": etf or None, "name": name or None}
+    return jsonify({"ok": True, "sectors": out})
+
+
 @app.route("/api/briefing/voice")
 def api_briefing_voice():
     """A ~60-second script for the phone to read aloud (Web Speech, no audio files)."""
