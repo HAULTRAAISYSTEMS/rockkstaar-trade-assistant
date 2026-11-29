@@ -247,9 +247,11 @@
       '<div class="wa-form" style="grid-template-columns:1fr 1fr"><label>Buy up to<input name="buy_high" inputmode="decimal" value="' + (r.buy_high || '') + '" placeholder="e.g. 130"></label><label>Floor (re-check below)<input name="buy_low" inputmode="decimal" value="' + (r.buy_low || '') + '" placeholder="optional"></label></div>' +
       '<p class="wa-note">' + (M.value_zone ? 'App value zone now: ' + WA.esc(M.value_zone.zone_label || M.value_zone.zone) + (M.value_zone.accum_top ? ' · Accumulate up to ' + WA.money(M.value_zone.accum_top) + ' · Load up to ' + WA.money(M.value_zone.load_top) : '') : 'No app value zone for this company yet.') + ' The app never calls a price above your zone a buy.</p>' +
       '<div class="wa-form wa-gate" style="grid-template-columns:1fr;margin-top:8px"><label>Thesis<textarea name="thesis" style="min-height:80px" placeholder="Why you own it, in a few sentences">' + WA.esc(r.thesis || '') + '</textarea></label></div></section>';
-    h += '<section class="wa-card"><h2>Scenarios <small>' + A.years + ' years · your assumptions</small></h2><div class="wa-scroll"><table class="wa-table"><thead><tr><th>Case</th><th>EPS growth %/yr</th><th>Exit P/E</th><th>Price in ' + A.years + 'y</th><th>Per year</th></tr></thead><tbody>' +
-      M.scenarios.map(s => '<tr><td>' + s.case + '</td><td><input class="wa-input" style="width:80px;min-height:30px" name="g_' + s.case + '" value="' + fmtPct(A.growth[s.case]) + '" inputmode="decimal"></td><td><input class="wa-input" style="width:70px;min-height:30px" name="pe_' + s.case + '" value="' + (A.exit_pe[s.case] ?? '') + '" inputmode="decimal"></td><td>' + (s.price_target ? WA.money(s.price_target) : '<span class="muted">needs ' + (s.missing || []).join(', ') + '</span>') + '</td><td class="' + WA.tone(s.annual_return_pct) + '">' + WA.pct(s.annual_return_pct) + '</td></tr>').join('') +
-      '</tbody></table></div><div class="wa-form" style="grid-template-columns:120px 1fr;margin-top:8px"><label>Years<input name="years" value="' + A.years + '" inputmode="numeric"></label></div>' +
+    // Scenarios recalculate as you type and save on their own (scenarioInput).
+    h += '<section class="wa-card wa-scen" data-scen><h2>Scenarios <small><span data-scen-years>' + A.years + '</span> years · your assumptions · <span class="wa-scen-msg" data-scen-msg></span></small></h2><div class="wa-scroll"><table class="wa-table wa-scen-t"><thead><tr><th>Case</th><th title="EPS growth per year, %">Growth %/yr</th><th>Exit P/E</th><th>In <span data-scen-years>' + A.years + '</span>y</th><th>Per yr</th></tr></thead><tbody>' +
+      M.scenarios.map(s => '<tr data-case="' + s.case + '"><td class="wa-scen-case">' + s.case.charAt(0).toUpperCase() + s.case.slice(1) + '</td><td><input class="wa-input" name="g_' + s.case + '" value="' + fmtPct(A.growth[s.case]) + '" inputmode="decimal"></td><td><input class="wa-input" name="pe_' + s.case + '" value="' + (A.exit_pe[s.case] ?? '') + '" inputmode="decimal"></td><td data-scen-target>' + (s.price_target ? WA.money(s.price_target) : '<span class="muted">needs ' + (s.missing || []).join(', ') + '</span>') + '</td><td data-scen-annual class="' + WA.tone(s.annual_return_pct) + '">' + WA.pct(s.annual_return_pct) + '</td></tr>').join('') +
+      '</tbody></table></div><div class="wa-form wa-scen-years" style="margin-top:8px"><label>Years<input name="years" type="number" min="1" max="20" step="1" value="' + A.years + '" inputmode="numeric"></label>' +
+      [3, 5, 10, 15].map(n => '<button type="button" class="wa-chip" data-years="' + n + '">' + n + 'y</button>').join('') + '</div>' +
       '<p class="wa-note">Price in N years = EPS now × (1 + growth)<sup>N</sup> × exit P/E. EPS now = price ÷ trailing P/E (' + (M.pe ? (+M.pe).toFixed(1) + '×' : 'not available') + '). Blank fields use the starting points: ' + WA.esc(M.defaults.derived_from) + ' These are assumptions, not forecasts.</p></section></div>';
     h += '<div style="display:flex;gap:10px;align-items:center;margin-top:12px"><button class="wa-btn is-gold" type="submit">Save research</button><span class="wa-msg" id="mmsg"></span></div></form>';
     root.innerHTML = h;
@@ -268,6 +270,54 @@
     showBudget();
     if (rr) rr.addEventListener('click', () => { rr.disabled = true; autoDraft(true, true).finally(() => { rr.disabled = false; }); });
     document.getElementById('mf').addEventListener('submit', save);
+    const scen = root.querySelector('[data-scen]');
+    if (scen) {
+      scen.addEventListener('input', e => { if (e.target.name === 'years' || /^(g|pe)_/.test(e.target.name || '')) scenarioInput(); });
+      scen.querySelectorAll('[data-years]').forEach(b => b.addEventListener('click', () => { scen.querySelector('[name=years]').value = b.dataset.years; scenarioInput(); }));
+      markYears();
+    }
+  }
+  // ── Scenarios: live maths + their own save ───────────────────────────
+  // Price in N years = EPS now × (1+g)^N × exit P/E (same as wealth_mcff.scenarios).
+  let scenTimer = null;
+  function scenRead() {
+    const f = document.getElementById('mf'), num = v => v === '' || v == null || isNaN(+v) ? null : +v;
+    const years = Math.max(1, Math.min(20, Math.round(num(f.years.value) || 5)));
+    const a = {years, growth: {}, exit_pe: {}};
+    ['conservative', 'base', 'optimistic'].forEach(c => { const g = num(f['g_' + c].value); a.growth[c] = g == null ? null : g / 100; a.exit_pe[c] = num(f['pe_' + c].value); });
+    return a;
+  }
+  function markYears() {
+    const n = scenRead().years;
+    root.querySelectorAll('[data-years]').forEach(b => b.classList.toggle('is-on', +b.dataset.years === n));
+  }
+  function scenarioInput() {
+    const a = scenRead(), price = +M.price, pe = +M.pe;
+    root.querySelectorAll('[data-scen-years]').forEach(el => { el.textContent = a.years; });
+    markYears();
+    root.querySelectorAll('[data-scen] tr[data-case]').forEach(tr => {
+      const c = tr.dataset.case, g = a.growth[c], x = a.exit_pe[c];
+      const tg = tr.querySelector('[data-scen-target]'), an = tr.querySelector('[data-scen-annual]');
+      if (price > 0 && pe > 0 && g != null && g > -1 && x > 0) {
+        const target = price / pe * Math.pow(1 + g, a.years) * x;
+        const yr = (Math.pow(target / price, 1 / a.years) - 1) * 100;
+        tg.textContent = WA.money(target); an.textContent = WA.pct(yr); an.className = WA.tone(yr);
+      } else {
+        tg.innerHTML = '<span class="muted">needs ' + [price > 0 ? null : 'price', pe > 0 ? null : 'P/E', g == null ? 'growth' : null, x > 0 ? null : 'exit P/E'].filter(Boolean).join(', ') + '</span>';
+        an.textContent = '—'; an.className = '';
+      }
+    });
+    const msg = root.querySelector('[data-scen-msg]');
+    if (msg) { msg.textContent = 'saving…'; msg.className = 'wa-scen-msg'; }
+    clearTimeout(scenTimer);
+    scenTimer = setTimeout(async () => {
+      try {
+        const d = await WA.api('/api/wealth/mcff/' + encodeURIComponent(T) + '/assumptions', 'POST', scenRead());
+        if (!d.ok) throw new Error(d.error || 'not saved');
+        M.assumptions = d.assumptions; M.scenarios = d.scenarios;
+        if (msg) { msg.textContent = 'saved ✓'; msg.className = 'wa-scen-msg ok'; }
+      } catch (err) { if (msg) { msg.textContent = 'not saved — ' + err.message; msg.className = 'wa-scen-msg bad'; } }
+    }, 700);
   }
   function confirmDrafts(gates) {
     gates.forEach(g => {
