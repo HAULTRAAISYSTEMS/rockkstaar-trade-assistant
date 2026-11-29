@@ -62,7 +62,7 @@ def test_current_caches_and_survives_a_failed_fetch(monkeypatch):
         return closes()
     a = mm.current(ok, lambda: None)
     b = mm.current(ok, lambda: None)
-    assert a["known"] and a is b and len(calls) == 1
+    assert a["known"] and a == b and len(calls) == 1
     mm._CACHE["at"] = 0.0
 
     def boom():
@@ -112,3 +112,27 @@ def test_cnn_feed_missing_or_changed_falls_back_to_own():
     v = mm.current(closes, lambda: mm.cnn_parse(CNN))
     assert v["source"] == "cnn" and v["score"] == 23
     mm._CACHE.update(at=0.0, value=None)
+
+
+def test_refresh_is_5_minutes_while_open_and_hourly_when_closed(monkeypatch):
+    import market_engine
+    for session, want in (("regular", 300), ("pre", 900), ("post", 900), ("closed", 3600)):
+        monkeypatch.setattr(market_engine, "market_session", lambda now=None, s=session: s)
+        assert mm.ttl() == want
+    # A reading cached while closed goes stale at the open bell.
+    mm._CACHE.update(at=0.0, value=None)
+    calls = []
+
+    def f():
+        calls.append(1)
+        return closes()
+    monkeypatch.setattr(market_engine, "market_session", lambda now=None: "closed")
+    assert mm.current(f, lambda: None)["refresh_s"] == 3600
+    mm._CACHE["at"] -= 600                     # cached 10 minutes ago
+    mm.current(f, lambda: None)
+    assert len(calls) == 1                     # still fresh while closed
+    monkeypatch.setattr(market_engine, "market_session", lambda now=None: "regular")
+    assert mm.current(f, lambda: None)["refresh_s"] == 300 and len(calls) == 2
+    mm._CACHE.update(at=0.0, value=None)
+    js = open("static/js/market_mood.js", encoding="utf-8").read()
+    assert "d.refresh_s" in js and "visibilitychange" in js

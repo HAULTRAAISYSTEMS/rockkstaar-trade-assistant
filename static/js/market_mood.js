@@ -81,13 +81,22 @@
     renderNote();
   }
 
+  // The server says how often to check: 5 min while the market is open, an hour when closed.
+  var timer = null;
+  function next(sec) { clearTimeout(timer); timer = setTimeout(load, Math.max(60, sec || 900) * 1000); }
   function load() {
+    if (document.hidden) { next(60); return; }
     fetch(card.getAttribute('data-url'), { cache: 'no-store', headers: { Accept: 'application/json' } })
-      .then(function (r) { return r.json(); }).then(render)
-      .catch(function () { render({ known: false, error: 'Could not load Fear & Greed — it retries in a few minutes.' }); });
+      .then(function (r) { return r.json(); }).then(function (d) { render(d); next(d && d.refresh_s); })
+      .catch(function () { render(last && last.known ? last : { known: false, error: 'Could not load Fear & Greed — it retries in a few minutes.' }); next(300); });
   }
   load();
-  setInterval(load, 15 * 60 * 1000);
+  // Coming back to the tab after a while: refresh right away.
+  var hiddenAt = 0;
+  document.addEventListener('visibilitychange', function () {
+    if (document.hidden) hiddenAt = Date.now();
+    else if (hiddenAt && Date.now() - hiddenAt > 5 * 60 * 1000) load();
+  });
   // Buy-zone names arrive later from the Signals card.
   document.addEventListener('cmd27:flags', renderNote);
 })();
