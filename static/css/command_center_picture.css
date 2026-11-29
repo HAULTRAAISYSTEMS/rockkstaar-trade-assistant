@@ -1007,3 +1007,38 @@ html[data-earn-strip="0"] .es { display: none; }
 
 /* Sits between the money strip and the intel row. */
 .cmd27 .fg-card { margin: 0; }
+
+/* ── Setup cards: readable over the scene, coloured like the rest of the page ──
+   Stop = red, entry zone = cyan, targets = green, chasing = gold, gated = violet.
+   Gated cards used to be faded to 62%; in a Risk-Off market that greyed out the
+   whole list. Now they stay full strength and the gate shows in the badge and edge. */
+.sx { position: relative; overflow: hidden; color: #dbe6f3; padding: 11px 13px 11px 16px;
+  background: linear-gradient(180deg, rgba(10, 20, 38, .86), rgba(7, 14, 28, .9));
+  border: 1px solid rgba(120, 160, 210, .18); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.sx::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: #f5c451; opacity: .9; }
+.sx.is-enter::before { background: #22e39a; box-shadow: 0 0 14px rgba(34, 227, 154, .7); }
+.sx.is-avoid::before { background: #ff5470; }
+.sx.is-gated, .sx.is-gated:hover { opacity: 1; }
+.sx.is-gated::before { background: repeating-linear-gradient(180deg, #9b6bff 0 6px, transparent 6px 10px); }
+.sx.is-gated .sx-dec { color: #d9c8ff; background: rgba(155, 107, 255, .14); border: 1px dashed rgba(155, 107, 255, .6); }
+.sx:hover { border-color: rgba(56, 220, 255, .5); box-shadow: 0 0 0 1px rgba(56, 220, 255, .15), 0 8px 26px rgba(0, 0, 0, .35); }
+.sx-top b { font-size: 16px; color: #ffffff; }
+.sx-type { color: #b9c8db; }
+.sx-rail { height: 3px; top: 6.5px; background: linear-gradient(90deg, rgba(255, 84, 112, .55), rgba(56, 220, 255, .35) 50%, rgba(34, 227, 154, .55)); }
+.sx-zone { background: rgba(56, 220, 255, .45); box-shadow: 0 0 12px rgba(56, 220, 255, .45); }
+.sx-mk { width: 3px; margin-left: -1.5px; height: 14px; top: 1px; }
+.sx-levels { gap: 6px; font-size: 11.5px; }
+.sx-l { display: inline-flex; gap: 6px; align-items: baseline; padding: 3px 8px; border-radius: 8px; border: 1px solid; color: #c4d2e4; }
+.sx-l b { font-weight: 800; }
+.sx-l.is-stop { border-color: rgba(255, 84, 112, .45); background: rgba(255, 84, 112, .1); } .sx-l.is-stop b { color: #ff8a9c; }
+.sx-l.is-entry { border-color: rgba(56, 220, 255, .45); background: rgba(56, 220, 255, .1); } .sx-l.is-entry b { color: #7ce8ff; }
+.sx-l.is-t1, .sx-l.is-t2 { border-color: rgba(34, 227, 154, .45); background: rgba(34, 227, 154, .09); } .sx-l.is-t1 b, .sx-l.is-t2 b { color: #6ff2bd; }
+.sx-meta { color: #a9bad0; font-size: 12px; }
+.sx-meta b { color: #ffffff; }
+.sx-live { color: #e6eef8; }
+.sx-px { padding: 2px 7px; border-radius: 7px; background: rgba(255, 255, 255, .08); color: #ffffff; }
+.sx-score { padding: 2px 8px; border-radius: 7px; border: 1px solid rgba(255, 255, 255, .15); }
+.sx[data-tier="high"] .sx-score { border-color: rgba(34, 227, 154, .5); color: #9ff5d2; } .sx[data-tier="high"] .sx-score b { color: #22e39a; }
+.sx[data-tier="mid"] .sx-score { border-color: rgba(245, 196, 81, .5); color: #ffe3a1; } .sx[data-tier="mid"] .sx-score b { color: #f5c451; }
+.sx[data-tier="low"] .sx-score { border-color: rgba(255, 84, 112, .45); color: #ffb3ad; } .sx[data-tier="low"] .sx-score b { color: #ff8a9c; }
+.sx-age { color: #8fa3bd; }

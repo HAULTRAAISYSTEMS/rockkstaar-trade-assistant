@@ -18,7 +18,10 @@ Drafts still need the investor's Confirm before they count.
 from __future__ import annotations
 
 import json
+import logging
 import re
+
+logger = logging.getLogger(__name__)
 
 GATES = ("moat", "ceo", "future")
 MAX_SEARCHES = 3
@@ -157,13 +160,78 @@ def parse(content, valid_conf=("low", "medium", "high")) -> dict:
             "error": None if gates else "The AI returned no usable grades."}
 
 
+def _text(content) -> str:
+    return "".join(getattr(b, "text", "") or "" for b in content or [] if getattr(b, "type", "text") == "text")
+
+
+GATE_SCHEMA = {"type": "object", "properties": {
+    "score": {"type": "number", "description": "0-10"},
+    "evidence": {"type": "string", "description": "3-5 short sentences"},
+    "risks": {"type": "string", "description": "2-3 short sentences"},
+    "confidence": {"type": "string", "enum": ["low", "medium", "high"]},
+    "check": {"type": "array", "items": {"type": "string"}, "description": "2-3 things to verify and where"}},
+    "required": ["score", "evidence", "risks", "confidence"]}
+
+
+def submit(client, model: str, system: str, text: str, gates, max_tokens: int = 1800):
+    """Ask for grades through a required tool call: the answer comes back as
+    the tool's JSON input, so it is always machine-readable (no prose, no
+    code fences). Returns (data dict or None, response)."""
+    props = {g: GATE_SCHEMA for g in gates}
+    props["notes"] = {"type": "array", "items": {"type": "string"}}
+    tool = {"name": "submit_grades", "description": "Record the grades.",
+            "input_schema": {"type": "object", "properties": props, "required": list(gates)}}
+    resp = client.messages.create(model=model, max_tokens=max_tokens, system=system, tools=[tool],
+                                  tool_choice={"type": "tool", "name": "submit_grades"},
+                                  messages=[{"role": "user", "content": text}])
+    for b in resp.content or []:
+        if getattr(b, "type", "") == "tool_use" and isinstance(getattr(b, "input", None), dict):
+            return b.input, resp
+    return None, resp
+
+
 def run(client, model: str, ticker: str, m: dict, labels: dict, prompts: dict,
         searches: int = MAX_SEARCHES) -> dict:
-    resp = client.messages.create(
-        model=model, max_tokens=1800, system=SYSTEM,
-        tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": searches}],
-        messages=[{"role": "user", "content": prompt(ticker, m, labels, prompts, searches)}])
-    out = parse(resp.content)
-    out["cost"] = cost(model, getattr(resp, "usage", None))
+    """One research run. Smaller models sometimes stop between searches
+    (stop_reason "pause_turn"), run out of room, or answer in prose instead
+    of JSON; each case is handled instead of failing the whole run:
+      - pause_turn: the turn is continued (up to twice),
+      - no readable JSON: one cheap follow-up turns the research it wrote
+        into JSON through a required tool call (see submit)."""
+    user = {"role": "user", "content": prompt(ticker, m, labels, prompts, searches)}
+    tools = [{"type": "web_search_20250305", "name": "web_search", "max_uses": searches}]
+    resp = client.messages.create(model=model, max_tokens=3000, system=SYSTEM, tools=tools, messages=[user])
+    content = list(resp.content or [])
+    spent = cost(model, getattr(resp, "usage", None))
+    for _ in range(2):
+        if getattr(resp, "stop_reason", None) != "pause_turn":
+            break
+        resp = client.messages.create(model=model, max_tokens=3000, system=SYSTEM, tools=tools,
+                                      messages=[user, {"role": "assistant", "content": content}])
+        content += list(resp.content or [])
+        spent += cost(model, getattr(resp, "usage", None))
+    out = parse(content)
+    if not out.get("ok"):
+        written = _text(content).strip()
+        logger.warning("mcff research %s: %s (stop=%s) text=%r", ticker, out.get("error"),
+                       getattr(resp, "stop_reason", None), written[:300])
+        if written:
+            data, fix = submit(client, model, SYSTEM,
+                               f"Here are research notes on {ticker}:\n\n{written[:12000]}\n\n"
+                               "Record the moat, CEO and future grades from these notes with submit_grades. "
+                               "Keep every figure and source as written; do not add facts.", GATES)
+            spent += cost(model, getattr(fix, "usage", None))
+            fixed = parse([type("T", (), {"type": "text", "text": json.dumps(data or {})})()])
+            if fixed.get("ok"):
+                srcs = _sources(content)
+                for d in fixed["drafts"].values():
+                    d["sources"] = srcs
+                fixed["sources"] = srcs
+                out = fixed
+        else:
+            out["error"] = ("The AI search finished without writing an answer"
+                            + (f" (it stopped: {resp.stop_reason})" if getattr(resp, "stop_reason", None) else "")
+                            + ". Run it again, or try Deep.")
+    out["cost"] = round(spent, 4)
     out["model"] = model
     return out
