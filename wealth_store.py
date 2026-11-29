@@ -500,3 +500,27 @@ def save_performance_setting(user_id: int, scope: str, identifier: int, values: 
         conn.commit()
     finally:
         conn.close()
+
+
+def record_value(user_id: int, scope: str, day: str, value: float, invested: float | None = None) -> None:
+    """Keep the latest value seen for (user, scope, day); later readings replace earlier ones."""
+    conn = get_db()
+    try:
+        conn.execute(
+            "INSERT INTO wa_value_log (user_id, scope, day, value, invested, recorded_at) VALUES (?, ?, ?, ?, ?, ?) "
+            "ON CONFLICT (user_id, scope, day) DO UPDATE SET value = excluded.value, "
+            "invested = excluded.invested, recorded_at = excluded.recorded_at",
+            (user_id, scope, day, float(value), invested, _now()))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def value_log(user_id: int, scope: str, limit: int = 3650) -> list[dict]:
+    conn = get_db()
+    try:
+        rows = conn.execute("SELECT day, value, invested FROM wa_value_log WHERE user_id = ? AND scope = ? "
+                            "ORDER BY day DESC LIMIT ?", (user_id, scope, limit)).fetchall()
+    finally:
+        conn.close()
+    return [dict(r) for r in reversed(rows)]

@@ -751,6 +751,123 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         return jsonify(performance_payload(user_id, current, strategy,
                                            balance_only=request.args.get("view") == "balance"))
 
+    # ── Outlook: projection, goal odds, stress tests, income, holdings ──
+    _OUTLOOK_BARS: dict = {}
+    _OUTLOOK_THESIS: dict = {}
+
+    def outlook_bars(ticker):
+        import time as _t
+        hit = _OUTLOOK_BARS.get(ticker)
+        if hit and _t.time() - hit[0] < 6 * 3600:
+            return hit[1]
+        try:
+            bars = bars_lookup(ticker)
+        except Exception as exc:
+            logger.debug("outlook bars %s: %s", ticker, exc)
+            bars = None
+        _OUTLOOK_BARS[ticker] = (_t.time(), bars)
+        return bars
+
+    def outlook_inputs(user_id, current):
+        payload = performance_payload(user_id, current, "all", balance_only=True)
+        position = payload.get("position") or {}
+        holdings = [{"ticker": h["ticker"], "value": h.get("market_value") or 0.0,
+                     "cost": h.get("cost_basis"), "shares": h.get("shares")}
+                    for h in position.get("holdings") or [] if (h.get("market_value") or 0) > 0]
+        today = datetime.now(ZoneInfo("America/New_York")).date()
+        goals, _ = wealth_store.performance_settings(user_id)
+        goal = goals.get(today.year) or goals.get(today.year - 1) or {}
+        cutoff = (today - timedelta(days=365)).isoformat()
+        pids = {current["id"]} if current else {p["id"] for p in wealth_store.list_portfolios(user_id)}
+        divs = sum(wealth_calc._f(tx.get("amount")) or 0.0 for tx in wealth_store.list_transactions(user_id)
+                   if tx["portfolio_id"] in pids and tx["type"] == "DIVIDEND" and str(tx["date"])[:10] >= cutoff)
+        return position, holdings, goal, divs, today
+
+    @bp.get("/api/wealth/outlook")
+    def outlook_api():
+        import wealth_outlook
+        user_id = uid()
+        current = owned(user_id, request.args.get("p"))
+        position, holdings, goal, divs, today = outlook_inputs(user_id, current)
+        cash = wealth_calc._f(position.get("cash")) or 0.0
+        contrib = wealth_calc._f(request.args.get("contribution"))
+        if contrib is None or not 0 <= contrib <= 1e8:
+            contrib = wealth_calc._f(goal.get("contribution")) or 0.0
+        if not holdings and cash <= 0:
+            return jsonify(ok=False, error="No holdings or cash to project yet.")
+        bars = {h["ticker"]: outlook_bars(h["ticker"]) for h in holdings}
+        result = wealth_outlook.build(holdings, cash, contrib, bars, outlook_bars("SPY"), divs)
+        if not result.get("ok"):
+            return jsonify(result)
+        target = wealth_calc._f(request.args.get("target"))
+        by = request.args.get("by", type=int)
+        value = result["value"]
+        goals_out = []
+        if target and by and by > today.year:
+            goals_out.append(wealth_outlook.goal_odds(value, contrib, result["mu"], result["sigma"],
+                                                      target, by - today.year))
+        for mult, yrs in ((2, 5), (5, 10), (10, 20)):
+            t = max(10000.0, round(value * mult, -3))
+            goals_out.append(wealth_outlook.goal_odds(value, contrib, result["mu"], result["sigma"], t, yrs))
+        result["goals"] = goals_out
+        result["year0"] = today.year
+        try:
+            import globe_sectors as _gs
+            smap = _gs.sector_map()
+        except Exception:
+            smap = {}
+        by_t = {h["ticker"]: h for h in holdings}
+        for h in result["holdings"]:
+            src = by_t.get(h["ticker"]) or {}
+            h["value"] = round(src.get("value") or 0, 2)
+            h["cost"] = src.get("cost")
+            h["sector"] = smap.get(h["ticker"]) or "Other"
+        # The daily value record: today's value, kept going forward.
+        scope = f"p{current['id']}" if current else "all"
+        try:
+            invested = sum(h["value"] for h in holdings)
+            wealth_store.record_value(user_id, scope, today.isoformat(), value, invested)
+            result["value_log"] = wealth_store.value_log(user_id, scope)
+        except Exception as exc:
+            logger.debug("value log: %s", exc)
+            result["value_log"] = []
+        return jsonify(result)
+
+    @bp.get("/api/wealth/outlook/holdings")
+    def outlook_holdings_api():
+        import time as _t
+        import thesis as _th
+        user_id = uid()
+        current = owned(user_id, request.args.get("p"))
+        _, holdings, _, _, _ = outlook_inputs(user_id, current)
+        rows = []
+        for h in holdings[:12]:
+            t = h["ticker"]
+            hit = _OUTLOOK_THESIS.get(t)
+            if not hit or _t.time() - hit[0] > 6 * 3600:
+                row = {"ticker": t}
+                try:
+                    data, _fetched = fundamentals_lookup(t)
+                    v = (_th.build_thesis(data or {}, t) or {}).get("value") or {}
+                    z = (v.get("zones") or {}).get("meta") or {}
+                    pro = v.get("pro") or {}
+                    lens = pro.get("fcf_lens") or {}
+                    row.update(zone=z.get("label"), zone_short=z.get("short"), zone_tone=z.get("tone"),
+                               implied=lens.get("implied"), implied_fmt=lens.get("implied_fmt"),
+                               word=lens.get("word"), tone=lens.get("tone"),
+                               delivered=pro.get("delivered"), delivered_fmt=pro.get("delivered_fmt"))
+                except Exception as exc:
+                    logger.debug("outlook thesis %s: %s", t, exc)
+                hit = (_t.time(), row)
+                _OUTLOOK_THESIS[t] = hit
+            rows.append(dict(hit[1], weight=None))
+        total = sum(h["value"] for h in holdings) or 0
+        for r, h in zip(rows, holdings):
+            r["value"] = h["value"]
+            r["weight"] = round(h["value"] / total, 4) if total else None
+            r["return_pct"] = round((h["value"] / h["cost"] - 1) * 100, 2) if h.get("cost") else None
+        return jsonify(ok=True, holdings=rows)
+
     @bp.post("/api/wealth/performance/sync")
     def performance_sync():
         result = brokerage_discovery()

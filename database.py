@@ -1075,6 +1075,19 @@ def init_db():
             PRIMARY KEY (user_id, broker, account_key)
         )
     """))
+    # One closing value per account scope per day, recorded going forward so
+    # the outlook's value chart fills in even before history is complete.
+    cursor.execute(_adapt_ddl("""
+        CREATE TABLE IF NOT EXISTS wa_value_log (
+            user_id INTEGER NOT NULL,
+            scope TEXT NOT NULL,
+            day TEXT NOT NULL,
+            value REAL NOT NULL,
+            invested REAL,
+            recorded_at TEXT NOT NULL,
+            PRIMARY KEY (user_id, scope, day)
+        )
+    """))
     cursor.execute(_adapt_ddl("""
         CREATE TABLE IF NOT EXISTS schwab_account_preferences (
             user_id INTEGER NOT NULL,
