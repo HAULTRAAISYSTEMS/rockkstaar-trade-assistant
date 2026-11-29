@@ -1097,9 +1097,15 @@ def init_db():
             ticker TEXT NOT NULL,
             status TEXT NOT NULL,
             result TEXT,
-            started REAL NOT NULL
+            started DOUBLE PRECISION NOT NULL
         )
     """))
+    if _USE_POSTGRES:
+        # REAL is 4-byte in PostgreSQL: epoch seconds lose ~2 minutes of precision.
+        try:
+            cursor.execute("ALTER TABLE wa_ai_jobs ALTER COLUMN started TYPE DOUBLE PRECISION")
+        except Exception:
+            pass
     cursor.execute(_adapt_ddl("""
         CREATE TABLE IF NOT EXISTS schwab_account_preferences (
             user_id INTEGER NOT NULL,

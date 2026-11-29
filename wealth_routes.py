@@ -1950,7 +1950,7 @@ def _anthropic_research(ticker: str, m: dict) -> dict:
         import anthropic
         import mcff_research
         from quarter_brief import MODEL
-        return mcff_research.run(anthropic.Anthropic(api_key=key), MODEL, ticker, m,
+        return mcff_research.run(anthropic.Anthropic(api_key=key, timeout=110.0, max_retries=1), MODEL, ticker, m,
                                  wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS)
     except Exception as exc:
         logger.warning("mcff research %s: %s", ticker, exc)
@@ -1990,7 +1990,7 @@ Write JSON only, with keys:
   "risks": 2 or 3 short sentences.
   "confidence": "low", "medium" or "high" — low unless the verified facts carry it.
   "check": 2 or 3 specific things the investor should verify, each naming where (e.g. "the latest 10-K, Item 1A", "the proxy statement's insider ownership table")."""
-    client = anthropic.Anthropic(api_key=key)
+    client = anthropic.Anthropic(api_key=key, timeout=60.0, max_retries=1)
     resp = client.messages.create(model=MODEL, max_tokens=900,
                                   system="You draft investment research notes for an individual investor. You are careful, plain-spoken, and you never fabricate data or sources.",
                                   messages=[{"role": "user", "content": prompt}])
