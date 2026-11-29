@@ -46,13 +46,13 @@
   // AI fills every gate you have not scored yet. Shown as a draft; it counts
   // only after you press Confirm.
   let autoDone = false;
-  async function autoDraft(refresh) {
+  async function autoDraft(refresh, all) {
     if (!AI || (autoDone && !refresh)) return;
-    const open = ['moat', 'ceo', 'future'].filter(g => !M.evaluation.gates[g].counted);
+    const open = ['moat', 'ceo', 'future'].filter(g => all || !M.evaluation.gates[g].counted);
     if (!open.length) return;
     autoDone = true;
-    open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.innerHTML = '<span class="wa-ai-busy">✦ AI is reading the filings…</span>'; });
-    const d = await WA.api('/api/wealth/mcff/' + encodeURIComponent(T) + '/autodraft', 'POST', {refresh: !!refresh});
+    open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.innerHTML = '<span class="wa-ai-busy">✦ AI is researching — filings, latest earnings release, 10-K… (about 30 seconds)</span>'; });
+    const d = await WA.api('/api/wealth/mcff/' + encodeURIComponent(T) + '/autodraft', 'POST', {refresh: !!refresh, all: !!all});
     if (!d.ok) { open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.textContent = d.error ? 'AI draft unavailable: ' + d.error : ''; }); return; }
     Object.entries(d.drafts || {}).forEach(([g, x]) => applyAI(g, x));
   }
@@ -63,10 +63,14 @@
     drafted[g] = true;
     sec.querySelector('[name=evidence]').value = x.evidence || '';
     sec.querySelector('[name=risks]').value = x.risks || '';
+    const srcBox = sec.querySelector('[name=sources]');
+    if (srcBox && (x.sources || []).length) srcBox.value = x.sources.map(o => o.label + ' | ' + o.url).join('\n');
     if (x.confidence) sec.querySelector('[name=confidence]').value = x.confidence;
     if (x.score != null) { sec.querySelector('[name=score]').value = x.score; sec.querySelector('[data-score-out]').textContent = (+x.score).toFixed(1); }
     const tag = sec.querySelector('.wa-origin');
-    const badge = '<span class="wa-origin ai" title="Written by AI from the filings and the data draft. Not counted until you confirm.">AI draft · not counted</span>';
+    const badge = (x.sources || []).length
+      ? '<span class="wa-origin ai" title="AI research: filings plus the company\'s latest release and 10-K (web search). Not counted until you confirm.">AI research · not counted</span>'
+      : '<span class="wa-origin ai" title="Written by AI from the filings and the data draft. Not counted until you confirm.">AI draft · not counted</span>';
     if (tag) tag.outerHTML = badge; else sec.querySelector('h2').insertAdjacentHTML('beforeend', badge);
     let btn = sec.querySelector('[data-confirm]');
     if (!btn) {
@@ -74,12 +78,21 @@
       btn = sec.querySelector('[data-confirm]');
       btn.addEventListener('click', () => confirmDrafts([g]));
     }
-    btn.textContent = 'Confirm AI draft · ' + (x.score != null ? (+x.score).toFixed(1) : '—');
-    const all = root.querySelector('[data-confirm-all]');
+    btn.textContent = ((x.sources || []).length ? 'Confirm AI grade · ' : 'Confirm AI draft · ') + (x.score != null ? (+x.score).toFixed(1) : '—');
+    let all = root.querySelector('[data-confirm-all]');
     const pending = [...root.querySelectorAll('.wa-gate[data-unconfirmed]')].map(e => e.dataset.g);
+    if (!all && pending.length) {
+      const anchor = root.querySelector('[data-research]');
+      if (anchor) {
+        anchor.insertAdjacentHTML('afterend', '<button type="button" class="wa-btn is-gold" data-confirm-all="[]"></button>');
+        all = root.querySelector('[data-confirm-all]');
+        all.addEventListener('click', () => confirmDrafts(JSON.parse(all.dataset.confirmAll)));
+      }
+    }
     if (all) { all.dataset.confirmAll = JSON.stringify(pending); all.textContent = 'Confirm ' + pending.length + ' AI draft' + (pending.length > 1 ? 's' : ''); }
     const note = sec.querySelector('[data-draft-note]');
-    if (note) note.innerHTML = (x.check || []).length ? 'Verify before confirming: ' + x.check.map(WA.esc).join(' · ') : '';
+    if (note) note.innerHTML = ((x.notes || []).length ? '<b>Analyst notes:</b> ' + x.notes.map(WA.esc).join(' · ') + '<br>' : '') +
+      ((x.check || []).length ? 'Verify before confirming: ' + x.check.map(WA.esc).join(' · ') : '');
   }
   const fmtPct = v => v == null ? '' : (v * 100).toFixed(1);
   function judged(g, n) {
@@ -151,6 +164,7 @@
     let h = '<div class="wa-status-banner ' + CLS[ev.status] + '"><span class="st">' + ev.status + '</span><div class="why"><b>' + WA.esc(M.company || T) + '</b>' +
       (M.price != null ? ' · ' + WA.money(M.price) + ' <span class="muted">(' + WA.esc(M.price_source || '') + (M.price_as_of ? ' · ' + WA.esc(M.price_as_of) : '') + ')</span>' : ' · no price') +
       '<br>' + ev.reasons.map(WA.esc).join(' ') + '<br><span class="muted">' + WA.esc(v.zone_text) + '</span></div>' +
+      (AI ? '<button type="button" class="wa-btn" data-research>✦ Run AI research</button>' : '') +
       (ev.draft_preview ? '<button type="button" class="wa-btn is-gold" data-confirm-all=\'' + JSON.stringify(ev.draft_preview.gates) + '\'>Confirm ' + ev.draft_preview.gates.length + ' draft' + (ev.draft_preview.gates.length > 1 ? 's' : '') + ' → ' + WA.esc(ev.draft_preview.status) + '</button>' : '') + '</div>';
     h += fairCard();
     h += '<form id="mf"><div class="wa-gates">' + judged('moat', 1) + judged('ceo', 2) + fin() + judged('future', 4) + '</div>';
@@ -169,6 +183,8 @@
     root.querySelectorAll('[data-confirm]').forEach(b => b.addEventListener('click', () => confirmDrafts([b.dataset.confirm])));
     const all = root.querySelector('[data-confirm-all]');
     if (all) all.addEventListener('click', () => confirmDrafts(JSON.parse(all.dataset.confirmAll)));
+    const rr = root.querySelector('[data-research]');
+    if (rr) rr.addEventListener('click', () => { rr.disabled = true; autoDraft(true, true).finally(() => { rr.disabled = false; }); });
     document.getElementById('mf').addEventListener('submit', save);
   }
   function confirmDrafts(gates) {

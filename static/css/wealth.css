@@ -333,3 +333,5 @@
 .fp-chip.fp-pos{color:#2ef59a}.fp-chip.fp-warn{color:#ffc857}.fp-chip.fp-neg{color:#ff6b6b}
 .fp-how summary{cursor:pointer;color:#6fe6ff;font-size:13px}
 @media (max-width:640px){.fp-ladder{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.wa-status-banner [data-research]{margin-left:auto;align-self:center;white-space:nowrap}
+.wa-status-banner [data-research]+[data-confirm-all]{margin-left:8px}
