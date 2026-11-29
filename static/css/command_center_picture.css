@@ -1002,3 +1002,6 @@ html[data-earn-strip="0"] .es { display: none; }
   .fg-card .fg-side { display: contents; }
   .fg-card .fg-note { margin-top: 0; align-self: center; }
 }
+.fg-src { font: 700 10.5px var(--font-mono, monospace); letter-spacing: .08em; text-transform: uppercase; color: var(--c-mute, #8fb0c8); border: 1px solid var(--c-line, #28475f); border-radius: 6px; padding: 2px 6px; }
+.fg-src:empty { display: none; }
+.fg-hist { flex-wrap: wrap; }

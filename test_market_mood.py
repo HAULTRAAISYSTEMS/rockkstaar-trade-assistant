@@ -60,14 +60,14 @@ def test_current_caches_and_survives_a_failed_fetch(monkeypatch):
     def ok():
         calls.append(1)
         return closes()
-    a = mm.current(ok)
-    b = mm.current(ok)
+    a = mm.current(ok, lambda: None)
+    b = mm.current(ok, lambda: None)
     assert a["known"] and a is b and len(calls) == 1
     mm._CACHE["at"] = 0.0
 
     def boom():
         raise RuntimeError("yahoo down")
-    assert mm.current(boom)["known"]          # last good reading kept
+    assert mm.current(boom, lambda: None)["known"]          # last good reading kept
     mm._CACHE.update(at=0.0, value=None)
 
 
@@ -75,6 +75,40 @@ def test_card_is_on_the_command_center():
     tpl = open("templates/liquidity.html", encoding="utf-8").read()
     assert 'id="fg-card"' in tpl and "/api/market-mood" in tpl and "js/market_mood.js" in tpl
     js = open("static/js/market_mood.js", encoding="utf-8").read()
-    assert "__cmd27Zones" in js and "cmd27:flags" in js and "Compare with CNN" in js
+    assert "__cmd27Zones" in js and "cmd27:flags" in js and "Open on CNN" in js and "d.source === 'cnn'" in js
     src = open("app.py", encoding="utf-8").read()
     assert '@app.route("/api/market-mood")' in src
+
+
+CNN = {"fear_and_greed": {"score": 22.6, "rating": "extreme fear", "timestamp": "2026-11-27T21:59:42+00:00",
+                          "previous_close": 25.1, "previous_1_week": 41.0, "previous_1_month": 58.3, "previous_1_year": 64.2},
+       "market_momentum_sp500": {"score": 18.0, "rating": "extreme fear"},
+       "put_call_options": {"score": 30.5, "rating": "fear"},
+       "junk_bond_demand": {"score": 61.0, "rating": "greed"},
+       "market_volatility_vix": {"score": "bad"}}
+
+
+def test_cnn_number_leads_with_its_history_and_parts():
+    own = mm.build(closes())
+    r = mm.combine(own, mm.cnn_parse(CNN))
+    assert r["source"] == "cnn" and r["score"] == 23 and r["label"] == "Extreme fear"
+    assert r["history"]["yesterday"]["score"] == 25 and r["history"]["year"]["score"] == 64
+    assert [p["key"] for p in r["parts"]] == ["market_momentum_sp500", "put_call_options", "junk_bond_demand"]
+    assert r["trend"] == "toward fear" and r["own"]["score"] == own["score"]
+
+
+def test_cnn_feed_missing_or_changed_falls_back_to_own():
+    assert mm.cnn_parse({}) is None and mm.cnn_parse({"fear_and_greed": {"score": 140}}) is None
+    own = mm.build(closes())
+    r = mm.combine(own, None)
+    assert r["source"] == "tradestaar" and r["score"] == own["score"]
+    mm._CACHE.update(at=0.0, value=None)
+
+    def down():
+        raise OSError("418")
+    v = mm.current(closes, down)
+    assert v["known"] and v["source"] == "tradestaar"
+    mm._CACHE.update(at=0.0, value=None)
+    v = mm.current(closes, lambda: mm.cnn_parse(CNN))
+    assert v["source"] == "cnn" and v["score"] == 23
+    mm._CACHE.update(at=0.0, value=None)

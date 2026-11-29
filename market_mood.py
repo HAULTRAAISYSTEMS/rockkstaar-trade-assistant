@@ -14,6 +14,9 @@ Each input is scored 0-100 by where today's value sits in its own last year
 (put/call ratio, NYSE new highs vs lows) need data with no free reliable
 source, so they are left out and the card says so.
 
+CNN's own published number is shown first when its data feed answers
+(cnn_reading); this index is the fallback and the side-by-side check.
+
 This is the multi-week sentiment gauge. The Command Center's "App mood" dial
 is a different, intraday read (today's moves, futures, news tone).
 """
@@ -147,6 +150,83 @@ def note(lbl: str, vix=None) -> dict:
     return {"invest": invest, "trade": trade}
 
 
+# ── CNN's published number ───────────────────────────────────────────────────
+
+CNN_FEED = "https://production.dataviz.cnn.io/index/fearandgreed/graphdata"
+CNN_PARTS = (
+    ("market_momentum_sp500", "Momentum", "S&P 500 vs its 125-day average"),
+    ("stock_price_strength", "Price strength", "NYSE 52-week highs vs lows"),
+    ("stock_price_breadth", "Breadth", "McClellan volume summation"),
+    ("put_call_options", "Put/call", "5-day put/call ratio"),
+    ("market_volatility_vix", "Volatility", "VIX vs its 50-day average"),
+    ("safe_haven_demand", "Safe haven", "Stocks vs bonds, 20-day return"),
+    ("junk_bond_demand", "Junk bonds", "High-yield vs investment-grade spread"),
+)
+
+
+def _score(v):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if 0 <= f <= 100 else None
+
+
+def cnn_parse(data: dict) -> dict | None:
+    """CNN's feed → the card's shape. None when the feed changed or is empty."""
+    fg = (data or {}).get("fear_and_greed") or {}
+    score = _score(fg.get("score"))
+    if score is None:
+        return None
+    hist = {}
+    for key, src in (("yesterday", "previous_close"), ("week", "previous_1_week"),
+                     ("month", "previous_1_month"), ("year", "previous_1_year")):
+        v = _score(fg.get(src))
+        if v is not None:
+            hist[key] = {"score": round(v), "label": label(v)}
+    parts = []
+    for key, name, how in CNN_PARTS:
+        v = _score(((data.get(key) or {}).get("score")))
+        if v is not None:
+            parts.append({"key": key, "name": name, "how": how, "score": round(v), "label": label(v)})
+    return {"score": round(score), "label": label(score), "history": hist, "parts": parts,
+            "updated": str(fg.get("timestamp") or "")[:25]}
+
+
+def fetch_cnn() -> dict | None:
+    """CNN's published Fear & Greed. CNN offers no official API: this reads the
+    feed its own page uses, so it can stop answering; callers fall back."""
+    import requests
+    r = requests.get(CNN_FEED, timeout=8, headers={
+        "User-Agent": ("Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 "
+                       "(KHTML, like Gecko) Chrome/124.0 Safari/537.36"),
+        "Accept": "application/json, text/plain, */*",
+        "Referer": "https://www.cnn.com/", "Origin": "https://www.cnn.com"})
+    if r.status_code != 200:
+        logger.info("cnn fear & greed: HTTP %s", r.status_code)
+        return None
+    return cnn_parse(r.json())
+
+
+def combine(own: dict, cnn: dict | None) -> dict:
+    """CNN's number leads when available; the app's own reading stays beside it."""
+    if not cnn:
+        return dict(own, source="tradestaar", cnn=None)
+    trend = None
+    week = (cnn["history"].get("week") or {}).get("score")
+    if week is not None:
+        d = cnn["score"] - week
+        trend = "steady" if abs(d) < 5 else ("toward greed" if d > 0 else "toward fear")
+    vix = own.get("vix")
+    out = {"known": True, "source": "cnn", "score": cnn["score"], "label": cnn["label"],
+           "history": cnn["history"], "parts": cnn["parts"] or own.get("parts") or [], "trend": trend,
+           "updated": cnn["updated"], "vix": vix, "note": note(cnn["label"], vix),
+           "compare_url": CNN_URL, "cnn": cnn}
+    if own.get("known"):
+        out["own"] = {"score": own["score"], "label": own["label"], "inputs": own.get("inputs")}
+    return out
+
+
 # ── Cached live reading ──────────────────────────────────────────────────────
 
 _CACHE: dict = {"at": 0.0, "value": None}
@@ -159,7 +239,7 @@ def fetch_closes() -> dict:
     return _fetch_prices_chart(list(SYMBOLS), period="2y")
 
 
-def current(fetch=None) -> dict:
+def current(fetch=None, cnn_fetch=None) -> dict:
     """The reading, refreshed at most every 15 minutes (daily inputs)."""
     if _CACHE["value"] is not None and time.time() - _CACHE["at"] < TTL:
         return _CACHE["value"]
@@ -167,10 +247,16 @@ def current(fetch=None) -> dict:
         if _CACHE["value"] is not None and time.time() - _CACHE["at"] < TTL:
             return _CACHE["value"]
         try:
-            value = build((fetch or fetch_closes)())
+            own = build((fetch or fetch_closes)())
         except Exception as exc:
             logger.warning("fear & greed: %s", exc)
-            value = {"known": False, "error": "Market data is unavailable right now."}
+            own = {"known": False, "error": "Market data is unavailable right now."}
+        try:
+            cnn = (cnn_fetch or fetch_cnn)()
+        except Exception as exc:
+            logger.info("cnn fear & greed: %s", exc)
+            cnn = None
+        value = combine(own, cnn)
         value["as_of"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         # Keep a good reading over a failed refresh; retry a failure in a minute.
         if value.get("known") or _CACHE["value"] is None or not _CACHE["value"].get("known"):

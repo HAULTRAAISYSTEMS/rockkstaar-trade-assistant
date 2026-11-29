@@ -60,7 +60,7 @@
     $('fg-label').textContent = d.label;
     $('fg-trend').textContent = d.trend ? (d.trend === 'steady' ? 'Steady this week' : 'Moving ' + d.trend) : d.label;
     var h = d.history || {};
-    $('fg-hist').innerHTML = [['yesterday', 'Yesterday'], ['week', '1 week ago'], ['month', '1 month ago']]
+    $('fg-hist').innerHTML = [['yesterday', 'Prev. close'], ['week', '1 week ago'], ['month', '1 month ago'], ['year', '1 year ago']]
       .filter(function (k) { return h[k[0]]; })
       .map(function (k) { return '<span><small>' + k[1] + '</small><b class="fg-t-' + (TONE[h[k[0]].label] || 'n') + '">' + h[k[0]].score + '</b></span>'; }).join('');
     $('fg-parts').innerHTML = d.parts.map(function (p) {
@@ -68,8 +68,16 @@
         '<i class="fg-meter"><i class="fg-' + (TONE[p.label] || 'n') + '" style="width:' + Math.max(4, p.score) + '%"></i></i>' +
         '<em class="fg-t-' + (TONE[p.label] || 'n') + '">' + esc(p.label) + '</em></li>';
     }).join('');
-    $('fg-foot').innerHTML = "Tradestaar's index, built with CNN's method from daily prices (" + esc(d.inputs) +
-      '; put/call and new highs/lows are left out). <a href="' + esc(d.compare_url) + '" target="_blank" rel="noopener">Compare with CNN →</a>';
+    var link = ' <a href="' + esc(d.compare_url) + '" target="_blank" rel="noopener">Open on CNN →</a>';
+    if (d.source === 'cnn') {
+      var when = d.updated ? new Date(d.updated) : null;
+      $('fg-src').textContent = 'CNN';
+      $('fg-foot').innerHTML = 'Source: CNN Business Fear &amp; Greed Index' + (when && !isNaN(when) ? ', updated ' + esc(when.toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' })) : '') + '.' +
+        (d.own ? ' Tradestaar\'s own read from market prices: <b class="fg-t-' + (TONE[d.own.label] || 'n') + '">' + d.own.score + ' ' + esc(d.own.label) + '</b>.' : '') + link;
+    } else {
+      $('fg-src').textContent = 'Tradestaar';
+      $('fg-foot').innerHTML = "CNN's number isn't available right now, so this is Tradestaar's own index, built with CNN's method from daily prices (" + esc(d.inputs) + ').' + link;
+    }
     renderNote();
   }
 
