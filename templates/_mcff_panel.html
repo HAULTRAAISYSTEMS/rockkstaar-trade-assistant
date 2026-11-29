@@ -49,12 +49,16 @@
   async function autoDraft(refresh, all) {
     if (!AI || (autoDone && !refresh)) return;
     const only = Array.isArray(all) ? all : null;
-    const open = only || ['moat', 'ceo', 'future'].filter(g => all || !M.evaluation.gates[g].counted);
+    // Unscored gates, and gates confirmed from a numbers-only draft: those
+    // never answered the qualitative half of the question (switching costs,
+    // insider ownership, disruption risk), so the AI researches them too.
+    const numbersOnly = g => { const r = (M.research || {})[g] || {}; return r.drafted_by_data && !r.drafted_by_ai; };
+    const open = only || ['moat', 'ceo', 'future'].filter(g => all || !M.evaluation.gates[g].counted || numbersOnly(g));
     if (!open.length) return;
     autoDone = true;
     open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.innerHTML = '<span class="wa-ai-busy">✦ AI is researching — filings, latest earnings release, 10-K… (about 30 seconds)</span>'; });
     const base = '/api/wealth/mcff/' + encodeURIComponent(T) + '/autodraft';
-    let d = await WA.api(base, 'POST', {refresh: !!refresh, all: all === true, gates: only || []});
+    let d = await WA.api(base, 'POST', {refresh: !!refresh, all: all === true, gates: only || open});
     // The research runs on the server in the background; check every 3 s.
     const t0 = Date.now();
     while (d.pending && Date.now() - t0 < 150000) {
