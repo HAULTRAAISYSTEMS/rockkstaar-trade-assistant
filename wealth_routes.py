@@ -799,8 +799,13 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                        or wealth_calc._f(_wp.DEFAULT_GOAL.get("contribution")) or 0.0)
         if not holdings and cash <= 0:
             return jsonify(ok=False, error="No holdings or cash to project yet.")
-        bars = {h["ticker"]: outlook_bars(h["ticker"]) for h in holdings}
-        result = wealth_outlook.build(holdings, cash, contrib, bars, outlook_bars("SPY"), divs)
+        # Daily history for every holding plus SPY, fetched side by side
+        # (one at a time made a cold Performance load wait on each in turn).
+        names = list(dict.fromkeys([h["ticker"] for h in holdings] + ["SPY"]))
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            fetched = dict(zip(names, pool.map(outlook_bars, names)))
+        bars = {h["ticker"]: fetched.get(h["ticker"]) for h in holdings}
+        result = wealth_outlook.build(holdings, cash, contrib, bars, fetched.get("SPY"), divs)
         if not result.get("ok"):
             return jsonify(result)
         target = wealth_calc._f(request.args.get("target"))
@@ -844,9 +849,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         user_id = uid()
         current = owned(user_id, request.args.get("p"))
         _, holdings, _, _, _ = outlook_inputs(user_id, current)
-        rows = []
-        for h in holdings[:12]:
-            t = h["ticker"]
+        def thesis_row(t):
             hit = _OUTLOOK_THESIS.get(t)
             if not hit or _t.time() - hit[0] > 6 * 3600:
                 row = {"ticker": t}
@@ -864,7 +867,11 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                     logger.debug("outlook thesis %s: %s", t, exc)
                 hit = (_t.time(), row)
                 _OUTLOOK_THESIS[t] = hit
-            rows.append(dict(hit[1], weight=None))
+            return dict(hit[1], weight=None)
+        # Side by side: each holding is a filings lookup plus share-count and
+        # TTM calls, so twelve in a row could hold the card for half a minute.
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            rows = list(pool.map(thesis_row, [h["ticker"] for h in holdings[:12]]))
         total = sum(h["value"] for h in holdings) or 0
         for r, h in zip(rows, holdings):
             r["value"] = h["value"]
@@ -1460,7 +1467,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         return jsonify({"ok": True, "accounts": choices, "account": acct.get("account_number"), **rec})
 
     # ── M.C.F.F. research ────────────────────────────────────────────────
-    def mcff_for(user_id, ticker, research=None, fair=True):
+    def mcff_for(user_id, ticker, research=None, fair=False):
         research = research if research is not None else (wealth_store.get_research(user_id, ticker) or {})
         try:
             fund, fetched = fundamentals_lookup(ticker)
@@ -1644,6 +1651,24 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             else:
                 why = reason or why
         return {"ok": bool(out), "drafts": out, "error": None if out else (why or "No draft.")}
+
+    _FAIR_CACHE: dict = {}
+
+    @bp.get("/api/wealth/mcff/<ticker>/fair")
+    def mcff_fair(ticker):
+        """Fair Price on its own route: it needs share count, TTM figures and
+        five years of daily prices (several outside calls), so the M.C.F.F.
+        page loads first and this card fills in after. Cached 30 minutes."""
+        import time as _time
+        user_id = uid()
+        t = _tk(ticker)
+        key = (user_id, t)
+        hit = _FAIR_CACHE.get(key)
+        if hit and _time.time() - hit[0] < 1800:
+            return jsonify({"ok": True, "fair_price": hit[1]})
+        m = mcff_for(user_id, t, fair=True)
+        _FAIR_CACHE[key] = (_time.time(), m["fair_price"])
+        return jsonify({"ok": True, "fair_price": m["fair_price"]})
 
     @bp.post("/api/wealth/mcff/<ticker>/autodraft")
     def mcff_autodraft(ticker):
@@ -1950,7 +1975,7 @@ def _anthropic_research(ticker: str, m: dict) -> dict:
         import anthropic
         import mcff_research
         from quarter_brief import MODEL
-        return mcff_research.run(anthropic.Anthropic(api_key=key), MODEL, ticker, m,
+        return mcff_research.run(anthropic.Anthropic(api_key=key, timeout=110.0, max_retries=1), MODEL, ticker, m,
                                  wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS)
     except Exception as exc:
         logger.warning("mcff research %s: %s", ticker, exc)
@@ -1990,7 +2015,7 @@ Write JSON only, with keys:
   "risks": 2 or 3 short sentences.
   "confidence": "low", "medium" or "high" — low unless the verified facts carry it.
   "check": 2 or 3 specific things the investor should verify, each naming where (e.g. "the latest 10-K, Item 1A", "the proxy statement's insider ownership table")."""
-    client = anthropic.Anthropic(api_key=key)
+    client = anthropic.Anthropic(api_key=key, timeout=60.0, max_retries=1)
     resp = client.messages.create(model=MODEL, max_tokens=900,
                                   system="You draft investment research notes for an individual investor. You are careful, plain-spoken, and you never fabricate data or sources.",
                                   messages=[{"role": "user", "content": prompt}])

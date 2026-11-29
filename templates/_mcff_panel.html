@@ -41,7 +41,7 @@
     const d = await WA.api('/api/wealth/mcff/' + encodeURIComponent(T));
     AI = !!d.ai_available;
     if (!d.ok) { root.innerHTML = '<section class="wa-card"><p class="wa-msg err">' + WA.esc(d.error || 'Could not load.') + '</p></section>'; return; }
-    M = d; render(); autoDraft();
+    M = d; render(); autoDraft(); if (!FAIR) loadFair();
   }
   // AI fills every gate you have not scored yet. Shown as a draft; it counts
   // only after you press Confirm.
@@ -144,10 +144,17 @@
       '<p class="wa-note">' + (f.sources || []).map(s => s.url ? '<a href="' + WA.esc(s.url) + '">' + WA.esc(s.label) + '</a>' : WA.esc(s.label)).join(' · ') + '</p>' +
       '<p class="wa-note">Score = the Fundamentals Engine scorecard percentage ÷ 10. Any red flag fails the gate.</p></section>';
   }
+  let FAIR = null;
+  async function loadFair() {
+    const d = await WA.api('/api/wealth/mcff/' + encodeURIComponent(T) + '/fair', 'GET');
+    FAIR = d.ok ? (d.fair_price || {available: false, note: 'Not available.'}) : {available: false, note: d.error || 'Fair price unavailable.'};
+    const el = root.querySelector('[data-fair]');
+    if (el) el.outerHTML = fairCard();
+  }
   function fairCard() {
-    const F = M.fair_price;
-    if (!F) return '';
-    if (!F.available) return '<section class="wa-card fp fp-na"><h2>Fair Price <small>preview</small></h2><p class="wa-note">' + WA.esc(F.note || 'Not available.') + '</p></section>';
+    const F = FAIR;
+    if (!F) return '<section class="wa-card fp fp-na" data-fair><h2>Fair Price <small>preview</small></h2><p class="wa-note"><span class="wa-ai-busy">Calculating — four valuation methods…</span></p></section>';
+    if (!F.available) return '<section class="wa-card fp fp-na" data-fair><h2>Fair Price <small>preview</small></h2><p class="wa-note">' + WA.esc(F.note || 'Not available.') + '</p></section>';
     const tone = {'TOO EXPENSIVE': 'neg', 'STRETCHED': 'warn', 'FAIR': 'fair', 'BUY ZONE': 'pos', 'DEEP VALUE': 'pos'}[F.verdict] || 'fair';
     const L = F.ladder, px = F.price;
     const pts = [L.load, L.add, L.start, F.fair, px].filter(v => v != null);
@@ -159,7 +166,7 @@
       [['Load', L.load], ['Add', L.add], ['Start', L.start], ['Fair', F.fair]].map(([k, v]) => '<i class="fp-tick" style="left:' + at(v) + '%"><em>' + k + '<br>' + WA.money(v) + '</em></i>').join('') +
       (px ? '<b class="fp-now" style="left:' + at(px) + '%"><em>Now ' + WA.money(px) + '</em></b>' : '') + '</div>';
     const old = F.old_zone || {};
-    return '<section class="wa-card fp fp-' + tone + '"><div class="fp-head"><h2>Fair Price <small>preview · four methods</small></h2>' +
+    return '<section class="wa-card fp fp-' + tone + '" data-fair><div class="fp-head"><h2>Fair Price <small>preview · four methods</small></h2>' +
       '<span class="fp-verdict fp-' + tone + '">' + WA.esc(F.verdict || '—') + '</span></div>' +
       '<p class="fp-line">' + WA.esc(F.line || '') + '</p>' + bar +
       '<div class="fp-ladder"><div><small>Start buying</small><b>' + L.start_fmt + '</b></div><div><small>Add</small><b>' + L.add_fmt + '</b></div><div><small>Load</small><b>' + L.load_fmt + '</b></div><div><small>Fair price</small><b>' + F.fair_fmt + '</b><small>confidence ' + F.confidence + '</small></div></div>' +
