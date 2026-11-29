@@ -1460,7 +1460,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         return jsonify({"ok": True, "accounts": choices, "account": acct.get("account_number"), **rec})
 
     # ── M.C.F.F. research ────────────────────────────────────────────────
-    def mcff_for(user_id, ticker, research=None):
+    def mcff_for(user_id, ticker, research=None, fair=True):
         research = research if research is not None else (wealth_store.get_research(user_id, ticker) or {})
         try:
             fund, fetched = fundamentals_lookup(ticker)
@@ -1486,7 +1486,19 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                                  else defaults["growth"][c]) for c in ("conservative", "base", "optimistic")},
                   "exit_pe": {c: ((assumptions.get("exit_pe") or {}).get(c) if (assumptions.get("exit_pe") or {}).get(c) is not None
                                   else defaults["exit_pe"][c]) for c in ("conservative", "base", "optimistic")}}
+        # Fair Price (preview): four methods, median, quality-tuned buy ladder.
+        import fair_price
+        qs = [wealth_mcff._f((research.get(g) or {}).get("score")) for g in ("moat", "ceo")
+              if (research.get(g) or {}).get("origin") == "investor"]
+        qs = [q for q in qs if q is not None]
+        try:
+            fbars = outlook_bars(ticker) if fair else None
+        except Exception:
+            fbars = None
+        fair = fair_price.from_fundamentals(fund, ticker, price, bars=fbars,
+                                            quality=(sum(qs) / len(qs)) if len(qs) == 2 else None) if fair else None
         return {"ticker": ticker, "company": (fund or {}).get("company_name"), "sector": (fund or {}).get("sector"),
+                "fair_price": fair,
                 "price": price, "price_source": q.get("source"), "price_as_of": q.get("as_of"), "pe": pe,
                 "value_zone": zone, "evaluation": ev, "research": research,
                 "assumptions": merged, "defaults": defaults,
@@ -1581,7 +1593,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         want = sorted(base | asked)[:40]
         def one(t):
             try:
-                m = mcff_for(user_id, t, researched.get(t) or {})
+                m = mcff_for(user_id, t, researched.get(t) or {}, fair=False)
                 ev = m["evaluation"]
                 return {"ticker": t, "status": ev["status"], "reasons": ev["reasons"], "price": m["price"],
                         "gates": {g: ev["gates"][g]["passed"] for g in wealth_mcff.GATES},
@@ -1608,7 +1620,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         import time as _time
         user_id = uid()
         t = _tk(ticker)
-        m = mcff_for(user_id, t)
+        m = mcff_for(user_id, t, fair=False)
         want = [g for g in ("moat", "ceo", "future")
                 if not m["evaluation"]["gates"][g].get("counted")]
         if not want:
@@ -1647,7 +1659,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         gate = (request.get_json(silent=True) or {}).get("gate")
         if gate not in ("moat", "ceo", "future"):
             return jsonify({"ok": False, "error": "Choose Moat, CEO or Future."}), 400
-        m = mcff_for(user_id, t)
+        m = mcff_for(user_id, t, fair=False)
         drafter = ai_draft or _anthropic_draft
         try:
             draft, why = drafter(t, gate, m)
@@ -1692,7 +1704,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         researched = wealth_store.list_research(user_id)
 
         def one(t):
-            m = mcff_for(user_id, t, researched.get(t) or {})
+            m = mcff_for(user_id, t, researched.get(t) or {}, fair=False)
             return {"ticker": t, "price": m["price"], "sector": m["sector"] or (wealth_store.sectors_for([t]).get(t) or (None,))[0],
                     "evaluation": m["evaluation"], "scenarios": m["scenarios"], "company": m["company"]}
         with ThreadPoolExecutor(max_workers=6) as pool:
@@ -1739,7 +1751,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         state["unknown_sectors"] = [t for t in state["holdings"] if t not in sectors_lookup]
         research = wealth_store.list_research(user_id)
         def one(t):
-            m = mcff_for(user_id, t, research.get(t) or {})
+            m = mcff_for(user_id, t, research.get(t) or {}, fair=False)
             sector = (sectors_lookup.get(t) or (None,))[0]
             zone = m.get("value_zone") or {}
             price_date = str(m.get("price_as_of") or "")[:10]

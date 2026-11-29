@@ -95,11 +95,12 @@
       : (saved.drafted_by_data && !saved.drafted_by_ai) ? '<span class="wa-origin investor" title="Started from the data draft; confirmed by you">Data draft · confirmed by you</span>'
       : r.drafted_by_ai ? '<span class="wa-origin ai" title="Started as an AI draft; saved by you">AI draft · reviewed by you</span>' : (ev.counted ? '<span class="wa-origin investor">Your judgment</span>' : '');
     const sig = useDraft ? '<ul class="wa-sig">' + (D.signals || []).map(x => '<li><span>' + WA.esc(x.text) + '</span><b>+' + x.pts + '</b></li>').join('') + '</ul>' +
-      '<button type="button" class="wa-btn is-gold" data-confirm="' + g + '">Confirm draft · ' + (+D.score).toFixed(1) + '</button> <span class="wa-note">or move the slider, then confirm</span>' : '';
+      '<button type="button" class="wa-btn is-gold" data-confirm="' + g + '">Confirm draft · ' + (+D.score).toFixed(1) + '</button> <span class="wa-note">or move the slider, then confirm</span>' : ''
+    const aiOff = (!AI && useDraft) ? '<p class="wa-note">AI drafts are off on this server (no Anthropic API key), so this is the numbers-only draft.</p>' : '';
     return '<section class="wa-card wa-gate' + (useDraft ? ' is-draft' : '') + '" data-g="' + g + '"' + (useDraft ? ' data-unconfirmed="1"' : '') + '><span class="n">' + n + '/4</span><h2>' + M.labels[g] + origin + '</h2>' +
       '<p class="wa-note" style="margin:-4px 0 10px">' + WA.esc(M.prompts[g]) + '</p>' +
       '<div class="wa-gate-score"><b data-score-out>' + (r.score != null ? (+r.score).toFixed(1) : '—') + '</b><span class="' + (ev.passed === true ? 'up' : ev.passed === false ? 'dn' : 'muted') + '">' + (ev.passed === true ? 'passes' : ev.passed === false ? 'fails' : 'not scored') + ' · needs ' + ev.threshold + '</span></div>' +
-      sig + '<input type="range" class="wa-range" min="0" max="10" step="0.5" name="score" value="' + (r.score != null ? r.score : 5) + '" aria-label="' + M.labels[g] + ' score">' +
+      sig + aiOff + '<input type="range" class="wa-range" min="0" max="10" step="0.5" name="score" value="' + (r.score != null ? r.score : 5) + '" aria-label="' + M.labels[g] + ' score">' +
       '<div class="wa-form" style="grid-template-columns:1fr 1fr;margin-top:8px">' +
       '<label class="wide" style="grid-column:1/-1">Evidence<textarea name="evidence" placeholder="What supports this score?">' + WA.esc(r.evidence || '') + '</textarea></label>' +
       '<label class="wide" style="grid-column:1/-1">Risks<textarea name="risks" style="min-height:60px" placeholder="What would make you wrong?">' + WA.esc(r.risks || '') + '</textarea></label>' +
@@ -119,12 +120,39 @@
       '<p class="wa-note">' + (f.sources || []).map(s => s.url ? '<a href="' + WA.esc(s.url) + '">' + WA.esc(s.label) + '</a>' : WA.esc(s.label)).join(' · ') + '</p>' +
       '<p class="wa-note">Score = the Fundamentals Engine scorecard percentage ÷ 10. Any red flag fails the gate.</p></section>';
   }
+  function fairCard() {
+    const F = M.fair_price;
+    if (!F) return '';
+    if (!F.available) return '<section class="wa-card fp fp-na"><h2>Fair Price <small>preview</small></h2><p class="wa-note">' + WA.esc(F.note || 'Not available.') + '</p></section>';
+    const tone = {'TOO EXPENSIVE': 'neg', 'STRETCHED': 'warn', 'FAIR': 'fair', 'BUY ZONE': 'pos', 'DEEP VALUE': 'pos'}[F.verdict] || 'fair';
+    const L = F.ladder, px = F.price;
+    const pts = [L.load, L.add, L.start, F.fair, px].filter(v => v != null);
+    const lo = Math.min(...pts) * 0.9, hi = Math.max(...pts) * 1.08, at = v => ((v - lo) / (hi - lo) * 100).toFixed(1);
+    const bar = '<div class="fp-bar"><span class="fp-seg fp-seg--load" style="left:0;width:' + at(L.load) + '%"></span>' +
+      '<span class="fp-seg fp-seg--buy" style="left:' + at(L.load) + '%;width:' + (at(L.start) - at(L.load)) + '%"></span>' +
+      '<span class="fp-seg fp-seg--fair" style="left:' + at(L.start) + '%;width:' + (at(F.fair * 1.15) - at(L.start)) + '%"></span>' +
+      '<span class="fp-seg fp-seg--rich" style="left:' + at(F.fair * 1.15) + '%;right:0"></span>' +
+      [['Load', L.load], ['Add', L.add], ['Start', L.start], ['Fair', F.fair]].map(([k, v]) => '<i class="fp-tick" style="left:' + at(v) + '%"><em>' + k + '<br>' + WA.money(v) + '</em></i>').join('') +
+      (px ? '<b class="fp-now" style="left:' + at(px) + '%"><em>Now ' + WA.money(px) + '</em></b>' : '') + '</div>';
+    const old = F.old_zone || {};
+    return '<section class="wa-card fp fp-' + tone + '"><div class="fp-head"><h2>Fair Price <small>preview · four methods</small></h2>' +
+      '<span class="fp-verdict fp-' + tone + '">' + WA.esc(F.verdict || '—') + '</span></div>' +
+      '<p class="fp-line">' + WA.esc(F.line || '') + '</p>' + bar +
+      '<div class="fp-ladder"><div><small>Start buying</small><b>' + L.start_fmt + '</b></div><div><small>Add</small><b>' + L.add_fmt + '</b></div><div><small>Load</small><b>' + L.load_fmt + '</b></div><div><small>Fair price</small><b>' + F.fair_fmt + '</b><small>confidence ' + F.confidence + '</small></div></div>' +
+      '<div class="fp-checks">' + (F.checks || []).map(c => '<span class="fp-chip fp-' + c.tone + '"><small>' + WA.esc(c.label) + '</small>' + WA.esc(c.value) + '</span>').join('') + '</div>' +
+      '<details class="fp-how"><summary>How each method priced it</summary><table class="wa-table"><tbody>' +
+      F.methods.map(m => '<tr><td><b>' + WA.esc(m.label) + '</b></td><td>' + m.value_fmt + '</td><td class="' + WA.tone(m.vs_price) + '">' + (m.vs_price != null ? (m.vs_price * 100).toFixed(0) + '% vs price' : '') + '</td><td class="wa-note">' + WA.esc(m.how) + '</td></tr>').join('') +
+      '</tbody></table><p class="wa-note">Fair = the middle of the methods. Margin of safety ' + WA.esc(F.margin_why) + '. ' + (F.basis_note ? WA.esc(F.basis_note) + ' ' : '') +
+      (old.accum_top ? 'Current app zone for comparison: accumulate up to ' + WA.money(old.accum_top) + ', load under ' + WA.money(old.load_top) + '. ' : '') +
+      'Preview only — the buy/hold status above still uses the current zone until you switch.</p></details></section>';
+  }
   function render() {
     const ev = M.evaluation, v = ev.valuation, r = M.research || {}, A = M.assumptions;
     let h = '<div class="wa-status-banner ' + CLS[ev.status] + '"><span class="st">' + ev.status + '</span><div class="why"><b>' + WA.esc(M.company || T) + '</b>' +
       (M.price != null ? ' · ' + WA.money(M.price) + ' <span class="muted">(' + WA.esc(M.price_source || '') + (M.price_as_of ? ' · ' + WA.esc(M.price_as_of) : '') + ')</span>' : ' · no price') +
       '<br>' + ev.reasons.map(WA.esc).join(' ') + '<br><span class="muted">' + WA.esc(v.zone_text) + '</span></div>' +
       (ev.draft_preview ? '<button type="button" class="wa-btn is-gold" data-confirm-all=\'' + JSON.stringify(ev.draft_preview.gates) + '\'>Confirm ' + ev.draft_preview.gates.length + ' draft' + (ev.draft_preview.gates.length > 1 ? 's' : '') + ' → ' + WA.esc(ev.draft_preview.status) + '</button>' : '') + '</div>';
+    h += fairCard();
     h += '<form id="mf"><div class="wa-gates">' + judged('moat', 1) + judged('ceo', 2) + fin() + judged('future', 4) + '</div>';
     h += '<div class="wa-two" style="margin-top:12px"><section class="wa-card"><h2>Buy zone <small>yours overrides the app\'s value zone</small></h2>' +
       '<div class="wa-form" style="grid-template-columns:1fr 1fr"><label>Buy up to<input name="buy_high" inputmode="decimal" value="' + (r.buy_high || '') + '" placeholder="e.g. 130"></label><label>Floor (re-check below)<input name="buy_low" inputmode="decimal" value="' + (r.buy_low || '') + '" placeholder="optional"></label></div>' +
