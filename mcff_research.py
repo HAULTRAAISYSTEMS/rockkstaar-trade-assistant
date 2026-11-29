@@ -21,7 +21,7 @@ import json
 import re
 
 GATES = ("moat", "ceo", "future")
-MAX_SEARCHES = 5
+MAX_SEARCHES = 3
 
 SYSTEM = ("You are a careful equity research analyst writing for an individual investor. "
           "Prefer the company's own filings and earnings releases and reputable financial press. "
@@ -120,7 +120,7 @@ def parse(content, valid_conf=("low", "medium", "high")) -> dict:
 
 def run(client, model: str, ticker: str, m: dict, labels: dict, prompts: dict) -> dict:
     resp = client.messages.create(
-        model=model, max_tokens=2500, system=SYSTEM,
+        model=model, max_tokens=2000, system=SYSTEM,
         tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": MAX_SEARCHES}],
         messages=[{"role": "user", "content": prompt(ticker, m, labels, prompts)}])
     return parse(resp.content)

@@ -61,13 +61,18 @@
     let d = await WA.api(base, 'POST', {refresh: !!refresh, all: all === true, gates: only || open});
     // The research runs on the server in the background; check every 3 s.
     const t0 = Date.now();
-    while (d.pending && Date.now() - t0 < 150000) {
+    const job = d.job;
+    let misses = 0;
+    while (d.pending && Date.now() - t0 < 240000) {
       await new Promise(r => setTimeout(r, 3000));
       const secs = Math.round((Date.now() - t0) / 1000);
-      open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.innerHTML = '<span class="wa-ai-busy">✦ AI is researching — filings, latest earnings release, 10-K… ' + secs + 's</span>'; });
-      d = await WA.api(base + '/' + d.job, 'GET');
+      const stage = secs < 60 ? 'reading the filings and latest results' : secs < 120 ? 'writing the grades' : 'finishing — the quick drafts take over if the search is slow';
+      open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.innerHTML = '<span class="wa-ai-busy">✦ AI is ' + stage + '… ' + secs + 's</span>'; });
+      // A dropped connection or a redeploy mid-run must not end the wait.
+      try { d = await WA.api(base + '/' + job, 'GET'); misses = 0; }
+      catch (e) { if (++misses > 5) d = {ok: false, error: 'Lost contact with the server — reload the page.'}; else d = {pending: true, job}; }
     }
-    if (d.pending) d = {ok: false, error: 'Still running after 2½ minutes — reopen the page in a minute to see it.'};
+    if (d.pending) d = {ok: false, error: 'Still running after 4 minutes — reload the page in a minute; the result is kept when it finishes.'};
     if (!d.ok) { open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.textContent = d.error ? 'AI draft unavailable: ' + d.error : ''; }); return; }
     Object.entries(d.drafts || {}).forEach(([g, x]) => applyAI(g, x));
     // Notes are about the company, not one gate: show them once, above the cards.
