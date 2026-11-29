@@ -47,6 +47,28 @@ def _series(fund, key):
     return list(reversed(vals))   # history is newest-first by year_offset 0,1,2…
 
 
+_MON = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
+
+
+def _period(fund, i=0):
+    """Plain label for a history row: 'FY to Jan 2026' or 'last 12 mo'."""
+    hist = (fund or {}).get("history") or []
+    if i >= len(hist):
+        return ""
+    h = hist[i]
+    if h.get("margins_are_ttm"):
+        return "last 12 mo"
+    end = str(h.get("period_end") or "")
+    if len(end) >= 7 and end[5:7].isdigit():
+        return f"FY to {_MON[int(end[5:7]) - 1]} {end[:4]}"
+    return ""
+
+
+def _oldest_period(fund):
+    hist = (fund or {}).get("history") or []
+    return _period(fund, len(hist) - 1) if hist else ""
+
+
 def _pct(x):
     return f"{x * 100:.1f}%"
 
@@ -80,7 +102,7 @@ def moat(fund):
         g = gm[-1]
         p = 3 if g >= 0.60 else 2 if g >= 0.40 else 1 if g >= 0.25 else 0
         pts += p
-        sig.append({"text": f"Gross margin {_pct(g)} — {'strong' if p == 3 else 'healthy' if p == 2 else 'thin'} pricing power", "pts": p, "max": 3})
+        sig.append({"text": f"Gross margin {_pct(g)} ({_period(fund)}) — {'strong' if p == 3 else 'healthy' if p == 2 else 'thin'} pricing power", "pts": p, "max": 3})
         if p == 0:
             risks.append(f"Gross margin {_pct(g)} leaves little room to absorb competition.")
     if len(gm) >= 3:
@@ -89,7 +111,10 @@ def moat(fund):
         pts += p
         sig.append({"text": f"Gross margin {'steady' if p == 2 else 'fairly steady' if p == 1 else 'swings'} across {len(gm)} years (±{sd * 100:.1f} pts)", "pts": p, "max": 2})
         if p == 0:
-            risks.append("Margins swing year to year — pricing power is not proven.")
+            lo = min(gm)
+            idx = len(gm) - 1 - gm.index(lo)          # history index of the weakest year
+            risks.append(f"Gross margin swung from {_pct(lo)} ({_period(fund, idx)}) to {_pct(max(gm))}. "
+                         "Check whether the dip was a one-time charge (write-down, export ban) before reading it as weak pricing power.")
     roic = _f((fund or {}).get("roic"))
     if roic is not None and abs(roic) > 1.5:      # the scorecard reports ROIC in percent
         roic = roic / 100
@@ -99,14 +124,14 @@ def moat(fund):
     if roic is not None:
         p = 3 if roic >= 0.20 else 2 if roic >= 0.12 else 1 if roic >= 0.08 else 0
         pts += p
-        sig.append({"text": f"Return on invested capital {_pct(roic)}", "pts": p, "max": 3})
+        sig.append({"text": f"Return on invested capital {_pct(roic)} (same figure as the Financials card)", "pts": p, "max": 3})
         if p == 0:
             risks.append(f"ROIC {_pct(roic)} is near or below the cost of capital.")
     om = _series(fund, "operating_margin_num")
     if om:
         p = 2 if om[-1] >= 0.25 else 1 if om[-1] >= 0.15 else 0
         pts += p
-        sig.append({"text": f"Operating margin {_pct(om[-1])}", "pts": p, "max": 2})
+        sig.append({"text": f"Operating margin {_pct(om[-1])} ({_period(fund)})", "pts": p, "max": 2})
     return _finish("moat", pts, sig, risks)
 
 
@@ -118,7 +143,7 @@ def ceo(fund):
         d = rs[-1] - rs[0]
         p = 2 if d >= 0.02 else 1 if d >= -0.02 else 0
         pts += p
-        sig.append({"text": f"ROIC {_pct(rs[0])} → {_pct(rs[-1])} over {len(rs)} years ({'rising' if p == 2 else 'holding' if p == 1 else 'falling'})", "pts": p, "max": 2})
+        sig.append({"text": f"Year-end ROIC {_pct(rs[0])} ({_oldest_period(fund)}) → {_pct(rs[-1])} ({_period(fund)}), {'rising' if p == 2 else 'holding' if p == 1 else 'falling'}", "pts": p, "max": 2})
         if p == 0:
             risks.append("Returns on capital are falling — check where new money is going.")
     dil = rows.get("share_dilution") or {}
@@ -165,7 +190,7 @@ def future(fund):
             last = rev[-1] / rev[-2] - 1
             p = 2 if last >= g else 1 if last > 0 else 0
             pts += p
-            sig.append({"text": f"Latest year {_pct(last)} ({'holding or accelerating' if p == 2 else 'slowing' if p == 1 else 'shrinking'})", "pts": p, "max": 2})
+            sig.append({"text": f"Latest year {_pct(last)}, {_period(fund)} ({'holding or accelerating' if p == 2 else 'slowing' if p == 1 else 'shrinking'})", "pts": p, "max": 2})
             if p < 2:
                 risks.append(f"Growth slowed to {_pct(last)} last year.")
     om = _series(fund, "operating_margin_num")
@@ -173,7 +198,7 @@ def future(fund):
         d = om[-1] - om[0]
         p = 2 if d >= 0.02 else 1 if d >= -0.02 else 0
         pts += p
-        sig.append({"text": f"Operating margin {_pct(om[0])} → {_pct(om[-1])}", "pts": p, "max": 2})
+        sig.append({"text": f"Operating margin {_pct(om[0])} ({_oldest_period(fund)}) → {_pct(om[-1])} ({_period(fund)})", "pts": p, "max": 2})
     eps = rows.get("eps_growth") or {}
     if eps.get("passed") is not None:
         p = 2 if eps["passed"] is True else 0

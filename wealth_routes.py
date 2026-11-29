@@ -1621,15 +1621,32 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         user_id = uid()
         t = _tk(ticker)
         m = mcff_for(user_id, t, fair=False)
+        body = request.get_json(silent=True) or {}
+        # "all": re-research gates you already scored too (shown as a
+        # suggestion beside your saved score until you confirm it).
         want = [g for g in ("moat", "ceo", "future")
-                if not m["evaluation"]["gates"][g].get("counted")]
+                if body.get("all") or not m["evaluation"]["gates"][g].get("counted")]
         if not want:
             return jsonify({"ok": True, "drafts": {}})
         key = (user_id, t)
         hit = _AUTO.get(key)
-        fresh = (request.get_json(silent=True) or {}).get("refresh")
-        if hit and not fresh and _time.time() - hit[0] < 12 * 3600:
+        fresh = body.get("refresh")
+        if hit and not fresh and _time.time() - hit[0] < 12 * 3600 and all(g in hit[1] for g in want):
             return jsonify({"ok": True, "drafts": {g: hit[1][g] for g in want if g in hit[1]}, "cached": True})
+        # Research run first: one AI call with web search grades all three
+        # gates from the filings plus the company's latest release / 10-K.
+        if not ai_draft:
+            res = _anthropic_research(t, m)
+            if res.get("ok"):
+                out = {g: res["drafts"][g] for g in want if g in res["drafts"]}
+                for g in out:
+                    out[g]["notes"] = res.get("notes") or []
+                if out:
+                    _AUTO[key] = (_time.time(), out)
+                    return jsonify({"ok": True, "drafts": out, "notes": res.get("notes") or [],
+                                    "sources": res.get("sources") or [], "research": True})
+            elif res.get("error") and "ANTHROPIC_API_KEY" in res["error"]:
+                return jsonify({"ok": False, "drafts": {}, "error": res["error"]})
         drafter = ai_draft or _anthropic_draft
 
         def one(g):
@@ -1874,6 +1891,23 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         return jsonify({"ok": True, **_plan_view(user_id, year)})
 
     return bp
+
+
+def _anthropic_research(ticker: str, m: dict) -> dict:
+    """Web-search research run for all three judged gates (mcff_research)."""
+    import os
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    if not key:
+        return {"ok": False, "error": "No ANTHROPIC_API_KEY is set on this server, so AI research is off."}
+    try:
+        import anthropic
+        import mcff_research
+        from quarter_brief import MODEL
+        return mcff_research.run(anthropic.Anthropic(api_key=key), MODEL, ticker, m,
+                                 wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS)
+    except Exception as exc:
+        logger.warning("mcff research %s: %s", ticker, exc)
+        return {"ok": False, "error": "The research run failed; falling back to quick drafts."}
 
 
 def _anthropic_draft(ticker: str, gate: str, m: dict):
