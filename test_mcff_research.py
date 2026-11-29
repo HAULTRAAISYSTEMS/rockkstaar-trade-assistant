@@ -140,3 +140,20 @@ def test_submit_reads_the_tool_input():
     assert data == {"moat": {"score": 7}}
     schema = c.calls[0]["tools"][0]["input_schema"]
     assert schema["required"] == ["moat"] and "confidence" in schema["properties"]["moat"]["properties"]
+
+
+def test_placeholder_grades_are_dropped_not_scored_zero():
+    ph = {"score": 0, "evidence": "No future-outlook notes were provided in the draft; this grade is a placeholder and has not been researched.",
+          "risks": "Not assessed.", "confidence": "low"}
+    assert mr._gate(ph, ("low", "medium", "high")) is None
+    real = {"score": 7, "evidence": "Visa grew payments volume 8% (10-K).", "risks": "Regulation.", "confidence": "medium"}
+    assert mr._gate(real, ("low", "medium", "high"))["score"] == 7.0
+    prose_only = NS(content=[NS(type="text", text="Visa's moat is its network.")], stop_reason="end_turn")
+    tool = NS(content=[NS(type="tool_use", input={
+        "moat": {"score": 9, "evidence": "Network effects.", "risks": "Regulation.", "confidence": "high"},
+        "future": ph})])
+    c = Seq(prose_only, tool)
+    r = mr.run(c, "m", "V", M, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS)
+    assert set(r["drafts"]) == {"moat"}
+    assert c.calls[1]["tools"][0]["input_schema"]["required"] == []
+    assert "never write a placeholder" in c.calls[1]["messages"][0]["content"]

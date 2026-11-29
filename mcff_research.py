@@ -117,8 +117,17 @@ def _sources(content) -> list[dict]:
     return out[:8]
 
 
+_PLACEHOLDER = re.compile(r"\b(placeholder|not (been )?researched|no [\w-]+ notes|not assessed|"
+                          r"insufficient information|no information (was )?provided|cannot (be )?assess)", re.I)
+
+
 def _gate(raw, valid_conf) -> dict | None:
+    """One gate's grade, or None when there is no real grade: missing score,
+    or a stand-in the model wrote because it had nothing on this gate
+    ("placeholder", "not researched") — that is not a 0/10."""
     if not isinstance(raw, dict):
+        return None
+    if _PLACEHOLDER.search(prose(raw.get("evidence"))) or _PLACEHOLDER.search(prose(raw.get("risks"))) and not prose(raw.get("evidence")):
         return None
     try:
         score = round(max(0.0, min(10.0, float(raw.get("score")))) * 2) / 2
@@ -173,14 +182,14 @@ GATE_SCHEMA = {"type": "object", "properties": {
     "required": ["score", "evidence", "risks", "confidence"]}
 
 
-def submit(client, model: str, system: str, text: str, gates, max_tokens: int = 1800):
+def submit(client, model: str, system: str, text: str, gates, max_tokens: int = 1800, require: bool = True):
     """Ask for grades through a required tool call: the answer comes back as
     the tool's JSON input, so it is always machine-readable (no prose, no
     code fences). Returns (data dict or None, response)."""
     props = {g: GATE_SCHEMA for g in gates}
     props["notes"] = {"type": "array", "items": {"type": "string"}}
     tool = {"name": "submit_grades", "description": "Record the grades.",
-            "input_schema": {"type": "object", "properties": props, "required": list(gates)}}
+            "input_schema": {"type": "object", "properties": props, "required": list(gates) if require else []}}
     resp = client.messages.create(model=model, max_tokens=max_tokens, system=system, tools=[tool],
                                   tool_choice={"type": "tool", "name": "submit_grades"},
                                   messages=[{"role": "user", "content": text}])
@@ -219,7 +228,8 @@ def run(client, model: str, ticker: str, m: dict, labels: dict, prompts: dict,
             data, fix = submit(client, model, SYSTEM,
                                f"Here are research notes on {ticker}:\n\n{written[:12000]}\n\n"
                                "Record the moat, CEO and future grades from these notes with submit_grades. "
-                               "Keep every figure and source as written; do not add facts.", GATES)
+                               "Keep every figure and source as written; do not add facts. Leave out any gate "
+                               "the notes do not cover — never write a placeholder grade.", GATES, require=False)
             spent += cost(model, getattr(fix, "usage", None))
             fixed = parse([type("T", (), {"type": "text", "text": json.dumps(data or {})})()])
             if fixed.get("ok"):

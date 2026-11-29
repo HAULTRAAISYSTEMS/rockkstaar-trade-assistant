@@ -1619,6 +1619,20 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
 
     _JOBS_LOCK = threading.Lock()
 
+    def _real_drafts(cached):
+        """Saved drafts minus placeholder grades an earlier run wrote for a
+        gate it had nothing on (those must not be offered as a 0/10)."""
+        import mcff_research
+        return {g: d for g, d in (cached or {}).items()
+                if mcff_research._gate(d, wealth_mcff.CONFIDENCE) is not None}
+
+    def _safe_draft(t, g, m):
+        try:
+            return (ai_draft or _anthropic_draft)(t, g, m)
+        except Exception as exc:
+            logger.warning("mcff draft %s %s: %s", t, g, exc)
+            return None, _ai_error(exc)
+
     def _ai_work(t, m, want, depth="quick"):
         """The slow part (30-60 s with web search). Runs off the request, so
         no gateway or worker timeout can cut it off."""
@@ -1629,22 +1643,25 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             spent = float(res.get("cost") or 0)
             if res.get("ok"):
                 out = {g: dict(res["drafts"][g], notes=res.get("notes") or []) for g in want if g in res["drafts"]}
+                # A gate the research did not cover gets a quick draft of its own
+                # rather than being left blank (or graded 0).
+                missing = [g for g in want if g not in out]
+                if out and missing:
+                    with ThreadPoolExecutor(max_workers=3) as pool:
+                        for g, (d, _why) in zip(missing, pool.map(lambda g: _safe_draft(t, g, m), missing)):
+                            if d:
+                                spent += float(d.pop("cost", 0) or 0)
+                                out[g] = d
                 if out:
                     return {"ok": True, "drafts": out, "notes": res.get("notes") or [],
                             "sources": res.get("sources") or [], "research": True,
-                            "cost": spent, "model": res.get("model"), "depth": depth}
+                            "cost": round(spent, 4), "model": res.get("model"), "depth": depth}
             why = res.get("error")
             # Key, billing or permission problems will fail the quick drafts too: stop here.
             if why and any(w in why for w in ("ANTHROPIC_API_KEY", "credit balance", "rejected", "not allowed")):
                 return {"ok": False, "drafts": {}, "error": why, "cost": spent}
-        drafter = ai_draft or _anthropic_draft
-
         def one(g):
-            try:
-                return g, drafter(t, g, m)
-            except Exception as exc:
-                logger.warning("mcff draft %s %s: %s", t, g, exc)
-                return g, (None, _ai_error(exc))
+            return g, _safe_draft(t, g, m)
         with ThreadPoolExecutor(max_workers=3) as pool:
             results = list(pool.map(one, want))
         out, spent = {}, 0.0
@@ -1726,7 +1743,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         # Filings change once a quarter: a run is reused for 7 days unless
         # "Run AI research" asks for a fresh one.
         if not body.get("refresh"):
-            cached = wealth_store.ai_job_latest(user_id, t, now - 7 * 86400)
+            cached = _real_drafts(wealth_store.ai_job_latest(user_id, t, now - 7 * 86400))
             if cached and all(g in cached for g in want):
                 return jsonify({"ok": True, "drafts": {g: cached[g] for g in want}, "cached": True})
         if body.get("cache_only"):
@@ -1737,7 +1754,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                 return jsonify({"ok": False, "pending": True, "job": running})
             # A run may have finished between the cache check above and here.
             if not body.get("refresh"):
-                cached = wealth_store.ai_job_latest(user_id, t, now - 7 * 86400)
+                cached = _real_drafts(wealth_store.ai_job_latest(user_id, t, now - 7 * 86400))
                 if cached and all(g in cached for g in want):
                     return jsonify({"ok": True, "drafts": {g: cached[g] for g in want}, "cached": True})
             budget = _ai_budget(user_id)
@@ -2089,6 +2106,8 @@ Write JSON only, with keys:
         data, resp = mcff_research.submit(client, MODEL, system, prompt + "\n\nRecord the grade with submit_grades.",
                                           [gate], max_tokens=1200)
     out = (data or {}).get(gate) if isinstance(data, dict) else None
+    if isinstance(out, dict) and mcff_research._gate(out, wealth_mcff.CONFIDENCE) is None:
+        return None, "The AI had nothing to go on for this gate — score it yourself or run AI research."
     if not isinstance(out, dict):
         text = "".join(getattr(b, "text", "") or "" for b in resp.content or [])
         logger.warning("mcff draft %s %s unreadable (stop=%s): %r", ticker, gate, getattr(resp, "stop_reason", None), text[:300])
