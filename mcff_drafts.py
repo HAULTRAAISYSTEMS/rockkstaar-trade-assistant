@@ -95,9 +95,37 @@ def _finish(gate, pts, signals, risks):
             "risk_text": "\n".join(f"• {r}" for r in risks)}
 
 
+def _btype(fund):
+    return (fund or {}).get("business_type") or "standard"
+
+
+def _roe(fund):
+    """ROE as a fraction (the scorecard reports percent)."""
+    roe = _f((fund or {}).get("roe"))
+    if roe is not None and abs(roe) > 1.5:
+        roe = roe / 100
+    return roe
+
+
+def _returns_signal(fund, pts, sig, risks):
+    """Banks, insurers and lenders are judged on return on equity: their
+    ROIC counts customer deposits or loan funding as invested capital."""
+    roe = _roe(fund)
+    bt = _btype(fund)
+    if roe is None:
+        return pts
+    bar = (0.15, 0.12, 0.10) if bt in ("bank", "insurer") else (0.20, 0.15, 0.10)
+    p = 3 if roe >= bar[0] else 2 if roe >= bar[1] else 1 if roe >= bar[2] else 0
+    who = {"bank": "banks", "insurer": "insurers", "captive": "a maker with a lending arm"}.get(bt, "this business")
+    sig.append({"text": f"Return on equity {_pct(roe)} — the measure used for {who}", "pts": p, "max": 3})
+    if p == 0:
+        risks.append(f"ROE {_pct(roe)} is below what a strong {'bank' if bt == 'bank' else 'insurer' if bt == 'insurer' else 'company'} earns.")
+    return pts + p
+
+
 def moat(fund):
     pts, sig, risks = 0.0, [], []
-    gm = _series(fund, "gross_margin_num")
+    gm = _series(fund, "gross_margin_num") if _btype(fund) not in ("bank", "insurer") else []
     if gm:
         g = gm[-1]
         p = 3 if g >= 0.60 else 2 if g >= 0.40 else 1 if g >= 0.25 else 0
@@ -117,18 +145,23 @@ def moat(fund):
                          "Check whether the dip was a one-time charge (write-down, export ban) before reading it as weak pricing power.")
     om = _series(fund, "operating_margin_num")
     gaap_loss = bool(om) and om[-1] < 0
-    roic = _f((fund or {}).get("roic"))
+    if _btype(fund) in ("bank", "insurer", "captive"):
+        pts = _returns_signal(fund, pts, sig, risks)
+        roic = rs = None
+    else:
+        roic = _f((fund or {}).get("roic"))
     if roic is not None and abs(roic) > 1.5:      # the scorecard reports ROIC in percent
         roic = roic / 100
     label = "same figure as the Financials card"
-    rs = _series(fund, "roic_num")
+    if _btype(fund) not in ("bank", "insurer", "captive"):
+        rs = _series(fund, "roic_num")
     if roic is not None and gaap_loss and roic > 0.08 and rs:
         # A provider ROIC far above zero while the company loses money on a
         # GAAP basis is an adjusted (non-GAAP) figure; it would flatter the moat.
         risks.append(f"The provider's ROIC ({_pct(roic)}) is an adjusted figure that contradicts the GAAP "
                      f"operating loss; the year-end GAAP ROIC ({_pct(rs[-1])}) is used instead.")
         roic, label = rs[-1], "year-end, GAAP"
-    if roic is None:
+    if roic is None and _btype(fund) not in ("bank", "insurer", "captive"):
         roic = rs[-1] if rs else None
         label = "year-end"
     if roic is not None:
@@ -153,7 +186,8 @@ def moat(fund):
 def ceo(fund):
     pts, sig, risks = 0.0, [], []
     rows = _rows(fund)
-    rs = _series(fund, "roic_num")
+    # A lender's ROIC moves with its loan book, not with management's choices.
+    rs = _series(fund, "roic_num") if _btype(fund) == "standard" or _btype(fund) == "payments" else []
     if len(rs) >= 2:
         d = rs[-1] - rs[0]
         p = 2 if d >= 0.02 else 1 if d >= -0.02 else 0
@@ -180,6 +214,11 @@ def ceo(fund):
         p = 3 if ups == n else 2 if ups >= n - 1 else 0
         pts += p
         sig.append({"text": f"Revenue grew in {ups} of {n} years", "pts": p, "max": 3})
+    bv = rows.get("book_value_growth") or {}
+    if bv.get("passed") is not None:
+        p = 2 if bv["passed"] is True else 1 if bv["passed"] == "partial" else 0
+        pts += p
+        sig.append({"text": f"Book value: {bv.get('value')}", "pts": p, "max": 2})
     for key, label in (("debt_to_equity", "Debt-to-equity"), ("cash_covers_debt", "Cash vs debt")):
         r = rows.get(key) or {}
         if r.get("passed") is not None:
