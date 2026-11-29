@@ -1712,3 +1712,5 @@
 .dg-item:not(.is-fired) .dg-text { font-size: 11px; }
 .fundamentals-shell .fa-dial.is-na { --tone: rgb(111, 127, 150); opacity: .75; }
 .fundamentals-shell .metric-row:not(.is-partial) .metric-bar { display: none; }
+.fundamentals-shell .ms-notused { color: var(--elite-muted); border-color: var(--elite-border); background: var(--elite-panel-inset); border-style: dashed; }
+.fundamentals-shell .metric-row:has(.ms-notused) .metric-label, .fundamentals-shell .metric-row:has(.ms-notused) .metric-value { opacity: .6; }

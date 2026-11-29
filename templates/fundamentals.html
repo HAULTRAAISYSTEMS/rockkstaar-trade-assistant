@@ -172,6 +172,9 @@
             {{ data.coverage_note }}
           </div>
           {% endif %}
+          {% if data.business_note %}
+          <p class="business-note" style="margin:8px 0 0;font-size:13px;color:var(--elite-gold-bright)">◆ {{ data.business_note }}</p>
+          {% endif %}
           {% if data.verdict_reason %}
           <div class="verdict-reason">
             {{ data.verdict_reason }}
@@ -280,7 +283,9 @@
             <div class="metric-row {{ 'is-none' if row.passed is none else ('is-partial' if row.passed == 'partial' else ('is-pass' if row.passed else 'is-fail')) }}" id="mr-{{ sec.name | replace(' ','') }}-{{ loop.index }}">
               <div class="metric-top">
                 <div class="metric-left">
-                  {% if row.passed is none %}
+                  {% if row.not_used %}
+                    <div class="metric-status ms-notused" title="{{ row.not_used }}">○</div>
+                  {% elif row.passed is none %}
                     {% if row.points == 0 %}
                     <div class="metric-status ms-manual" title="Manual review needed">!</div>
                     {% else %}
@@ -298,8 +303,8 @@
                   </span>
                 </div>
                 <div class="metric-data">
-                  <span class="metric-value">{% if row.suspect %}<span class="metric-suspect" title="{{ row.suspect }}">⚠ check</span> {% endif %}{{ row.value }}</span>
-                  {% if row.points > 0 %}
+                  <span class="metric-value"{% if row.not_used %} title="{{ row.not_used }}"{% endif %}>{% if row.suspect %}<span class="metric-suspect" title="{{ row.suspect }}">⚠ check</span> {% endif %}{{ row.value }}</span>
+                  {% if row.points > 0 and not row.not_used %}
                   <span class="metric-pts {% if row.passed == 'partial' %}metric-pts-partial{% elif row.earned > 0 %}metric-pts-earned{% endif %}">
                     {% if row.passed is none %}?{% else %}{{ row.earned }}{% endif %}/{{ row.points }}
                   </span>

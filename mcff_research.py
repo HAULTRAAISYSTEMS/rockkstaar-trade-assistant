@@ -70,7 +70,12 @@ def prompt(ticker: str, m: dict, labels: dict, prompts: dict, searches: int = MA
         if d.get("available"):
             drafts.append(f"{labels[g]} data draft {d['score']}/10:\n" +
                           "\n".join(f"  - {x['text']}" for x in d.get("signals") or []))
-    return f"""Company: {m.get('company') or ticker} ({ticker}). Sector: {m.get('sector') or 'unknown'}.
+    import business_type as _bt
+    btype = fin.get("business_type") or "standard"
+    kind = (f"\nBusiness type: {_bt.LABELS[btype]} — {_bt.WHY[btype]}. Judge it as one: use return on "
+            "equity (and for banks, return on assets and credit quality) rather than ROIC, gross margin "
+            "or debt-to-equity.\n" if btype != "standard" else "")
+    return f"""Company: {m.get('company') or ticker} ({ticker}). Sector: {m.get('sector') or 'unknown'}.{kind}
 
 APP DATA (SEC filings via the Fundamentals Engine; some rows are last-12-months, some fiscal-year):
 {chr(10).join(facts) or '- none'}

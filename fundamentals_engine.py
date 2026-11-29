@@ -287,6 +287,27 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
         logger.warning("EDGAR: no us-gaap or ifrs-full facts for %s", ticker)
         return None
 
+    # Business-type evidence from the filing itself (business_type.classify):
+    # a bank's balance sheet is mostly deposits; an insurer books premiums.
+    def _latest_usd(names):
+        best = None
+        for name in names:
+            for ns in (us_gaap, ifrs_data):
+                for e in (((ns or {}).get(name) or {}).get("units") or {}).get("USD") or []:
+                    if e.get("form", "").startswith(("10-K", "10-Q", "20-F")) and e.get("val") is not None:
+                        if best is None or (e.get("end") or "") > best[0]:
+                            best = (e.get("end") or "", float(e["val"]))
+        return best[1] if best else None
+    try:
+        result["_hints"] = {
+            "deposits": _latest_usd(["Deposits", "DepositsFromCustomers"]),
+            "premiums": _latest_usd(["PremiumsEarnedNet", "PremiumsEarnedNetPropertyAndCasualty",
+                                     "InsuranceRevenue", "RevenueFromInsuranceContracts"]),
+            "total_assets": _latest_usd(["Assets"]),
+        }
+    except Exception as exc:          # never let a hint break the fetch
+        logger.debug("business hints %s: %s", ticker, exc)
+
     # ── 3a. How current is this filer's data? ────────────────────────────────
     # Filers retire concepts. KLA stopped tagging OperatingIncomeLoss and
     # CostsAndExpenses in 2015 but both still carry a decade of facts, so a
@@ -1999,7 +2020,13 @@ def score_fundamentals(raw: dict) -> dict:
     # Quality metrics (ROE / ROIC already injected into raw by build_fundamentals_data)
     roe  = raw.get("roe")
     roic = raw.get("roic")
-    roe_ok  = (roe  > 15 if roe  is not None else None)
+    import business_type as _bt
+    btype = _bt.classify(raw.get("ticker", ""), raw.get("sector"), raw.get("industry"), raw.get("_hints"))
+    bt_skip, bt_flags_off = _bt.SKIP[btype], _bt.FLAGS_OFF[btype]
+    # Banks and insurers run on borrowed money by design: 12% ROE is a strong
+    # one for them, where 15% is the bar for an asset-light business.
+    roe_bar = 12 if btype in ("bank", "insurer") else 15
+    roe_ok  = (roe  > roe_bar if roe  is not None else None)
     roic_ok = (roic > 10 if roic is not None else None)
     roe_source  = "finnhub_metric" if ttm.get("roe_ttm") is not None else "annual"
     roic_source = "finnhub_metric" if ttm.get("roi_ttm") is not None else "annual"
@@ -2053,6 +2080,15 @@ def score_fundamentals(raw: dict) -> dict:
         sec_partial = 0
         rows = []
         for m in metrics:
+            if m["key"] in bt_skip:
+                # Not a measure of this kind of business (business_type.py):
+                # shown, explained, never scored or counted.
+                rows.append({"key": m["key"], "label": m["label"], "value": "Not used",
+                             "points": m["points"], "earned": 0, "avail": 0, "passed": None,
+                             "not_used": f"Not used for {_bt.LABELS[btype]}: {_bt.WHY[btype]}.",
+                             "edu": EDUCATION.get(m["key"], {}), "working": "",
+                             "metadata": m.get("metadata", {})})
+                continue
             earned, avail, passed = _score_check(m["condition"], m["points"])
             sec_earned   += earned
             sec_possible += avail
@@ -2425,7 +2461,7 @@ def score_fundamentals(raw: dict) -> dict:
     add_section("Quality Metrics", [
         {
             "key": "roe",
-            "label": "ROE > 15%",
+            "label": f"ROE > {roe_bar}%",
             "condition": roe_ok,
             "points": 3,
             "display_value": f"{roe:.1f}%" if roe is not None else "N/A",
@@ -2461,6 +2497,33 @@ def score_fundamentals(raw: dict) -> dict:
             "metadata": _meta("share_dilution"),
         },
     ])
+
+    # Banks and insurers: the checks that replace the skipped ones.
+    if btype in ("bank", "insurer"):
+        eq = [x for x in (raw.get("total_equity") or [])[:5] if x is not None]
+        bv_up = None
+        if len(eq) >= 3:
+            ups = sum(1 for a, b in zip(eq[1:], eq[:-1]) if b > a)   # newest first
+            bv_up = True if ups == len(eq) - 1 else (0.5 if ups >= len(eq) - 2 else False)
+        fin_rows = [{
+            "key": "book_value_growth",
+            "label": "Book value growing 3+ years",
+            "condition": bv_up,
+            "points": 3,
+            "display_value": (f"{_fmt(eq[-1])} → {_fmt(eq[0])} equity" if len(eq) >= 2 else "N/A"),
+            "metadata": _meta("book_value_growth"),
+        }]
+        if btype == "bank":
+            roa = (ni0 / ta0 * 100) if (ni0 is not None and ta0) else None
+            fin_rows.insert(0, {
+                "key": "roa",
+                "label": "ROA > 1%",
+                "condition": (roa >= 1.0 if roa is not None else None),
+                "points": 3,
+                "display_value": f"{roa:.2f}%" if roa is not None else "N/A",
+                "metadata": _meta("roa"),
+            })
+        add_section("Bank checks" if btype == "bank" else "Insurer checks", fin_rows)
 
     # ── Red flags ─────────────────────────────────────────────────────────────
     red_flags = []
@@ -2525,6 +2588,10 @@ def score_fundamentals(raw: dict) -> dict:
             "key": key,
             "label": f"{RED_FLAG_DEFS[key]} Filed {signal.get('date', '')}.",
         })
+
+    # Flags that are normal for this kind of business (business_type.py).
+    if bt_flags_off:
+        red_flags = [f for f in red_flags if f.get("key") not in bt_flags_off]
 
     # ── Verdict ───────────────────────────────────────────────────────────────
     score_pct = (total_earned / total_possible * 40) if total_possible > 0 else 0
@@ -2762,6 +2829,9 @@ def score_fundamentals(raw: dict) -> dict:
         "company_name":     raw.get("company_name"),
         "sector":           raw.get("sector"),
         "industry":         raw.get("industry"),
+        "business_type":    btype,
+        "business_note":    (f"Graded as {_bt.LABELS[btype]}: {_bt.WHY[btype]}, so checks that "
+                             "don't describe it are not used." if btype != "standard" else None),
         "sections":         sections,
         "total_earned":     total_earned,
         "total_possible":   total_possible,

@@ -91,8 +91,11 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
             "evidence": evidence, "risks": flags, "sources": sources[:6],
             "verdict": fund.get("verdict"), "coverage": f"{int(scored)} of {int(total)} metrics scored",
             "verified_on": (fetched_at or "")[:10] or None,
-            "note": ("Financial evidence coverage is below 60%; gate cannot pass." if coverage < 0.6
-                     else "Red flags fail this gate regardless of score." if flags else None)}
+            "business_type": fund.get("business_type") or "standard",
+            "note": " ".join(x for x in (
+                fund.get("business_note"),
+                ("Financial evidence coverage is below 60%; gate cannot pass." if coverage < 0.6
+                 else "Red flags fail this gate regardless of score." if flags else None)) if x) or None}
 
 def history_growth(fund: dict | None) -> dict:
     """Compound annual growth of revenue, net income and free cash flow over
