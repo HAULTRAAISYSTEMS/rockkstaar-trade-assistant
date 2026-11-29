@@ -1735,6 +1735,11 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             running = wealth_store.ai_job_running(user_id, t, now - 300)
             if running:
                 return jsonify({"ok": False, "pending": True, "job": running})
+            # A run may have finished between the cache check above and here.
+            if not body.get("refresh"):
+                cached = wealth_store.ai_job_latest(user_id, t, now - 7 * 86400)
+                if cached and all(g in cached for g in want):
+                    return jsonify({"ok": True, "drafts": {g: cached[g] for g in want}, "cached": True})
             budget = _ai_budget(user_id)
             if budget["spent"] + budget["estimate"][depth] > budget["cap"]:
                 return jsonify({"ok": False, "budget": budget, "error":
@@ -2094,8 +2099,9 @@ Write JSON only, with keys:
     except (TypeError, ValueError):
         score = None
     check = out.get("check") or []
-    return {"score": score, "evidence": str(out.get("evidence") or "")[:3000],
-            "risks": str(out.get("risks") or "")[:1500],
+    import mcff_research as _mr
+    return {"score": score, "evidence": _mr.prose(out.get("evidence"))[:3000],
+            "risks": _mr.prose(out.get("risks"))[:1500],
             "confidence": out.get("confidence") if out.get("confidence") in wealth_mcff.CONFIDENCE else "low",
             "check": [str(c)[:300] for c in check][:4] if isinstance(check, list) else [],
             "cost": mcff_research.cost(draft_model, getattr(resp, "usage", None))}, None

@@ -46,6 +46,15 @@
   // AI fills every gate you have not scored yet. Shown as a draft; it counts
   // only after you press Confirm.
   let autoDone = false;
+  // Older AI runs saved a list of sentences as text ("['…', '…']"): show it as a paragraph.
+  function plain(t) {
+    t = t || '';
+    if (/^\s*\[\s*['"]/.test(t)) {
+      const parts = t.match(/'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)"/g);
+      if (parts) return parts.map(q => q.slice(1, -1).replace(/\\(['"])/g, '$1')).join(' ');
+    }
+    return t;
+  }
   // AI spend today vs the daily limit, shown beside the Run button.
   let BUDGET = null;
   function depthNow() { const s = root.querySelector('[data-depth]'); return s ? s.value : 'quick'; }
@@ -119,8 +128,8 @@
     if (!sec || sec.dataset.confirmed) return;
     sec.classList.add('is-draft'); sec.dataset.unconfirmed = '1';
     drafted[g] = true;
-    sec.querySelector('[name=evidence]').value = x.evidence || '';
-    sec.querySelector('[name=risks]').value = x.risks || '';
+    sec.querySelector('[name=evidence]').value = plain(x.evidence);
+    sec.querySelector('[name=risks]').value = plain(x.risks);
     const srcBox = sec.querySelector('[name=sources]');
     if (srcBox && (x.sources || []).length) srcBox.value = x.sources.map(o => o.label + ' | ' + o.url).join('\n');
     if (x.confidence) sec.querySelector('[name=confidence]').value = x.confidence;
@@ -172,8 +181,8 @@
       '<div class="wa-gate-score"><b data-score-out>' + (r.score != null ? (+r.score).toFixed(1) : '—') + '</b><span class="' + (ev.passed === true ? 'up' : ev.passed === false ? 'dn' : 'muted') + '">' + (ev.passed === true ? 'passes' : ev.passed === false ? 'fails' : 'not scored') + ' · needs ' + ev.threshold + '</span></div>' +
       sig + aiOff + '<input type="range" class="wa-range" min="0" max="10" step="0.5" name="score" value="' + (r.score != null ? r.score : 5) + '" aria-label="' + M.labels[g] + ' score">' +
       '<div class="wa-form" style="grid-template-columns:1fr 1fr;margin-top:8px">' +
-      '<label class="wide" style="grid-column:1/-1">Evidence<textarea name="evidence" placeholder="What supports this score?">' + WA.esc(r.evidence || '') + '</textarea></label>' +
-      '<label class="wide" style="grid-column:1/-1">Risks<textarea name="risks" style="min-height:60px" placeholder="What would make you wrong?">' + WA.esc(r.risks || '') + '</textarea></label>' +
+      '<label class="wide" style="grid-column:1/-1">Evidence<textarea name="evidence" placeholder="What supports this score?">' + WA.esc(plain(r.evidence)) + '</textarea></label>' +
+      '<label class="wide" style="grid-column:1/-1">Risks<textarea name="risks" style="min-height:60px" placeholder="What would make you wrong?">' + WA.esc(plain(r.risks)) + '</textarea></label>' +
       '<label class="wide" style="grid-column:1/-1">Sources · one per line, “label | https://…”<textarea name="sources" style="min-height:52px" placeholder="10-K Item 1 | https://www.sec.gov/…">' + WA.esc(srcs) + '</textarea></label>' +
       '<label>Confidence<select name="confidence"><option value="">—</option>' + ['low', 'medium', 'high'].map(c => '<option ' + (r.confidence === c ? 'selected' : '') + '>' + c + '</option>').join('') + '</select></label>' +
       '<label>Last verified<input type="date" name="verified_on" value="' + (r.verified_on || '') + '"></label>' +
@@ -204,7 +213,8 @@
     const tone = {'TOO EXPENSIVE': 'neg', 'STRETCHED': 'warn', 'FAIR': 'fair', 'BUY ZONE': 'pos', 'DEEP VALUE': 'pos'}[F.verdict] || 'fair';
     const L = F.ladder, px = F.price;
     const pts = [L.load, L.add, L.start, F.fair, px].filter(v => v != null);
-    const lo = Math.min(...pts) * 0.9, hi = Math.max(...pts) * 1.08, at = v => ((v - lo) / (hi - lo) * 100).toFixed(1);
+    // The scale must include the end of the "fair" band (fair × 1.15), or that band runs off the card.
+    const lo = Math.min(...pts) * 0.9, hi = Math.max(...pts, F.fair * 1.15) * 1.06, at = v => Math.min(100, Math.max(0, (v - lo) / (hi - lo) * 100)).toFixed(1);
     const bar = '<div class="fp-bar"><span class="fp-seg fp-seg--load" style="left:0;width:' + at(L.load) + '%"></span>' +
       '<span class="fp-seg fp-seg--buy" style="left:' + at(L.load) + '%;width:' + (at(L.start) - at(L.load)) + '%"></span>' +
       '<span class="fp-seg fp-seg--fair" style="left:' + at(L.start) + '%;width:' + (at(F.fair * 1.15) - at(L.start)) + '%"></span>' +
@@ -312,7 +322,7 @@
     b.disabled = false;
     if (!d.ok) { note.textContent = d.error || 'No draft.'; return; }
     const x = d.draft;
-    sec.querySelector('[name=evidence]').value = x.evidence; sec.querySelector('[name=risks]').value = x.risks;
+    sec.querySelector('[name=evidence]').value = plain(x.evidence); sec.querySelector('[name=risks]').value = plain(x.risks);
     if (x.score != null) { const rg = sec.querySelector('[name=score]'); rg.value = x.score; rg.dataset.touched = '1'; sec.querySelector('[data-score-out]').textContent = (+x.score).toFixed(1); }
     if (x.confidence) sec.querySelector('[name=confidence]').value = x.confidence;
     drafted[g] = true;
