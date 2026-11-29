@@ -88,7 +88,9 @@
   }
 
   function notice(message, retry = false, ledger = true, accountId = account.value) {
-    get("notice").hidden = !message;
+    // The History & data bar already says it: one message, not two.
+    const dup = message && (get("readiness-status").textContent || "").trim() === String(message).trim();
+    get("notice").hidden = !message || dup;
     get("notice-message").textContent = message;
     get("ledger-link").hidden = !ledger;
     const ledgerUrl = new URL(get("ledger-link").href);
@@ -146,6 +148,11 @@
     // first time something needs attention.
     const drawer = get("history-readiness");
     drawer.classList.toggle("is-ok", Boolean(data.history.ok));
+    // Until history reconciles, the return tables are all dashes: let the chart
+    // (which already says why) take the row instead.
+    const returnsRow = get("returns");
+    if (returnsRow) returnsRow.classList.toggle("is-pending", !data.history.ok);
+    if ((get("notice-message").textContent || "").trim() === get("readiness-status").textContent.trim()) get("notice").hidden = true;
     if (!data.history.ok && !drawer.dataset.autoOpened) { drawer.open = true; drawer.dataset.autoOpened = "1"; }
     const firstBlocked = brokerHistory.find(needsHistory);
     for (const check of brokerHistory) {

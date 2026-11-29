@@ -68,11 +68,12 @@
     <summary><span class="pc-icon" aria-hidden="true">{{ rm_icon('checks') }}</span><b>History &amp; data</b>
       <span id="pc-readiness-status" role="status">Checking transaction coverage…</span></summary>
     <div id="pc-reconciliation" data-ledger="{{ url_for('wealth.ledger_page') }}"></div>
-  <section class="pc-history-import" id="pc-history-import" aria-labelledby="pc-import-title"
+  <details class="pc-import-fold"><summary>Sync or import history · recorded activity</summary>
+<section class="pc-history-import" id="pc-history-import" aria-labelledby="pc-import-title"
       data-history="{{ url_for('wealth.performance_recent_transactions', pid=0) }}"
       data-csv-preview="{{ url_for('wealth.import_preview') }}"
       data-csv-commit="{{ url_for('wealth.import_commit') }}">
-    <h3 id="pc-import-title" class="pc-drawer-sub">Sync or import history</h3>
+    <h3 id="pc-import-title" class="pc-visually-hidden">Sync or import history</h3>
     <label>Import into <select id="pc-import-account" disabled><option>Select an account</option></select></label>
     <div class="pc-import-actions">
       <form id="pc-broker-history-form">
@@ -124,6 +125,7 @@
       </div>
     </details>
   </section>
+    </details>
   </details>
 
   <div class="pc-grid pc-grid--returns" id="pc-returns">
@@ -171,9 +173,7 @@
   <section class="pc-outlook" id="pc-outlook" data-api="{{ url_for('wealth.outlook_api') }}"
            data-holdings-api="{{ url_for('wealth.outlook_holdings_api') }}" aria-labelledby="po-title">
     <header class="po-head">
-      <div><h2 id="po-title">{{ rm_icon('spark') }} Outlook &amp; plan</h2>
-        <p>Ranges and odds from your current holdings — not a forecast of one price.</p></div>
-      <label class="po-contrib">Yearly contribution <span>$</span><input type="number" id="po-contrib" min="0" step="100" inputmode="decimal"></label>
+      <div><h2 id="po-title">{{ rm_icon('spark') }} Outlook &amp; plan</h2></div>
     </header>
     <div class="po-grid">
       <section class="pc-panel po-cone">
@@ -229,6 +229,7 @@
     </figure></details>
     <a data-account-link data-plan-link href="{{ url_for('wealth.planner_page', p=current.id if current else None) }}">Open Seasonal Wealth Planner</a>
         </details>
+        <label class="po-contrib">Yearly contribution in the projection <span>$</span><input type="number" id="po-contrib" min="0" step="100" inputmode="decimal"></label>
         <h3 class="po-sub">Odds of reaching</h3>
         <ul class="po-goal-list" id="po-goals"><li class="po-muted">Loading…</li></ul>
         <form class="po-goal-form" id="po-goal-form">
@@ -256,17 +257,18 @@
           <tbody id="po-holdings"><tr><td colspan="9" class="po-muted">Loading…</td></tr></tbody>
         </table></div>
       </section>
-      <section class="pc-panel po-track">
+      <section class="pc-panel po-track" id="po-track-card" hidden>
+        <div class="po-track-rec" id="po-track-rec" hidden>
         {{ panel_title('calendar', 'Value Record') }}
-        <p class="po-muted" id="po-track-note">Your value is recorded each day you open this page, so this chart fills in from today.</p>
+        <p class="po-muted" id="po-track-note"></p>
         <svg class="po-chart po-chart--sm" id="po-track" viewBox="0 0 640 140" preserveAspectRatio="none" role="img" aria-label="Recorded portfolio value"></svg>
+        </div>
+        <div class="po-track-inc" id="po-track-inc" hidden>
         {{ panel_title('bank', 'Income') }}
         <div id="po-income" class="po-income"></div>
+        </div>
       </section>
     </div>
-    <details class="pc-panel po-assume"><summary>How these ranges are made</summary>
-      <p id="po-assume-text">Each holding’s volatility, beta and correlation come from its own daily history. Its expected return blends that history with a market baseline (4% plus beta × 5%), weighting history at most 35% and less when it is short, capped between −2% and +20% a year. Four thousand simulated markets add your yearly contribution at the start of each year. Stress tests use each holding’s real drop when its history covers the period, otherwise beta × the market’s drop (marked est.). None of this is advice.</p>
-    </details>
   </section>
 
 
@@ -291,7 +293,7 @@
 
   <details class="pc-panel pc-drawer pc-more">
     <summary><span class="pc-icon" aria-hidden="true">{{ rm_icon('pie') }}</span><b>More detail</b>
-      <span>Calendar years · cash &amp; fees · goal history · advanced ratios · sources</span></summary>
+      <span>Calendar years · cash &amp; fees · goal history · ratios · how the outlook works · sources</span></summary>
     <div class="pc-grid pc-grid--details">
     <section class="pc-panel">
       {{ panel_title('calendar', 'Returns by Calendar Year') }}
@@ -313,6 +315,10 @@
         <thead><tr><th scope="col">Year</th><th scope="col">Return / Target</th><th scope="col">Net / Goal</th></tr></thead>
         <tbody id="pc-goal-history"><tr><td colspan="3">Loading goals…</td></tr></tbody>
       </table></div>
+    </section>
+    <section class="pc-panel po-assume">
+      {{ panel_title('spark', 'How the outlook is made') }}
+      <p id="po-assume-text">Each holding’s volatility, beta and correlation come from its own daily history. Its expected return blends that history with a market baseline (4% plus beta × 5%), weighting history at most 35% and less when it is short, capped between −2% and +20% a year. Four thousand simulated markets add your yearly contribution at the start of each year. Stress tests use each holding’s real drop when its history covers the period, otherwise beta × the market’s drop (marked est.). None of this is advice.</p>
     </section>
     <section class="pc-panel">
       {{ panel_title('spark', 'Advanced Ratios') }}

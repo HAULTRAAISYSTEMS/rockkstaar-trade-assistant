@@ -122,12 +122,11 @@
   // ── Value record ──
   function renderTrack() {
     const log = data.value_log || [], svg = $("po-track");
-    if (log.length < 2) {
-      svg.innerHTML = ""; svg.style.display = "none"; $("po-track-note").textContent = "Recording started " + (log[0] ? log[0].day : "today") +
-        ". Your value is saved each day you open this page; the line appears from the second day.";
-      return;
-    }
-    svg.style.display = "";
+    // Recording runs quietly; the card appears once there is a line to draw.
+    $("po-track-rec").hidden = log.length < 2;
+    showTrackCard();
+    if (log.length < 2) { svg.innerHTML = ""; return; }
+    $("po-track-note").textContent = "Since " + log[0].day + " · saved each day you open this page.";
     const W = 640, H = 140, vs = log.map(r => r.value), lo = Math.min(...vs) * 0.995, hi = Math.max(...vs) * 1.005;
     const x = i => 4 + i / (log.length - 1) * (W - 8), y = v => H - 18 - (v - lo) / (hi - lo || 1) * (H - 28);
     const d = vs.map((v, i) => (i ? "L" : "M") + x(i).toFixed(1) + " " + y(v).toFixed(1)).join(" ");
@@ -139,8 +138,13 @@
   }
 
   // ── Income ──
+  function showTrackCard() {
+    $("po-track-card").hidden = $("po-track-rec").hidden && $("po-track-inc").hidden;
+  }
   function renderIncome() {
     const inc = data.income || {};
+    $("po-track-inc").hidden = !(inc.annual > 0);
+    showTrackCard();
     $("po-income").innerHTML = inc.annual > 0
       ? `<div><small>Last 12 months</small><b>${money(inc.annual, 2)}</b><small>${pct(inc.yield, 2, false)} yield</small></div>` +
         `<div><small>In 10 years, reinvested</small><b>${money(inc.in_10y, 2)}</b><small>at ${pct(inc.growth, 0, false)} yearly raises</small></div>`
