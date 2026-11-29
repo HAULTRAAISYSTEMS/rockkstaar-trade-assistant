@@ -1610,62 +1610,94 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         import os
         return bool(os.environ.get("ANTHROPIC_API_KEY"))
 
-    _AUTO = {}
+    _JOBS_LOCK = threading.Lock()
 
-    @bp.post("/api/wealth/mcff/<ticker>/autodraft")
-    def mcff_autodraft(ticker):
-        """AI drafts for every judged gate the investor has not scored yet,
-        written in parallel and kept for 12 hours so reopening a company
-        costs nothing. Drafts never count until confirmed."""
+    def _ai_work(t, m, want):
+        """The slow part (30-60 s with web search). Runs off the request, so
+        no gateway or worker timeout can cut it off."""
         import time as _time
-        user_id = uid()
-        t = _tk(ticker)
-        m = mcff_for(user_id, t, fair=False)
-        body = request.get_json(silent=True) or {}
-        # "all": re-research gates you already scored too (shown as a
-        # suggestion beside your saved score until you confirm it).
-        want = [g for g in ("moat", "ceo", "future")
-                if body.get("all") or not m["evaluation"]["gates"][g].get("counted")]
-        if not want:
-            return jsonify({"ok": True, "drafts": {}})
-        key = (user_id, t)
-        hit = _AUTO.get(key)
-        fresh = body.get("refresh")
-        if hit and not fresh and _time.time() - hit[0] < 12 * 3600 and all(g in hit[1] for g in want):
-            return jsonify({"ok": True, "drafts": {g: hit[1][g] for g in want if g in hit[1]}, "cached": True})
-        # Research run first: one AI call with web search grades all three
-        # gates from the filings plus the company's latest release / 10-K.
+        notes, sources, why = [], [], None
         if not ai_draft:
             res = _anthropic_research(t, m)
             if res.get("ok"):
-                out = {g: res["drafts"][g] for g in want if g in res["drafts"]}
-                for g in out:
-                    out[g]["notes"] = res.get("notes") or []
+                out = {g: dict(res["drafts"][g], notes=res.get("notes") or []) for g in want if g in res["drafts"]}
                 if out:
-                    _AUTO[key] = (_time.time(), out)
-                    return jsonify({"ok": True, "drafts": out, "notes": res.get("notes") or [],
-                                    "sources": res.get("sources") or [], "research": True})
-            elif res.get("error") and "ANTHROPIC_API_KEY" in res["error"]:
-                return jsonify({"ok": False, "drafts": {}, "error": res["error"]})
+                    return {"ok": True, "drafts": out, "notes": res.get("notes") or [],
+                            "sources": res.get("sources") or [], "research": True}
+            why = res.get("error")
+            if why and "ANTHROPIC_API_KEY" in why:
+                return {"ok": False, "drafts": {}, "error": why}
         drafter = ai_draft or _anthropic_draft
 
         def one(g):
             try:
                 return g, drafter(t, g, m)
             except Exception as exc:
-                logger.warning("mcff autodraft %s %s: %s", t, g, exc)
-                return g, (None, "The AI draft failed.")
+                logger.warning("mcff draft %s %s: %s", t, g, exc)
+                return g, (None, _ai_error(exc))
         with ThreadPoolExecutor(max_workers=3) as pool:
             results = list(pool.map(one, want))
-        out, why = {}, None
+        out = {}
         for g, (d, reason) in results:
             if d:
                 out[g] = d
             else:
-                why = why or reason
-        if out:
-            _AUTO[key] = (_time.time(), out)
-        return jsonify({"ok": bool(out), "drafts": out, "error": None if out else (why or "No draft.")})
+                why = reason or why
+        return {"ok": bool(out), "drafts": out, "error": None if out else (why or "No draft.")}
+
+    @bp.post("/api/wealth/mcff/<ticker>/autodraft")
+    def mcff_autodraft(ticker):
+        """Start (or reuse) AI research for the judged gates. Returns at once:
+        {pending, job} while it runs; the page polls the status route.
+        Results are kept 12 hours. Drafts never count until confirmed."""
+        import time as _time
+        import uuid as _uuid
+        user_id = uid()
+        t = _tk(ticker)
+        m = mcff_for(user_id, t, fair=False)
+        body = request.get_json(silent=True) or {}
+        # "all": re-research gates you already scored too; "gates": just these.
+        asked = [g for g in (body.get("gates") or []) if g in ("moat", "ceo", "future")]
+        want = asked or [g for g in ("moat", "ceo", "future")
+                         if body.get("all") or not m["evaluation"]["gates"][g].get("counted")]
+        if not want:
+            return jsonify({"ok": True, "drafts": {}})
+        now = _time.time()
+        if not body.get("refresh"):
+            cached = wealth_store.ai_job_latest(user_id, t, now - 12 * 3600)
+            if cached and all(g in cached for g in want):
+                return jsonify({"ok": True, "drafts": {g: cached[g] for g in want}, "cached": True})
+        with _JOBS_LOCK:
+            running = wealth_store.ai_job_running(user_id, t, now - 300)
+            if running:
+                return jsonify({"ok": False, "pending": True, "job": running})
+            jid = _uuid.uuid4().hex[:12]
+            wealth_store.ai_job_start(jid, user_id, t, now)
+
+        def run():
+            try:
+                res = _ai_work(t, m, want)
+            except Exception as exc:
+                logger.warning("mcff ai job %s: %s", t, exc)
+                res = {"ok": False, "drafts": {}, "error": _ai_error(exc)}
+            try:
+                wealth_store.ai_job_finish(jid, res)
+            except Exception as exc:
+                logger.warning("mcff ai job save %s: %s", t, exc)
+        threading.Thread(target=run, daemon=True, name=f"mcff-ai-{t}").start()
+        return jsonify({"ok": False, "pending": True, "job": jid})
+
+    @bp.get("/api/wealth/mcff/<ticker>/autodraft/<job>")
+    def mcff_autodraft_status(ticker, job):
+        import time as _time
+        j = wealth_store.ai_job(str(job)[:40])
+        if not j or j["user_id"] != uid() or j["ticker"] != _tk(ticker):
+            return jsonify({"ok": False, "error": "That AI run is no longer available — run it again."}), 404
+        if j["status"] == "running":
+            if _time.time() - j["started"] > 300:
+                return jsonify({"ok": False, "error": "The AI run stopped (the server restarted) — run it again."})
+            return jsonify({"ok": False, "pending": True, "job": job, "seconds": int(_time.time() - j["started"])})
+        return jsonify(j["result"] or {"ok": False, "error": "No result."})
 
     @bp.post("/api/wealth/mcff/<ticker>/draft")
     def mcff_draft(ticker):
@@ -1682,7 +1714,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             draft, why = drafter(t, gate, m)
         except Exception as exc:
             logger.warning("mcff draft %s %s: %s", t, gate, exc)
-            draft, why = None, "The AI draft failed."
+            draft, why = None, _ai_error(exc)
         if not draft:
             return jsonify({"ok": False, "error": why or "No draft."}), 503
         return jsonify({"ok": True, "gate": gate, "draft": draft})
@@ -1893,6 +1925,21 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
     return bp
 
 
+def _ai_error(exc) -> str:
+    """A reason the investor (and I) can act on, never a bare status code.
+    Anthropic error messages do not contain the key."""
+    name = type(exc).__name__
+    msg = str(exc)
+    hints = {"AuthenticationError": "The Anthropic key was rejected — check ANTHROPIC_API_KEY on Render.",
+             "PermissionDeniedError": "This Anthropic key is not allowed to use that model or web search.",
+             "NotFoundError": "The AI model name was not found for this key.",
+             "RateLimitError": "Anthropic rate limit — try again in a minute.",
+             "APITimeoutError": "The AI took too long — try again.",
+             "APIConnectionError": "The server could not reach Anthropic."}
+    head = hints.get(name, "The AI run failed.")
+    return f"{head} ({name}: {msg[:180]})"
+
+
 def _anthropic_research(ticker: str, m: dict) -> dict:
     """Web-search research run for all three judged gates (mcff_research)."""
     import os
@@ -1907,7 +1954,7 @@ def _anthropic_research(ticker: str, m: dict) -> dict:
                                  wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS)
     except Exception as exc:
         logger.warning("mcff research %s: %s", ticker, exc)
-        return {"ok": False, "error": "The research run failed; falling back to quick drafts."}
+        return {"ok": False, "error": _ai_error(exc)}
 
 
 def _anthropic_draft(ticker: str, gate: str, m: dict):

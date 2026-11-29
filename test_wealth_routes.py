@@ -605,3 +605,35 @@ def test_performance_page_is_trimmed_without_losing_data_hooks():
         assert f'id="{hook}"' in tpl, hook
     js = open("static/js/wealth_performance.js", encoding="utf-8").read()
     assert "if (!positions) return;" in js and "if (!list) return;" in js
+
+
+def test_ai_research_runs_in_the_background_and_is_polled(env):
+    """The AI run can take a minute: the POST returns at once with a job,
+    the page polls, and a second ask while it runs reuses that job."""
+    import time
+    app, *_ = env
+    a = client(app, 1)
+    d = a.post("/api/wealth/mcff/KLAC/autodraft", json={"all": True}).get_json()
+    if d.get("pending"):
+        assert d["job"]
+        again = a.post("/api/wealth/mcff/KLAC/autodraft", json={"all": True}).get_json()
+        assert again.get("job") == d["job"] or again.get("ok")
+        for _ in range(50):
+            r = a.get(f"/api/wealth/mcff/KLAC/autodraft/{d['job']}").get_json()
+            if not r.get("pending"):
+                break
+            time.sleep(0.05)
+        d = r
+    assert d["ok"] and set(d["drafts"]) == {"moat", "ceo", "future"} and d["drafts"]["moat"]["score"] == 7
+    # cached afterwards; another user cannot read the job
+    assert a.post("/api/wealth/mcff/KLAC/autodraft", json={"all": True}).get_json().get("cached")
+    assert client(app, 2).get("/api/wealth/mcff/KLAC/autodraft/nope").status_code == 404
+
+
+def test_ai_errors_name_the_reason():
+    import wealth_routes
+
+    class AuthenticationError(Exception):
+        pass
+    msg = wealth_routes._ai_error(AuthenticationError("invalid x-api-key"))
+    assert "rejected" in msg and "AuthenticationError" in msg

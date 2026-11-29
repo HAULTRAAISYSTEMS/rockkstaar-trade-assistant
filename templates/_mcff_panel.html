@@ -48,11 +48,22 @@
   let autoDone = false;
   async function autoDraft(refresh, all) {
     if (!AI || (autoDone && !refresh)) return;
-    const open = ['moat', 'ceo', 'future'].filter(g => all || !M.evaluation.gates[g].counted);
+    const only = Array.isArray(all) ? all : null;
+    const open = only || ['moat', 'ceo', 'future'].filter(g => all || !M.evaluation.gates[g].counted);
     if (!open.length) return;
     autoDone = true;
     open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.innerHTML = '<span class="wa-ai-busy">✦ AI is researching — filings, latest earnings release, 10-K… (about 30 seconds)</span>'; });
-    const d = await WA.api('/api/wealth/mcff/' + encodeURIComponent(T) + '/autodraft', 'POST', {refresh: !!refresh, all: !!all});
+    const base = '/api/wealth/mcff/' + encodeURIComponent(T) + '/autodraft';
+    let d = await WA.api(base, 'POST', {refresh: !!refresh, all: all === true, gates: only || []});
+    // The research runs on the server in the background; check every 3 s.
+    const t0 = Date.now();
+    while (d.pending && Date.now() - t0 < 150000) {
+      await new Promise(r => setTimeout(r, 3000));
+      const secs = Math.round((Date.now() - t0) / 1000);
+      open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.innerHTML = '<span class="wa-ai-busy">✦ AI is researching — filings, latest earnings release, 10-K… ' + secs + 's</span>'; });
+      d = await WA.api(base + '/' + d.job, 'GET');
+    }
+    if (d.pending) d = {ok: false, error: 'Still running after 2½ minutes — reopen the page in a minute to see it.'};
     if (!d.ok) { open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.textContent = d.error ? 'AI draft unavailable: ' + d.error : ''; }); return; }
     Object.entries(d.drafts || {}).forEach(([g, x]) => applyAI(g, x));
   }
@@ -179,7 +190,11 @@
     h += '<div style="display:flex;gap:10px;align-items:center;margin-top:12px"><button class="wa-btn is-gold" type="submit">Save research</button><span class="wa-msg" id="mmsg"></span></div></form>';
     root.innerHTML = h;
     root.querySelectorAll('.wa-gate input[type=range]').forEach(rg => rg.addEventListener('input', () => { rg.closest('.wa-gate').querySelector('[data-score-out]').textContent = (+rg.value).toFixed(1); rg.dataset.touched = '1'; }));
-    root.querySelectorAll('[data-draft]').forEach(b => b.addEventListener('click', () => draft(b)));
+    root.querySelectorAll('[data-draft]').forEach(b => b.addEventListener('click', () => {
+      b.disabled = true;
+      const sec = b.closest('.wa-gate'); delete sec.dataset.confirmed;
+      autoDraft(true, [b.dataset.draft]).finally(() => { b.disabled = false; });
+    }));
     root.querySelectorAll('[data-confirm]').forEach(b => b.addEventListener('click', () => confirmDrafts([b.dataset.confirm])));
     const all = root.querySelector('[data-confirm-all]');
     if (all) all.addEventListener('click', () => confirmDrafts(JSON.parse(all.dataset.confirmAll)));
