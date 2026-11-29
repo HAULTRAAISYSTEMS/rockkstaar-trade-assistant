@@ -255,13 +255,25 @@
   }
   async function save(e) {
     e.preventDefault();
+    // Save keeps what is on screen. A draft card (AI or numbers) used to be
+    // skipped until its own Confirm was pressed, so Save made it vanish.
+    const kept = [];
+    root.querySelectorAll('.wa-gate[data-unconfirmed]').forEach(sec => {
+      delete sec.dataset.unconfirmed; sec.dataset.confirmed = '1';
+      sec.querySelector('[name=score]').dataset.touched = '1';
+      const v = sec.querySelector('[name=verified_on]');
+      if (v && !v.value) v.value = new Date().toISOString().slice(0, 10);
+      kept.push(sec.dataset.g);
+    });
     const f = e.target, num = v => v === '' || v == null ? null : +v;
     const body = {moat: gateData('moat'), ceo: gateData('ceo'), future: gateData('future'), buy_high: num(f.buy_high.value), buy_low: num(f.buy_low.value), thesis: f.thesis.value,
       assumptions: {years: num(f.years.value), growth: {}, exit_pe: {}}};
     ['conservative', 'base', 'optimistic'].forEach(c => { const g = f['g_' + c].value; body.assumptions.growth[c] = g === '' ? null : +g / 100; body.assumptions.exit_pe[c] = num(f['pe_' + c].value); });
     const d = await WA.api('/api/wealth/mcff/' + encodeURIComponent(T), 'POST', body);
     if (!d.ok) { document.getElementById('mmsg').textContent = d.error || 'Not saved.'; return; }
-    M = d; drafted = {}; render(); const m = document.getElementById('mmsg'); m.textContent = 'Saved.'; m.className = 'wa-msg ok';
+    M = d; drafted = {}; render(); const m = document.getElementById('mmsg');
+    m.textContent = kept.length ? 'Saved — ' + kept.map(g => (M.labels || {})[g] || g).join(', ') + ' kept as yours.' : 'Saved.';
+    m.className = 'wa-msg ok';
   }
   async function draft(b) {
     const g = b.dataset.draft, sec = b.closest('.wa-gate'), note = sec.querySelector('[data-draft-note]');
