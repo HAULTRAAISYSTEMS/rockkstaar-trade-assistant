@@ -231,7 +231,19 @@ def combine(own: dict, cnn: dict | None) -> dict:
 
 _CACHE: dict = {"at": 0.0, "value": None}
 _LOCK = threading.Lock()
-TTL = 15 * 60
+TTL = 15 * 60          # fallback when the session can't be read
+REFRESH = {"regular": 5 * 60, "pre": 15 * 60, "post": 15 * 60, "closed": 60 * 60}
+
+
+def ttl(now=None) -> int:
+    """How long a reading stays fresh: 5 min while the market is open,
+    15 min pre/after hours, an hour when closed. Read at check time, so a
+    reading cached overnight goes stale as soon as the bell rings."""
+    try:
+        from market_engine import market_session
+        return REFRESH.get(market_session(now), TTL)
+    except Exception:
+        return TTL
 
 
 def fetch_closes() -> dict:
@@ -240,12 +252,13 @@ def fetch_closes() -> dict:
 
 
 def current(fetch=None, cnn_fetch=None) -> dict:
-    """The reading, refreshed at most every 15 minutes (daily inputs)."""
-    if _CACHE["value"] is not None and time.time() - _CACHE["at"] < TTL:
-        return _CACHE["value"]
+    """The reading, refreshed every 5 minutes while the market is open (see ttl)."""
+    fresh = ttl()
+    if _CACHE["value"] is not None and time.time() - _CACHE["at"] < fresh:
+        return dict(_CACHE["value"], refresh_s=fresh)
     with _LOCK:
-        if _CACHE["value"] is not None and time.time() - _CACHE["at"] < TTL:
-            return _CACHE["value"]
+        if _CACHE["value"] is not None and time.time() - _CACHE["at"] < fresh:
+            return dict(_CACHE["value"], refresh_s=fresh)
         try:
             own = build((fetch or fetch_closes)())
         except Exception as exc:
@@ -260,7 +273,7 @@ def current(fetch=None, cnn_fetch=None) -> dict:
         value["as_of"] = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime())
         # Keep a good reading over a failed refresh; retry a failure in a minute.
         if value.get("known") or _CACHE["value"] is None or not _CACHE["value"].get("known"):
-            _CACHE.update(value=value, at=time.time() if value.get("known") else time.time() - TTL + 60)
+            _CACHE.update(value=value, at=time.time() if value.get("known") else time.time() - fresh + 60)
         else:
-            _CACHE["at"] = time.time() - TTL + 60
-        return _CACHE["value"]
+            _CACHE["at"] = time.time() - fresh + 60
+        return dict(_CACHE["value"], refresh_s=fresh)
