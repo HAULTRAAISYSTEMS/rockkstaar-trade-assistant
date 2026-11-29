@@ -176,8 +176,25 @@ def judged_gate(name: str, entry: dict | None, threshold: float | None = None) -
             "verified_on": e.get("verified_on")}
 
 
-def evaluate(research: dict | None, fin_gate: dict, *, price: float | None, value_zone: dict | None) -> dict:
+def evaluate(research: dict | None, fin_gate: dict, *, price: float | None, value_zone: dict | None,
+             drafts: dict | None = None) -> dict:
     research = research or {}
+    if drafts:
+        out = evaluate(research, fin_gate, price=price, value_zone=value_zone)
+        pending = [g for g in ("moat", "ceo", "future")
+                   if not out["gates"][g].get("counted") and (drafts.get(g) or {}).get("available")]
+        if pending:
+            trial = dict(research)
+            for g in pending:
+                trial[g] = {"score": drafts[g]["score"], "origin": "investor"}
+            would = evaluate(trial, fin_gate, price=price, value_zone=value_zone)
+            out["draft_preview"] = {"gates": pending, "status": would["status"],
+                                    "scores": {g: drafts[g]["score"] for g in pending}}
+            if out["status"] == "DO NOT BUY" and not any(out["gates"][g]["passed"] is False for g in GATES):
+                labels = ", ".join(GATE_LABELS[g] for g in pending)
+                out["reasons"].append(f"Data drafts ready for {labels} — confirm them to count "
+                                      f"(with the drafts this reads {would['status']}).")
+        return out
     th = {**DEFAULT_PASS, **{k: _f(v) for k, v in (research.get("thresholds") or {}).items() if _f(v) is not None}}
     # Apply the investor-selected financial threshold to the verified score,
     # while preserving the hard red-flag veto.

@@ -41,24 +41,72 @@
     const d = await WA.api('/api/wealth/mcff/' + encodeURIComponent(T));
     AI = !!d.ai_available;
     if (!d.ok) { root.innerHTML = '<section class="wa-card"><p class="wa-msg err">' + WA.esc(d.error || 'Could not load.') + '</p></section>'; return; }
-    M = d; render();
+    M = d; render(); autoDraft();
+  }
+  // AI fills every gate you have not scored yet. Shown as a draft; it counts
+  // only after you press Confirm.
+  let autoDone = false;
+  async function autoDraft(refresh) {
+    if (!AI || (autoDone && !refresh)) return;
+    const open = ['moat', 'ceo', 'future'].filter(g => !M.evaluation.gates[g].counted);
+    if (!open.length) return;
+    autoDone = true;
+    open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.innerHTML = '<span class="wa-ai-busy">✦ AI is reading the filings…</span>'; });
+    const d = await WA.api('/api/wealth/mcff/' + encodeURIComponent(T) + '/autodraft', 'POST', {refresh: !!refresh});
+    if (!d.ok) { open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.textContent = d.error ? 'AI draft unavailable: ' + d.error : ''; }); return; }
+    Object.entries(d.drafts || {}).forEach(([g, x]) => applyAI(g, x));
+  }
+  function applyAI(g, x) {
+    const sec = root.querySelector('.wa-gate[data-g="' + g + '"]');
+    if (!sec || sec.dataset.confirmed) return;
+    sec.classList.add('is-draft'); sec.dataset.unconfirmed = '1';
+    drafted[g] = true;
+    sec.querySelector('[name=evidence]').value = x.evidence || '';
+    sec.querySelector('[name=risks]').value = x.risks || '';
+    if (x.confidence) sec.querySelector('[name=confidence]').value = x.confidence;
+    if (x.score != null) { sec.querySelector('[name=score]').value = x.score; sec.querySelector('[data-score-out]').textContent = (+x.score).toFixed(1); }
+    const tag = sec.querySelector('.wa-origin');
+    const badge = '<span class="wa-origin ai" title="Written by AI from the filings and the data draft. Not counted until you confirm.">AI draft · not counted</span>';
+    if (tag) tag.outerHTML = badge; else sec.querySelector('h2').insertAdjacentHTML('beforeend', badge);
+    let btn = sec.querySelector('[data-confirm]');
+    if (!btn) {
+      sec.querySelector('[name=score]').insertAdjacentHTML('beforebegin', '<button type="button" class="wa-btn is-gold" data-confirm="' + g + '"></button> ');
+      btn = sec.querySelector('[data-confirm]');
+      btn.addEventListener('click', () => confirmDrafts([g]));
+    }
+    btn.textContent = 'Confirm AI draft · ' + (x.score != null ? (+x.score).toFixed(1) : '—');
+    const all = root.querySelector('[data-confirm-all]');
+    const pending = [...root.querySelectorAll('.wa-gate[data-unconfirmed]')].map(e => e.dataset.g);
+    if (all) { all.dataset.confirmAll = JSON.stringify(pending); all.textContent = 'Confirm ' + pending.length + ' AI draft' + (pending.length > 1 ? 's' : ''); }
+    const note = sec.querySelector('[data-draft-note]');
+    if (note) note.innerHTML = (x.check || []).length ? 'Verify before confirming: ' + x.check.map(WA.esc).join(' · ') : '';
   }
   const fmtPct = v => v == null ? '' : (v * 100).toFixed(1);
   function judged(g, n) {
-    const r = (M.research || {})[g] || {}, ev = M.evaluation.gates[g];
+    const saved = (M.research || {})[g] || {}, ev = M.evaluation.gates[g];
+    const D = (M.drafts || {})[g] || {};
+    // No saved score yet: start from the data draft. It shows in the card but
+    // does not count, and nothing of it is saved, until "Confirm" is pressed.
+    const useDraft = saved.score == null && D.available;
+    const r = useDraft ? Object.assign({}, saved, {score: D.score, evidence: D.evidence, risks: D.risk_text, confidence: D.confidence,
+      sources: [{label: 'Fundamentals Engine · SEC filings', url: '/fundamentals?ticker=' + T}]}) : saved;
     const srcs = (r.sources || []).map(s => (s.label && s.url && s.label !== s.url ? s.label + ' | ' : '') + (s.url || s.label)).join('\n');
-    const origin = r.drafted_by_ai ? '<span class="wa-origin ai" title="Started as an AI draft; saved by you">AI draft · reviewed by you</span>' : (ev.counted ? '<span class="wa-origin investor">Your judgment</span>' : '');
-    return '<section class="wa-card wa-gate" data-g="' + g + '"><span class="n">' + n + '/4</span><h2>' + M.labels[g] + origin + '</h2>' +
+    const origin = useDraft ? '<span class="wa-origin draft" title="Scored from the filings. Not counted until you confirm.">Data draft · not counted</span>'
+      : (saved.drafted_by_data && !saved.drafted_by_ai) ? '<span class="wa-origin investor" title="Started from the data draft; confirmed by you">Data draft · confirmed by you</span>'
+      : r.drafted_by_ai ? '<span class="wa-origin ai" title="Started as an AI draft; saved by you">AI draft · reviewed by you</span>' : (ev.counted ? '<span class="wa-origin investor">Your judgment</span>' : '');
+    const sig = useDraft ? '<ul class="wa-sig">' + (D.signals || []).map(x => '<li><span>' + WA.esc(x.text) + '</span><b>+' + x.pts + '</b></li>').join('') + '</ul>' +
+      '<button type="button" class="wa-btn is-gold" data-confirm="' + g + '">Confirm draft · ' + (+D.score).toFixed(1) + '</button> <span class="wa-note">or move the slider, then confirm</span>' : '';
+    return '<section class="wa-card wa-gate' + (useDraft ? ' is-draft' : '') + '" data-g="' + g + '"' + (useDraft ? ' data-unconfirmed="1"' : '') + '><span class="n">' + n + '/4</span><h2>' + M.labels[g] + origin + '</h2>' +
       '<p class="wa-note" style="margin:-4px 0 10px">' + WA.esc(M.prompts[g]) + '</p>' +
       '<div class="wa-gate-score"><b data-score-out>' + (r.score != null ? (+r.score).toFixed(1) : '—') + '</b><span class="' + (ev.passed === true ? 'up' : ev.passed === false ? 'dn' : 'muted') + '">' + (ev.passed === true ? 'passes' : ev.passed === false ? 'fails' : 'not scored') + ' · needs ' + ev.threshold + '</span></div>' +
-      '<input type="range" class="wa-range" min="0" max="10" step="0.5" name="score" value="' + (r.score != null ? r.score : 5) + '" aria-label="' + M.labels[g] + ' score">' +
+      sig + '<input type="range" class="wa-range" min="0" max="10" step="0.5" name="score" value="' + (r.score != null ? r.score : 5) + '" aria-label="' + M.labels[g] + ' score">' +
       '<div class="wa-form" style="grid-template-columns:1fr 1fr;margin-top:8px">' +
       '<label class="wide" style="grid-column:1/-1">Evidence<textarea name="evidence" placeholder="What supports this score?">' + WA.esc(r.evidence || '') + '</textarea></label>' +
       '<label class="wide" style="grid-column:1/-1">Risks<textarea name="risks" style="min-height:60px" placeholder="What would make you wrong?">' + WA.esc(r.risks || '') + '</textarea></label>' +
       '<label class="wide" style="grid-column:1/-1">Sources · one per line, “label | https://…”<textarea name="sources" style="min-height:52px" placeholder="10-K Item 1 | https://www.sec.gov/…">' + WA.esc(srcs) + '</textarea></label>' +
       '<label>Confidence<select name="confidence"><option value="">—</option>' + ['low', 'medium', 'high'].map(c => '<option ' + (r.confidence === c ? 'selected' : '') + '>' + c + '</option>').join('') + '</select></label>' +
       '<label>Last verified<input type="date" name="verified_on" value="' + (r.verified_on || '') + '"></label>' +
-      '</div>' + (AI ? '<button type="button" class="wa-btn" data-draft="' + g + '" style="margin-top:8px">✦ Draft with AI</button><div class="wa-note" data-draft-note></div>' : '') + '</section>';
+      '</div>' + (AI ? '<button type="button" class="wa-btn" data-draft="' + g + '" style="margin-top:8px">✦ Redraft with AI</button><div class="wa-note" data-draft-note></div>' : '') + '</section>';
   }
   function fin() {
     const f = M.evaluation.gates.financials;
@@ -75,7 +123,8 @@
     const ev = M.evaluation, v = ev.valuation, r = M.research || {}, A = M.assumptions;
     let h = '<div class="wa-status-banner ' + CLS[ev.status] + '"><span class="st">' + ev.status + '</span><div class="why"><b>' + WA.esc(M.company || T) + '</b>' +
       (M.price != null ? ' · ' + WA.money(M.price) + ' <span class="muted">(' + WA.esc(M.price_source || '') + (M.price_as_of ? ' · ' + WA.esc(M.price_as_of) : '') + ')</span>' : ' · no price') +
-      '<br>' + ev.reasons.map(WA.esc).join(' ') + '<br><span class="muted">' + WA.esc(v.zone_text) + '</span></div></div>';
+      '<br>' + ev.reasons.map(WA.esc).join(' ') + '<br><span class="muted">' + WA.esc(v.zone_text) + '</span></div>' +
+      (ev.draft_preview ? '<button type="button" class="wa-btn is-gold" data-confirm-all=\'' + JSON.stringify(ev.draft_preview.gates) + '\'>Confirm ' + ev.draft_preview.gates.length + ' draft' + (ev.draft_preview.gates.length > 1 ? 's' : '') + ' → ' + WA.esc(ev.draft_preview.status) + '</button>' : '') + '</div>';
     h += '<form id="mf"><div class="wa-gates">' + judged('moat', 1) + judged('ceo', 2) + fin() + judged('future', 4) + '</div>';
     h += '<div class="wa-two" style="margin-top:12px"><section class="wa-card"><h2>Buy zone <small>yours overrides the app\'s value zone</small></h2>' +
       '<div class="wa-form" style="grid-template-columns:1fr 1fr"><label>Buy up to<input name="buy_high" inputmode="decimal" value="' + (r.buy_high || '') + '" placeholder="e.g. 130"></label><label>Floor (re-check below)<input name="buy_low" inputmode="decimal" value="' + (r.buy_low || '') + '" placeholder="optional"></label></div>' +
@@ -89,16 +138,34 @@
     root.innerHTML = h;
     root.querySelectorAll('.wa-gate input[type=range]').forEach(rg => rg.addEventListener('input', () => { rg.closest('.wa-gate').querySelector('[data-score-out]').textContent = (+rg.value).toFixed(1); rg.dataset.touched = '1'; }));
     root.querySelectorAll('[data-draft]').forEach(b => b.addEventListener('click', () => draft(b)));
+    root.querySelectorAll('[data-confirm]').forEach(b => b.addEventListener('click', () => confirmDrafts([b.dataset.confirm])));
+    const all = root.querySelector('[data-confirm-all]');
+    if (all) all.addEventListener('click', () => confirmDrafts(JSON.parse(all.dataset.confirmAll)));
     document.getElementById('mf').addEventListener('submit', save);
+  }
+  function confirmDrafts(gates) {
+    gates.forEach(g => {
+      const sec = root.querySelector('.wa-gate[data-g="' + g + '"]');
+      if (!sec) return;
+      delete sec.dataset.unconfirmed; sec.dataset.confirmed = '1';
+      sec.querySelector('[name=score]').dataset.touched = '1';
+      if (!sec.querySelector('[name=verified_on]').value) sec.querySelector('[name=verified_on]').value = new Date().toISOString().slice(0, 10);
+    });
+    document.getElementById('mf').requestSubmit();
   }
   function gateData(g) {
     const sec = root.querySelector('.wa-gate[data-g="' + g + '"]'), r = (M.research || {})[g] || {};
+    if (sec.dataset.unconfirmed) {
+      // A draft the investor has not confirmed: keep what was saved before (nothing).
+      if (!sec.querySelector('[name=score]').dataset.touched) return Object.assign({}, r, {origin: 'investor', score: r.score ?? null});
+    }
     const rg = sec.querySelector('[name=score]');
     const touched = rg.dataset.touched || r.score != null;
     return {score: touched ? +rg.value : null, evidence: sec.querySelector('[name=evidence]').value, risks: sec.querySelector('[name=risks]').value,
       sources: sec.querySelector('[name=sources]').value.split('\n').map(x => x.trim()).filter(Boolean).map(x => { const p = x.split('|'); return p.length > 1 ? {label: p[0].trim(), url: p.slice(1).join('|').trim()} : {label: x, url: x}; }),
       confidence: sec.querySelector('[name=confidence]').value || null, verified_on: sec.querySelector('[name=verified_on]').value || null,
-      origin: 'investor', drafted_by_ai: !!(drafted[g] || r.drafted_by_ai)};
+      origin: 'investor', drafted_by_ai: !!(drafted[g] || r.drafted_by_ai),
+      drafted_by_data: !!(sec.dataset.confirmed || sec.dataset.unconfirmed || r.drafted_by_data)};
   }
   async function save(e) {
     e.preventDefault();
