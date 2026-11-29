@@ -346,3 +346,17 @@
 .wa-ai-run select.wa-input { width: auto; min-height: 34px; padding: 4px 8px; }
 .wa-ai-run [data-budget] { margin: 0; white-space: nowrap; }
 .wa-link { background: none; border: 0; padding: 0; color: var(--gold, #d4af37); font: inherit; font-weight: 700; cursor: pointer; text-decoration: underline dotted; }
+
+/* M.C.F.F. scenarios: fits its card, years presets, live save state */
+.wa-scen-t { width: 100%; }
+.wa-scen-t th, .wa-scen-t td { white-space: nowrap; }
+.wa-scen-t .wa-input { width: 62px; min-height: 30px; padding: 4px 8px; }
+.wa-scen-t th, .wa-scen-t td { padding: 8px 6px !important; }
+.wa-scen-t td:nth-child(n+4), .wa-scen-t th:nth-child(n+4) { text-align: right; }
+.wa-scen-case { font-weight: 700; }
+.wa-scen-years { display: flex !important; flex-wrap: wrap; align-items: flex-end; gap: 8px; }
+.wa-scen-years label { width: 110px; }
+.wa-chip { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--elite-border, #28475f); background: transparent; color: inherit; font: 700 12px var(--font-mono, monospace); cursor: pointer; min-height: 34px; }
+.wa-chip.is-on { border-color: #2ef59a; color: #2ef59a; background: rgba(46, 245, 154, .08); }
+.wa-scen-msg { font-style: normal; }
+.wa-scen-msg.ok { color: #2ef59a; } .wa-scen-msg.bad { color: #ff6b6b; }

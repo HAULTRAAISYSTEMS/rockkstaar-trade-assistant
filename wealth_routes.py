@@ -1585,6 +1585,22 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         wealth_store.save_research(user_id, t, data)
         return jsonify({"ok": True, **mcff_for(user_id, t, data)})
 
+    @bp.post("/api/wealth/mcff/<ticker>/assumptions")
+    def mcff_save_assumptions(ticker):
+        """Scenario inputs only. Saved on their own so changing the years or a
+        growth rate never touches (or confirms) the gate write-ups."""
+        user_id = uid()
+        t = _tk(ticker)
+        prev = wealth_store.get_research(user_id, t) or {}
+        merged = wealth_mcff.clean_research({**prev, "assumptions": request.get_json(silent=True) or {}})
+        # Keep the gates exactly as stored (clean_research would re-stamp them).
+        for k in ("moat", "ceo", "future"):
+            if k in prev:
+                merged[k] = prev[k]
+        wealth_store.save_research(user_id, t, merged)
+        m = mcff_for(user_id, t, merged, fair=False)
+        return jsonify({"ok": True, "assumptions": m["assumptions"], "scenarios": m["scenarios"]})
+
     @bp.delete("/api/wealth/mcff/<ticker>")
     def mcff_delete(ticker):
         wealth_store.delete_research(uid(), _tk(ticker))

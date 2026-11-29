@@ -676,3 +676,23 @@ def test_research_gaps_get_their_own_draft(env, monkeypatch):
     assert d["ok"] and set(d["drafts"]) == {"moat", "ceo", "future"}
     src = open("wealth_routes.py", encoding="utf-8").read()
     assert "missing = [g for g in want if g not in out]" in src and "_real_drafts(" in src
+
+
+def test_scenario_years_save_on_their_own(env):
+    """Changing the years (or a growth rate) saves and recalculates without
+    touching the gate write-ups."""
+    app, *_ = env
+    a = client(app, 1)
+    a.post("/api/wealth/mcff/KLAC", json={"moat": {"score": 8, "evidence": "mine", "origin": "investor"},
+                                          "assumptions": {"years": 5, "growth": {"base": 0.10}, "exit_pe": {"base": 25}}})
+    five = a.get("/api/wealth/mcff/KLAC").get_json()
+    base5 = next(s for s in five["scenarios"] if s["case"] == "base")
+    d = a.post("/api/wealth/mcff/KLAC/assumptions", json={"years": 10, "growth": {"base": 0.10}, "exit_pe": {"base": 25}}).get_json()
+    base10 = next(s for s in d["scenarios"] if s["case"] == "base")
+    assert d["ok"] and d["assumptions"]["years"] == 10 and base10["years"] == 10
+    assert base10["price_target"] > base5["price_target"]
+    after = a.get("/api/wealth/mcff/KLAC").get_json()
+    assert after["assumptions"]["years"] == 10
+    assert after["research"]["moat"]["evidence"] == "mine" and after["research"]["moat"]["score"] == 8
+    panel = open("templates/_mcff_panel.html", encoding="utf-8").read()
+    assert "function scenarioInput()" in panel and "/assumptions'" in panel and "data-years" in panel
