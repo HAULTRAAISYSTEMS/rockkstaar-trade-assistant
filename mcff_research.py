@@ -23,13 +23,42 @@ import re
 GATES = ("moat", "ceo", "future")
 MAX_SEARCHES = 3
 
+# Cost. Web search pulls whole pages into the model's input, so searches
+# and the model's input price drive the bill. "quick" (the default) uses
+# Haiku and two targeted searches; "deep" uses Sonnet and three.
+DEPTHS = {
+    "quick": {"model": "claude-haiku-5-5", "searches": 2, "label": "Quick (Haiku)"},
+    "deep": {"model": "claude-sonnet-5-5", "searches": 3, "label": "Deep (Sonnet)"},
+}
+# USD per million tokens (input, output); Haiku's rate is for prompts up to
+# 100k tokens, which these runs stay under.
+PRICES = {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.0, 10.0),
+          "claude-sonnet-4-6": (3.0, 15.0)}
+SEARCH_PRICE = 0.01
+ESTIMATE = {"quick": 0.03, "deep": 0.20}
+
+
+def cost(model: str, usage) -> float:
+    """Dollars for one response, from its usage block."""
+    if usage is None:
+        return 0.0
+    get = (lambda k: getattr(usage, k, None)) if not isinstance(usage, dict) else usage.get
+    pin, pout = PRICES.get(model, (3.0, 15.0))
+    tokens_in = sum(int(get(k) or 0) for k in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"))
+    tokens_out = int(get("output_tokens") or 0)
+    stu = get("server_tool_use")
+    searches = 0
+    if stu is not None:
+        searches = int((stu.get("web_search_requests") if isinstance(stu, dict) else getattr(stu, "web_search_requests", 0)) or 0)
+    return round(tokens_in / 1e6 * pin + tokens_out / 1e6 * pout + searches * SEARCH_PRICE, 4)
+
 SYSTEM = ("You are a careful equity research analyst writing for an individual investor. "
           "Prefer the company's own filings and earnings releases and reputable financial press. "
           "Never invent figures, dates or quotes. If a fact is not in the app's data or a source "
           "you found, say it is unverified.")
 
 
-def prompt(ticker: str, m: dict, labels: dict, prompts: dict) -> str:
+def prompt(ticker: str, m: dict, labels: dict, prompts: dict, searches: int = MAX_SEARCHES) -> str:
     fin = ((m.get("evaluation") or {}).get("gates") or {}).get("financials") or {}
     facts = [f"- {e['label']}: {e['value']}" for e in fin.get("evidence") or []][:22]
     drafts = []
@@ -47,7 +76,9 @@ APP DATA DRAFTS (numbers only):
 {chr(10).join(drafts) or '- none'}
 
 TASK
-Use web search (at most {MAX_SEARCHES} searches) for the company's latest earnings release, 10-K and proxy.
+Use web search sparingly (at most {searches} searches). The app data above already covers the financials, so
+search first for the company's latest quarterly earnings release, and only if needed for its proxy statement
+(insider ownership, pay) or the 10-K risk factors.
 Then grade three gates:
 - moat: {prompts['moat']}
 - ceo: {prompts['ceo']}
@@ -118,9 +149,13 @@ def parse(content, valid_conf=("low", "medium", "high")) -> dict:
             "error": None if gates else "The AI returned no usable grades."}
 
 
-def run(client, model: str, ticker: str, m: dict, labels: dict, prompts: dict) -> dict:
+def run(client, model: str, ticker: str, m: dict, labels: dict, prompts: dict,
+        searches: int = MAX_SEARCHES) -> dict:
     resp = client.messages.create(
-        model=model, max_tokens=2000, system=SYSTEM,
-        tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": MAX_SEARCHES}],
-        messages=[{"role": "user", "content": prompt(ticker, m, labels, prompts)}])
-    return parse(resp.content)
+        model=model, max_tokens=1800, system=SYSTEM,
+        tools=[{"type": "web_search_20250305", "name": "web_search", "max_uses": searches}],
+        messages=[{"role": "user", "content": prompt(ticker, m, labels, prompts, searches)}])
+    out = parse(resp.content)
+    out["cost"] = cost(model, getattr(resp, "usage", None))
+    out["model"] = model
+    return out

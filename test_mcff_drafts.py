@@ -70,7 +70,7 @@ def test_autodraft_fills_unscored_gates_once_and_caches(monkeypatch):
         return {"score": 7.0, "evidence": "e", "risks": "r", "confidence": "low", "check": []}, None
     monkeypatch.setattr(wealth_routes, "_anthropic_draft", fake)
     src = open("wealth_routes.py", encoding="utf-8").read()
-    assert '"/api/wealth/mcff/<ticker>/autodraft"' in src and "12 * 3600" in src
+    assert '"/api/wealth/mcff/<ticker>/autodraft"' in src and "7 * 86400" in src and "cache_only" in src
     panel = open("templates/_mcff_panel.html", encoding="utf-8").read()
     assert "autodraft" in panel and "Confirm AI draft" in panel and "data-unconfirmed" in panel
 
