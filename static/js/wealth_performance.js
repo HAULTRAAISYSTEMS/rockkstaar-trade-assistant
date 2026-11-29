@@ -102,6 +102,12 @@
 
   function renderOpenPositions(data) {
     const positions = get("open-positions");
+    const asOfSrc = data.sync.as_of.at(-1);
+    const srcs = data.position.quote_sources;
+    const srcLabel = [asOfSrc ? "Schwab snapshot " + time(asOfSrc) : "",
+      srcs.some(source => source.source !== "Schwab") ? "Ledger and quotes" : ""].filter(Boolean).join(" · ");
+    if (get("open-source")) get("open-source").textContent = srcLabel;
+    if (!positions) return;   // the Holdings card in Outlook now carries positions
     positions.replaceChildren();
     const rows = data.position.holdings;
     if (!rows.length) emptyTable(positions, 7, "No open positions available in this view.");
@@ -136,6 +142,11 @@
     const brokerHistory = data.reconciliation || [];
     get("readiness-status").textContent = data.history.ok ? "Verified history through " + data.history.end
       : (data.history.reason || "Select an account below to see what its ledger needs.");
+    // The drawer stays one line while history reconciles; it opens itself the
+    // first time something needs attention.
+    const drawer = get("history-readiness");
+    drawer.classList.toggle("is-ok", Boolean(data.history.ok));
+    if (!data.history.ok && !drawer.dataset.autoOpened) { drawer.open = true; drawer.dataset.autoOpened = "1"; }
     const firstBlocked = brokerHistory.find(needsHistory);
     for (const check of brokerHistory) {
       const details = document.createElement("details");
@@ -291,6 +302,7 @@
     }
     allocation.push(["Cash & Sweep", p.cash, null]);
     const list = get("allocation");
+    if (!list) return;    // allocation now lives in Outlook → Mix & Concentration
     list.replaceChildren();
     const bands = [];
     let position = 0;
@@ -806,6 +818,7 @@
     link.addEventListener("click", () => {
       const blocker = get("reconciliation").querySelector("[data-needs-review]");
       if (blocker) blocker.open = true;
+      get("history-readiness").open = true;
       get("history-readiness").focus({preventScroll: true});
     });
   });

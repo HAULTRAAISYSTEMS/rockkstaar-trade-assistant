@@ -585,3 +585,23 @@ def test_performance_page_has_the_outlook_and_cash_fix():
     assert 'id="pc-outlook"' in tpl and "js/wealth_outlook.js" in tpl and 'id="po-cone"' in tpl
     js = open("static/js/wealth_performance.js", encoding="utf-8").read()
     assert "pc-fix-cash" in js and 'type: "DEPOSIT"' in js and "window.confirm(" in js
+
+
+def test_performance_page_is_trimmed_without_losing_data_hooks():
+    """Duplicates are gone; every element the scripts still write to remains."""
+    tpl = open("templates/wealth_performance.html", encoding="utf-8").read()
+    for gone in ("Open Positions", "Long-Term Investing", "Active Trading",
+                 "Holdings &amp; Concentration", "Holdings & Concentration",
+                 "Performance vs. S&amp;P 500", "Portfolio Allocation"):
+        assert gone not in tpl, gone
+    # History is a drawer; the planner lives inside Goals & Contributions.
+    assert '<details class="pc-panel pc-readiness pc-drawer" id="pc-history-readiness"' in tpl
+    goals = tpl[tpl.index('po-goals'):tpl.index('po-stress')]
+    assert 'id="pc-contribution-planner"' in goals and 'id="pc-plan-year"' in goals
+    for hook in ("pc-reconciliation", "pc-readiness-status", "pc-import-account", "pc-recent-rows",
+                 "pc-chart", "pc-periods", "pc-heatmap", "pc-attribution", "pc-yearly-returns",
+                 "pc-goal-history", "pc-contribution-progress", "pc-return-progress",
+                 "pc-funding-months", "pc-sources", "pc-open-source"):
+        assert f'id="{hook}"' in tpl, hook
+    js = open("static/js/wealth_performance.js", encoding="utf-8").read()
+    assert "if (!positions) return;" in js and "if (!list) return;" in js

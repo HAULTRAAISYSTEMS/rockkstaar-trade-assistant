@@ -153,13 +153,21 @@
     fetch(root.dataset.holdingsApi + (q ? "?" + q : ""), { credentials: "same-origin", cache: "no-store" })
       .then(r => r.ok ? r.json() : null).then(d => {
         const body = $("po-holdings");
-        if (!d || !d.ok || !d.holdings.length) { body.innerHTML = '<tr><td colspan="7" class="po-muted">No holdings.</td></tr>'; return; }
+        if (!d || !d.ok || !d.holdings.length) { body.innerHTML = '<tr><td colspan="9" class="po-muted">No holdings.</td></tr>'; return; }
         const model = {}; (data && data.holdings || []).forEach(h => model[h.ticker] = h);
         body.innerHTML = d.holdings.map(h => {
           const m = model[h.ticker] || {};
           const zone = h.zone ? `<span class="po-zone is-${esc(h.zone_tone || "")}">${esc(h.zone)}</span>` : "—";
           const need = h.implied_fmt ? `<b class="po-word is-${esc(h.tone || "")}">${esc(h.implied_fmt)}</b><small>${esc(h.word || "")}</small>` : "—";
-          return `<tr><th scope="row">${esc(h.ticker)}</th><td>${h.weight != null ? Math.round(h.weight * 100) + "%" : "—"}</td>` +
+          const val = h.value != null ? h.value : m.value;
+          const pl = (val != null && m.cost != null) ? val - m.cost : null;
+          const plCell = pl == null ? "—" : `<b class="${pl >= 0 ? "po-up" : "po-dn"}">${pl >= 0 ? "+" : "−"}${money(Math.abs(pl))}</b>` +
+            (h.return_pct != null ? `<small>${pct(h.return_pct / 100)}</small>` : "");
+          const stockTpl = (document.getElementById("performance-center") || {dataset: {}}).dataset.stock;
+          const href = stockTpl ? stockTpl.replace("__TICKER__", encodeURIComponent(h.ticker)) : null;
+          const name = href ? `<a href="${esc(href)}">${esc(h.ticker)}</a>` : esc(h.ticker);
+          return `<tr><th scope="row">${name}</th><td>${val != null ? money(val) : "—"}</td><td class="po-plc">${plCell}</td>` +
+            `<td>${h.weight != null ? Math.round(h.weight * 100) + "%" : "—"}</td>` +
             `<td>${pct(m.mu)}</td><td>${pct(m.vol, 0, false)}</td><td>${zone}</td><td>${need}</td><td>${esc(h.delivered_fmt || "—")}</td></tr>`;
         }).join("");
       }).catch(() => {});

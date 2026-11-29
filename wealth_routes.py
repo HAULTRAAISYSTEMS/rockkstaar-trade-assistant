@@ -792,7 +792,11 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         cash = wealth_calc._f(position.get("cash")) or 0.0
         contrib = wealth_calc._f(request.args.get("contribution"))
         if contrib is None or not 0 <= contrib <= 1e8:
-            contrib = wealth_calc._f(goal.get("contribution")) or 0.0
+            # Same goal the page header shows: the saved one, else the
+            # performance default, so the two never disagree.
+            import wealth_performance as _wp
+            contrib = (wealth_calc._f(goal.get("contribution"))
+                       or wealth_calc._f(_wp.DEFAULT_GOAL.get("contribution")) or 0.0)
         if not holdings and cash <= 0:
             return jsonify(ok=False, error="No holdings or cash to project yet.")
         bars = {h["ticker"]: outlook_bars(h["ticker"]) for h in holdings}
