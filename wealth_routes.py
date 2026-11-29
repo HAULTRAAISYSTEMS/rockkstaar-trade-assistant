@@ -1619,21 +1619,24 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
 
     _JOBS_LOCK = threading.Lock()
 
-    def _ai_work(t, m, want):
+    def _ai_work(t, m, want, depth="quick"):
         """The slow part (30-60 s with web search). Runs off the request, so
         no gateway or worker timeout can cut it off."""
         import time as _time
         notes, sources, why = [], [], None
         if not ai_draft:
-            res = _anthropic_research(t, m)
+            res = _anthropic_research(t, m, depth)
+            spent = float(res.get("cost") or 0)
             if res.get("ok"):
                 out = {g: dict(res["drafts"][g], notes=res.get("notes") or []) for g in want if g in res["drafts"]}
                 if out:
                     return {"ok": True, "drafts": out, "notes": res.get("notes") or [],
-                            "sources": res.get("sources") or [], "research": True}
+                            "sources": res.get("sources") or [], "research": True,
+                            "cost": spent, "model": res.get("model"), "depth": depth}
             why = res.get("error")
-            if why and "ANTHROPIC_API_KEY" in why:
-                return {"ok": False, "drafts": {}, "error": why}
+            # Key, billing or permission problems will fail the quick drafts too: stop here.
+            if why and any(w in why for w in ("ANTHROPIC_API_KEY", "credit balance", "rejected", "not allowed")):
+                return {"ok": False, "drafts": {}, "error": why, "cost": spent}
         drafter = ai_draft or _anthropic_draft
 
         def one(g):
@@ -1644,13 +1647,43 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                 return g, (None, _ai_error(exc))
         with ThreadPoolExecutor(max_workers=3) as pool:
             results = list(pool.map(one, want))
-        out = {}
+        out, spent = {}, 0.0
         for g, (d, reason) in results:
             if d:
+                spent += float(d.pop("cost", 0) or 0)
                 out[g] = d
             else:
                 why = reason or why
-        return {"ok": bool(out), "drafts": out, "error": None if out else (why or "No draft.")}
+        return {"ok": bool(out), "drafts": out, "error": None if out else (why or "No draft."), "cost": round(spent, 4)}
+
+    def _ai_budget(user_id):
+        """Today's AI spend (New York day) and the user's daily limit."""
+        import database as _db
+        import mcff_research
+        from datetime import datetime as _dt
+        from zoneinfo import ZoneInfo
+        midnight = _dt.now(ZoneInfo("America/New_York")).replace(hour=0, minute=0, second=0, microsecond=0)
+        spent = wealth_store.ai_spend_since(user_id, midnight.timestamp())
+        try:
+            cap = float(_db.get_user_setting(user_id, "mcff_ai_cap", "1.00") or 1.0)
+        except (TypeError, ValueError):
+            cap = 1.0
+        return {"spent": round(spent, 4), "cap": cap, "estimate": mcff_research.ESTIMATE,
+                "depths": {k: v["label"] for k, v in mcff_research.DEPTHS.items()}}
+
+    @bp.route("/api/wealth/mcff/ai-budget", methods=["GET", "POST"])
+    def mcff_ai_budget():
+        import database as _db
+        user_id = uid()
+        if request.method == "POST":
+            try:
+                cap = float((request.get_json(silent=True) or {}).get("cap"))
+            except (TypeError, ValueError):
+                return jsonify({"ok": False, "error": "Enter a dollar amount."}), 400
+            if not 0.10 <= cap <= 50:
+                return jsonify({"ok": False, "error": "Daily limit must be between $0.10 and $50."}), 400
+            _db.set_user_setting(user_id, "mcff_ai_cap", f"{cap:.2f}")
+        return jsonify({"ok": True, **_ai_budget(user_id)})
 
     _FAIR_CACHE: dict = {}
 
@@ -1674,7 +1707,8 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
     def mcff_autodraft(ticker):
         """Start (or reuse) AI research for the judged gates. Returns at once:
         {pending, job} while it runs; the page polls the status route.
-        Results are kept 12 hours. Drafts never count until confirmed."""
+        Results are kept 7 days. Page loads only read that cache (cache_only):
+        a paid run starts only from a button. Drafts never count until confirmed."""
         import time as _time
         import uuid as _uuid
         user_id = uid()
@@ -1688,20 +1722,30 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         if not want:
             return jsonify({"ok": True, "drafts": {}})
         now = _time.time()
+        depth = body.get("depth") if body.get("depth") in ("quick", "deep") else "quick"
+        # Filings change once a quarter: a run is reused for 7 days unless
+        # "Run AI research" asks for a fresh one.
         if not body.get("refresh"):
-            cached = wealth_store.ai_job_latest(user_id, t, now - 12 * 3600)
+            cached = wealth_store.ai_job_latest(user_id, t, now - 7 * 86400)
             if cached and all(g in cached for g in want):
                 return jsonify({"ok": True, "drafts": {g: cached[g] for g in want}, "cached": True})
+        if body.get("cache_only"):
+            return jsonify({"ok": False, "none": True, "budget": _ai_budget(user_id)})
         with _JOBS_LOCK:
             running = wealth_store.ai_job_running(user_id, t, now - 300)
             if running:
                 return jsonify({"ok": False, "pending": True, "job": running})
+            budget = _ai_budget(user_id)
+            if budget["spent"] + budget["estimate"][depth] > budget["cap"]:
+                return jsonify({"ok": False, "budget": budget, "error":
+                                f"Daily AI limit reached: ${budget['spent']:.2f} of ${budget['cap']:.2f} spent today. "
+                                "Raise the limit beside the Run AI research button, or try tomorrow."})
             jid = _uuid.uuid4().hex[:12]
             wealth_store.ai_job_start(jid, user_id, t, now)
 
         def run():
             try:
-                res = _ai_work(t, m, want)
+                res = _ai_work(t, m, want, depth)
             except Exception as exc:
                 logger.warning("mcff ai job %s: %s", t, exc)
                 res = {"ok": False, "drafts": {}, "error": _ai_error(exc)}
@@ -1965,8 +2009,9 @@ def _ai_error(exc) -> str:
     return f"{head} ({name}: {msg[:180]})"
 
 
-def _anthropic_research(ticker: str, m: dict) -> dict:
-    """Web-search research run for all three judged gates (mcff_research)."""
+def _anthropic_research(ticker: str, m: dict, depth: str = "quick") -> dict:
+    """Web-search research run for all three judged gates (mcff_research).
+    depth "quick" = Haiku + 2 searches (about 3 cents), "deep" = Sonnet + 3."""
     import os
     key = os.environ.get("ANTHROPIC_API_KEY")
     if not key:
@@ -1978,11 +2023,14 @@ def _anthropic_research(ticker: str, m: dict) -> dict:
         # One attempt with a hard ceiling, so a slow search can't hold the card
         # for minutes; the quick per-card drafts are the fallback after it.
         client = anthropic.Anthropic(api_key=key, timeout=90.0, max_retries=0)
-        model = os.environ.get("MCFF_MODEL") or "claude-sonnet-5-5"
+        spec = mcff_research.DEPTHS.get(depth) or mcff_research.DEPTHS["quick"]
+        model = (os.environ.get("MCFF_MODEL_DEEP") if depth == "deep" else os.environ.get("MCFF_MODEL")) or spec["model"]
         try:
-            return mcff_research.run(client, model, ticker, m, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS)
+            return mcff_research.run(client, model, ticker, m, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS,
+                                     searches=spec["searches"])
         except anthropic.NotFoundError:
-            return mcff_research.run(client, MODEL, ticker, m, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS)
+            return mcff_research.run(client, MODEL, ticker, m, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS,
+                                     searches=spec["searches"])
     except Exception as exc:
         logger.warning("mcff research %s: %s", ticker, exc)
         return {"ok": False, "error": _ai_error(exc)}
@@ -2022,9 +2070,17 @@ Write JSON only, with keys:
   "confidence": "low", "medium" or "high" — low unless the verified facts carry it.
   "check": 2 or 3 specific things the investor should verify, each naming where (e.g. "the latest 10-K, Item 1A", "the proxy statement's insider ownership table")."""
     client = anthropic.Anthropic(api_key=key, timeout=45.0, max_retries=0)
-    resp = client.messages.create(model=MODEL, max_tokens=900,
-                                  system="You draft investment research notes for an individual investor. You are careful, plain-spoken, and you never fabricate data or sources.",
-                                  messages=[{"role": "user", "content": prompt}])
+    import mcff_research
+    draft_model = os.environ.get("MCFF_MODEL") or mcff_research.DEPTHS["quick"]["model"]
+    try:
+        resp = client.messages.create(model=draft_model, max_tokens=900,
+                                      system="You draft investment research notes for an individual investor. You are careful, plain-spoken, and you never fabricate data or sources.",
+                                      messages=[{"role": "user", "content": prompt}])
+    except anthropic.NotFoundError:
+        draft_model = MODEL
+        resp = client.messages.create(model=MODEL, max_tokens=900,
+                                      system="You draft investment research notes for an individual investor. You are careful, plain-spoken, and you never fabricate data or sources.",
+                                      messages=[{"role": "user", "content": prompt}])
     text = "".join(getattr(b, "text", "") for b in resp.content).strip()
     match = re.search(r"\{.*\}", text, re.S)
     if not match:
@@ -2041,4 +2097,5 @@ Write JSON only, with keys:
     return {"score": score, "evidence": str(out.get("evidence") or "")[:3000],
             "risks": str(out.get("risks") or "")[:1500],
             "confidence": out.get("confidence") if out.get("confidence") in wealth_mcff.CONFIDENCE else "low",
-            "check": [str(c)[:300] for c in check][:4] if isinstance(check, list) else []}, None
+            "check": [str(c)[:300] for c in check][:4] if isinstance(check, list) else [],
+            "cost": mcff_research.cost(draft_model, getattr(resp, "usage", None))}, None

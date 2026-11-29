@@ -41,14 +41,34 @@
     const d = await WA.api('/api/wealth/mcff/' + encodeURIComponent(T));
     AI = !!d.ai_available;
     if (!d.ok) { root.innerHTML = '<section class="wa-card"><p class="wa-msg err">' + WA.esc(d.error || 'Could not load.') + '</p></section>'; return; }
-    M = d; render(); autoDraft(); if (!FAIR) loadFair();
+    M = d; render(); autoDraft(false, false, true); loadBudget(); if (!FAIR) loadFair();
   }
   // AI fills every gate you have not scored yet. Shown as a draft; it counts
   // only after you press Confirm.
   let autoDone = false;
-  async function autoDraft(refresh, all) {
-    if (!AI || (autoDone && !refresh)) return;
+  // AI spend today vs the daily limit, shown beside the Run button.
+  let BUDGET = null;
+  function depthNow() { const s = root.querySelector('[data-depth]'); return s ? s.value : 'quick'; }
+  function showBudget() {
+    const el = root.querySelector('[data-budget]'), rr = root.querySelector('[data-research]');
+    if (rr && BUDGET) rr.textContent = '✦ Run AI research (~$' + BUDGET.estimate[depthNow()].toFixed(2) + ')';
+    if (!el || !BUDGET) return;
+    el.innerHTML = 'AI today <b>$' + BUDGET.spent.toFixed(2) + '</b> of <button type="button" class="wa-link" data-cap>$' + BUDGET.cap.toFixed(2) + '</button>';
+    el.querySelector('[data-cap]').addEventListener('click', async () => {
+      const v = prompt('Daily AI spending limit in dollars (0.10 – 50):', BUDGET.cap.toFixed(2));
+      if (v == null) return;
+      const d = await WA.api('/api/wealth/mcff/ai-budget', 'POST', {cap: v});
+      if (d.ok) { BUDGET = d; showBudget(); } else alert(d.error);
+    });
+  }
+  async function loadBudget() {
+    if (!AI) return;
+    try { const d = await WA.api('/api/wealth/mcff/ai-budget', 'GET'); if (d.ok) { BUDGET = d; showBudget(); } } catch (e) {}
+  }
+  // cacheOnly (page load): show research already paid for, never start a run.
+  async function autoDraft(refresh, all, cacheOnly) {
     const only = Array.isArray(all) ? all : null;
+    if (!AI || (autoDone && !refresh && !only)) return;
     // Unscored gates, and gates confirmed from a numbers-only draft: those
     // never answered the qualitative half of the question (switching costs,
     // insider ownership, disruption risk), so the AI researches them too.
@@ -56,9 +76,13 @@
     const open = only || ['moat', 'ceo', 'future'].filter(g => all || !M.evaluation.gates[g].counted || numbersOnly(g));
     if (!open.length) return;
     autoDone = true;
-    open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.innerHTML = '<span class="wa-ai-busy">✦ AI is researching — filings, latest earnings release, 10-K… (about 30 seconds)</span>'; });
     const base = '/api/wealth/mcff/' + encodeURIComponent(T) + '/autodraft';
-    let d = await WA.api(base, 'POST', {refresh: !!refresh, all: all === true, gates: only || open});
+    if (!cacheOnly) open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.innerHTML = '<span class="wa-ai-busy">✦ AI is researching — filings, latest earnings release, 10-K… (about 30 seconds)</span>'; });
+    let d = await WA.api(base, 'POST', {refresh: !!refresh, all: all === true, gates: only || open, depth: depthNow(), cache_only: !!cacheOnly});
+    if (d.none) {
+      open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n && !n.textContent) n.innerHTML = '<span class="muted">No AI research yet — press ✦ Run AI research above.</span>'; });
+      return;
+    }
     // The research runs on the server in the background; check every 3 s.
     const t0 = Date.now();
     const job = d.job;
@@ -73,8 +97,10 @@
       catch (e) { if (++misses > 5) d = {ok: false, error: 'Lost contact with the server — reload the page.'}; else d = {pending: true, job}; }
     }
     if (d.pending) d = {ok: false, error: 'Still running after 4 minutes — reload the page in a minute; the result is kept when it finishes.'};
+    if (d.budget) { BUDGET = d.budget; showBudget(); }
     if (!d.ok) { open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.textContent = d.error ? 'AI draft unavailable: ' + d.error : ''; }); return; }
     Object.entries(d.drafts || {}).forEach(([g, x]) => applyAI(g, x));
+    if (!d.cached) loadBudget();
     // Notes are about the company, not one gate: show them once, above the cards.
     const notes = d.notes || (Object.values(d.drafts || {})[0] || {}).notes || [];
     showNotes(notes);
@@ -202,7 +228,8 @@
     let h = '<div class="wa-status-banner ' + CLS[ev.status] + '"><span class="st">' + ev.status + '</span><div class="why"><b>' + WA.esc(M.company || T) + '</b>' +
       (M.price != null ? ' · ' + WA.money(M.price) + ' <span class="muted">(' + WA.esc(M.price_source || '') + (M.price_as_of ? ' · ' + WA.esc(M.price_as_of) : '') + ')</span>' : ' · no price') +
       '<br>' + ev.reasons.map(WA.esc).join(' ') + '<br><span class="muted">' + WA.esc(v.zone_text) + '</span></div>' +
-      (AI ? '<button type="button" class="wa-btn" data-research>✦ Run AI research</button>' : '') +
+      (AI ? '<div class="wa-ai-run"><select class="wa-input" data-depth title="Quick uses Claude Haiku; Deep uses Claude Sonnet"><option value="quick">Quick · Haiku</option><option value="deep">Deep · Sonnet</option></select>' +
+        '<button type="button" class="wa-btn" data-research>✦ Run AI research</button><span class="wa-note" data-budget></span></div>' : '') +
       (ev.draft_preview ? '<button type="button" class="wa-btn is-gold" data-confirm-all=\'' + JSON.stringify(ev.draft_preview.gates) + '\'>Confirm ' + ev.draft_preview.gates.length + ' draft' + (ev.draft_preview.gates.length > 1 ? 's' : '') + ' → ' + WA.esc(ev.draft_preview.status) + '</button>' : '') + '</div>';
     h += fairCard();
     h += '<form id="mf"><div class="wa-gates">' + judged('moat', 1) + judged('ceo', 2) + fin() + judged('future', 4) + '</div>';
@@ -220,12 +247,15 @@
     root.querySelectorAll('[data-draft]').forEach(b => b.addEventListener('click', () => {
       b.disabled = true;
       const sec = b.closest('.wa-gate'); delete sec.dataset.confirmed;
-      autoDraft(true, [b.dataset.draft]).finally(() => { b.disabled = false; });
+      autoDraft(false, [b.dataset.draft]).finally(() => { b.disabled = false; });
     }));
     root.querySelectorAll('[data-confirm]').forEach(b => b.addEventListener('click', () => confirmDrafts([b.dataset.confirm])));
     const all = root.querySelector('[data-confirm-all]');
     if (all) all.addEventListener('click', () => confirmDrafts(JSON.parse(all.dataset.confirmAll)));
     const rr = root.querySelector('[data-research]');
+    const dp = root.querySelector('[data-depth]');
+    if (dp) dp.addEventListener('change', showBudget);
+    showBudget();
     if (rr) rr.addEventListener('click', () => { rr.disabled = true; autoDraft(true, true).finally(() => { rr.disabled = false; }); });
     document.getElementById('mf').addEventListener('submit', save);
   }

@@ -340,3 +340,9 @@
 .wa-ai-notes summary small{font-weight:400;color:#8fb0c8;margin-left:6px}
 .wa-ai-notes ul{margin:8px 0 0;padding-left:18px;display:grid;gap:6px;font-size:13px;line-height:1.45;color:var(--elite-copy,#d6e4ee)}
 .wa-check{margin:4px 0 0;padding-left:18px;display:grid;gap:3px}
+
+/* M.C.F.F. AI run controls: depth, button with cost estimate, spend today */
+.wa-ai-run { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.wa-ai-run select.wa-input { width: auto; min-height: 34px; padding: 4px 8px; }
+.wa-ai-run [data-budget] { margin: 0; white-space: nowrap; }
+.wa-link { background: none; border: 0; padding: 0; color: var(--gold, #d4af37); font: inherit; font-weight: 700; cursor: pointer; text-decoration: underline dotted; }

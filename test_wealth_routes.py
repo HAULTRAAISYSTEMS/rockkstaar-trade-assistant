@@ -637,3 +637,24 @@ def test_ai_errors_name_the_reason():
         pass
     msg = wealth_routes._ai_error(AuthenticationError("invalid x-api-key"))
     assert "rejected" in msg and "AuthenticationError" in msg
+
+
+def test_ai_page_load_reads_cache_only_and_daily_limit_blocks(env):
+    """Opening a company never starts a paid run; the daily limit stops new runs."""
+    import time
+    import wealth_store
+    app, *_ = env
+    a = client(app, 1)
+    d = a.post("/api/wealth/mcff/KLAC/autodraft", json={"cache_only": True}).get_json()
+    assert d.get("none") and not d.get("pending") and d["budget"]["spent"] == 0
+    b = a.get("/api/wealth/mcff/ai-budget").get_json()
+    assert b["cap"] == 1.0 and b["estimate"]["quick"] < b["estimate"]["deep"]
+    assert a.post("/api/wealth/mcff/ai-budget", json={"cap": 999}).status_code == 400
+    assert a.post("/api/wealth/mcff/ai-budget", json={"cap": 0.5}).get_json()["cap"] == 0.5
+    # $0.49 already spent today: a quick run (~$0.03) would pass the $0.50 limit
+    wealth_store.ai_job_start("spent1", 1, "MSFT", time.time())
+    wealth_store.ai_job_finish("spent1", {"ok": True, "drafts": {}, "cost": 0.49})
+    assert abs(wealth_store.ai_spend_since(1, time.time() - 60) - 0.49) < 1e-9
+    assert wealth_store.ai_spend_since(2, 0) == 0
+    r = a.post("/api/wealth/mcff/KLAC/autodraft", json={"all": True, "refresh": True}).get_json()
+    assert not r["ok"] and "Daily AI limit" in r["error"] and not r.get("pending")

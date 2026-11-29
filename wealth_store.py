@@ -587,3 +587,21 @@ def ai_job_latest(user_id: int, ticker: str, since: float) -> dict | None:
         if res.get("ok"):
             merged.update(res.get("drafts") or {})
     return merged or None
+
+
+def ai_spend_since(user_id: int, since: float) -> float:
+    """Dollars spent on M.C.F.F. AI runs since a time (from each run's usage)."""
+    import json as _json
+    conn = get_db()
+    try:
+        rows = conn.execute("SELECT result FROM wa_ai_jobs WHERE user_id = ? AND status = 'done' AND started >= ?",
+                            (user_id, since)).fetchall()
+    finally:
+        conn.close()
+    total = 0.0
+    for r in rows:
+        try:
+            total += float((_json.loads(dict(r)["result"] or "{}") or {}).get("cost") or 0)
+        except (ValueError, TypeError):
+            pass
+    return total

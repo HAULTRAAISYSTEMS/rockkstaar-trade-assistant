@@ -51,3 +51,28 @@ def test_run_uses_web_search_tool():
 def test_unreadable_answer_is_an_error_not_a_grade():
     r = mr.parse([NS(type="text", text="sorry")])
     assert not r["ok"] and r["error"]
+
+
+def test_cost_is_tokens_plus_searches_at_model_price():
+    u = NS(input_tokens=200_000, output_tokens=8_000, cache_read_input_tokens=0, cache_creation_input_tokens=0,
+           server_tool_use=NS(web_search_requests=2))
+    # Haiku: 0.2M × $0.10 + 0.008M × $0.50 + 2 × $0.01
+    assert abs(mr.cost("claude-haiku-5-5", u) - 0.044) < 1e-9
+    assert mr.cost("claude-sonnet-5-5", u) > mr.cost("claude-haiku-5-5", u) * 10
+    assert mr.cost("m", None) == 0
+
+
+def test_quick_is_haiku_with_fewer_searches():
+    assert mr.DEPTHS["quick"]["model"] == "claude-haiku-5-5" and mr.DEPTHS["deep"]["model"] == "claude-sonnet-5-5"
+    assert mr.DEPTHS["quick"]["searches"] < mr.DEPTHS["deep"]["searches"] <= mr.MAX_SEARCHES
+    seen = {}
+
+    class Client:
+        class messages:
+            @staticmethod
+            def create(**kw):
+                seen.update(kw)
+                return NS(content=content(), usage=NS(input_tokens=100_000, output_tokens=2_000,
+                                                      server_tool_use=NS(web_search_requests=2)))
+    r = mr.run(Client, "claude-haiku-5-5", "NVDA", M, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS, searches=2)
+    assert seen["tools"][0]["max_uses"] == 2 and r["model"] == "claude-haiku-5-5" and 0 < r["cost"] < 0.05
