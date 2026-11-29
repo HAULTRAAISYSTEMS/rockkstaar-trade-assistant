@@ -1975,8 +1975,14 @@ def _anthropic_research(ticker: str, m: dict) -> dict:
         import anthropic
         import mcff_research
         from quarter_brief import MODEL
-        return mcff_research.run(anthropic.Anthropic(api_key=key, timeout=110.0, max_retries=1), MODEL, ticker, m,
-                                 wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS)
+        # One attempt with a hard ceiling, so a slow search can't hold the card
+        # for minutes; the quick per-card drafts are the fallback after it.
+        client = anthropic.Anthropic(api_key=key, timeout=90.0, max_retries=0)
+        model = os.environ.get("MCFF_MODEL") or "claude-sonnet-5-5"
+        try:
+            return mcff_research.run(client, model, ticker, m, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS)
+        except anthropic.NotFoundError:
+            return mcff_research.run(client, MODEL, ticker, m, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS)
     except Exception as exc:
         logger.warning("mcff research %s: %s", ticker, exc)
         return {"ok": False, "error": _ai_error(exc)}
@@ -2015,7 +2021,7 @@ Write JSON only, with keys:
   "risks": 2 or 3 short sentences.
   "confidence": "low", "medium" or "high" — low unless the verified facts carry it.
   "check": 2 or 3 specific things the investor should verify, each naming where (e.g. "the latest 10-K, Item 1A", "the proxy statement's insider ownership table")."""
-    client = anthropic.Anthropic(api_key=key, timeout=60.0, max_retries=1)
+    client = anthropic.Anthropic(api_key=key, timeout=45.0, max_retries=0)
     resp = client.messages.create(model=MODEL, max_tokens=900,
                                   system="You draft investment research notes for an individual investor. You are careful, plain-spoken, and you never fabricate data or sources.",
                                   messages=[{"role": "user", "content": prompt}])
