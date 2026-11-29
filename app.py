@@ -1374,9 +1374,9 @@ def build_ai_trade_plan(stock: dict) -> dict:
     prob = zone_prob or max(30, min(90, 30 + swing_score * 4 + cat_score * 3))
 
     # Reasons (green signals)
+    # The catalyst headline travels on its own field: mixed into the
+    # technical reasons it was cut off mid-word and read as a chart signal.
     reasons = []
-    if cat_summary:
-        reasons.append(cat_summary[:90])
     if rvol >= 4:
         reasons.append(f"RVOL {rvol:.1f}x — institutional momentum")
     elif rvol >= 2:
@@ -1395,8 +1395,6 @@ def build_ai_trade_plan(stock: dict) -> dict:
         reasons.append("Break of structure bullish — trend confirmed")
     if rs_score >= 75:
         reasons.append(f"Outperforming QQQ (RS {rs_score})")
-    if sector_etf:
-        reasons.append(f"Sector: {sector_etf} — check sector strength")
 
     # Warnings (red flags / avoidance)
     warnings = []
@@ -1434,6 +1432,7 @@ def build_ai_trade_plan(stock: dict) -> dict:
         "target2":     stock.get("target_2"),
         "rr":          rr,
         "reasons":     reasons[:7],
+        "catalyst":    cat_summary or "",
         "warnings":    warnings[:4],
         "has_plan":    bool(entry_low or stock.get("stop_level") or stock.get("target_1")),
         "swing_score": swing_score,
@@ -4417,8 +4416,16 @@ def stock_detail(ticker):
         logger.warning("stock_detail  ticker=%s  ladder_err=%s", ticker, _sp_err)
         ladder, watch = [], []
 
+    try:
+        import trade_call as _tc
+        call = _tc.build(stock, market_temp, watch, rs)
+    except Exception as _tc_err:
+        logger.warning("stock_detail  ticker=%s  call_err=%s", ticker, _tc_err)
+        call = None
+
     return render_template(
         "stock_detail.html",
+        call=call,
         stock=stock,
         note=note,
         breakdown=breakdown,
@@ -8601,6 +8608,8 @@ def api_stock_live(ticker):
         _mt   = _get_market_temperature()
         _rs   = get_risk_settings(_uid)
         result["coach"] = compute_trade_coach(stock, _plan, _mt, _rs)
+        import trade_call as _tc
+        result["call"] = _tc.build(stock, _mt, result.get("watch"), _rs)
     except Exception as _ce:
         logger.warning("api_stock_live coach failed for %s: %s", ticker, _ce)
     return jsonify(result)

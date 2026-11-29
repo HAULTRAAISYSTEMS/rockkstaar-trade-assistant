@@ -170,7 +170,53 @@
       });
     }
     if (price != null) placeMarker(Number(price));
+    if (s.call) applyCall(s.call);
+    if (price != null) placeNow(Number(price));
   };
+
+  // ── The call (ENTER / WAIT / AVOID) follows the live poll ────────────────
+  var TC_CSS = ["is-enter", "is-wait", "is-avoid"];
+  function setText(sel, text) {
+    document.querySelectorAll('[data-tc="' + sel + '"]').forEach(function (el) { el.textContent = text; });
+  }
+  function applyCall(c) {
+    var prev = (document.querySelector('[data-tc="verdict"]') || {}).textContent;
+    document.querySelectorAll('[data-tc="verdict"], .tc-call').forEach(function (el) {
+      TC_CSS.forEach(function (k) { el.classList.remove(k); });
+      el.classList.add(c.css);
+    });
+    setText("verdict", c.decision);
+    setText("why", c.why);
+    if (c.env) {
+      document.querySelectorAll('[data-tc="env"]').forEach(function (el) {
+        el.className = "tc-env " + c.env.css; el.textContent = c.env.label; el.title = c.env.note;
+      });
+      setText("env-note", c.env.note);
+    }
+    var sc = c.scores || {};
+    ["cat", "setup", "vol"].forEach(function (k) { setText("s-" + k, sc[k] == null ? "—" : sc[k]); });
+    setText("total", sc.total == null ? "—" : sc.total);
+    if (c.confidence) setText("conf", c.confidence);
+    // A changed call glows once, like the live prices.
+    if (prev && prev !== c.decision) {
+      document.querySelectorAll('[data-tc="verdict"]').forEach(function (el) {
+        el.classList.remove("tc-flash"); void el.offsetWidth; el.classList.add("tc-flash");
+      });
+    }
+  }
+  function placeNow(price) {
+    var track = document.querySelector("[data-tc-track]");
+    var now = document.querySelector('[data-tc="now"]');
+    if (!track || !now) return;
+    var p;
+    try { p = JSON.parse(track.getAttribute("data-tc-track")); } catch (e) { return; }
+    var pts = [p.stop, p.lo, p.hi, p.t1, p.t2, price].filter(function (v) { return v != null; });
+    var lo = Math.min.apply(null, pts), hi = Math.max.apply(null, pts);
+    var pad = (hi - lo) * 0.06 || 1; lo -= pad; hi += pad;
+    var pos = (price - lo) / (hi - lo) * 100;
+    if (p.dir < 0) pos = 100 - pos;
+    now.style.left = Math.max(0, Math.min(100, pos)).toFixed(2) + "%";
+  }
 
   // ── Market cap chip in the hero ───────────────────────────────────────────
   function mirrorCap() {

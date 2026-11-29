@@ -98,22 +98,19 @@
       <a class="sd-btn" id="sd-mcff" href="{{ url_for('fundamentals_page', ticker=stock.ticker, tab='mcff') }}" title="Long-term M.C.F.F. gates: Moat, CEO, Financials, Future">M.C.F.F. →</a>
     </div>
     <div class="sd-hero__status">
+      {% if call %}
       <div class="sd-hero__badges">
-      <span id="detail-sfa-badge" class="exec-badge exec-badge-xl {{ stock.simplified_action_class }}" title="{{ stock.final_action }}">{{ stock.simplified_action }}</span>
-      <span id="detail-exec-badge" class="exec-badge exec-badge-lg {{ stock.exec_class }}">{{ stock.final_action or 'WAIT' }}</span>
-      <span id="detail-bias-tag" class="bias-tag {{ stock.bias_class }} bias-large">{{ stock.trade_bias }}</span>
-      {% if stock.swing_setup_type %}
-      <span id="detail-setup-pill" class="setup-pill {{ stock.swing_setup_type_class }} setup-pill-lg">{{ stock.swing_setup_type }}</span>
-      {% endif %}
-      {% if stock.trade_permission %}
-      <span id="detail-perm-badge" class="perm-badge perm-badge-lg {{ stock.trade_permission.css }}"
-            title="{{ stock.trade_permission.reason }}">{{ stock.trade_permission.permission }}</span>
-      {% endif %}
+        <span class="tc-verdict tc-verdict--sm {{ call.css }}" data-tc="verdict">{{ call.decision }}</span>
+        <span class="tc-env {{ call.env.css }}" data-tc="env" title="{{ call.env.note }}">{{ call.env.label }}</span>
+        {% if stock.swing_setup_type %}<span id="detail-setup-pill" class="setup-pill {{ stock.swing_setup_type_class }}">{{ stock.swing_setup_type }}</span>{% endif %}
       </div>
-      <p class="sd-hero__why {{ stock.trade_permission.css if stock.trade_permission else '' }}" id="sd-why">
-        {% if stock.trade_permission and stock.trade_permission.reason %}<b id="sd-why-perm">{{ stock.trade_permission.permission }}</b> — <span id="sd-why-text">{{ stock.trade_permission.reason }}</span>
-        {% else %}<b id="sd-why-perm">{{ stock.final_action or 'WAIT' }}</b> — <span id="sd-why-text">{{ stock.final_action_reason or 'Waiting for the next analysis pass.' }}</span>{% endif %}
-      </p>
+      <p class="sd-hero__why tc-why-line" data-tc="why">{{ call.why }}</p>
+      {% else %}
+      <div class="sd-hero__badges">
+        <span id="detail-exec-badge" class="exec-badge exec-badge-lg {{ stock.exec_class }}">{{ stock.final_action or 'WAIT' }}</span>
+      </div>
+      <p class="sd-hero__why">{{ stock.final_action_reason or 'Waiting for the next analysis pass.' }}</p>
+      {% endif %}
       <div class="sd-hero__meta">
         Analysis <span id="detail-last-updated">{{ stock.last_updated | et_time }}</span>
         <div class="detail-poll-row">
@@ -145,274 +142,89 @@
   </div>
   {% endif %}
 
-  <!-- ===== SWING SCORE STRIP ===== -->
-  <div class="score-strip">
-
-    <div class="score-strip-item">
-      <div class="score-strip-label">Swing Score</div>
-      <div class="score-big-row">
-        <div class="score-big {{ stock.swing_score_class }}{% if stock.swing_score and stock.swing_score >= 8 %} score-elite{% endif %}">
-          <span id="detail-swing-score">{{ stock.swing_score or '—' }}</span><span class="score-denom">/10</span>
-        </div>
-        <span class="conf-badge {{ stock.swing_score_class }}">
-          {{ stock.swing_confidence or '—' }}
-        </span>
-      </div>
-      <div class="score-strip-reason">{{ stock.swing_reason or '—' }}</div>
-    </div>
-
-    <div class="score-strip-divider"></div>
-
-    <!-- SETUP GRADE — letter grade derived from classifier bucket + score -->
-    <div class="score-strip-item">
-      <div class="score-strip-label">Setup Grade</div>
-      <div class="score-big-row">
-        {% set _gl = stock.swing_grade|ugrade %}
-        {#  A grade computed on a dead price feed looks exactly like a grade
-            computed on a bad setup. Dashed outline marks the first kind —
-            the same rule the calendar uses: solid is measured, dashed is
-            not fully known. #}
-        {% if _gl %}<span class="ugrade-badge {{ stock.swing_grade|ugcss }}{% if stock.swing_trusted is defined and not stock.swing_trusted %} is-partial{% endif %}"
-              {% if stock.swing_caveat %}title="{{ stock.swing_caveat }}"{% endif %}>{{ _gl }}</span>
-        {% else %}<span class="ugrade-dash">UNGRADED</span>{% endif %}
-      </div>
-      <div class="score-strip-reason">{{ stock.simplified_action or '—' }}</div>
-      {% if stock.swing_caveat %}<div class="score-strip-caveat">{{ stock.swing_caveat }}</div>{% endif %}
-    </div>
-
-    <div class="score-strip-divider"></div>
-
-    <div class="score-strip-item">
-      <div class="score-strip-label">Swing Status</div>
-      <div class="score-big-row">
-        <span class="swing-status-badge swing-status-lg {{ stock.swing_status_class }}">
-          {{ stock.swing_status or '—' }}
-        </span>
-      </div>
-      <div class="score-strip-reason">{{ stock.final_action_reason or '—' }}</div>
-    </div>
-
-    <div class="score-strip-divider"></div>
-
-    <div class="score-strip-item">
-      <div class="score-strip-label">Catalyst</div>
-      <div class="score-big-row">
-        <div class="score-big {{ stock.cat_score_class }}{% if stock.catalyst_score and stock.catalyst_score >= 8 %} score-elite{% endif %}">
-          <span id="detail-cat-score">{{ stock.catalyst_score or '—' }}</span><span class="score-denom">/10</span>
-        </div>
-        <span class="conf-badge {{ stock.cat_conf_class }}">{{ stock.catalyst_confidence or '—' }}</span>
-      </div>
-      <div class="score-strip-reason">{{ stock.catalyst_reason or '—' }}</div>
-    </div>
-
-    <div class="score-strip-divider"></div>
-
-    <div class="score-strip-item">
-      <div class="score-strip-label">Gap</div>
-      <div id="detail-gap" class="score-big {{ stock.gap_class }}">{{ stock.gap_display }}</div>
-      <div class="score-strip-reason">vs prev close ${{ "%.2f"|format(stock.prev_close) if stock.prev_close is not none else "N/A" }}</div>
-    </div>
-
-    <div class="score-strip-divider"></div>
-
-    <div class="score-strip-item">
-      <div class="score-strip-label">Rel Volume</div>
-      <div id="detail-rvol" class="score-big {{ 'positive' if stock.rel_volume is not none and stock.rel_volume >= 2 else '' }}">
-        {{ "%.1f"|format(stock.rel_volume) if stock.rel_volume is not none else "N/A" }}<span class="score-denom">x</span>
-      </div>
-      <div class="score-strip-reason">avg {{ "{:,.0f}".format(stock.avg_volume) if stock.avg_volume is not none else "N/A" }}</div>
-    </div>
-
-    <div class="score-strip-divider"></div>
-
-    <div class="score-strip-item">
-      <div class="score-strip-label">RS vs QQQ</div>
-      <div class="score-big {{ stock.rs_class | default('rs-avg') }}">
-        {{ stock.rs_score_display | default('—') }}
-      </div>
-      <div class="score-strip-reason">{{ stock.rs_label | default('') }}{% if stock.sector_name %} · {{ stock.sector_etf }}{% endif %}</div>
-    </div>
-
-  </div>
-
-  <!-- ===== DECISION ROW ===== -->
-  <div class="sd-decision">
+  {% set _c = call %}
+  <div class="sd-decision tc" id="tc" data-api-ticker="{{ stock.ticker }}">
     <div class="sd-col sd-col--verdict">
-  <!-- ===== EXECUTION TRIGGER ===== -->
-  {% if stock.entry_trigger %}
-  <div class="entry-trigger-banner {{ stock.entry_trigger_css }}">
-    <span class="entry-trigger-icon">
-      {% if stock.entry_trigger_css == 'entry-trigger-confirmed' %}✅
-      {% elif stock.entry_trigger_css == 'entry-trigger-preconf' %}⏳
-      {% elif stock.entry_trigger_css == 'entry-trigger-continuation' %}🔵
-      {% elif stock.entry_trigger_css == 'entry-trigger-avoid' %}🚫
-      {% else %}⚪{% endif %}
-    </span>
-    <span class="entry-trigger-label">
-      {% if stock.entry_trigger_css == 'entry-trigger-confirmed' %}EXECUTE
-      {% elif stock.entry_trigger_css == 'entry-trigger-preconf' %}PRE-CONFIRMATION
-      {% elif stock.entry_trigger_css == 'entry-trigger-continuation' %}CONTINUATION
-      {% elif stock.entry_trigger_css == 'entry-trigger-avoid' %}AVOID
-      {% else %}WAIT{% endif %}
-    </span>
-    <span class="entry-trigger-text">{{ stock.entry_trigger }}</span>
-  </div>
-  {% endif %}
-  <!-- ===== TRADE COACH ===== -->
-  <span id="profile-analysis" class="profile-anchor" aria-hidden="true"></span>
-  <div id="detail-coach-card" class="detail-card coach-card {{ coach.css }}">
-    <h3 class="card-title">
-      AI Trade Coach
-      <span id="detail-coach-badge" class="coach-level-badge coach-badge-{{ coach.level }}">{{ coach.coach_status }}</span>
-    </h3>
-    <div id="detail-coach-msg" class="coach-message {{ coach.css }}">{{ coach.message }}</div>
-    <div id="detail-coach-signals" class="coach-signals">
-      {% for sig in coach.signals %}
-      <span class="coach-signal-chip">{{ sig }}</span>
-      {% endfor %}
-    </div>
-  </div>
-  <div class="detail-card sd-watch" id="sd-watch-card">
-    <h3 class="card-title">What has to happen</h3>
-    <ul class="sd-watch__list" id="sd-watch">
-      {% for w in watch %}<li class="{{ 'is-ok' if w.ok else 'is-no' }}"><span aria-hidden="true">{{ '✓' if w.ok else '○' }}</span>{{ w.text }}</li>{% endfor %}
-      {% if not watch %}<li class="is-no"><span aria-hidden="true">○</span>Needs a full analysis pass — tap Refresh.</li>{% endif %}
-    </ul>
-  </div>
-  <!-- ===== WHY: AI factors ===== -->
-  {% if stock.ai_trade_plan and stock.ai_trade_plan.has_plan %}
-  {% set aip = stock.ai_trade_plan %}
-  <div class="detail-card sd-factors">
-    <h3 class="card-title">Why
-      <span class="plan-grade-badge {{ aip.grade_css }}">{{ aip.grade }}</span>
-      <span class="plan-prob-badge {% if aip.probability >= 75 %}prob-high{% elif aip.probability >= 55 %}prob-med{% else %}prob-low{% endif %}">{{ aip.probability }}% probability</span>
-    </h3>
-    {% if aip.setup_label %}<div class="ai-plan-setup-label">{{ aip.setup_label }}</div>{% endif %}
-      <!-- Right: Reasons + Warnings -->
-      <div class="ai-plan-signals">
-        {% if aip.reasons %}
-        <div class="ai-signals-section">
-          <div class="ai-signals-title ai-signals-bull">Bull Factors</div>
-          {% for r in aip.reasons %}
-          <div class="ai-signal-row ai-signal-bull">
-            <span class="ai-sig-dot">+</span> {{ r }}
+      <section class="detail-card tc-card tc-call {{ _c.css if _c else 'is-wait' }}" aria-labelledby="tc-title">
+        <div class="tc-call__top">
+          <span class="tc-verdict {{ _c.css if _c else 'is-wait' }}" data-tc="verdict" id="tc-title">{{ _c.decision if _c else 'WAIT' }}</span>
+          <div>
+            <p class="tc-call__why" data-tc="why">{{ _c.why if _c else (stock.final_action_reason or 'Waiting for the next analysis pass.') }}</p>
+            {% if _c %}<p class="tc-call__env"><span class="tc-env {{ _c.env.css }}" data-tc="env">{{ _c.env.label }}</span> <span data-tc="env-note">{{ _c.env.note }}</span></p>{% endif %}
           </div>
+        </div>
+        {% if _c %}
+        <div class="tc-scores" aria-label="Score out of 30">
+          {% for key, label in (('cat','Catalyst'), ('setup','Setup'), ('vol','Volume')) %}
+          {% set v = _c.scores[key] %}
+          <div class="tc-score"><span>{{ label }}</span>
+            <i><b style="width:{{ (v or 0) * 10 }}%" class="{{ 'is-hi' if (v or 0) >= 8 else ('is-mid' if (v or 0) >= 5 else 'is-lo') }}"></b></i>
+            <strong data-tc="s-{{ key }}">{{ v if v is not none else '—' }}</strong></div>
           {% endfor %}
+          <div class="tc-total"><strong data-tc="total">{{ _c.scores.total if _c.scores.total is not none else '—' }}</strong><small>/30</small>
+            {% if _c.confidence %}<em class="tc-conf tc-conf--{{ _c.confidence|lower }}" data-tc="conf">{{ _c.confidence }}</em>{% endif %}</div>
         </div>
         {% endif %}
-        {% if aip.warnings %}
-        <div class="ai-signals-section">
-          <div class="ai-signals-title ai-signals-warn">Warnings</div>
-          {% for w in aip.warnings %}
-          <div class="ai-signal-row ai-signal-warn">
-            <span class="ai-sig-dot ai-sig-warn-dot">!</span> {{ w }}
-          </div>
-          {% endfor %}
-        </div>
-        {% endif %}
-      </div>
-  </div>
-  {% endif %}
+        <dl class="tc-facts">
+          {% set _gl = stock.swing_grade|ugrade %}
+          <div><dt>Setup grade</dt><dd>{% if _gl %}<span class="ugrade-badge {{ stock.swing_grade|ugcss }}{% if stock.swing_trusted is defined and not stock.swing_trusted %} is-partial{% endif %}"{% if stock.swing_caveat %} title="{{ stock.swing_caveat }}"{% endif %}>{{ _gl }}</span>{% else %}—{% endif %}</dd></div>
+          <div><dt>Rel volume</dt><dd>{{ "%.1f"|format(stock.rel_volume) if stock.rel_volume is not none else "—" }}<span class="score-denom">x</span></dd></div>
+          <div><dt>RS vs QQQ</dt><dd class="{{ stock.rs_class | default('rs-avg') }}">{{ stock.rs_score_display | default('—') }}</dd></div>
+          <div><dt>Scanner</dt><dd class="tc-scan">{{ stock.swing_status or '—' }}</dd></div>
+        </dl>
+        <h3 class="tc-sub">What has to happen</h3>
+        <ul class="sd-watch__list" id="sd-watch">
+          {% for w in watch %}<li class="{{ 'is-ok' if w.ok else 'is-no' }}"><span aria-hidden="true">{{ '✓' if w.ok else '○' }}</span>{{ w.text }}</li>{% endfor %}
+          {% if not watch %}<li class="is-no"><span aria-hidden="true">○</span>Needs a full analysis pass — tap Refresh.</li>{% endif %}
+        </ul>
+        {% if _c and _c.age %}<p class="tc-age{{ ' is-stale' if _c.stale else '' }}">Setup {{ _c.age }}{{ ' — refresh before acting' if _c.stale else '' }}</p>{% endif %}
+      </section>
     </div>
+
     <div class="sd-col sd-col--plan">
-  <!-- ===== SWING TRADE PLAN ===== -->
-  <div class="detail-card swing-plan-card">
-    <h3 class="card-title">The Plan
-      {% if stock.swing_plan_stale %}
-      <span class="plan-stale-badge">STALE — EMA/swing data missing</span>
-      {% elif not stock.swing_plan_valid and not stock.swing_plan_stale %}
-      <span class="plan-stale-badge plan-unavailable-badge">Awaiting analysis</span>
-      {% endif %}
-    </h3>
-
-    {% if stock.swing_plan_stale %}
-    <div class="plan-stale-warning">
-      These levels were computed during a previous analysis pass. EMA and Fibonacci data
-      are currently missing — levels may not reflect the current price structure.
-      <strong>Click Refresh Data to recompute.</strong>
-    </div>
-    {% endif %}
-
-    {% if stock.swing_plan_valid or stock.swing_plan_stale %}
-    <div class="swing-plan-grid">
-
-      <div class="swing-plan-col">
-        <div class="swing-plan-section-title">Entry Zone</div>
-        <div class="swing-plan-value swing-plan-entry">{{ stock.entry_zone_display }}</div>
-        {% if stock.ema_20_daily %}
-        <div class="swing-plan-hint">20 EMA: ${{ "%.2f"|format(stock.ema_20_daily) }}</div>
-        {% endif %}
-        {% if stock.fib_618 %}
-        <div class="swing-plan-hint">61.8% Fib{{ ' ★' if stock.fib_mode == 'active' else '' }}: ${{ "%.2f"|format(stock.fib_618) }}</div>
-        {% endif %}
-        {% if stock.fib_50 %}
-        <div class="swing-plan-hint">50% Fib: ${{ "%.2f"|format(stock.fib_50) }}</div>
-        {% endif %}
-        {% if stock.fib_382 %}
-        <div class="swing-plan-hint">38.2% Fib: ${{ "%.2f"|format(stock.fib_382) }}</div>
-        {% endif %}
-      </div>
-
-      <div class="swing-plan-col">
-        <div class="swing-plan-section-title">Stop</div>
-        <div class="swing-plan-value swing-plan-stop">
-          {% if stock.stop_level %}${{ "%.2f"|format(stock.stop_level) }}{% else %}—{% endif %}
-        </div>
-      </div>
-
-      <div class="swing-plan-col">
-        <div class="swing-plan-section-title">Target 1</div>
-        <div class="swing-plan-value swing-plan-target">
-          {% if stock.target_1 %}${{ "%.2f"|format(stock.target_1) }}{% else %}—{% endif %}
-        </div>
-        <div class="swing-plan-section-title" style="margin-top:12px;">Target 2</div>
-        <div class="swing-plan-value swing-plan-target">
-          {% if stock.target_2 %}${{ "%.2f"|format(stock.target_2) }}{% else %}—{% endif %}
-        </div>
-      </div>
-
-      <div class="swing-plan-col">
-        <div class="swing-plan-section-title">Risk / Reward</div>
-        <div class="swing-plan-value {{ stock.risk_reward_class }}">{{ stock.risk_reward_display }}</div>
-        {% if stock.risk_reward %}
-        <div class="swing-plan-hint">
-          {{ 'Good R:R' if stock.risk_reward >= 2 else ('Acceptable' if stock.risk_reward >= 1 else 'Poor R:R — avoid') }}
+      <section class="detail-card tc-card tc-plan swing-plan-card" aria-labelledby="tc-plan-title">
+        <h3 class="card-title" id="tc-plan-title">The Plan
+          {% if stock.swing_plan_stale %}<span class="plan-stale-badge">STALE — refresh to recompute</span>
+          {% elif not stock.swing_plan_valid %}<span class="plan-stale-badge plan-unavailable-badge">Awaiting analysis</span>{% endif %}
+        </h3>
+        {% if stock.swing_plan_valid or stock.swing_plan_stale %}
+        {% set t = _c.track if _c else none %}
+        {% if t %}
+        <div class="tc-track" aria-hidden="true" data-tc-track='{{ {"stop": _c.plan.stop, "lo": _c.plan.lo, "hi": _c.plan.hi, "t1": _c.plan.t1, "t2": _c.plan.t2, "dir": _c.plan.dir}|tojson }}'>
+          <div class="tc-track__bar">
+            {% if t.stop is not none and t.lo is not none %}<span class="tc-seg tc-seg--risk" style="left:{{ [t.stop, t.lo]|min }}%;width:{{ ((t.lo - t.stop)|abs) }}%"></span>{% endif %}
+            {% if t.lo is not none and t.hi is not none %}<span class="tc-seg tc-seg--entry" style="left:{{ [t.lo, t.hi]|min }}%;width:{{ ((t.hi - t.lo)|abs) }}%"></span>{% endif %}
+            {% set tmax = t.t2 if t.t2 is not none else t.t1 %}
+            {% if t.hi is not none and tmax is not none %}<span class="tc-seg tc-seg--reward" style="left:{{ [t.hi, tmax]|min }}%;width:{{ ((tmax - t.hi)|abs) }}%"></span>{% endif %}
+            {% for k, lab in (('stop','Stop'), ('t1','T1'), ('t2','T2')) %}{% if t[k] is not none %}<span class="tc-tick tc-tick--{{ k }}" style="left:{{ t[k] }}%"><em>{{ lab }}</em></span>{% endif %}{% endfor %}
+            {% if t.price is not none %}<span class="tc-now" data-tc="now" style="left:{{ t.price }}%"><em>Now</em></span>{% endif %}
+          </div>
         </div>
         {% endif %}
-      </div>
-
-    </div>
-    <div class="sd-plan__actions">
-      <a class="sd-btn sd-btn--accent" href="#tools" data-sd-goto="tools" data-sd-scroll="ps-panel"
-         data-sd-entry="{{ stock.entry_zone_high or '' }}" data-sd-stop="{{ stock.stop_level or '' }}">Size this trade →</a>
-      <a class="sd-btn" href="#levels" data-sd-goto="levels">See the levels</a>
-    </div>
-    {% else %}
-    <div class="no-data-msg">
-      Trade plan not yet computed — full analysis (EMA + Fibonacci) required.
-      Click <strong>Refresh Data</strong> above to run a complete analysis pass.
-    </div>
-    {% endif %}
-  </div>
-  <!-- ===== AI SCORE READ ===== -->
-  <div class="detail-card" id="ai-read-card" style="margin-bottom:12px;">
-    <h3 class="card-title">🤖 AI Read
-      <span id="ai-read-badge" style="font-size:10px;color:var(--text-muted);font-weight:400;margin-left:8px;"></span>
-    </h3>
-    <div id="ai-read-shimmer" style="
-      background:linear-gradient(90deg,var(--bg-inset) 25%,var(--bg-card-hover) 50%,var(--bg-inset) 75%);
-      background-size:200% 100%;
-      animation:shimmer 1.4s infinite;
-      border-radius:6px;height:52px;margin:6px 0;">
-    </div>
-    <div id="ai-read-body" style="display:none;">
-      <p id="ai-read-narration" style="margin:6px 0 4px;color:var(--text-primary);font-size:13px;line-height:1.5;"></p>
-      <p id="ai-read-watch" style="margin:0;color:var(--text-secondary);font-size:12px;">
-        <strong style="color:var(--accent);">Watch:</strong> <span id="ai-read-watch-text"></span>
-      </p>
-    </div>
-    <div id="ai-read-error" style="display:none;color:var(--text-muted);font-size:12px;"></div>
-  </div>
+        <dl class="tc-levels">
+          <div class="is-entry"><dt>Entry zone</dt><dd>{{ stock.entry_zone_display }}</dd></div>
+          <div class="is-stop"><dt>Stop</dt><dd>{% if stock.stop_level %}${{ "%.2f"|format(stock.stop_level) }}{% else %}—{% endif %}</dd></div>
+          <div class="is-target"><dt>Target 1</dt><dd>{% if stock.target_1 %}${{ "%.2f"|format(stock.target_1) }}{% else %}—{% endif %}</dd></div>
+          <div class="is-target"><dt>Target 2</dt><dd>{% if stock.target_2 %}${{ "%.2f"|format(stock.target_2) }}{% else %}—{% endif %}</dd></div>
+          <div><dt>Risk / reward</dt><dd class="{{ stock.risk_reward_class }}">{{ stock.risk_reward_display }}</dd></div>
+          {% if _c and _c.size %}<div><dt>Risk / share</dt><dd>${{ "%.2f"|format(_c.size.per_share) }}</dd></div>{% endif %}
+        </dl>
+        {% if _c and _c.size %}
+        <div class="tc-size">
+          <div><small>Size at {{ _c.size.risk_pct|round(2) }}% risk</small><strong>{{ _c.size.shares }} sh</strong></div>
+          <div><small>Max loss</small><strong>${{ "{:,.0f}".format(_c.size.budget) }}</strong></div>
+          <div><small>Position</small><strong>${{ "{:,.0f}".format(_c.size.position) }}</strong>{% if _c.size.position_pct is not none %}<small>{{ _c.size.position_pct }}% of ${{ "{:,.0f}".format(_c.size.account) }}</small>{% endif %}</div>
+        </div>
+        {% endif %}
+        <div class="sd-plan__actions">
+          <a class="sd-btn sd-btn--accent" href="#tools" data-sd-goto="tools" data-sd-scroll="ps-panel"
+             data-sd-entry="{{ stock.entry_zone_high or '' }}" data-sd-stop="{{ stock.stop_level or '' }}">Size this trade →</a>
+          <a class="sd-btn" href="#levels" data-sd-goto="levels">See the levels</a>
+        </div>
+        {% else %}
+        <div class="no-data-msg">Trade plan not computed yet — tap <strong>Refresh</strong> for a full analysis (EMA + Fibonacci).</div>
+        {% endif %}
+      </section>
     </div>
     <div class="sd-col sd-col--ladder">
   <div class="detail-card sd-ladder-card">
@@ -432,6 +244,47 @@
     {% endif %}
   </div>
     </div>
+  </div>
+
+  {# ── Why: the reasons, the news and the AI read, kept apart ── #}
+  {% set aip = stock.ai_trade_plan if stock.ai_trade_plan and stock.ai_trade_plan.has_plan else none %}
+  <div class="tc-why">
+    <section class="detail-card tc-card">
+      <h3 class="card-title">Why {% if aip %}<span class="plan-grade-badge {{ aip.grade_css }}" title="Setup grade">{{ aip.grade }}</span>{% endif %}
+        {% if aip and aip.setup_label %}<small class="tc-setup">{{ aip.setup_label }}</small>{% endif %}</h3>
+      {% if aip and aip.reasons %}
+      <h4 class="tc-sub tc-sub--bull">Working for it</h4>
+      <ul class="tc-list tc-list--bull">{% for r in aip.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
+      {% endif %}
+      {% if aip and aip.warnings %}
+      <h4 class="tc-sub tc-sub--warn">Working against it</h4>
+      <ul class="tc-list tc-list--warn">{% for w in aip.warnings %}<li>{{ w }}</li>{% endfor %}</ul>
+      {% endif %}
+      {% if not aip or (not aip.reasons and not aip.warnings) %}<p class="tc-muted">Reasons appear after a full analysis pass.</p>{% endif %}
+      {% if aip and aip.catalyst %}
+      <h4 class="tc-sub">Catalyst</h4>
+      <p class="tc-news">{{ aip.catalyst }}</p>
+      {% endif %}
+    </section>
+  <!-- ===== AI SCORE READ ===== -->
+  <div class="detail-card tc-card" id="ai-read-card">
+    <h3 class="card-title">AI Read
+      <span id="ai-read-badge" style="font-size:10px;color:var(--text-muted);font-weight:400;margin-left:8px;"></span>
+    </h3>
+    <div id="ai-read-shimmer" style="
+      background:linear-gradient(90deg,var(--bg-inset) 25%,var(--bg-card-hover) 50%,var(--bg-inset) 75%);
+      background-size:200% 100%;
+      animation:shimmer 1.4s infinite;
+      border-radius:6px;height:52px;margin:6px 0;">
+    </div>
+    <div id="ai-read-body" style="display:none;">
+      <p id="ai-read-narration" style="margin:6px 0 4px;color:var(--text-primary);font-size:13px;line-height:1.5;"></p>
+      <p id="ai-read-watch" style="margin:0;color:var(--text-secondary);font-size:12px;">
+        <strong style="color:var(--accent);">Watch:</strong> <span id="ai-read-watch-text"></span>
+      </p>
+    </div>
+    <div id="ai-read-error" style="display:none;color:var(--text-muted);font-size:12px;"></div>
+  </div>
   </div>
 
   <nav class="sd-tabs" role="tablist" aria-label="{{ stock.ticker }} sections">
@@ -1863,17 +1716,32 @@ const DETAIL_TICKER = "{{ stock.ticker }}";
           document.getElementById('ai-read-badge').textContent = 'cached';
         }
       } else {
-        const err = document.getElementById('ai-read-error');
-        err.textContent = 'AI read unavailable';
-        err.style.display = 'block';
+        ruleRead();
       }
     })
     .catch(() => {
       document.getElementById('ai-read-shimmer').style.display = 'none';
-      const err = document.getElementById('ai-read-error');
-      err.textContent = 'AI read unavailable';
-      err.style.display = 'block';
+      ruleRead();
     });
+
+  // When the AI is unreachable the card still says something useful: the
+  // engine's own read, labelled as such.
+  function ruleRead() {
+    const fb = {{ {
+      "narration": ((call.decision ~ ": " ~ call.why ~ (" Scores " ~ call.scores.total ~ "/30 (" ~ (call.confidence or "") ~ ")." if call.scores.total is not none else "") ~ " Market: " ~ call.env.label ~ " — " ~ call.env.note) if call else ""),
+      "watch": ((call.needs or (call.open_items[0] if call.open_items else "")) if call else "")
+    } | tojson }};
+    if (!fb.narration) {
+      const err = document.getElementById('ai-read-error');
+      err.textContent = 'Read appears after a full analysis pass.';
+      err.style.display = 'block';
+      return;
+    }
+    document.getElementById('ai-read-narration').textContent = fb.narration;
+    document.getElementById('ai-read-watch-text').textContent = fb.watch || 'The checklist above.';
+    document.getElementById('ai-read-body').style.display = 'block';
+    document.getElementById('ai-read-badge').textContent = 'engine read · AI offline';
+  }
 })();
 
 // ── Poll observability helpers ───────────────────────────────────────────────

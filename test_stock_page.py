@@ -105,7 +105,7 @@ def page(monkeypatch):
 
 
 def test_page_has_hero_decision_row_and_tabs(page):
-    assert 'id="sd-hero"' in page and 'class="sd-decision"' in page
+    assert 'id="sd-hero"' in page and 'class="sd-decision' in page
     for tab in ("levels", "news", "thesis", "fundamentals", "tools"):
         assert f'data-tab="{tab}"' in page and f'id="sd-panel-{tab}"' in page
 
@@ -125,10 +125,16 @@ def test_ladder_and_watch_render(page):
 
 
 def test_ids_the_live_poll_patches_are_kept(page):
-    for el in ("detail-sfa-badge", "detail-exec-badge", "detail-bias-tag", "detail-swing-score",
-               "detail-cat-score", "detail-cur-price", "detail-gap", "detail-poll-time",
-               "detail-coach-card", "ps-panel", "notes", "plan", "company-overview-card"):
+    # The five header badges, the score strip and the coach card were folded
+    # into one call (trade_call); the poll patches it through data-tc hooks.
+    for el in ("detail-cur-price", "detail-poll-time", "sd-watch", "ps-panel", "notes", "plan",
+               "company-overview-card"):
         assert f'id="{el}"' in page, el
+    for hook in ("verdict", "why", "env", "total", "s-cat", "s-setup", "s-vol"):
+        assert f'data-tc="{hook}"' in page, hook
+    for gone in ("detail-sfa-badge", "detail-perm-badge", "detail-coach-card"):
+        assert f'id="{gone}"' not in page, gone
+    assert 'class="entry-trigger-banner' not in page
 
 
 def test_live_poll_never_waits_on_the_vendor_refresh(monkeypatch):
