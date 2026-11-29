@@ -123,9 +123,17 @@ def _gate(raw, valid_conf) -> dict | None:
         return None
     check = raw.get("check") if isinstance(raw.get("check"), list) else []
     conf = raw.get("confidence") if raw.get("confidence") in valid_conf else "low"
-    return {"score": score, "evidence": str(raw.get("evidence") or "")[:3000],
-            "risks": str(raw.get("risks") or "")[:1500], "confidence": conf,
+    return {"score": score, "evidence": prose(raw.get("evidence"))[:3000],
+            "risks": prose(raw.get("risks"))[:1500], "confidence": conf,
             "check": [str(c)[:300] for c in check][:4]}
+
+
+def prose(v) -> str:
+    """Model text as plain sentences: a JSON list of sentences becomes one
+    paragraph instead of showing as ['…', '…']."""
+    if isinstance(v, (list, tuple)):
+        return " ".join(str(x).strip() for x in v if str(x).strip())
+    return str(v or "").strip()
 
 
 def parse(content, valid_conf=("low", "medium", "high")) -> dict:

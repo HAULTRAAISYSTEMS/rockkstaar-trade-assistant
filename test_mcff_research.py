@@ -76,3 +76,17 @@ def test_quick_is_haiku_with_fewer_searches():
                                                       server_tool_use=NS(web_search_requests=2)))
     r = mr.run(Client, "claude-haiku-5-5", "NVDA", M, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS, searches=2)
     assert seen["tools"][0]["max_uses"] == 2 and r["model"] == "claude-haiku-5-5" and 0 < r["cost"] < 0.05
+
+
+def test_list_answers_become_paragraphs():
+    assert mr.prose(["ROIC held 22-28%.", " Buybacks beat dilution. "]) == "ROIC held 22-28%. Buybacks beat dilution."
+    assert mr.prose(None) == "" and mr.prose("Plain.") == "Plain."
+    raw = '{"moat": {"score": 8, "evidence": ["A.", "B."], "risks": ["R."], "confidence": "high"}}'
+    r = mr.parse([NS(type="text", text=raw)])
+    assert r["drafts"]["moat"]["evidence"] == "A. B." and r["drafts"]["moat"]["risks"] == "R."
+
+
+def test_fair_price_bar_scale_covers_the_fair_band():
+    panel = open("templates/_mcff_panel.html", encoding="utf-8").read()
+    assert "Math.max(...pts, F.fair * 1.15)" in panel and "Math.min(100, Math.max(0," in panel
+    assert "function plain(t)" in panel and "plain(r.evidence)" in panel
