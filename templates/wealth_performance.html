@@ -20,14 +20,11 @@
      data-plan-year="{{ plan_year if plan_year else '' }}">
   <div class="pc-navigation">{{ portfolio_nav("performance", current) }}</div>
 
-  <header class="pc-hero">
-    <div class="pc-heading">
-      <h1>Portfolio Performance Command Center</h1>
-      <p>Track investment returns, benchmark performance and progress toward your goals.</p>
-    </div>
+  <header class="pc-hero pc-hero--slim">
+    <div class="pc-heading"><h1>Performance</h1></div>
     <button class="pc-goals-button" type="button" data-action="goals" aria-label="Edit annual goals" disabled>
-      <span>{{ rm_icon('target') }} <span><small>Annual return target</small><strong data-field="goal-rate">20.00%</strong></span></span>
-      <span>{{ rm_icon('bank') }} <span><small>Annual contribution goal</small><strong data-field="goal-amount">$25,000</strong></span></span>
+      <span>{{ rm_icon('target') }} <span><small>Return target</small><strong data-field="goal-rate">20.00%</strong></span></span>
+      <span>{{ rm_icon('bank') }} <span><small>Contribution goal</small><strong data-field="goal-amount">$25,000</strong></span></span>
     </button>
   </header>
 
@@ -57,9 +54,8 @@
       ('value', 'Portfolio Value', 'vault', 'quote-summary'),
       ('unrealized', 'Unrealized P/L', 'pulse', 'unrealized-pct'),
       ('realized', 'Realized P/L', 'target', 'realized-period'),
-      ('dividends_ytd', 'Dividend Income (YTD)', 'bank', 'interest-sub'),
-      ('net', 'Net Contributions (YTD)', 'pie', 'contribution-sub'),
-      ('fees_ytd', 'Fees (YTD)', 'pen', 'fee-period')] %}
+      ('dividends_ytd', 'Dividends (YTD)', 'bank', 'interest-sub'),
+      ('net', 'Contributed (YTD)', 'pie', 'contribution-sub')] %}
     <section class="pc-panel pc-kpi pc-kpi--{{ field }}">
       <span class="pc-icon" aria-hidden="true">{{ rm_icon(icon) }}</span>
       <div><h2>{{ label }}</h2><strong data-field="{{ field }}">—</strong><small data-field="{{ detail }}"></small></div>
@@ -67,33 +63,16 @@
     {% endfor %}
   </div>
 
-  <div class="pc-grid pc-grid--now">
-    <section class="pc-panel" aria-labelledby="pc-open-title">
-      <div class="pc-panel-head">
-        <h2 id="pc-open-title"><span class="pc-icon" aria-hidden="true">{{ rm_icon('pie') }}</span>Open Positions</h2>
-        <small id="pc-open-source"></small>
-      </div>
-      <div class="pc-scroll" tabindex="0" role="region" aria-label="Open positions">
-        <table class="pc-table">
-          <thead><tr><th scope="col">Symbol</th><th scope="col">Shares</th><th scope="col">Market value</th>
-            <th scope="col">Cost basis</th><th scope="col">Open P/L</th><th scope="col">Open return</th><th scope="col">Portfolio weight</th></tr></thead>
-          <tbody id="pc-open-positions"><tr><td colspan="7">Loading positions…</td></tr></tbody>
-        </table>
-      </div>
-    </section>
-    <section class="pc-panel pc-readiness" id="pc-history-readiness" aria-labelledby="pc-readiness-title" tabindex="-1">
-      <h2 id="pc-readiness-title"><span class="pc-icon" aria-hidden="true">{{ rm_icon('checks') }}</span>History Readiness</h2>
-      <p id="pc-readiness-status" role="status">Checking transaction coverage…</p>
-      <a href="#pc-history-import">Sync or import account history</a>
-      <div id="pc-reconciliation" data-ledger="{{ url_for('wealth.ledger_page') }}"></div>
-    </section>
-  </div>
-
-  <section class="pc-panel pc-history-import" id="pc-history-import" aria-labelledby="pc-import-title"
+  {# History & data: one line when everything reconciles, opens itself when it doesn't. #}
+  <details class="pc-panel pc-readiness pc-drawer" id="pc-history-readiness" tabindex="-1">
+    <summary><span class="pc-icon" aria-hidden="true">{{ rm_icon('checks') }}</span><b>History &amp; data</b>
+      <span id="pc-readiness-status" role="status">Checking transaction coverage…</span></summary>
+    <div id="pc-reconciliation" data-ledger="{{ url_for('wealth.ledger_page') }}"></div>
+  <section class="pc-history-import" id="pc-history-import" aria-labelledby="pc-import-title"
       data-history="{{ url_for('wealth.performance_recent_transactions', pid=0) }}"
       data-csv-preview="{{ url_for('wealth.import_preview') }}"
       data-csv-commit="{{ url_for('wealth.import_commit') }}">
-    <h2 id="pc-import-title"><span class="pc-icon" aria-hidden="true">{{ rm_icon('pen') }}</span>Transaction History</h2>
+    <h3 id="pc-import-title" class="pc-drawer-sub">Sync or import history</h3>
     <label>Import into <select id="pc-import-account" disabled><option>Select an account</option></select></label>
     <div class="pc-import-actions">
       <form id="pc-broker-history-form">
@@ -145,110 +124,9 @@
       </div>
     </details>
   </section>
+  </details>
 
-  <section class="pc-panel pc-contribution-planner" id="pc-contribution-planner" aria-labelledby="pc-planner-title">
-    <div class="pc-panel-head">
-      <h2 id="pc-planner-title"><span class="pc-icon" aria-hidden="true">{{ rm_icon('calendar') }}</span>Contribution Planner</h2>
-      <div class="pc-plan-controls">
-        <label>Year <select id="pc-plan-year" disabled></select></label>
-        <button type="button" data-action="edit-plan" disabled>Edit plan</button>
-      </div>
-    </div>
-    <p id="pc-plan-summary">Loading contribution plan…</p>
-    <dl class="pc-plan-metrics">
-      <div><dt>Recorded net contributions · all accounts</dt><dd id="pc-plan-actual">—</dd></div>
-      <div><dt>Planned through year-end</dt><dd id="pc-plan-remaining">—</dd></div>
-      <div><dt>Estimated year-end total</dt><dd id="pc-plan-projected">—</dd></div>
-      <div><dt>Annual contribution goal</dt><dd id="pc-plan-target">—</dd></div>
-    </dl>
-    <small id="pc-plan-context">Estimates use your saved schedule.</small>
-    <figure class="pc-funding-chart">
-      <figcaption>Cumulative contributions by month</figcaption>
-      <ul aria-label="Contribution chart legend" class="pc-funding-legend">
-        <li data-funding-series="planned">Scheduled</li>
-        <li data-funding-series="actual">Verified net</li>
-        <li data-funding-series="target">Even goal pace</li>
-      </ul>
-      <div class="pc-funding-grid">
-        <div id="pc-funding-scale" class="pc-funding-scale" aria-hidden="true"></div>
-        <div id="pc-funding-months" class="pc-funding-months" role="group" aria-label="Choose a month to see its values"></div>
-      </div>
-      <p id="pc-funding-readout" aria-live="polite"></p>
-    </figure>
-    <a data-account-link data-plan-link href="{{ url_for('wealth.planner_page', p=current.id if current else None) }}">Open Seasonal Wealth Planner</a>
-  </section>
-
-  {# ── Outlook & predictions (wealth_outlook.js): works from today's holdings,
-     so it is useful before the transaction history is complete. ── #}
-  <section class="pc-outlook" id="pc-outlook" data-api="{{ url_for('wealth.outlook_api') }}"
-           data-holdings-api="{{ url_for('wealth.outlook_holdings_api') }}" aria-labelledby="po-title">
-    <header class="po-head">
-      <div><h2 id="po-title">{{ rm_icon('spark') }} Outlook &amp; predictions</h2>
-        <p>Ranges and odds from your current holdings — not a forecast of one price.</p></div>
-      <label class="po-contrib">Yearly contribution <span>$</span><input type="number" id="po-contrib" min="0" step="100" inputmode="decimal"></label>
-    </header>
-    <div class="po-grid">
-      <section class="pc-panel po-cone">
-        <div class="pc-panel-head">{{ panel_title('pulse', 'Wealth Projection') }}
-          <div class="po-horizon" role="group" aria-label="Horizon">
-            {% for y in (5, 10, 20, 30) %}<button type="button" data-po-years="{{ y }}"{% if y == 10 %} class="is-on"{% endif %}>{{ y }}y</button>{% endfor %}
-          </div>
-        </div>
-        <div class="po-readout" id="po-readout">Loading projection…</div>
-        <svg class="po-chart" id="po-cone" viewBox="0 0 640 260" preserveAspectRatio="none" role="img" aria-label="Projected portfolio value range"></svg>
-        <ul class="pc-legend po-legend"><li class="is-mid">Middle path</li><li class="is-band">Likely range (25th–75th)</li><li class="is-wide">Wide range (10th–90th)</li><li class="is-paid">What you put in</li></ul>
-      </section>
-      <section class="pc-panel po-goals">
-        {{ panel_title('target', 'Goal Odds') }}
-        <ul class="po-goal-list" id="po-goals"><li class="po-muted">Loading…</li></ul>
-        <form class="po-goal-form" id="po-goal-form">
-          <label>Target <span>$</span><input type="number" id="po-target" min="1000" step="1000" placeholder="100000" required></label>
-          <label>By <input type="number" id="po-by" min="2027" max="2056" step="1" placeholder="2036" required></label>
-          <button type="submit">Check odds</button>
-        </form>
-      </section>
-      <section class="pc-panel po-stress">
-        {{ panel_title('pulse', 'Stress Test') }}
-        <p class="po-muted">What today’s mix would have lost in past sell-offs.</p>
-        <div id="po-stress"><p class="po-muted">Loading…</p></div>
-      </section>
-      <section class="pc-panel po-mix">
-        {{ panel_title('pie', 'Mix & Concentration') }}
-        <div class="po-gauge" id="po-gauge"></div>
-        <div id="po-sectors" class="po-bars"></div>
-        <h3 class="po-sub">Gain / loss by holding</h3>
-        <div id="po-pl" class="po-bars"></div>
-      </section>
-      <section class="pc-panel po-holdings">
-        {{ panel_title('star', 'Holdings Outlook') }}
-        <div class="pc-scroll"><table class="pc-table po-table">
-          <thead><tr><th>Holding</th><th>Weight</th><th>Expected / yr</th><th>Swing (vol)</th><th>Value zone</th><th>Price needs</th><th>Has delivered</th></tr></thead>
-          <tbody id="po-holdings"><tr><td colspan="7" class="po-muted">Loading…</td></tr></tbody>
-        </table></div>
-      </section>
-      <section class="pc-panel po-track">
-        {{ panel_title('calendar', 'Value Record') }}
-        <p class="po-muted" id="po-track-note">Your value is recorded each day you open this page, so this chart fills in from today.</p>
-        <svg class="po-chart po-chart--sm" id="po-track" viewBox="0 0 640 140" preserveAspectRatio="none" role="img" aria-label="Recorded portfolio value"></svg>
-        {{ panel_title('bank', 'Income') }}
-        <div id="po-income" class="po-income"></div>
-      </section>
-    </div>
-    <details class="pc-panel po-assume"><summary>How these ranges are made</summary>
-      <p id="po-assume-text">Each holding’s volatility, beta and correlation come from its own daily history. Its expected return blends that history with a market baseline (4% plus beta × 5%), weighting history at most 35% and less when it is short, capped between −2% and +20% a year. Four thousand simulated markets add your yearly contribution at the start of each year. Stress tests use each holding’s real drop when its history covers the period, otherwise beta × the market’s drop (marked est.). None of this is advice.</p>
-    </details>
-  </section>
-
-  <div class="pc-grid pc-grid--primary" id="pc-returns">
-    <section class="pc-panel pc-summary">
-      {{ panel_title('spark', 'Performance Summary') }}
-      <table class="pc-table"><thead><tr><th scope="col">Period</th><th scope="col">Portfolio</th><th scope="col">S&amp;P 500 TR</th><th scope="col">Excess (pp)</th></tr></thead>
-        <tbody id="pc-periods">{% for p in ('Today','1 Week','1 Month','3 Months','YTD','1 Year','All-Time') %}
-          <tr><th scope="row">{{ p }}</th><td>—</td><td>—</td><td>—</td></tr>
-        {% endfor %}</tbody>
-      </table>
-      <a class="pc-card-link" data-history-link href="#pc-history-readiness" hidden>Review return coverage</a>
-    </section>
+  <div class="pc-grid pc-grid--returns" id="pc-returns">
     <section class="pc-panel pc-growth" id="pc-return-history">
       <div class="pc-panel-head">{{ panel_title('pulse', 'Portfolio Growth') }}
         <label class="pc-chart-range"><span class="pc-visually-hidden">Chart period</span><select id="pc-range">
@@ -270,48 +148,127 @@
       </p>
       <p id="pc-option-coverage" hidden></p>
     </section>
+    <div class="pc-stack">
+    <section class="pc-panel pc-summary">
+      {{ panel_title('spark', 'Performance Summary') }}
+      <table class="pc-table"><thead><tr><th scope="col">Period</th><th scope="col">Portfolio</th><th scope="col">S&amp;P 500 TR</th><th scope="col">Excess (pp)</th></tr></thead>
+        <tbody id="pc-periods">{% for p in ('Today','1 Week','1 Month','3 Months','YTD','1 Year','All-Time') %}
+          <tr><th scope="row">{{ p }}</th><td>—</td><td>—</td><td>—</td></tr>
+        {% endfor %}</tbody>
+      </table>
+      <a class="pc-card-link" data-history-link href="#pc-history-readiness" hidden>Review return coverage</a>
+    </section>
     <section class="pc-panel pc-risk">
-      {{ panel_title('spark', 'Key Performance Metrics') }}
-      {{ rows([('twr','Time-Weighted Return (TWR)'), ('xirr','Money-Weighted Return (XIRR, annualized)'), ('annual','Annualized TWR'),
-        ('drawdown','Maximum Drawdown'), ('current-drawdown','From the high'), ('volatility','Annualized Volatility'), ('sharpe','Sharpe Ratio'),
-        ('sortino','Sortino Ratio'), ('calmar','Calmar Ratio'), ('beta','Beta'), ('alpha','Annualized Jensen’s Alpha')]) }}
+      {{ panel_title('spark', 'Key Metrics') }}
+      {{ rows([('twr','Time-weighted return'), ('xirr','Money-weighted (XIRR)'), ('drawdown','Max drawdown'),
+        ('current-drawdown','From the high'), ('volatility','Volatility'), ('sharpe','Sharpe'), ('beta','Beta')]) }}
       <a class="pc-card-link" data-history-link href="#pc-history-readiness" hidden>Review risk data coverage</a>
       <small id="pc-risk-coverage" hidden>Some ratios require a longer or more varied series of returns.</small>
     </section>
+    </div>
   </div>
 
-  <div class="pc-grid pc-grid--allocation">
-    <section class="pc-panel">
-      {{ panel_title('pie', 'Portfolio Allocation & Performance') }}
-      <div class="pc-allocation">
-        <div class="pc-donut" id="pc-donut"><span><strong data-field="value">—</strong><small>Portfolio value</small></span></div>
-        <ul id="pc-allocation" class="pc-allocation-list"></ul>
+  <section class="pc-outlook" id="pc-outlook" data-api="{{ url_for('wealth.outlook_api') }}"
+           data-holdings-api="{{ url_for('wealth.outlook_holdings_api') }}" aria-labelledby="po-title">
+    <header class="po-head">
+      <div><h2 id="po-title">{{ rm_icon('spark') }} Outlook &amp; plan</h2>
+        <p>Ranges and odds from your current holdings — not a forecast of one price.</p></div>
+      <label class="po-contrib">Yearly contribution <span>$</span><input type="number" id="po-contrib" min="0" step="100" inputmode="decimal"></label>
+    </header>
+    <div class="po-grid">
+      <section class="pc-panel po-cone">
+        <div class="pc-panel-head">{{ panel_title('pulse', 'Wealth Projection') }}
+          <div class="po-horizon" role="group" aria-label="Horizon">
+            {% for y in (5, 10, 20, 30) %}<button type="button" data-po-years="{{ y }}"{% if y == 10 %} class="is-on"{% endif %}>{{ y }}y</button>{% endfor %}
+          </div>
+        </div>
+        <div class="po-readout" id="po-readout">Loading projection…</div>
+        <svg class="po-chart" id="po-cone" viewBox="0 0 640 260" preserveAspectRatio="none" role="img" aria-label="Projected portfolio value range"></svg>
+        <ul class="pc-legend po-legend"><li class="is-mid">Middle path</li><li class="is-band">Likely range (25th–75th)</li><li class="is-wide">Wide range (10th–90th)</li><li class="is-paid">What you put in</li></ul>
+      </section>
+      <section class="pc-panel po-goals">
+        <div class="pc-panel-head">{{ panel_title('target', 'Goals & Contributions') }}
+          <div class="pc-plan-controls">
+            <label>Year <select id="pc-plan-year" disabled></select></label>
+            <button type="button" data-action="edit-plan" disabled>Edit plan</button>
+          </div>
+        </div>
+        <div class="po-progress">
+          <div class="pc-progress-item">
+            <div>Contributions <strong data-field="progress-contribution">—</strong></div>
+            <progress id="pc-contribution-progress" max="100" aria-label="Annual contribution progress"></progress>
+            <small data-field="remaining">—</small>
+          </div>
+          <div class="pc-progress-item">
+            <div>Return vs target <strong data-field="progress-return">—</strong></div>
+            <progress id="pc-return-progress" max="100" aria-label="Annual return progress"></progress>
+            <small data-field="target-gap">—</small>
+          </div>
+        </div>
+        <details class="pc-plan pc-contribution-planner" id="pc-contribution-planner"><summary>This year’s contribution plan</summary>
+    <p id="pc-plan-summary">Loading contribution plan…</p>
+    <dl class="pc-plan-metrics">
+      <div><dt>Recorded net contributions · all accounts</dt><dd id="pc-plan-actual">—</dd></div>
+      <div><dt>Planned through year-end</dt><dd id="pc-plan-remaining">—</dd></div>
+      <div><dt>Estimated year-end total</dt><dd id="pc-plan-projected">—</dd></div>
+      <div><dt>Annual contribution goal</dt><dd id="pc-plan-target">—</dd></div>
+    </dl>
+    <small id="pc-plan-context">Estimates use your saved schedule.</small>
+    <details class="pc-plan-chart"><summary>Contributions by month</summary><figure class="pc-funding-chart">
+      <figcaption>Cumulative contributions by month</figcaption>
+      <ul aria-label="Contribution chart legend" class="pc-funding-legend">
+        <li data-funding-series="planned">Scheduled</li>
+        <li data-funding-series="actual">Verified net</li>
+        <li data-funding-series="target">Even goal pace</li>
+      </ul>
+      <div class="pc-funding-grid">
+        <div id="pc-funding-scale" class="pc-funding-scale" aria-hidden="true"></div>
+        <div id="pc-funding-months" class="pc-funding-months" role="group" aria-label="Choose a month to see its values"></div>
       </div>
-    </section>
-    <section class="pc-panel">
-      {{ panel_title('star', 'Long-Term Investing') }}
-      {{ rows([('long_term-return_pct','Return (TWR, YTD)'), ('long_term-value','Portfolio Value'), ('long_term-unrealized','Unrealized P/L'), ('long_term-dividends_ytd','Dividends (YTD)')]) }}
-      <button type="button" data-assign-strategy="long_term" hidden>Assign to Long-Term Investing</button>
-    </section>
-    <section class="pc-panel">
-      {{ panel_title('pulse', 'Active Trading') }}
-      {{ rows([('active-return_pct','Return (TWR, YTD)'), ('active-value','Portfolio Value'), ('active-unrealized','Unrealized P/L'), ('active-realized','Realized P/L')]) }}
-      <button type="button" data-assign-strategy="active" hidden>Assign to Active Trading</button>
-    </section>
-    <section class="pc-panel pc-progress">
-      {{ panel_title('target', 'Annual Goal Progress') }}
-      <div class="pc-progress-item">
-        <div>Contributions <strong data-field="progress-contribution">—</strong></div>
-        <progress id="pc-contribution-progress" max="100" aria-label="Annual contribution progress"></progress>
-        <small data-field="remaining">—</small>
-      </div>
-      <div class="pc-progress-item">
-        <div>Investment return <strong data-field="progress-return">—</strong></div>
-        <progress id="pc-return-progress" max="100" aria-label="Annual return progress"></progress>
-        <small data-field="target-gap">—</small>
-      </div>
-    </section>
-  </div>
+      <p id="pc-funding-readout" aria-live="polite"></p>
+    </figure></details>
+    <a data-account-link data-plan-link href="{{ url_for('wealth.planner_page', p=current.id if current else None) }}">Open Seasonal Wealth Planner</a>
+        </details>
+        <h3 class="po-sub">Odds of reaching</h3>
+        <ul class="po-goal-list" id="po-goals"><li class="po-muted">Loading…</li></ul>
+        <form class="po-goal-form" id="po-goal-form">
+          <label>Target <span>$</span><input type="number" id="po-target" min="1000" step="1000" placeholder="100000" required></label>
+          <label>By <input type="number" id="po-by" min="2027" max="2056" step="1" placeholder="2036" required></label>
+          <button type="submit">Check odds</button>
+        </form>
+      </section>
+      <section class="pc-panel po-stress">
+        {{ panel_title('pulse', 'Stress Test') }}
+        <p class="po-muted">What today’s mix would have lost in past sell-offs.</p>
+        <div id="po-stress"><p class="po-muted">Loading…</p></div>
+      </section>
+      <section class="pc-panel po-mix">
+        {{ panel_title('pie', 'Mix & Concentration') }}
+        <div class="po-gauge" id="po-gauge"></div>
+        <div id="po-sectors" class="po-bars"></div>
+        <h3 class="po-sub">Gain / loss by holding</h3>
+        <div id="po-pl" class="po-bars"></div>
+      </section>
+      <section class="pc-panel po-holdings">
+        <div class="pc-panel-head">{{ panel_title('star', 'Holdings') }}<small id="pc-open-source"></small></div>
+        <div class="pc-scroll"><table class="pc-table po-table">
+          <thead><tr><th>Holding</th><th>Value</th><th>Open P/L</th><th>Weight</th><th>Expected / yr</th><th>Swing (vol)</th><th>Value zone</th><th>Price needs</th><th>Has delivered</th></tr></thead>
+          <tbody id="po-holdings"><tr><td colspan="9" class="po-muted">Loading…</td></tr></tbody>
+        </table></div>
+      </section>
+      <section class="pc-panel po-track">
+        {{ panel_title('calendar', 'Value Record') }}
+        <p class="po-muted" id="po-track-note">Your value is recorded each day you open this page, so this chart fills in from today.</p>
+        <svg class="po-chart po-chart--sm" id="po-track" viewBox="0 0 640 140" preserveAspectRatio="none" role="img" aria-label="Recorded portfolio value"></svg>
+        {{ panel_title('bank', 'Income') }}
+        <div id="po-income" class="po-income"></div>
+      </section>
+    </div>
+    <details class="pc-panel po-assume"><summary>How these ranges are made</summary>
+      <p id="po-assume-text">Each holding’s volatility, beta and correlation come from its own daily history. Its expected return blends that history with a market baseline (4% plus beta × 5%), weighting history at most 35% and less when it is short, capped between −2% and +20% a year. Four thousand simulated markets add your yearly contribution at the start of each year. Stress tests use each holding’s real drop when its history covers the period, otherwise beta × the market’s drop (marked est.). None of this is advice.</p>
+    </details>
+  </section>
+
 
   <div class="pc-grid pc-grid--bottom">
     <section class="pc-panel">
@@ -330,19 +287,12 @@
         <tbody id="pc-attribution"><tr><td colspan="4">No attribution available.</td></tr></tbody></table>
       <a class="pc-card-link" data-history-link href="#pc-history-readiness" hidden>Review attribution coverage</a>
     </section>
-    <section class="pc-panel pc-comparison">
-      {{ panel_title('target', 'Performance vs. S&P 500 Total Return') }}
-      <div class="pc-comparison-row">
-        <div><small>Portfolio (YTD)</small><strong data-field="comparison-portfolio">—</strong></div>
-        <div><small>Index (YTD)</small><strong data-field="comparison-benchmark">—</strong></div>
-        <div><small>Excess (pp)</small><strong data-field="comparison-excess">—</strong></div>
-      </div>
-      <small>Portfolio / index Sharpe on matched sessions <strong data-field="comparison-sharpe">—</strong></small>
-      <a class="pc-card-link" data-history-link href="#pc-history-readiness" hidden>Review benchmark coverage</a>
-    </section>
   </div>
 
-  <div class="pc-grid pc-grid--details">
+  <details class="pc-panel pc-drawer pc-more">
+    <summary><span class="pc-icon" aria-hidden="true">{{ rm_icon('pie') }}</span><b>More detail</b>
+      <span>Calendar years · cash &amp; fees · goal history · advanced ratios · sources</span></summary>
+    <div class="pc-grid pc-grid--details">
     <section class="pc-panel">
       {{ panel_title('calendar', 'Returns by Calendar Year') }}
       <div class="pc-scroll" tabindex="0" role="region" aria-label="Returns by calendar year"><table class="pc-table">
@@ -358,18 +308,18 @@
       <a class="pc-card-link" id="pc-recorded-link" data-history-link href="#pc-recorded-activity" hidden>See ledger activity recorded so far</a>
     </section>
     <section class="pc-panel">
-      {{ panel_title('pie', 'Holdings & Concentration') }}
-      {{ rows([('best','Best Open Holding'), ('worst','Worst Open Holding'), ('largest','Largest Holding Share'),
-        ('top5','Top Five Holdings Share'), ('effective','Effective Number of Holdings')]) }}
-    </section>
-    <section class="pc-panel">
       {{ panel_title('calendar', 'Annual Goal History') }}
       <div class="pc-scroll"><table class="pc-table">
         <thead><tr><th scope="col">Year</th><th scope="col">Return / Target</th><th scope="col">Net / Goal</th></tr></thead>
         <tbody id="pc-goal-history"><tr><td colspan="3">Loading goals…</td></tr></tbody>
       </table></div>
     </section>
-  </div>
+    <section class="pc-panel">
+      {{ panel_title('spark', 'Advanced Ratios') }}
+      {{ rows([('annual','Annualized TWR'), ('sortino','Sortino'), ('calmar','Calmar'), ('alpha','Jensen’s alpha'), ('fees_ytd','Fees (YTD)'),
+        ('comparison-excess','YTD vs S&P 500 (pp)')]) }}
+    </section>
+    </div>
   <details class="pc-panel pc-sources">
     <summary>Data coverage, sources and methodology</summary>
     <ul id="pc-sources"></ul>
@@ -377,6 +327,7 @@
     <p>Historical returns use end-of-session ledger valuations. Cash inflows are assumed to arrive at the opening and outflows at the close. XIRR uses recorded cash-flow dates and is withheld when the sequence can admit multiple solutions. Performance begins at the first supported closing valuation.</p>
     <p>The S&amp;P 500 Total Return Index includes reinvested dividends. Comparisons use matching endpoints. Sharpe and Sortino use a 0% risk-free rate. Volatility is annualized with 252 sessions. Stock contribution excludes unallocated cash interest, taxes and account fees.</p>
     <p>To reconcile an internal transfer, add the same <code>transfer:reference</code> note to its two ledger entries. Record both entries on the same effective date. For unrelated cash movements that happen to match, add the note <code>external-transfer</code>. Tax figures use ledger FIFO unless the ledger has other verified basis adjustments.</p>
+  </details>
   </details>
 
   <dialog id="pc-goals-dialog" aria-labelledby="pc-goals-title">
