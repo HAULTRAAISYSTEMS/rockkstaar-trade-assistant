@@ -1084,3 +1084,85 @@ html[data-earn-strip="0"] .es { display: none; }
 .cb-mv b { font: 800 13px var(--font-mono, monospace); color: #fff; } .cb-mv em { font: 700 12.5px var(--font-mono, monospace); font-style: normal; }
 @media (max-width: 760px) { .cb-heat { grid-template-columns: repeat(4, minmax(0, 1fr)); } .cb-macro { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 520px) { .cb-heat { grid-template-columns: repeat(3, minmax(0, 1fr)); } .cb-hold a { grid-template-columns: 52px 64px minmax(0, 1fr) auto; } .cb-hold .cb-mcff { display: none; } }
+
+/* ── Earnings tickets (top strip) — same language as the setup cards ───
+   Calendar tile · ticker · ☀ before open / ☾ after close · countdown.
+   Edge colour: upcoming cyan, today gold, live red, reported beat/miss. */
+.es { background: linear-gradient(180deg, rgba(10, 20, 38, .82), rgba(7, 14, 28, .86)); border: 1px solid rgba(120, 160, 210, .2);
+  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); padding: 8px 10px; }
+.es-track { gap: 10px; padding: 2px; }
+.es-item { position: relative; overflow: hidden; gap: 10px; padding: 6px 12px 6px 14px; border-radius: 12px; border: 1px solid rgba(120, 160, 210, .22);
+  background: linear-gradient(180deg, rgba(16, 30, 52, .92), rgba(9, 18, 34, .94)); color: #dbe6f3; transition: transform .15s, border-color .15s; }
+.es-item:hover { transform: translateY(-2px); border-color: rgba(56, 220, 255, .55); }
+.es-item::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: #38dcff; }
+.es-item.is-today::before { background: #f5c451; box-shadow: 0 0 12px rgba(245, 196, 81, .7); }
+.es-item.is-live::before { background: #ff5470; }
+.es-item.is-beat::before { background: #22e39a; } .es-item.is-miss::before { background: #ff5470; } .es-item.is-inline::before { background: #f5c451; }
+.es-cal { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 38px; padding: 3px 4px 4px; border-radius: 8px;
+  background: rgba(56, 220, 255, .1); border: 1px solid rgba(56, 220, 255, .35); line-height: 1; }
+.es-cal small { font: 800 9px var(--font-mono, monospace); letter-spacing: .12em; color: #7ce8ff; }
+.es-cal b { font: 800 17px var(--font-mono, monospace); color: #fff; margin-top: 2px; }
+.es-item.is-today .es-cal { background: rgba(245, 196, 81, .14); border-color: rgba(245, 196, 81, .55); } .es-item.is-today .es-cal small { color: #f5c451; }
+.es-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
+.es-top { display: inline-flex; align-items: center; gap: 6px; }
+.es-top b { font: 800 14px var(--font-mono, monospace); color: #fff; letter-spacing: .04em; }
+.es-sess { font-style: normal; font-size: 12px; color: #f5c451; }
+.es-when { font-size: 11.5px; color: #a9bad0; white-space: nowrap; }
+.es-count { font: 800 10px var(--font-mono, monospace); letter-spacing: .08em; padding: 3px 7px; border-radius: 99px; color: #7ce8ff;
+  border: 1px solid rgba(56, 220, 255, .4); background: rgba(56, 220, 255, .08); white-space: nowrap; }
+.es-item.is-today .es-count { color: #1a1204; background: #f5c451; border-color: #f5c451; }
+.es-tag { box-shadow: 0 0 14px rgba(245, 196, 81, .35); }
+
+/* ── One visual language for every list on the page ─────────────────────
+   Each row is a glass tile with a coloured edge that means something —
+   the same build as the A+ setup cards:
+   green = buy zone, cyan = info/upcoming, gold = today/next/near,
+   red = high impact / alert hit, violet = waiting. */
+.cmd27-sig ul, .cmd27-evlist, .cb-hold { display: flex; flex-direction: column; gap: 6px; }
+.cmd27-sig li { list-style: none; }
+.cmd27-sig li a, .cmd27-evlist li, .cb-hold a, .cb-mv a {
+  position: relative; overflow: hidden; border-radius: 11px; border: 1px solid rgba(120, 160, 210, .18);
+  background: linear-gradient(180deg, rgba(12, 24, 44, .88), rgba(7, 14, 28, .9));
+  -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); transition: transform .15s, border-color .15s; }
+.cmd27-sig li a { grid-template-columns: 58px auto minmax(0, 1fr) auto; padding: 8px 10px 8px 14px; font-size: 13px; }
+.cmd27-sig li a:hover, .cb-hold a:hover, .cb-mv a:hover { transform: translateX(2px); border-color: rgba(56, 220, 255, .5); }
+.cmd27-sig li a::before, .cmd27-evlist li::before, .cb-hold a::before, .cb-mv a::before {
+  content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: #38dcff; opacity: .9; }
+.cmd27-sig li a b, .cb-hold b, .cb-mv b { font: 800 14px var(--font-mono, monospace); color: #fff; letter-spacing: .03em; }
+.cmd27-sig li a span { color: #c4d2e4; }
+/* buy zones */
+.cmd27-sig li.is-load a::before { background: #22e39a; box-shadow: 0 0 12px rgba(34, 227, 154, .7); }
+.cmd27-sig li.is-accumulate a::before { background: #6ff2bd; }
+.cmd27-sig li.is-near a::before { background: #f5c451; }
+.zmeter { display: block; width: 70px; height: 5px; border-radius: 99px; background: rgba(255, 255, 255, .08); overflow: hidden; }
+.zmeter i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #6ff2bd, #22e39a); }
+/* price alerts */
+.cmd27-sig li.is-armed a::before { background: repeating-linear-gradient(180deg, #9b6bff 0 6px, transparent 6px 10px); }
+.cmd27-sig li.is-armed.is-above .zc { color: #6ff2bd; border-color: rgba(34, 227, 154, .45); }
+.cmd27-sig li.is-armed.is-below .zc { color: #ff8a9c; border-color: rgba(255, 84, 112, .45); }
+.cmd27-sig li.is-fired a::before { background: #f5c451; box-shadow: 0 0 12px rgba(245, 196, 81, .7); }
+/* earnings this week */
+.cmd27-sig li.is-earn a::before { background: #38dcff; }
+.cmd27-sig li.is-earn .es-sess { justify-self: end; }
+.cmd27-sig h3 { color: #38dcff; }
+/* economy events: time as a tile, high impact in red, the next one in gold */
+.cmd27-evlist li { padding: 10px 12px 10px 14px; border-bottom: 1px solid rgba(120, 160, 210, .18); align-items: center; }
+.cmd27-ev-when { padding: 6px 8px; border-radius: 9px; background: rgba(56, 220, 255, .08); border: 1px solid rgba(56, 220, 255, .3); text-align: center; align-items: center; }
+.cmd27-evlist li.is-high::before { background: #ff5470; }
+.cmd27-evlist li.is-high .cmd27-ev-when { background: rgba(255, 84, 112, .08); border-color: rgba(255, 84, 112, .35); }
+.cmd27-evlist li.is-next { border-color: rgba(245, 196, 81, .5); background: linear-gradient(90deg, rgba(245, 196, 81, .12), rgba(7, 14, 28, .9) 70%); }
+.cmd27-evlist li.is-next::before { background: #f5c451; box-shadow: 0 0 14px rgba(245, 196, 81, .75); }
+.cmd27-ev-what { color: #e6eef8; font-weight: 600; }
+.cmd27-ev-what small { color: #a9bad0; font-weight: 400; }
+.cmd27-ev-hi { font: 800 9.5px var(--font-mono, monospace); font-style: normal; letter-spacing: .08em; text-transform: uppercase; color: #ff8a9c;
+  border: 1px solid rgba(255, 84, 112, .45); background: rgba(255, 84, 112, .08); padding: 2px 6px; border-radius: 99px; vertical-align: 2px;
+  display: inline-block; width: max-content; align-self: flex-start; margin: 2px 0; }
+/* holdings vs sector + movers: edge follows the result */
+.cb-hold a { padding: 7px 10px 7px 14px; }
+.cb-hold a:has(.cb-chip.is-up)::before { background: #22e39a; }
+.cb-hold a:has(.cb-chip.is-down)::before { background: #ff5470; }
+.cb-hold a:has(.cb-chip.is-flat)::before { background: #8fb0c8; }
+.cb-mv a { padding: 7px 10px 7px 14px; }
+.cb-mv:first-child a::before { background: #22e39a; } .cb-mv:last-child a::before { background: #ff5470; }
+/* AI briefing text reads like a callout */
+#ai-brief-card .cc-brief-lead { border-left: 3px solid #9b6bff; padding: 2px 0 2px 12px; background: linear-gradient(90deg, rgba(155, 107, 255, .08), transparent 60%); border-radius: 0; }

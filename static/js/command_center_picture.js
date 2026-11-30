@@ -875,8 +875,9 @@
       var near = zs.filter(function (z) { return z.zone === 'fair'; }).sort(function (a, b) { return a.price / a.accum_top - b.price / b.accum_top; });
       var rows = buy.slice(0, 4).map(function (z) {
         var under = (1 - z.price / z.accum_top) * 100;
-        return '<li><a href="' + thesis + '?ticker=' + encodeURIComponent(z.ticker) + '"><b>' + esc(z.ticker) + '</b><i class="zc z-' + z.zone + '">' + ZSHORT[z.zone] + '</i><span>' +
-          under.toFixed(1) + '% under base value</span></a></li>';
+        // Meter: how far under base value (full bar at 60%+).
+        return '<li class="is-' + z.zone + '"><a href="' + thesis + '?ticker=' + encodeURIComponent(z.ticker) + '"><b>' + esc(z.ticker) + '</b><i class="zc z-' + z.zone + '">' + ZSHORT[z.zone] + '</i><span>' +
+          under.toFixed(1) + '% under base value</span><em class="zmeter" aria-hidden="true"><i style="width:' + Math.max(6, Math.min(100, under / 60 * 100)).toFixed(0) + '%"></i></em></a></li>';
       });
       if (rows.length < 3) near.slice(0, 3 - rows.length).forEach(function (z) {
         var gap = (z.price / z.accum_top - 1) * 100;
@@ -899,7 +900,7 @@
           (a.direction === 'above' ? 'rose to ' : 'fell to ') + Number(a.triggered_price || a.price).toFixed(2) + '</span></a></li>';
       });
       armed.slice(0, Math.max(0, 3 - rows.length)).forEach(function (a) {
-        rows.push('<li><a href="/stock/' + encodeURIComponent(a.ticker) + '"><b>' + esc(a.ticker) + '</b><i class="zc">' + (a.direction === 'above' ? '▲' : '▼') + '</i><span>alert at ' + Number(a.price).toFixed(2) + '</span></a></li>');
+        rows.push('<li class="is-armed is-' + (a.direction === 'above' ? 'above' : 'below') + '"><a href="/stock/' + encodeURIComponent(a.ticker) + '"><b>' + esc(a.ticker) + '</b><i class="zc">' + (a.direction === 'above' ? '▲' : '▼') + '</i><span>' + (a.direction === 'above' ? 'alerts above ' : 'alerts below ') + Number(a.price).toFixed(2) + '</span></a></li>');
       });
       ul.innerHTML = rows.join('') || '<li class="cc-empty">No price alerts set — draw one on any chart.</li>';
     });
