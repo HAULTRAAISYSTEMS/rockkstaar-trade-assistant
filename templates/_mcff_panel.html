@@ -205,6 +205,8 @@
     FAIR = d.ok ? (d.fair_price || {available: false, note: 'Not available.'}) : {available: false, note: d.error || 'Fair price unavailable.'};
     const el = root.querySelector('[data-fair]');
     if (el) el.outerHTML = fairCard();
+    const gb = root.querySelector('[data-scen-guide-body]');
+    if (gb) gb.innerHTML = scenGuide();
   }
   function fairCard() {
     const F = FAIR;
@@ -251,7 +253,9 @@
     h += '<section class="wa-card wa-scen" data-scen><h2>Scenarios <small><span data-scen-years>' + A.years + '</span> years · your assumptions · <span class="wa-scen-msg" data-scen-msg></span></small></h2><div class="wa-scroll"><table class="wa-table wa-scen-t"><thead><tr><th>Case</th><th title="EPS growth per year, %">Growth %/yr</th><th>Exit P/E</th><th>In <span data-scen-years>' + A.years + '</span>y</th><th>Per yr</th></tr></thead><tbody>' +
       M.scenarios.map(s => '<tr data-case="' + s.case + '"><td class="wa-scen-case">' + s.case.charAt(0).toUpperCase() + s.case.slice(1) + '</td><td><input class="wa-input" name="g_' + s.case + '" value="' + fmtPct(A.growth[s.case]) + '" inputmode="decimal"></td><td><input class="wa-input" name="pe_' + s.case + '" value="' + (A.exit_pe[s.case] ?? '') + '" inputmode="decimal"></td><td data-scen-target>' + (s.price_target ? WA.money(s.price_target) : '<span class="muted">needs ' + (s.missing || []).join(', ') + '</span>') + '</td><td data-scen-annual class="' + WA.tone(s.annual_return_pct) + '">' + WA.pct(s.annual_return_pct) + '</td></tr>').join('') +
       '</tbody></table></div><div class="wa-form wa-scen-years" style="margin-top:8px"><label>Years<input name="years" type="number" min="1" max="20" step="1" value="' + A.years + '" inputmode="numeric"></label>' +
-      [3, 5, 10, 15].map(n => '<button type="button" class="wa-chip" data-years="' + n + '">' + n + 'y</button>').join('') + '</div>' +
+      [3, 5, 10, 15].map(n => '<button type="button" class="wa-chip" data-years="' + n + '">' + n + 'y</button>').join('') +
+      '<button type="button" class="wa-chip wa-chip--ghost" data-scen-reset title="Replace all six numbers with the starting points for this many years">↺ Starting points</button></div>' +
+      '<details class="wa-scen-guide" data-scen-guide' + (localStorage.getItem('mcffGuide') === 'open' ? ' open' : '') + '><summary>How to pick your numbers</summary><div data-scen-guide-body>' + scenGuide() + '</div></details>' +
       '<p class="wa-note">Price in N years = EPS now × (1 + growth)<sup>N</sup> × exit P/E. EPS now = price ÷ trailing P/E (' + (M.pe ? (+M.pe).toFixed(1) + '×' : 'not available') + '). Blank fields use the starting points: ' + WA.esc(M.defaults.derived_from) + ' These are assumptions, not forecasts.</p></section></div>';
     h += '<div style="display:flex;gap:10px;align-items:center;margin-top:12px"><button class="wa-btn is-gold" type="submit">Save research</button><span class="wa-msg" id="mmsg"></span></div></form>';
     root.innerHTML = h;
@@ -274,12 +278,54 @@
     if (scen) {
       scen.addEventListener('input', e => { if (e.target.name === 'years' || /^(g|pe)_/.test(e.target.name || '')) scenarioInput(); });
       scen.querySelectorAll('[data-years]').forEach(b => b.addEventListener('click', () => { scen.querySelector('[name=years]').value = b.dataset.years; scenarioInput(); }));
+      const rs = scen.querySelector('[data-scen-reset]');
+      if (rs) rs.addEventListener('click', () => { fillStart(scenRead().years, true); scenarioInput(); });
+      const gd = scen.querySelector('[data-scen-guide]');
+      if (gd) gd.addEventListener('toggle', () => { try { localStorage.setItem('mcffGuide', gd.open ? 'open' : 'closed'); } catch (e) {} });
+      lastYears = scenRead().years;
       markYears();
     }
   }
   // ── Scenarios: live maths + their own save ───────────────────────────
   // Price in N years = EPS now × (1+g)^N × exit P/E (same as wealth_mcff.scenarios).
-  let scenTimer = null;
+  let scenTimer = null, lastYears = null;
+  const startFor = n => ((M.defaults || {}).by_years || {})[n] || ((M.defaults || {}).by_years || {})[String(n)] || null;
+  const near = (a, b, tol) => a === '' || (b != null && Math.abs(+a - b) <= tol);
+  // Put the starting points for `years` into the inputs. `all` replaces
+  // everything; otherwise only fields still holding the previous horizon's
+  // starting point (or empty) change — numbers you typed stay.
+  function fillStart(years, all) {
+    const now = startFor(years), was = startFor(lastYears), f = document.getElementById('mf');
+    if (!now || !f) return;
+    ['conservative', 'base', 'optimistic'].forEach(c => {
+      const gi = f['g_' + c], pi = f['pe_' + c];
+      const g = now.growth[c], p = now.exit_pe[c];
+      if (g != null && (all || near(gi.value, was && was.growth[c] != null ? was.growth[c] * 100 : null, 0.06))) gi.value = (g * 100).toFixed(1);
+      if (p != null && (all || near(pi.value, was ? was.exit_pe[c] : null, 0.06))) pi.value = p;
+    });
+  }
+  // Anchors for the six numbers, from this company's own data.
+  function scenGuide() {
+    const D = M.defaults || {}, H = D.history || {}, L = D.latest || {}, A = (FAIR && FAIR.anchors) || {};
+    const p = v => v == null ? '—' : (v >= 0 ? '+' : '') + (v * 100).toFixed(0) + '%';
+    const yrs = n => n ? ' over ' + n + ' yrs' : '';
+    const lines = [];
+    lines.push('<h4>Growth %/yr — how fast earnings grow</h4><ul>' +
+      '<li><b>Where it is now:</b> revenue ' + p(L.revenue) + ' last year, ' + p((H.revenue || {}).cagr) + '/yr' + yrs((H.revenue || {}).years) +
+      '; earnings ' + p(L.net_income) + ' last year, ' + p((H.net_income || {}).cagr) + '/yr' + yrs((H.net_income || {}).years) + '.</li>' +
+      (D.pace != null ? '<li><b>Today\'s pace the app starts from:</b> ' + p(D.pace) + '/yr.</li>' : '') +
+      (A.implied_growth != null ? '<li><b>What today\'s price already assumes:</b> about ' + p(A.implied_growth) + '/yr. If your Base is lower than this, the stock is priced for more than you expect.</li>' : '') +
+      '<li><b>Rule of thumb:</b> 3–5 years — close to the recent pace. 10+ years — about half of it, because growth slows as a company gets bigger. Whole-market earnings grow about 6–8% a year; few companies beat 15%/yr for a decade.</li></ul>');
+    const ph = A.pe_hist;
+    lines.push('<h4>Exit P/E — what the market pays at the end</h4><ul>' +
+      '<li><b>Today:</b> ' + (M.pe ? (+M.pe).toFixed(1) + '×' : 'not available') + '.' +
+      (ph && ph.low != null ? ' Its own ' + (ph.years ? ph.years + '-year ' : '') + 'range: ' + ph.low.toFixed(1) + '×–' + ph.high.toFixed(1) + '× (middle ' + ph.median.toFixed(1) + '×).' : '') + '</li>' +
+      '<li><b>Typical:</b> whole market about 20×; great mature companies 25–30×; slow growers 12–18×.</li>' +
+      '<li><b>Rule of thumb:</b> at the end of your horizon, pay about 14 + 1.5 × the growth left (6% growth → ~23×). Using today\'s P/E 10 years out assumes it is still a fast grower then.</li></ul>');
+    lines.push('<h4>Reading the result</h4><ul><li>Per yr is your yearly return if you buy at today\'s price and that case happens. ' +
+      'If <b>Base</b> clears your target (say 10%/yr), the price is reasonable. If only <b>Optimistic</b> does, you are paying for the best case — wait for a lower price.</li></ul>');
+    return lines.join('');
+  }
   function scenRead() {
     const f = document.getElementById('mf'), num = v => v === '' || v == null || isNaN(+v) ? null : +v;
     const years = Math.max(1, Math.min(20, Math.round(num(f.years.value) || 5)));
@@ -292,7 +338,10 @@
     root.querySelectorAll('[data-years]').forEach(b => b.classList.toggle('is-on', +b.dataset.years === n));
   }
   function scenarioInput() {
-    const a = scenRead(), price = +M.price, pe = +M.pe;
+    let a = scenRead();
+    if (lastYears != null && a.years !== lastYears) { fillStart(a.years, false); a = scenRead(); }
+    lastYears = a.years;
+    const price = +M.price, pe = +M.pe;
     root.querySelectorAll('[data-scen-years]').forEach(el => { el.textContent = a.years; });
     markYears();
     root.querySelectorAll('[data-scen] tr[data-case]').forEach(tr => {

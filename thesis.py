@@ -603,6 +603,7 @@ def multiple_history(data: dict, bars: dict | None, basis_key: str = "earnings")
             "today_fmt": f"{today_mult:.1f}x", "percentile": pct,
             "percentile_fmt": f"{pct * 100:.0f}", "median": median,
             "median_fmt": f"{median:.1f}x", "low_fmt": f"{lo:.1f}x", "high_fmt": f"{hi:.1f}x",
+            "low": lo, "high": hi,
             "price_at_median": at_median, "price_at_median_fmt": _fmt_price(at_median),
             "spark": spark, "spark_min": min(spark), "spark_max": max(spark),
             "years": round(len(series) / 252, 1), "read": read}

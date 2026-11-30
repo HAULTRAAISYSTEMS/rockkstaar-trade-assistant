@@ -1488,7 +1488,9 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         pe = ((fund or {}).get("valuation") or {}).get("pe")
         defaults = wealth_mcff.default_assumptions(fund, pe)
         assumptions = research.get("assumptions") or {}
-        merged = {"years": assumptions.get("years") or defaults["years"],
+        yrs = int(assumptions.get("years") or defaults["years"])
+        defaults = {**defaults, **defaults["by_years"].get(yrs, {})}     # starting points for this horizon
+        merged = {"years": yrs,
                   "growth": {c: ((assumptions.get("growth") or {}).get(c) if (assumptions.get("growth") or {}).get(c) is not None
                                  else defaults["growth"][c]) for c in ("conservative", "base", "optimistic")},
                   "exit_pe": {c: ((assumptions.get("exit_pe") or {}).get(c) if (assumptions.get("exit_pe") or {}).get(c) is not None

@@ -69,14 +69,34 @@ def test_value_zone_is_used_only_without_an_investor_zone():
 
 def test_scenarios_and_defaults():
     d = mc.default_assumptions(FUND, 30.0)
-    assert d["growth"]["base"] == pytest.approx(2 ** 0.25 - 1, abs=1e-4)       # 6→12 over 4 years
-    assert d["exit_pe"] == {"conservative": 22.5, "base": 30.0, "optimistic": 33.0}
+    pace = d["pace"]
+    assert pace is not None and -0.10 <= pace <= 0.45
+    # Starting points fade with the horizon: a longer horizon averages less
+    # growth and moves the exit P/E toward a mature multiple, never above today's.
+    g = {n: d["by_years"][n]["growth"]["base"] for n in (3, 5, 10, 15)}
+    assert g[3] > g[5] > g[10] > g[15] and d["growth"]["base"] == g[5]
+    for n in (3, 5, 10):
+        pe = d["by_years"][n]["exit_pe"]
+        assert pe["conservative"] < pe["base"] < pe["optimistic"] <= 33.0
+    assert d["by_years"][10]["exit_pe"]["base"] < d["by_years"][3]["exit_pe"]["base"] <= 30.0
     sc = {s["case"]: s for s in mc.scenarios(150.0, 30.0, {"years": 5, "growth": {"base": 0.10}, "exit_pe": {"base": 30.0}})}
     assert sc["base"]["annual_return_pct"] == pytest.approx(10.0)              # no multiple change → growth
     assert "growth" in sc["conservative"]["missing"]
     loss = dict(FUND, history=[{"year_offset": 0, "net_income_num": -1.0, "revenue_num": 5.0},
                                {"year_offset": 2, "net_income_num": 2.0, "revenue_num": 4.0}])
     assert mc.history_growth(loss)["net_income"]["cagr"] is None
+
+
+def test_starting_points_follow_where_the_company_is():
+    fast = mc.assumptions_for(0.30, 46.5, 10)
+    assert 0.15 < fast["growth"]["base"] < 0.19 and 20 <= fast["exit_pe"]["base"] <= 26   # ~30% now → ~17%/yr avg, ~23x
+    assert mc.assumptions_for(0.30, 46.5, 3)["growth"]["base"] > 0.24                      # short horizon ≈ today's pace
+    shrinking = mc.assumptions_for(-0.05, 12.0, 5)["growth"]
+    assert shrinking["conservative"] < shrinking["base"] < shrinking["optimistic"]
+    cheap = mc.assumptions_for(0.08, 11.0, 10)["exit_pe"]
+    assert cheap["base"] <= 11.0                                                        # never pays more than today
+    assert mc.assumptions_for(None, None, 10) == {"growth": {"conservative": None, "base": None, "optimistic": None},
+                                                  "exit_pe": {"conservative": None, "base": None, "optimistic": None}}
 
 
 def test_clean_research_clamps_and_strips():
