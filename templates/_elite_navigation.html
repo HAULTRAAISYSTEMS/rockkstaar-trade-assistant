@@ -49,6 +49,7 @@
     ('wealth', url_for('wealth.dashboard', p=portfolio_id), 'Overview', 'Balances, holdings and allocation', 'vault'),
     ('wperformance', url_for('wealth.performance_page', p=portfolio_id), 'Performance', 'Returns, benchmark and annual goals', 'pulse'),
     ('wledger', url_for('wealth.ledger_page', p=portfolio_id), 'Transactions', 'Activity, CSV import and transfer review', 'pen'),
+    ('wrisk', url_for('wealth.risk_page', p=portfolio_id), 'Risk Center', 'Concentration, correlation and stress tests', 'shield'),
   ]),
   ('Plan', [
     ('wroadmap', url_for('wealth.roadmap_page', p=portfolio_id), 'Millionaire Roadmap', 'Your plan to the goal, milestones and simulator', 'route'),
@@ -131,7 +132,7 @@
 {% set plain = items|rejectattr('0', 'in', nav_featured)|list %}
 <div class="rm-grid{{ ' rm-grid--markets' if plain|length == 3 }}">
   {% for key, href, title, desc, icon in items %}
-  <a href="{{ href }}"{% if key in ('wealth', 'wperformance', 'wledger', 'wroadmap', 'wplan', 'wnext', 'wlab') %} data-account-link{% endif %} class="rm-item{{ ' rm-item--feature' if key in nav_featured }}{{ ' rm-item--wide' if items|length == 1 }}"><span class="rm-ic">{{ rm_icon(icon) }}</span><span class="rm-txt"><strong>{{ title }}</strong><small>{{ desc }}</small></span></a>
+  <a href="{{ href }}"{% if key in ('wealth', 'wperformance', 'wledger', 'wrisk', 'wroadmap', 'wplan', 'wnext', 'wlab') %} data-account-link{% endif %} class="rm-item{{ ' rm-item--feature' if key in nav_featured }}{{ ' rm-item--wide' if items|length == 1 }}"><span class="rm-ic">{{ rm_icon(icon) }}</span><span class="rm-txt"><strong>{{ title }}</strong><small>{{ desc }}</small></span></a>
   {% endfor %}
 </div>
 {% endfor %}

@@ -1008,6 +1008,66 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         wealth_store.save_performance_setting(user_id, "goal", year, setting)
         return jsonify(ok=True)
 
+    # ── Risk Center ──────────────────────────────────────────────────────
+    @bp.get("/wealth/risk")
+    def risk_page():
+        user_id = uid()
+        current = owned(user_id, request.args.get("p"))
+        import wealth_risk
+        return render_template("wealth_risk.html", current=current, portfolios=wealth_store.list_portfolios(user_id),
+                               assumptions=wealth_risk.assumptions(), recovery=wealth_risk.DEFAULT_RECOVERY_PCT)
+
+    @bp.get("/api/wealth/risk")
+    def risk_api():
+        import wealth_outlook
+        import wealth_risk
+        user_id = uid()
+        current = owned(user_id, request.args.get("p"))
+        recovery = wealth_calc._f(request.args.get("recovery"))
+        if recovery is None or not 0 <= recovery <= 30:
+            recovery = wealth_risk.DEFAULT_RECOVERY_PCT
+        try:
+            position, holdings, _goal, _divs, today = outlook_inputs(user_id, current)
+        except Exception as exc:
+            logger.warning("risk inputs failed: %s", exc)
+            return jsonify(ok=False, error="Portfolio data is unavailable right now. Try again shortly."), 503
+        cash = max(0.0, wealth_calc._f(position.get("cash")) or 0.0)
+        if not holdings and cash <= 0:
+            return jsonify(ok=False, empty=True, error="No holdings yet. Sync Schwab or add transactions first.")
+        try:
+            import globe_sectors as _gs
+            smap = _gs.sector_map()
+        except Exception:
+            smap = {}
+        rows = [{"ticker": h["ticker"], "value": float(h["value"]),
+                 "sector": wealth_risk.sector_name(smap.get(h["ticker"]), h["ticker"])} for h in holdings]
+        names = list(dict.fromkeys([h["ticker"] for h in rows] + ["SPY"]))
+        with ThreadPoolExecutor(max_workers=6) as pool:
+            fetched = dict(zip(names, pool.map(outlook_bars, names)))
+        bars = {h["ticker"]: fetched.get(h["ticker"]) for h in rows}
+        measured = wealth_risk.measured(rows, cash, bars, fetched.get("SPY"))
+        betas = {t: v.get("beta") for t, v in measured["per_holding"].items()}
+        conc = wealth_risk.concentration(rows, cash)
+        plan = (wealth_store.roadmap(user_id) or {}).get("plan")
+        historical = wealth_outlook.stress(rows, bars, {t: b or 1.2 for t, b in betas.items()}, conc["total"], cash)
+        try:
+            import wealth_etf_lookthrough as etf_lookthrough
+            snaps = etf_lookthrough.load_snapshots([h["ticker"] for h in rows])
+        except Exception:
+            snaps = {}
+        priced = [h for h in position.get("holdings") or [] if h.get("price_source")]
+        position_meta = {"value": conc["total"], "as_of": position.get("as_of"),
+                         "sources": sorted({str(h["price_source"]) for h in priced}),
+                         "latest_price": max((str(h.get("price_as_of")) for h in priced if h.get("price_as_of")), default=None),
+                         "stale": sorted({h["ticker"] for h in position.get("holdings") or [] if h.get("stale")})}
+        return jsonify(ok=True, today=today.isoformat(), concentration=conc, measured=measured,
+                       overlap=wealth_risk.overlap(rows, snaps, conc["total"]),
+                       stress=wealth_risk.stress(rows, cash, betas, plan=plan, today=today, recovery_pct=recovery,
+                                                 historical=historical),
+                       recovery_pct=recovery, has_plan=bool(plan),
+                       position=position_meta, scope="account" if current else "all",
+                       account=current["name"] if current else None)
+
     # ── Millionaire Roadmap ──────────────────────────────────────────────
     def roadmap_today():
         return datetime.now(ZoneInfo("America/New_York")).date()
@@ -1177,7 +1237,8 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
 
     @bp.after_request
     def prevent_performance_cache(response):
-        if request.path.startswith(("/api/wealth/performance", "/api/wealth/scoreboard", "/api/wealth/roadmap")):
+        if request.path.startswith(("/api/wealth/performance", "/api/wealth/scoreboard", "/api/wealth/roadmap",
+                                    "/api/wealth/risk")):
             response.headers["Cache-Control"] = "private, no-store"
         return response
 

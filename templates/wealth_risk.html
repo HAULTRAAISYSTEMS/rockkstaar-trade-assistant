@@ -1,0 +1,92 @@
+{% extends "base.html" %}
+{% from "_elite_navigation.html" import rm_icon with context %}
+{% from "_wealth_macros.html" import portfolio_nav with context %}
+{% block title %}Risk Center — Tradestaar Elite{% endblock %}
+{% block workspace_chrome %}{% endblock %}
+{% block body_class %}risk-page{% endblock %}
+{% block late_css %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wealth_performance.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/wealth_risk.css') }}">{% endblock %}
+{% block content %}
+<div class="rk" id="risk" data-api="{{ url_for('wealth.risk_api') }}" data-account="{{ current.id if current else '' }}"
+     data-roadmap="{{ url_for('wealth.roadmap_page', p=current.id if current else None) }}">
+  <div class="pc-navigation">{{ portfolio_nav("risk", current) }}</div>
+
+  <header class="rk-head">
+    <div>
+      <p class="rk-kicker"><span class="rk-dot"></span>Risk intelligence · <span data-f="scope">All accounts</span></p>
+      <h1>Risk Center</h1>
+      <p class="rk-sub">How concentrated, how connected and how fragile your portfolio is, and what a bad year would cost your plan.</p>
+    </div>
+    <div class="rk-tools">
+      <label>Account
+        <select id="rk-account" aria-label="Account">
+          <option value="">All accounts</option>
+          {% for account in portfolios %}<option value="{{ account.id }}"{% if current and current.id == account.id %} selected{% endif %}>{{ account.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <label title="The yearly return assumed while you recover from a drop">Recovery return
+        <span class="rk-suffix"><input id="rk-recovery" type="number" min="0" max="30" step="1" value="{{ recovery|int }}">%</span>
+      </label>
+      <span class="rk-source" data-f="source" hidden></span>
+    </div>
+  </header>
+
+  <section class="rk-state" data-state="loading"><div class="rk-skel"></div><p>Measuring your holdings against three years of daily prices…</p></section>
+  <section class="rk-state" data-state="error" hidden><h2>Couldn't load risk</h2><p data-f="error"></p><button type="button" class="rk-btn" data-action="retry">Try again</button></section>
+
+  <div data-state="ready" hidden>
+    <section class="rk-kpis" aria-label="Portfolio risk at a glance">
+      <article data-tip="How much the portfolio tends to move when the S&P 500 moves 1%. 1.0 moves with the market; above 1 swings harder."><small>Portfolio beta</small><b data-f="beta">—</b><span data-f="beta-note"></span></article>
+      <article data-tip="How much the portfolio's value typically swings in a year (annualised standard deviation of daily returns)."><small>Volatility a year</small><b data-f="vol">—</b><span data-f="vol-note"></span></article>
+      <article data-tip="The largest peak-to-low fall today's mix would have had over the history measured."><small>Worst drop, today's mix</small><b data-f="mdd">—</b><span data-f="mdd-note"></span></article>
+      <article data-tip="How closely your holdings move together, weighted by size. Near 1 means they rise and fall as one."><small>Avg correlation</small><b data-f="corr">—</b><span data-f="corr-note"></span></article>
+      <article data-tip="How many equal-sized holdings your mix behaves like (1 ÷ the sum of squared weights)."><small>Acts like</small><b data-f="eff">—</b><span>equal holdings</span></article>
+      <article><small>Cash</small><b data-f="cash">—</b><span data-f="cash-note"></span></article>
+    </section>
+
+    <section class="rk-flags" data-f="flags" hidden></section>
+
+    <div class="rk-grid">
+      <section class="rk-panel">
+        <header><h2>{{ rm_icon('pie') }} Weight vs risk</h2><p>Bar = share of your money. Line = share of your portfolio's swings. A holding whose risk runs past its weight drives more of your ups and downs than its size suggests.</p></header>
+        <div class="rk-bars" data-f="weights"></div>
+      </section>
+      <section class="rk-panel">
+        <header><h2>{{ rm_icon('grid') }} Sector exposure</h2><p>By the sector each holding belongs to. Funds count as broad market unless fund holdings are configured.</p></header>
+        <div class="rk-bars" data-f="sectors"></div>
+      </section>
+    </div>
+
+    <section class="rk-panel">
+      <header><h2>{{ rm_icon('shield') }} Stress tests</h2><p data-f="stress-note">What each scenario would cost today, how long the money takes to come back, and how far it pushes your Millionaire Roadmap date.</p></header>
+      <div class="rk-table-wrap"><table class="rk-table" data-f="stress">
+        <thead><tr><th>Scenario</th><th>Loss</th><th>Value after</th><th>Back to today with contributions</th><th>Without contributions</th><th>Roadmap date</th></tr></thead>
+        <tbody></tbody>
+      </table></div>
+    </section>
+
+    <div class="rk-grid">
+      <section class="rk-panel">
+        <header><h2>{{ rm_icon('bars') }} Correlation</h2><p>Daily returns over up to three years, largest holdings. Green moves independently; red moves together.</p></header>
+        <div data-f="matrix" class="rk-matrix"></div>
+      </section>
+      <section class="rk-panel">
+        <header><h2>{{ rm_icon('eye') }} Fund overlap</h2><p>Stocks you own directly and again inside your funds.</p></header>
+        <div data-f="overlap"></div>
+      </section>
+    </div>
+
+    <details class="rk-panel rk-assume">
+      <summary>{{ rm_icon('doc') }} Assumptions and limitations</summary>
+      <ul>{% for n in assumptions.notes %}<li>{{ n }}</li>{% endfor %}</ul>
+      <div class="rk-table-wrap"><table class="rk-table rk-table--assume">
+        <thead><tr><th>Scenario</th><th>Market</th><th>Sector moves assumed</th></tr></thead>
+        <tbody>{% for s in assumptions.scenarios %}<tr><td><b>{{ s.name }}</b><div class="rk-why">{{ s.why }}</div></td><td>{{ '%+.0f'|format(s.market * 100) }}%</td>
+          <td class="rk-sectors">{% for k, v in s.sectors.items() %}<span class="{{ 'up' if v > 0 else 'dn' }}">{{ k }} {{ '%+.0f'|format(v * 100) }}%</span>{% endfor %}</td></tr>{% endfor %}</tbody>
+      </table></div>
+    </details>
+  </div>
+</div>
+{% endblock %}
+{% block scripts %}
+<script defer src="{{ url_for('static', filename='js/wealth_risk.js') }}"></script>
+{% endblock %}

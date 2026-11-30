@@ -53,9 +53,9 @@ def test_portfolio_menu_uses_account_context_and_one_performance_link(nav):
     html = nav("/wealth/performance?p=7", current={"id": 7})
     portfolio = html.split('<span class="rm-sec">Track</span>', 1)[1].split('<div class="nav-actions">', 1)[0]
     titles = re.findall(r'<strong>([^<]+)</strong>', portfolio)
-    assert titles == ["Overview", "Performance", "Transactions", "Millionaire Roadmap", "Contributions", "Next Dollar",
+    assert titles == ["Overview", "Performance", "Transactions", "Risk Center", "Millionaire Roadmap", "Contributions", "Next Dollar",
                       "Cost Basis Lab", "Schwab Accounts"]
-    for path in ("/wealth?p=7", "/wealth/performance?p=7", "/wealth/ledger?p=7", "/wealth/roadmap?p=7"):
+    for path in ("/wealth?p=7", "/wealth/performance?p=7", "/wealth/ledger?p=7", "/wealth/roadmap?p=7", "/wealth/risk?p=7"):
         assert f'href="{path}"' in portfolio
 
 
