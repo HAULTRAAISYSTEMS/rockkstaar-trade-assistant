@@ -5260,6 +5260,13 @@ def watchlists_page():
     uid       = current_user_id()
     all_wls   = get_all_watchlists(uid)
     active_id = get_active_wl_id()
+    # The scanner's five lists live on the Setup Pipeline page; this page is
+    # the investor's own lists. If the active list is a scanner list, show
+    # the first personal list here (the active list itself is unchanged).
+    scanner_wls = [w for w in all_wls if w["name"] in DEFAULT_WATCHLISTS]
+    all_wls = [w for w in all_wls if w["name"] not in DEFAULT_WATCHLISTS]
+    if all_wls and not any(w["id"] == active_id for w in all_wls):
+        active_id = all_wls[0]["id"]
     wl_counts = {}
     for w in all_wls:
         try:
@@ -5302,7 +5309,75 @@ def watchlists_page():
         board_quotes=board_quotes, zone_preload=zone_preload,
         scanner_rows=_scanner_rows(active_tickers, board_quotes) if not can_organize else [],
         automatic_watchlists=DEFAULT_WATCHLISTS,
+        pipeline_status=_pipeline_status(scanner_wls),
     )
+
+
+# ── Setup Pipeline: the scanner's five lists as lanes, best to worst ───────
+PIPELINE_LANES = (("A+ READY", "ready", "A+ Ready", "Score and confirmation are there"),
+                  ("SETUPS FORMING", "forming", "Setups Forming", "Close — waiting on a level or a trigger"),
+                  ("TREND WATCH", "trend", "Trend Watch", "In a trend, no entry yet"),
+                  ("EXTENDED / CHASE ZONE", "extended", "Extended", "Already ran — wait for a pullback"),
+                  ("AVOID / BLOCKED", "avoid", "Avoid", "Broken structure or blocked by a rule"))
+
+
+def _pipeline_status(scanner_wls) -> dict:
+    """Ticker → {lane key, label} across the scanner lists (best lane wins)."""
+    out = {}
+    names = {name: (key, label) for name, key, label, _ in PIPELINE_LANES}
+    order = [n for n, *_ in PIPELINE_LANES]
+    for w in sorted(scanner_wls or [], key=lambda w: order.index(w["name"]) if w["name"] in order else 99):
+        key, label = names.get(w["name"], (None, None))
+        if not key:
+            continue
+        try:
+            for t in get_watchlist_stocks(w["id"]) or []:
+                out.setdefault(t, {"lane": key, "label": label})
+        except Exception:
+            continue
+    return out
+
+
+@app.route("/pipeline")
+def setup_pipeline():
+    """The scanner's lists side by side, best lane on the left. Tickers that
+    changed lane since this user last opened the page are marked."""
+    import json as _json
+    uid = current_user_id()
+    wls = {w["name"]: w for w in get_all_watchlists(uid)}
+    stock_data = {row["ticker"]: row for row in get_all_stock_data()}
+    rank = {key: i for i, (_n, key, _l, _w) in enumerate(PIPELINE_LANES)}
+    try:
+        seen = _json.loads(get_user_setting(uid, "pipeline_seen", "{}") or "{}")
+    except (TypeError, ValueError):
+        seen = {}
+    lanes, now_seen, all_t = [], {}, []
+    for name, key, label, why in PIPELINE_LANES:
+        w = wls.get(name)
+        tickers = get_watchlist_stocks(w["id"]) if w else []
+        quotes = _board_quotes(tickers, stock_data)
+        rows = []
+        for t in _scanner_rows(tickers, quotes):
+            if t in now_seen:  # already shown in a better lane
+                continue
+            prev = seen.get(t)
+            move = None
+            if seen and prev is None:
+                move = "new"
+            elif prev in rank and prev != key:
+                move = "up" if rank[prev] > rank[key] else "down"
+            rows.append({"ticker": t, "q": quotes.get(t) or {}, "move": move, "from": prev})
+            now_seen.setdefault(t, key)
+            all_t.append(t)
+        lanes.append({"name": name, "key": key, "label": label, "why": why, "rows": rows,
+                      "id": w["id"] if w else None})
+    try:
+        set_user_setting(uid, "pipeline_seen", _json.dumps(now_seen))
+    except Exception as exc:
+        logger.debug("pipeline seen: %s", exc)
+    moved = sum(1 for l in lanes for r in l["rows"] if r["move"] in ("up", "down"))
+    return render_template("pipeline.html", lanes=lanes, moved=moved, first_visit=not seen,
+                           zone_preload=_zone_preload(all_t[:80], {}), total=len(all_t))
 
 
 @app.route("/watchlists/<int:wl_id>/sections/create", methods=["POST"])

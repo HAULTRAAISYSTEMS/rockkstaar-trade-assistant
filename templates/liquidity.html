@@ -327,7 +327,7 @@
         </div>
         <script src="{{ url_for('static', filename='js/setup_cards.js') }}" defer></script>
         {% else %}<p class="cc-empty">No A+ setups right now. The scanner adds them as they form.</p>{% endif %}
-        <div class="cmd27-foot"><a href="{{ url_for('dashboard') }}">Setups board →</a><a href="{{ url_for('terminal') }}">Terminal →</a></div>
+        <div class="cmd27-foot"><a href="{{ url_for('setup_pipeline') }}">Pipeline →</a><a href="{{ url_for('dashboard') }}">Setups board →</a><a href="{{ url_for('terminal') }}">Terminal →</a></div>
       </div>
       <div data-cc-panel="watch" hidden>
         {% if watchlist %}

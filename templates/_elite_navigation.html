@@ -25,6 +25,7 @@
   ('Trading tools', [
     ('terminal', url_for('terminal', ticker=symbol), 'Charts', 'Chart a symbol and use the order ticket', 'candles'),
     ('setups', url_for('dashboard'), 'Setups Board', 'Browse ranked trade setups', 'grid'),
+    ('pipeline', url_for('setup_pipeline'), 'Setup Pipeline', 'Scanner lists, best to worst', 'grid'),
     ('gate', url_for('trade_tools.gate_page', ticker=symbol), 'Pre-Trade Gate', 'Check the setup and size the trade', 'gate'),
     ('guardian', url_for('trade_tools.guardian_page'), 'Position Guardian', 'Monitor positions and stops', 'shield'),
   ]),
@@ -176,7 +177,7 @@
   </form>
 </div>
 {%- endmacro %}
-{% set terminal_active = ep in ('terminal', 'terminal_grid', 'dashboard', 'quick_mode') or (ep and ep.startswith('trade_tools.')) %}
+{% set terminal_active = ep in ('terminal', 'terminal_grid', 'dashboard', 'quick_mode', 'setup_pipeline') or (ep and ep.startswith('trade_tools.')) %}
 {% set research_active = ep in ('fundamentals_page', 'research_page', 'research_detail', 'stock_detail', 'stock_compare', 'intel', 'catalyst_calendar', 'sentiment', 'smart_money', 'macro_page', 'thesis_view') or (ep and (ep.startswith('live_research.') or ep.startswith('research_memory.'))) %}
 {% set watchlists_active = ep in ('watchlists_page', 'wealth.research_list_page') %}
 {% set portfolio_active = ep == 'schwab_account' or (ep and ep.startswith('wealth.') and not watchlists_active) %}
