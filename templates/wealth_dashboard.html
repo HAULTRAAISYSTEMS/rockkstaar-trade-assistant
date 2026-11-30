@@ -135,7 +135,7 @@
   <summary><h2>Realized gains <small>{{ s.realized_rows|length }} sale{{ '' if s.realized_rows|length == 1 else 's' }} · first-in, first-out lots</small></h2></summary>
   <div class="wa-scroll"><table class="wa-table">
     <thead><tr><th>Sold</th><th>Ticker</th><th>Shares</th><th class="hide-sm">Bought</th><th>Proceeds</th><th>Cost</th><th>Gain</th><th>Term</th></tr></thead>
-    <tbody>{% for r in s.realized_rows[:25] %}<tr><td>{{ r.date }}</td><td>{{ r.ticker }}</td><td>{{ wa.qty(r.shares) }}</td><td class="hide-sm">{{ r.acquired }}</td><td>{{ wa.money(r.proceeds) }}</td><td>{{ wa.money(r.cost) }}</td><td class="{{ wa.tone(r.gain) }}">{{ wa.money(r.gain, True) }}</td><td>{{ r.term }}</td></tr>{% endfor %}</tbody>
+    <tbody>{% for r in s.realized_rows[:25] %}<tr><td>{{ r.date }}</td><td data-tk-holder>{{ r.ticker }}</td><td>{{ wa.qty(r.shares) }}</td><td class="hide-sm">{{ r.acquired }}</td><td>{{ wa.money(r.proceeds) }}</td><td>{{ wa.money(r.cost) }}</td><td class="{{ wa.tone(r.gain) }}">{{ wa.money(r.gain, True) }}</td><td>{{ r.term }}</td></tr>{% endfor %}</tbody>
   </table></div>
   <p class="wa-note">For your records, not a tax form. Your broker's 1099-B is the figure to file; wash-sale adjustments are not applied here.</p>
 </details>

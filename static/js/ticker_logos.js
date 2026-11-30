@@ -24,24 +24,44 @@
     try { sessionStorage.setItem('tkLogoBad', JSON.stringify(bad)); } catch (e) {}
     var host = img.parentNode; img.remove(); if (host) host.classList.remove('has-tk-logo');
   }
+  function firstText(host) {
+    for (var n = host.firstChild; n; n = n.nextSibling) {
+      if (n.nodeType === 3 && n.nodeValue.trim()) return n;
+    }
+    return null;
+  }
   function mark(host, t) {
-    if (!host || host.querySelector('.tk-logo, .te-tk-mark, img')) return;
+    if (!host) return;
+    var have = host.querySelector(':scope > .tk-logo');
     t = (t || '').toUpperCase();
+    if (have) { if (have.getAttribute('data-t') === t) return; have.remove(); host.classList.remove('has-tk-logo'); }
+    if (host.querySelector('.tk-logo, .te-tk-mark') || (host.firstElementChild && host.firstElementChild.tagName === 'IMG')) return;
     if (!OK.test(t) || SKIP[t] || bad[t]) return;
     var img = document.createElement('img');
     img.className = 'tk-logo'; img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
-    img.setAttribute('aria-hidden', 'true');
+    img.setAttribute('aria-hidden', 'true'); img.setAttribute('data-t', t);
     img.onload = function () { if (img.naturalWidth < 4) { fail(img, t); return; } img.classList.add('is-in'); };
     img.onerror = function () { fail(img, t); };
     img.src = src(t);
     host.classList.add('has-tk-logo');
-    host.insertBefore(img, host.firstChild);
+    host.insertBefore(img, firstText(host) || host.firstChild);
   }
+  // A ticker holder: an element whose own leading text is the ticker.
+  function holder(el) {
+    var n = firstText(el); if (!n) return;
+    var t = n.nodeValue.trim().split(/\s+/)[0].toUpperCase();
+    if (OK.test(t)) mark(el, t);
+  }
+  // Ticker labels the app prints in its own classes (Terminal, stock pages,
+  // research, setups board, quick mode, portfolio tables …).
+  var HOLDERS = '.tw-sym-ticker,.tw-wl-sym,.tw-pos-sym,.detail-ticker,.th-symbol,.setup-tkr,.ec-ticker,' +
+    '.lab-symbol,.cr-symbol,.intel-symbol,.schwab-pos-symbol,.sa-pos-sym,.tt-sym,.tt-ticker,.sent-ticker,.qd-chip-sym,' +
+    '.dp-sym,.liq-report-ticker,.liq-flow-ticker,.lr-public-ticker,.lr-ticker,.jcell-ticker,.tp-sym,[data-tk-holder]';
   function tickerOf(a) {
     var h = a.getAttribute('href') || '', m = h.match(/\/stock\/([A-Za-z.\-]{1,8})(?:[/?#]|$)/) || h.match(/[?&]ticker=([A-Za-z.\-]{1,8})(?:&|#|$)/);
     return m ? decodeURIComponent(m[1]).toUpperCase() : '';
   }
-  function skipZone(el) { return el.closest('.market-tape, .hx-nav, nav, .te-ticker-row, .pp-card, [data-no-tk-logo]'); }
+  function skipZone(el) { return el.closest('.market-tape, .tw-tape, .hx-nav, nav, .te-ticker-row, .pp-card, [data-no-tk-logo]'); }
   function scan(root) {
     if (!root || !root.querySelectorAll) return;
     root.querySelectorAll('a[href*="/stock/"], a[href*="ticker="]').forEach(function (a) {
@@ -54,6 +74,25 @@
       var first = a.firstElementChild;
       if (first !== b && !(first && first.contains(b) && first.textContent.trim().toUpperCase().indexOf(t) === 0)) return;
       mark(b, t);
+    });
+    root.querySelectorAll(HOLDERS).forEach(function (el) { if (!el.closest('.market-tape, .tw-tape, .te-ticker-row')) holder(el); });
+    // A link that is just the ticker (no bold inside): the link itself.
+    root.querySelectorAll('a[href*="/stock/"], a[href*="ticker="]').forEach(function (a) {
+      if (a.firstElementChild && !a.querySelector(':scope > .tk-logo') || skipZone(a)) return;
+      var t = tickerOf(a); if (!t) return;
+      var txt = a.textContent.trim().toUpperCase();
+      if (txt === t) mark(a, t);
+    });
+    // Inside a row tagged data-ticker="T": the first plain element reading exactly T.
+    root.querySelectorAll('[data-ticker]').forEach(function (row) {
+      if (skipZone(row) || row.querySelector('.tk-logo, .te-tk-mark')) return;
+      var t = (row.getAttribute('data-ticker') || '').toUpperCase(); if (!OK.test(t)) return;
+      var els = row.querySelectorAll('b, strong, span, div, td, a, h1, h2, h3, em');
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
+        if (el.children.length) continue;
+        if (el.textContent.trim().toUpperCase() === t) { mark(el, t); break; }
+      }
     });
     root.querySelectorAll('.cmd27-chip[data-ticker]>span:first-child').forEach(function (s) {
       mark(s, s.parentNode.getAttribute('data-ticker'));
