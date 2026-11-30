@@ -225,7 +225,8 @@
       (px ? '<b class="fp-now" style="left:' + at(px) + '%"><em>Now ' + WA.money(px) + '</em></b>' : '') + '</div>';
     const old = F.old_zone || {};
     return '<section class="wa-card fp fp-' + tone + '" data-fair><div class="fp-head"><h2>Fair Price <small>preview · four methods</small></h2>' +
-      '<span class="fp-verdict fp-' + tone + '">' + WA.esc(F.verdict || '—') + '</span></div>' +
+      '<span class="fp-verdict fp-' + tone + '">' + WA.esc(F.verdict || '—') + '</span>' +
+      '<a class="wa-btn fp-open" href="{{ url_for('wealth.valuation_page') }}?ticker=' + encodeURIComponent(T) + '">Open Valuation lab →</a></div>' +
       '<p class="fp-line">' + WA.esc(F.line || '') + '</p>' + bar +
       '<div class="fp-ladder"><div><small>Start buying</small><b>' + L.start_fmt + '</b></div><div><small>Add</small><b>' + L.add_fmt + '</b></div><div><small>Load</small><b>' + L.load_fmt + '</b></div><div><small>Fair price</small><b>' + F.fair_fmt + '</b><small>confidence ' + F.confidence + '</small></div></div>' +
       '<div class="fp-checks">' + (F.checks || []).map(c => '<span class="fp-chip fp-' + c.tone + '"><small>' + WA.esc(c.label) + '</small>' + WA.esc(c.value) + '</span>').join('') + '</div>' +

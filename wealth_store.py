@@ -642,3 +642,32 @@ def ai_spend_since(user_id: int, since: float) -> float:
         except (ValueError, TypeError):
             pass
     return total
+
+
+VALUATION_ZONE_KEY = "valuation.zone."
+
+
+def valuation_zone(user_id: int, ticker: str) -> dict:
+    """Last recorded valuation zone for a ticker: {"current": snapshot, "change": explanation}."""
+    conn = get_db()
+    try:
+        row = conn.execute("SELECT value FROM user_settings WHERE user_id = ? AND key = ?",
+                           (user_id, VALUATION_ZONE_KEY + ticker.upper())).fetchone()
+    finally:
+        conn.close()
+    try:
+        data = json.loads(row["value"]) if row else {}
+    except (ValueError, TypeError):
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+def save_valuation_zone(user_id: int, ticker: str, data: dict) -> None:
+    conn = get_db()
+    try:
+        conn.execute("INSERT INTO user_settings (user_id, key, value) VALUES (?, ?, ?) "
+                     "ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value",
+                     (user_id, VALUATION_ZONE_KEY + ticker.upper(), json.dumps(data, allow_nan=False)))
+        conn.commit()
+    finally:
+        conn.close()
