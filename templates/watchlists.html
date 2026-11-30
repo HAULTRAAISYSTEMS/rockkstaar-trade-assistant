@@ -98,7 +98,15 @@
   .te-tk-chg.is-ext{font-size:.92em;white-space:nowrap}.te-ticker-row{grid-template-columns:14px minmax(0,1fr) 74px 108px 46px 22px}
   .te-tk-chg em{font-style:normal;opacity:.85;margin-right:2px}
   .te-ticker-row.has-ext{height:auto;min-height:34px;padding:5px 4px;row-gap:2px}
-  .te-tk-ext{grid-column:2/6;grid-row:2;justify-self:end;display:inline-flex;align-items:baseline;gap:6px;font:700 11px var(--font-mono);color:#c9b8ff;white-space:nowrap}
+  /* Two-line rows: ticker on top, its zone badge (PRICEY / FAIR / ACCUM / LOAD) and
+     earnings chip underneath — the price columns never squeeze them out of sight. */
+  .te-ticker-row .te-tk-main{flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;overflow:visible;grid-row:1/span 2;align-self:center}
+  .te-ticker-row .te-tk-main .vz-badge{transform:none;font-size:9px;line-height:1.5;padding:0 6px;margin:0}
+  .te-ticker-row .te-tk-main .vz-badge[hidden]{display:none}
+  .te-ticker-row .te-tk-main .te-er{margin:0}
+  .te-ticker-row{height:auto;min-height:40px;padding:4px}
+  .te-ticker-row>.te-drag-handle,.te-ticker-row>.te-tk-menu{grid-row:1/span 2;align-self:center}
+  .te-tk-ext{grid-column:3/6;grid-row:2;justify-self:end;display:inline-flex;align-items:baseline;gap:6px;font:700 11px var(--font-mono);color:#c9b8ff;white-space:nowrap}
   .te-tk-ext b{color:#d9ccff;font-weight:700}.te-tk-ext small{font-size:9.5px;letter-spacing:.08em;color:#a58bff}
   .te-tk-ext .up{color:var(--pos-500)}.te-tk-ext .dn{color:var(--neg-500)}
   .te-x-ico{font-style:normal;font-size:12px;color:#b493ff}.te-x-ico.is-pre{color:#f5c451}
