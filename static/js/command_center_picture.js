@@ -246,6 +246,7 @@
       var useX = !!(xl && num(xp) && (show24h() || !num(chg))), shown = useX ? xp : chg;
       el.className = el.className.replace(/\bis-(down|up|flat)\b/, num(shown) ? (shown < 0 ? 'is-down' : 'is-up') : 'is-flat');
       el.firstChild.textContent = sym;
+      if (window.TkLogo) window.TkLogo.mark(el.firstChild, sym);  // logo in before the chip is measured
       // Compact capsule: ticker · session glyph · %. A hairline under it
       // grows with the size of the move (full width at 10%). Price, dollar
       // change and the other session open in a small card on hover / focus.
