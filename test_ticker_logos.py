@@ -18,3 +18,9 @@ def test_script_finds_tickers_and_falls_back_quietly():
     assert "te-ticker-row" in src                             # watchlist rows keep their own mark
     for fut in ("ES:", "NQ:", "VIX:"):                        # futures/indices: a wrong logo is worse than none
         assert fut in src
+
+
+def test_globe_tower_tags_draw_the_symbol():
+    src = (JS.parent / "command_center_3d.js").read_text()
+    assert "function logoFor(sym)" in src and "drawLogo(ctx, lg" in src
+    assert "assets.parqet.com/logos/symbol/" in src
