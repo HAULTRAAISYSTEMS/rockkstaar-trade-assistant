@@ -5214,7 +5214,13 @@ def _board_quotes(tickers, stock_data, today=None):
                   "catalyst": _int(row.get("catalyst_score")),
                   "setup_type": "" if setup_type.lower() in ("no setup", "none") else setup_type,
                   "bias": (row.get("trade_bias") or "").strip(),
-                  "rvol": rvol}
+                  "rvol": rvol,
+                  # For the ticker mark: company logo, its name, and a colour
+                  # of its own for the monogram when there's no logo.
+                  "name": (row.get("company_name") or "").strip(),
+                  "logo": (row.get("company_logo_url") or "").strip()
+                          or (_mkt.logo_url(t) if _mkt is not None else ""),
+                  "hue": sum(ord(ch) * (i + 7) for i, ch in enumerate(t)) * 37 % 360}
     return out
 
 

@@ -124,20 +124,42 @@
   .te-section-list{display:grid;grid-template-columns:repeat(auto-fill,minmax(330px,1fr));gap:0 18px;min-height:40px;padding:4px 12px 8px 16px}
   .te-section.is-collapsed .te-section-list{display:none}
   .te-section-list:empty:after{content:"Type a ticker in the box above, or drag one here";grid-column:1/-1;display:block;padding:10px;color:var(--elite-faint);font:600 10px var(--font-mono);text-align:center}
-  .te-ticker-row{display:grid;grid-template-columns:14px minmax(0,1fr) 74px 58px 46px 22px;align-items:center;gap:7px;height:34px;padding:0 4px;border-bottom:1px solid rgba(255,255,255,.045);border-radius:6px;transition:background .12s}
-  .te-ticker-row:hover{background:rgba(255,255,255,.04)}
-  .te-tk-chg.is-ext{font-size:.92em;white-space:nowrap}.te-ticker-row{grid-template-columns:14px minmax(0,1fr) 74px 108px 46px 22px}
+  /* Watchlist rows, TradingView-style: one line per stock.
+     TICKER  [ZONE | SCANNER score]  ······  price  +$ +%  ▮  ⋯
+     The zone (Load / Accum / Fair / Pricey) and where the scanner has it share
+     one split capsule beside the ticker; a thin lane-coloured edge on the left
+     says the same thing at a glance. The 24H / AH / PRE line sits under the price. */
+  .te-section-list{grid-template-columns:repeat(auto-fill,minmax(470px,1fr))}
+  .te-ticker-row{--lane:transparent;position:relative;display:grid;grid-template-columns:14px auto minmax(0,1fr) 68px 118px 34px 22px;grid-template-areas:"h id sig px chg mv m" "h . . x x x m";align-items:center;column-gap:8px;row-gap:1px;min-height:38px;padding:4px 4px 4px 8px;border-bottom:1px solid rgba(255,255,255,.045);border-radius:7px;transition:background .12s}
+  .te-ticker-row:before{content:"";position:absolute;left:0;top:7px;bottom:7px;width:3px;border-radius:3px;background:var(--lane);box-shadow:0 0 8px var(--lane)}
+  .te-ticker-row[data-lane=ready]{--lane:#22e39a}.te-ticker-row[data-lane=forming]{--lane:#f5c451}.te-ticker-row[data-lane=trend]{--lane:#38dcff}.te-ticker-row[data-lane=extended]{--lane:#ff9f43}.te-ticker-row[data-lane=avoid]{--lane:#ff5470}
+  .te-ticker-row:hover{background:linear-gradient(90deg,color-mix(in srgb,var(--lane) 9%,transparent),rgba(255,255,255,.035) 40%)}
+  .te-ticker-row>.te-drag-handle{grid-area:h}.te-ticker-row>.te-tk-main{grid-area:id}.te-ticker-row>.te-sig{grid-area:sig}
+  .te-ticker-row>.te-tk-px{grid-area:px}.te-ticker-row>.te-tk-chg{grid-area:chg;white-space:nowrap}.te-ticker-row>.te-mv{grid-area:mv}.te-ticker-row>.te-tk-menu{grid-area:m}
+  .te-ticker-row>.te-tk-ext{grid-area:x}
+  .te-ticker-row .te-tk-main{overflow:visible;gap:6px}
   .te-tk-chg em{font-style:normal;opacity:.85;margin-right:2px}
-  .te-ticker-row.has-ext{height:auto;min-height:34px;padding:5px 4px;row-gap:2px}
-  /* Two-line rows: ticker on top, its zone badge (PRICEY / FAIR / ACCUM / LOAD) and
-     earnings chip underneath — the price columns never squeeze them out of sight. */
-  .te-ticker-row .te-tk-main{flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;overflow:visible;grid-row:1/span 2;align-self:center}
-  .te-ticker-row .te-tk-main .vz-badge{transform:none;font-size:9px;line-height:1.5;padding:0 6px;margin:0}
-  .te-ticker-row .te-tk-main .vz-badge[hidden]{display:none}
-  .te-ticker-row .te-tk-main .te-er{margin:0}
-  .te-ticker-row{height:auto;min-height:40px;padding:4px}
-  .te-ticker-row>.te-drag-handle,.te-ticker-row>.te-tk-menu{grid-row:1/span 2;align-self:center}
-  .te-tk-ext{grid-column:3/6;grid-row:2;justify-self:end;display:inline-flex;align-items:baseline;gap:6px;font:700 11px var(--font-mono);color:#c9b8ff;white-space:nowrap}
+  .te-tk-chg.is-ext{font-size:.92em;white-space:nowrap}
+  /* Ticker mark: the company's logo on a light coin, ringed in its scanner-lane
+     colour; a monogram on a colour of its own when there's no logo. */
+  .te-tk-mark{position:relative;flex:0 0 auto;display:grid;place-items:center;width:24px;height:24px;border-radius:50%;overflow:hidden;text-decoration:none;background:radial-gradient(circle at 30% 25%,hsl(var(--h) 85% 62%),hsl(calc(var(--h) + 40) 70% 32%) 75%);box-shadow:0 0 0 1px rgba(255,255,255,.14),0 0 0 2px var(--lane,transparent),0 2px 8px rgba(0,0,0,.45);transition:transform .15s}
+  .te-tk-mark i{font:800 11px var(--font-display,system-ui);font-style:normal;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.4)}
+  .te-tk-mark img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain;padding:3px;background:#f4f7fb;opacity:0;transition:opacity .2s}
+  .te-tk-mark.has-img img{opacity:1}
+  .te-ticker-row:hover .te-tk-mark{transform:scale(1.08)}
+  .te-ticker-row .te-ticker-link{font:800 14px var(--font-mono);letter-spacing:.04em;color:#f1f5fb}
+  .te-ticker-row:hover .te-ticker-link{color:#fff;text-shadow:0 0 12px color-mix(in srgb,var(--lane,#38dcff) 70%,transparent)}
+  .te-ticker-row .te-tk-main{gap:8px}
+  /* the split capsule */
+  .te-sig{justify-self:start;display:inline-flex;align-items:stretch;height:19px;max-width:100%;border-radius:99px;overflow:hidden;border:1px solid rgba(160,190,230,.2);background:rgba(6,12,24,.55);box-shadow:inset 0 1px 0 rgba(255,255,255,.05)}
+  .te-sig:not(:has(>:not([hidden]))){display:none}
+  .te-sig>.vz-badge,.te-sig>.te-pp-chip{display:inline-flex;align-items:center;gap:4px;margin:0;transform:none;height:auto;padding:0 8px;border:0;border-radius:0;font:800 9.5px var(--font-mono);letter-spacing:.06em;line-height:1;max-width:none}
+  .te-sig>.vz-badge[hidden]{display:none}
+  .te-sig>.vz-badge.is-signal{box-shadow:inset 0 0 10px color-mix(in srgb,currentColor 35%,transparent)}
+  .te-sig>.vz-badge:not([hidden])+.te-pp-chip{border-left:1px solid rgba(160,190,230,.2)}
+  .te-sig>.te-pp-chip{background:color-mix(in srgb,var(--c) 12%,transparent)}
+  .te-sig>.te-pp-chip b{display:inline-grid;place-items:center;min-width:15px;height:13px;padding:0 3px;border-radius:4px;background:var(--c);color:#06101e;font-size:9px;letter-spacing:0}
+  .te-tk-ext{justify-self:end;display:inline-flex;align-items:baseline;gap:6px;font:700 11px var(--font-mono);color:#c9b8ff;white-space:nowrap}
   .te-tk-ext b{color:#d9ccff;font-weight:700}.te-tk-ext small{font-size:9.5px;letter-spacing:.08em;color:#a58bff}
   .te-tk-ext .up{color:var(--pos-500)}.te-tk-ext .dn{color:var(--neg-500)}
   .te-x-ico{font-style:normal;font-size:12px;color:#b493ff}.te-x-ico.is-pre{color:#f5c451}
@@ -204,7 +226,7 @@
      Dashed border, same rule as everywhere else in the app. */
   .badge.is-asof{border-style:dashed;cursor:help}
 
-  @media(max-width:720px){.hx-topbar{display:none}.te-bar{flex-wrap:wrap}.te-bar .te-watch-tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding-bottom:4px}.te-bar-2{flex-direction:column;align-items:stretch}.te-tools{justify-content:space-between}.te-top-title h1{font-size:19px}.te-deck>.te-deck-label{display:none}.te-alert-grid,.te-list-guide{grid-template-columns:1fr}.tbl-wrap{display:none}.te-alert-form{grid-template-columns:1fr}.te-alert-form .full{grid-column:auto}.te-symbol-grid{grid-template-columns:1fr 1fr}.te-scan{padding:10px}.te-scan-list{grid-template-columns:1fr}.te-alert-card{grid-template-columns:1fr}.te-alert-actions{justify-content:flex-start}.te-section-stack{padding:10px}.te-section-hd{flex-wrap:wrap;row-gap:6px}.te-section-name-form{flex:1}.te-col-meta{order:5;flex:0 0 auto;padding-left:30px}.te-col-meta .te-breadth,.te-col-meta>span:last-child{display:none}.te-quick-add{order:6;flex:1 1 0}.te-section-hd>form[action*="/delete"]{order:7}.te-section.is-collapsed .te-quick-add{display:none}.te-section.is-collapsed .te-col-meta{order:6;padding-left:0}.te-section.is-collapsed .te-section-hd{flex-wrap:nowrap}.te-section-list{grid-template-columns:1fr;padding:2px 8px 6px 12px}.te-ticker-row{grid-template-columns:12px minmax(0,1fr) 62px 106px 22px}.te-tk-chg{white-space:nowrap}.te-mv{display:none}.te-col-new .hx-input{flex:1 1 100%}.te-board-hd,.te-board-tools{padding:12px}.te-stat{min-width:0;flex:1}.te-global-add{min-width:0;flex:1 1 100%;flex-wrap:wrap}.te-global-add select{flex:1 1 100%}.te-global-add input[name="tickers"]{flex:1 1 0;min-width:0}.te-fold-all{flex:1}.te-stat>span{white-space:nowrap}}
+  @media(max-width:720px){.hx-topbar{display:none}.te-bar{flex-wrap:wrap}.te-bar .te-watch-tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding-bottom:4px}.te-bar-2{flex-direction:column;align-items:stretch}.te-tools{justify-content:space-between}.te-top-title h1{font-size:19px}.te-deck>.te-deck-label{display:none}.te-alert-grid,.te-list-guide{grid-template-columns:1fr}.tbl-wrap{display:none}.te-alert-form{grid-template-columns:1fr}.te-alert-form .full{grid-column:auto}.te-symbol-grid{grid-template-columns:1fr 1fr}.te-scan{padding:10px}.te-scan-list{grid-template-columns:1fr}.te-alert-card{grid-template-columns:1fr}.te-alert-actions{justify-content:flex-start}.te-section-stack{padding:10px}.te-section-hd{flex-wrap:wrap;row-gap:6px}.te-section-name-form{flex:1}.te-col-meta{order:5;flex:0 0 auto;padding-left:30px}.te-col-meta .te-breadth,.te-col-meta>span:last-child{display:none}.te-quick-add{order:6;flex:1 1 0}.te-section-hd>form[action*="/delete"]{order:7}.te-section.is-collapsed .te-quick-add{display:none}.te-section.is-collapsed .te-col-meta{order:6;padding-left:0}.te-section.is-collapsed .te-section-hd{flex-wrap:nowrap}.te-section-list{grid-template-columns:1fr;padding:2px 8px 6px 12px}.te-section-list{grid-template-columns:1fr}.te-ticker-row{grid-template-columns:12px minmax(0,1fr) auto 22px;grid-template-areas:"h id px m" "h sig chg m" "h x x m";padding-left:8px}.te-ticker-row>.te-sig{align-self:start}.te-ticker-row>.te-tk-chg{justify-self:end}.te-tk-chg{white-space:nowrap}.te-mv{display:none}.te-col-new .hx-input{flex:1 1 100%}.te-board-hd,.te-board-tools{padding:12px}.te-stat{min-width:0;flex:1}.te-global-add{min-width:0;flex:1 1 100%;flex-wrap:wrap}.te-global-add select{flex:1 1 100%}.te-global-add input[name="tickers"]{flex:1 1 0;min-width:0}.te-fold-all{flex:1}.te-stat>span{white-space:nowrap}}
 </style>
 
 {% set alert_hits = price_alerts|selectattr('triggered')|list|length %}
@@ -350,13 +372,15 @@
         </header>
         <div class="te-section-list">
           {% for t in section.tickers %}{% set q = board_quotes.get(t, {}) %}
-          <div class="te-ticker-row" data-ticker="{{ t }}">
+          <div class="te-ticker-row" data-ticker="{{ t }}"{% set ps0 = (pipeline_status or {}).get(t) %}{% if ps0 %} data-lane="{{ ps0.lane }}"{% endif %}>
             <span class="te-drag-handle te-ticker-handle" draggable="true" title="Drag {{ t }}" aria-label="Drag {{ t }}">⠿</span>
+            {% set ps = (pipeline_status or {}).get(t) %}
             <div class="te-tk-main">
-              <a class="te-ticker-link" href="{{ url_for('terminal', ticker=t) }}">{{ t }}</a><a class="vz-badge" data-zone-badge="{{ t }}" hidden></a>
+              <a class="te-tk-mark" href="{{ url_for('terminal', ticker=t) }}" style="--h:{{ q.hue if q.hue is defined else 210 }}" aria-hidden="true" tabindex="-1"><i>{{ t[:1] }}</i>{% if q.logo %}<img src="{{ q.logo }}" alt="" loading="lazy" onload="this.parentNode.classList.add('has-img')" onerror="if(!this.dataset.fbk){this.dataset.fbk=1;this.src='https://financialmodelingprep.com/image-stock/{{ t }}.png';}else{this.remove();}">{% endif %}</a>
+              <a class="te-ticker-link" href="{{ url_for('terminal', ticker=t) }}"{% if q.name %} title="{{ q.name }}"{% endif %}>{{ t }}</a>
               {% if q.er_days is defined and q.er_days is not none %}<span class="te-er" title="Earnings in {{ q.er_days }} day{{ '' if q.er_days == 1 else 's' }}">ER {{ 'TODAY' if q.er_days == 0 else q.er_days ~ 'D' }}</span>{% endif %}
-              {% set ps = (pipeline_status or {}).get(t) %}{% if ps %}<a class="te-pp-chip is-{{ ps.lane }}" href="{{ url_for('setup_pipeline') }}#lane-{{ ps.lane }}" title="Scanner has {{ t }} in {{ ps.label }}{{ ' · setup ' ~ q.setup ~ '/10' if q.setup is defined and q.setup is not none }}">{{ {'ready': 'A+', 'forming': 'FORM', 'trend': 'TREND', 'extended': 'EXT', 'avoid': 'AVOID'}[ps.lane] }}{% if q.setup is defined and q.setup is not none %} <b>{{ q.setup }}</b>{% endif %}</a>{% endif %}
             </div>
+            <span class="te-sig"><a class="vz-badge" data-zone-badge="{{ t }}" hidden></a>{% if ps %}<a class="te-pp-chip is-{{ ps.lane }}" href="{{ url_for('setup_pipeline') }}#lane-{{ ps.lane }}" title="Scanner has {{ t }} in {{ ps.label }}{{ ' · setup ' ~ q.setup ~ '/10' if q.setup is defined and q.setup is not none }}">{{ {'ready': 'A+', 'forming': 'FORM', 'trend': 'TREND', 'extended': 'EXT', 'avoid': 'AVOID'}[ps.lane] }}{% if q.setup is defined and q.setup is not none %} <b>{{ q.setup }}</b>{% endif %}</a>{% endif %}</span>
             {% if q.price is defined and q.price is not none %}
             <span class="te-tk-px" title="Last stored price{{ ' · updated ' ~ q.as_of[:16].replace('T', ' ') if q.as_of else '' }}">{{ '%.2f'|format(q.price) }}</span>
             {% else %}<span class="te-tk-px na">—</span>{% endif %}
@@ -401,13 +425,15 @@
         </header>
         <div class="te-section-list">
           {% for t in active_structure.unsectioned %}{% set q = board_quotes.get(t, {}) %}
-          <div class="te-ticker-row" data-ticker="{{ t }}">
+          <div class="te-ticker-row" data-ticker="{{ t }}"{% set ps0 = (pipeline_status or {}).get(t) %}{% if ps0 %} data-lane="{{ ps0.lane }}"{% endif %}>
             <span class="te-drag-handle te-ticker-handle" draggable="true" title="Drag {{ t }}" aria-label="Drag {{ t }}">⠿</span>
+            {% set ps = (pipeline_status or {}).get(t) %}
             <div class="te-tk-main">
-              <a class="te-ticker-link" href="{{ url_for('terminal', ticker=t) }}">{{ t }}</a><a class="vz-badge" data-zone-badge="{{ t }}" hidden></a>
+              <a class="te-tk-mark" href="{{ url_for('terminal', ticker=t) }}" style="--h:{{ q.hue if q.hue is defined else 210 }}" aria-hidden="true" tabindex="-1"><i>{{ t[:1] }}</i>{% if q.logo %}<img src="{{ q.logo }}" alt="" loading="lazy" onload="this.parentNode.classList.add('has-img')" onerror="if(!this.dataset.fbk){this.dataset.fbk=1;this.src='https://financialmodelingprep.com/image-stock/{{ t }}.png';}else{this.remove();}">{% endif %}</a>
+              <a class="te-ticker-link" href="{{ url_for('terminal', ticker=t) }}"{% if q.name %} title="{{ q.name }}"{% endif %}>{{ t }}</a>
               {% if q.er_days is defined and q.er_days is not none %}<span class="te-er" title="Earnings in {{ q.er_days }} day{{ '' if q.er_days == 1 else 's' }}">ER {{ 'TODAY' if q.er_days == 0 else q.er_days ~ 'D' }}</span>{% endif %}
-              {% set ps = (pipeline_status or {}).get(t) %}{% if ps %}<a class="te-pp-chip is-{{ ps.lane }}" href="{{ url_for('setup_pipeline') }}#lane-{{ ps.lane }}" title="Scanner has {{ t }} in {{ ps.label }}{{ ' · setup ' ~ q.setup ~ '/10' if q.setup is defined and q.setup is not none }}">{{ {'ready': 'A+', 'forming': 'FORM', 'trend': 'TREND', 'extended': 'EXT', 'avoid': 'AVOID'}[ps.lane] }}{% if q.setup is defined and q.setup is not none %} <b>{{ q.setup }}</b>{% endif %}</a>{% endif %}
             </div>
+            <span class="te-sig"><a class="vz-badge" data-zone-badge="{{ t }}" hidden></a>{% if ps %}<a class="te-pp-chip is-{{ ps.lane }}" href="{{ url_for('setup_pipeline') }}#lane-{{ ps.lane }}" title="Scanner has {{ t }} in {{ ps.label }}{{ ' · setup ' ~ q.setup ~ '/10' if q.setup is defined and q.setup is not none }}">{{ {'ready': 'A+', 'forming': 'FORM', 'trend': 'TREND', 'extended': 'EXT', 'avoid': 'AVOID'}[ps.lane] }}{% if q.setup is defined and q.setup is not none %} <b>{{ q.setup }}</b>{% endif %}</a>{% endif %}</span>
             {% if q.price is defined and q.price is not none %}
             <span class="te-tk-px" title="Last stored price{{ ' · updated ' ~ q.as_of[:16].replace('T', ' ') if q.as_of else '' }}">{{ '%.2f'|format(q.price) }}</span>
             {% else %}<span class="te-tk-px na">—</span>{% endif %}
