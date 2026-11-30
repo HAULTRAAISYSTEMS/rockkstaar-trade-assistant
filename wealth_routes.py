@@ -1738,6 +1738,83 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             abort(404)
         return t
 
+    # ── Valuation Intelligence ───────────────────────────────────────────
+    def valuation_for(user_id, ticker, raw_assumptions=None):
+        """Fair value, DCF, reverse DCF, scenarios and zones for one ticker.
+        Quality (investor-scored moat + CEO) only tunes the margin of safety;
+        cost basis is never read."""
+        import fair_price
+        import valuation_engine
+        research = wealth_store.get_research(user_id, ticker) or {}
+        try:
+            fund, fetched = fundamentals_lookup(ticker)
+        except Exception as exc:
+            logger.debug("valuation fundamentals %s: %s", ticker, exc)
+            fund, fetched = None, None
+        q = (price_lookup([ticker]) or {}).get(ticker) or {}
+        price = q.get("price")
+        qs = [wealth_mcff._f((research.get(g) or {}).get("score")) for g in ("moat", "ceo")
+              if (research.get(g) or {}).get("origin") == "investor"]
+        qs = [x for x in qs if x is not None]
+        quality = (sum(qs) / len(qs)) if len(qs) == 2 else None
+        try:
+            bars = outlook_bars(ticker)
+        except Exception:
+            bars = None
+        fair = fair_price.from_fundamentals(fund, ticker, price, bars=bars, quality=quality)
+        stored = wealth_store.valuation_zone(user_id, ticker)
+        out = valuation_engine.analyze(fair, fund, price, assumptions=raw_assumptions, quality=quality,
+                                       previous=stored.get("current"))
+        if out.get("available") and not out.get("edited") and out.get("zone"):
+            # The zone record follows the default assumptions only, so trying
+            # numbers in the sliders never rewrites the history.
+            now = out["snapshot"]
+            cur = stored.get("current")
+            if not cur or cur.get("zone") != now["zone"]:
+                change = out.get("change") if cur else None
+                try:
+                    wealth_store.save_valuation_zone(user_id, ticker, {"current": now, "change": change})
+                except Exception as exc:
+                    logger.debug("valuation zone save %s: %s", ticker, exc)
+                out["change"] = change
+            elif stored.get("change") and stored["change"].get("to") == now["zone"]:
+                out["change"] = {**stored["change"], "recorded": True}
+        out.update({"ticker": ticker, "company": (fund or {}).get("company_name"),
+                    "sector": (fund or {}).get("sector"), "industry": (fund or {}).get("industry"),
+                    "price_source": q.get("source"), "price_as_of": q.get("as_of"), "fundamentals_as_of": fetched,
+                    "quality_scored": quality is not None})
+        return out
+
+    @bp.get("/wealth/valuation")
+    def valuation_page():
+        raw = (request.args.get("ticker") or "").upper().strip()
+        ticker = raw if _TICKER.match(raw) else ""
+        user_id = uid()
+        import valuation_engine
+        try:
+            held = {t for lg in ledgers_for(user_id, None)[0].values() for t in lg.positions}
+            held |= {h["ticker"] for h in broker_holdings_for(user_id)}
+        except Exception as exc:
+            logger.debug("valuation held list: %s", exc)
+            held = set()
+        return render_template("valuation.html", ticker=ticker, held=sorted(held)[:24], zones=valuation_engine.ZONES)
+
+    @bp.get("/api/wealth/valuation/<ticker>")
+    def valuation_api(ticker):
+        ticker = _tk(ticker)
+        raw = {k: request.args.get(k) for k in ("discount", "growth", "terminal", "years") if request.args.get(k)}
+        for k in ("discount", "growth", "terminal"):
+            if k in raw:
+                v = wealth_calc._f(raw[k])
+                raw[k] = v / 100 if v is not None else None       # the page sends percents
+        user_id = uid()
+        try:
+            out = valuation_for(user_id, ticker, raw or None)
+        except Exception as exc:
+            logger.warning("valuation %s failed: %s", ticker, exc)
+            return jsonify(ok=False, error="Valuation is unavailable right now. Try again shortly."), 503
+        return jsonify({"ok": True, **out})
+
     @bp.get("/wealth/research")
     def research_list_page():
         user_id = uid()

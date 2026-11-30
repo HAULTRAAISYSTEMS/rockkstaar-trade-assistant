@@ -204,7 +204,11 @@ def build(*, price, shares, growth, net_income, fcf, revenue=None, net_margins=N
             "ladder": {"start": start, "add": add, "load": load,
                        "start_fmt": _money(start), "add_fmt": _money(add), "load_fmt": _money(load)},
             "peg_today": peg_today, "fcf_yield": fcf_yield, "cyclical": cyc, "basis_note": basis_note,
-            "checks": checks}
+            "checks": checks,
+            # The inputs behind the methods, for the Valuation engine's scenarios and editable assumptions.
+            "inputs": {"shares": shares, "growth": g, "eps_fwd": eps_fwd, "fcf_ps": fcf_ps, "cash_ps": cash_ps or 0.0,
+                       "net_income": ni, "fcf": fc, "revenue": rev, "peg_target": peg_target,
+                       "sector": sector, "industry": industry, "trailing_pe": tpe}}
 
 
 def from_fundamentals(fund: dict | None, ticker: str, price: float | None, *, bars: dict | None = None,
