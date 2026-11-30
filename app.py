@@ -10809,6 +10809,9 @@ _ORBIT_SYM = re.compile(r"^[A-Z0-9][A-Z0-9.\-]{0,9}$")
 _MENU_SYM = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
 
 
+_BOARD_EXT: dict = {}     # ticker → (time, session, last extended-hours print)
+
+
 @app.route("/api/board-quotes")
 def api_board_quotes():
     """Live quotes for a board of tickers (the Watchlists page).
@@ -10847,10 +10850,30 @@ def api_board_quotes():
             items = _mkt.overlay_live_tape(items)
         except Exception as exc:
             logger.debug("board quotes overlay: %s", exc)
+    # Outside regular hours an extended-hours quote can drop out of one
+    # refresh (a ticker's live quote is between refreshes or rate-limited);
+    # without this the row flips back to the regular session and then
+    # forward again. Keep each ticker's last extended print for this session
+    # (up to 20 minutes) and mark it held.
+    try:
+        session = _mkt.pulse_session() if _MKT_AVAILABLE else "regular"
+    except Exception:
+        session = "regular"
+    now = _time.time()
     out = {}
     for i in items:
-        out[i["symbol"]] = {k: i.get(k) for k in ("price", "change_pct", "ext", "ext_pct", "ext_price", "live")}
-    resp = jsonify({"ok": True, "quotes": out})
+        sym = i["symbol"]
+        q = {k: i.get(k) for k in ("price", "change_pct", "ext", "ext_pct", "ext_price", "live")}
+        if session != "regular":
+            memo = _BOARD_EXT.get(sym)
+            if q.get("ext") and q.get("ext_price") is not None:
+                _BOARD_EXT[sym] = (now, session, {k: q[k] for k in ("ext", "ext_pct", "ext_price")})
+            elif memo and memo[1] == session and now - memo[0] < 1200:
+                q.update(memo[2], ext_held=True)
+        out[sym] = q
+    if session == "regular":
+        _BOARD_EXT.clear()
+    resp = jsonify({"ok": True, "quotes": out, "session": session})
     resp.headers["Cache-Control"] = "no-store"
     return resp
 
