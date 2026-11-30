@@ -64,6 +64,34 @@
   .te-section.is-flash{animation:te-flash 1.6s ease-out}
   @keyframes te-flash{0%{box-shadow:0 0 0 2px var(--sec),0 0 30px color-mix(in srgb,var(--sec) 40%,transparent)}100%{box-shadow:none}}
 
+  /* ── Section headers, TradingView-style ─────────────────────────────
+     A coloured flag, the name as a plain uppercase label (click to rename),
+     then the section's day at a glance: average move, up/down split and its
+     best and worst names, live. Add and remove tools stay quiet until you
+     reach for them. */
+  .te-section{border-color:rgba(120,160,210,.14);background:linear-gradient(180deg,rgba(10,20,38,.72),rgba(7,14,28,.78))}
+  .te-section:before{display:none}
+  .te-section-hd{gap:10px;padding:10px 12px;background:linear-gradient(90deg,color-mix(in srgb,var(--sec) 12%,transparent),transparent 45%)}
+  .te-flag{flex:none;width:12px;height:18px;background:var(--sec);clip-path:polygon(0 0,100% 0,100% 100%,50% 72%,0 100%);filter:drop-shadow(0 0 6px color-mix(in srgb,var(--sec) 70%,transparent))}
+  .te-section .te-section-name,.te-section .te-section-name:hover{border-color:transparent!important;background:transparent!important;box-shadow:none!important;padding:3px 4px;font:800 13px var(--font-display);letter-spacing:.14em;color:#eef3fa}
+  .te-section .te-section-name:focus{background:rgba(0,0,0,.35)!important;border-color:var(--sec)!important}
+  .te-section-name-form{flex:0 1 auto;min-width:60px;max-width:220px}
+  .te-section-count{background:rgba(255,255,255,.06);color:#a9bad0}
+  .te-col-move{padding:2px 8px;border-radius:99px;font:800 11px var(--font-mono)}
+  .te-col-move.up{background:rgba(34,227,154,.1)}.te-col-move.dn{background:rgba(255,84,112,.1)}
+  .te-breadth{flex:0 1 90px;height:4px}
+  .te-sec-ud{color:#8fa3bd}
+  .te-sec-lead{display:inline-flex;gap:10px;color:#a9bad0;font:700 10.5px var(--font-mono);overflow:hidden;text-overflow:ellipsis}
+  .te-sec-lead a{color:inherit;text-decoration:none}.te-sec-lead a:hover b{text-decoration:underline}
+  .te-sec-lead b{color:#eef3fa}.te-sec-lead .up{color:var(--pos-500)}.te-sec-lead .dn{color:var(--neg-500)}
+  /* quiet add / remove: a "+" pill that opens into the add box */
+  .te-quick-add{flex:0 0 auto;min-width:0;align-items:center}
+  .te-quick-add input{width:0;padding:6px 0;border-width:0;opacity:0;transition:width .2s,opacity .2s,padding .2s}
+  .te-quick-add.is-open input,.te-quick-add:focus-within input{width:180px;padding:6px 9px;border-width:1px;opacity:1}
+  .te-quick-add button{width:30px;height:30px;padding:0;border-radius:99px}
+  .te-col-x{opacity:0;transition:opacity .15s}.te-section-hd:hover .te-col-x,.te-col-x:focus{opacity:.8}
+  @media(hover:none){.te-col-x{opacity:.6}}
+
   /* Section header: one line on desktop */
   .te-section-hd{display:flex;align-items:center;gap:8px;padding:8px 10px 8px 12px;border-radius:12px;background:linear-gradient(90deg,color-mix(in srgb,var(--sec) 9%,transparent),transparent 55%)}
   .te-section:not(.is-collapsed) .te-section-hd{border-radius:12px 12px 0 0;border-bottom:1px solid var(--elite-hairline)}
@@ -276,7 +304,8 @@
   </div>
 
   {% if can_organize %}
-  {% set hues = ['var(--elite-gold)', 'var(--pos-500)', 'var(--info-500)', 'var(--warn-500)', 'var(--accent)'] %}
+  {# Flag colours, TradingView-style: one per section, in order. #}
+  {% set hues = ['#ff5470', '#ff9f43', '#f5c451', '#22e39a', '#38dcff', '#5b8cff', '#9b6bff', '#ff6bd6'] %}
   <div id="organize-watchlist" class="te-organizer" data-watchlist-id="{{ active_id }}">
     <div class="te-section-stack">
       {% for section in active_structure.sections %}
@@ -285,6 +314,7 @@
       <section class="te-section" id="sec-{{ section.id }}" data-section-id="{{ section.id }}" style="--sec:{{ hues[loop.index0 % hues|length] }}">
         <header class="te-section-hd">
           <button class="te-fold" type="button" aria-expanded="true" aria-label="Show or hide {{ section.name }}">▾</button>
+          <i class="te-flag" aria-hidden="true"></i>
           <span class="te-drag-handle te-section-handle" draggable="true" title="Drag section" aria-label="Drag {{ section.name }} section">⋮⋮</span>
           <form class="te-section-name-form" action="{{ url_for('watchlist_section_rename', wl_id=active_id, section_id=section.id) }}" method="POST">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -294,10 +324,13 @@
           <span class="te-section-count">{{ section.tickers|length }}</span>
           <div class="te-col-meta" title="Day moves across this section, from the last stored prices">
             {% if sn.n %}
-            <span class="te-col-move {{ 'up' if sn.sum >= 0 else 'dn' }}">{{ '%+.1f'|format(sn.sum / sn.n) }}%</span>
-            <span class="te-breadth"><i style="width:{{ (100 * sn.up / sn.n)|round(1) }}%"></i><i style="width:{{ (100 * sn.dn / sn.n)|round(1) }}%"></i></span>
-            <span>{{ sn.up }}▲ {{ sn.dn }}▼</span>
+            <span class="te-col-move {{ 'up' if sn.sum >= 0 else 'dn' }}" data-sec-avg>{{ '%+.1f'|format(sn.sum / sn.n) }}%</span>
+            <span class="te-breadth" data-sec-breadth><i style="width:{{ (100 * sn.up / sn.n)|round(1) }}%"></i><i style="width:{{ (100 * sn.dn / sn.n)|round(1) }}%"></i></span>
+            <span class="te-sec-ud" data-sec-ud>{{ sn.up }}▲ {{ sn.dn }}▼</span>
+            {% else %}{# filled live by the board script #}
+            <span class="te-col-move" data-sec-avg></span><span class="te-breadth" data-sec-breadth></span><span class="te-sec-ud" data-sec-ud></span>
             {% endif %}
+            <span class="te-sec-lead" data-sec-lead></span>
           </div>
           <form class="te-quick-add" action="{{ url_for('watchlist_add') }}" method="POST">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
@@ -348,10 +381,11 @@
       <section class="te-section is-unsorted{{ ' is-empty' if not active_structure.unsectioned }}" id="sec-none" data-section-id="none">
         <header class="te-section-hd">
           <button class="te-fold" type="button" aria-expanded="true" aria-label="Show or hide Unsorted">▾</button>
+          <i class="te-flag" aria-hidden="true"></i>
           <span class="te-drag-handle" aria-hidden="true">·</span>
           <div class="te-section-name-form"><span class="te-section-name">Unsorted</span></div>
           <span class="te-section-count">{{ active_structure.unsectioned|length }}</span>
-          <div class="te-col-meta"></div>
+          <div class="te-col-meta"><span class="te-sec-lead" data-sec-lead></span></div>
           <form class="te-quick-add" action="{{ url_for('watchlist_add') }}" method="POST">
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <input type="hidden" name="next" value="{{ nexturl }}#sec-none">
@@ -576,6 +610,41 @@
       })
       .catch(function () {});
   }
+  // Section headers: live average, up/down split, best and worst name.
+  function sections() {
+    document.querySelectorAll('.te-section').forEach(function (sec) {
+      var vals = [];
+      sec.querySelectorAll('.te-ticker-row[data-ticker]').forEach(function (r) {
+        var q = last[r.getAttribute('data-ticker')];
+        if (q && num(q.change_pct)) vals.push({ t: r.getAttribute('data-ticker'), c: q.change_pct });
+      });
+      if (!vals.length) return;
+      var up = vals.filter(function (v) { return v.c > 0; }).length, dn = vals.filter(function (v) { return v.c < 0; }).length;
+      var avg = vals.reduce(function (a, v) { return a + v.c; }, 0) / vals.length;
+      vals.sort(function (a, b) { return b.c - a.c; });
+      var av = sec.querySelector('[data-sec-avg]');
+      if (av) { av.textContent = (avg >= 0 ? '+' : '') + avg.toFixed(1) + '%'; av.className = 'te-col-move ' + (avg >= 0 ? 'up' : 'dn'); }
+      var br = sec.querySelector('[data-sec-breadth]');
+      if (br) br.innerHTML = '<i style="width:' + (100 * up / vals.length).toFixed(1) + '%"></i><i style="width:' + (100 * dn / vals.length).toFixed(1) + '%"></i>';
+      var ud = sec.querySelector('[data-sec-ud]'); if (ud) ud.textContent = up + '▲ ' + dn + '▼';
+      var ld = sec.querySelector('[data-sec-lead]');
+      if (ld) {
+        var best = vals[0], worst = vals[vals.length - 1];
+        ld.innerHTML = '<a href="/terminal?ticker=' + encodeURIComponent(best.t) + '" title="Best in this section today">▲ <b>' + best.t + '</b> <span class="' + (best.c >= 0 ? 'up' : 'dn') + '">' + sgn(best.c, 2) + '%</span></a>' +
+          (vals.length > 1 ? '<a href="/terminal?ticker=' + encodeURIComponent(worst.t) + '" title="Weakest in this section today">▼ <b>' + worst.t + '</b> <span class="' + (worst.c >= 0 ? 'up' : 'dn') + '">' + sgn(worst.c, 2) + '%</span></a>' : '');
+      }
+    });
+  }
+  var paint0 = paint; paint = function () { paint0(); sections(); };
+  // "+" opens the add box first; with tickers typed it adds them.
+  document.querySelectorAll('.te-quick-add').forEach(function (f) {
+    var inp = f.querySelector('input[name="tickers"]'), btn = f.querySelector('button[type="submit"]');
+    if (!inp || !btn) return;
+    btn.addEventListener('click', function (e) {
+      if (!inp.value.trim()) { e.preventDefault(); f.classList.toggle('is-open'); if (f.classList.contains('is-open')) inp.focus(); }
+    });
+    inp.addEventListener('keydown', function (e) { if (e.key === 'Escape') { inp.value = ''; f.classList.remove('is-open'); inp.blur(); } });
+  });
   load(); setInterval(load, 5000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) load(); });
   document.addEventListener('tradestaar:prefs', paint);
