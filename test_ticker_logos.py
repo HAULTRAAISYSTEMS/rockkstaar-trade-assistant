@@ -1,0 +1,20 @@
+"""Company symbol beside every ticker: one site-wide script, loaded on every page."""
+import pathlib
+
+JS = pathlib.Path(__file__).with_name("static") / "js" / "ticker_logos.js"
+
+
+def test_script_is_loaded_site_wide():
+    base = pathlib.Path(__file__).with_name("templates").joinpath("base.html").read_text()
+    assert "js/ticker_logos.js" in base
+
+
+def test_script_finds_tickers_and_falls_back_quietly():
+    src = JS.read_text()
+    assert "assets.parqet.com/logos/symbol/" in src           # same source as the market tape
+    assert "financialmodelingprep.com/image-stock/" in src    # second try
+    assert "MutationObserver" in src                          # live-drawn lists get logos too
+    assert ".cmd27-chip[data-ticker]" in src and "[data-tk-logo]" in src
+    assert "te-ticker-row" in src                             # watchlist rows keep their own mark
+    for fut in ("ES:", "NQ:", "VIX:"):                        # futures/indices: a wrong logo is worse than none
+        assert fut in src
