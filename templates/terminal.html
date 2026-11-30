@@ -1000,7 +1000,7 @@
             <div class="dense-row {{ 'is-aplus' if is_ap }}" onclick="twSetupPrefill('{{ s.ticker }}','{{ s.entry_zone_display or '' }}','{{ s.stop_level or '' }}','{{ s.target_1 or '' }}')">
               {{ grade_badge(s.swing_grade, 'row') }}
               <div class="col">
-                <div class="between"><span class="mono hi" style="font-size:14px;font-weight:600">{{ s.ticker }}</span><span class="mono {{ 'pos' if (s.gap_pct or 0)>=0 else 'neg' }}" style="font-size:12px">{{ s.gap_display or '' }}</span></div>
+                <div class="between"><span class="mono hi" data-tk-holder style="font-size:14px;font-weight:600">{{ s.ticker }}</span><span class="mono {{ 'pos' if (s.gap_pct or 0)>=0 else 'neg' }}" style="font-size:12px">{{ s.gap_display or '' }}</span></div>
                 <div class="levels">
                   <span><b>E</b> {{ s.entry_zone_display or '—' }}</span>
                   <span><b>S</b> {{ '%.2f'|format(s.stop_level) if s.stop_level else '—' }}</span>

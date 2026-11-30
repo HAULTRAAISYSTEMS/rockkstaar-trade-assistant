@@ -24,3 +24,11 @@ def test_globe_tower_tags_draw_the_symbol():
     src = (JS.parent / "command_center_3d.js").read_text()
     assert "function logoFor(sym)" in src and "drawLogo(ctx, lg" in src
     assert "assets.parqet.com/logos/symbol/" in src
+
+
+def test_terminal_stock_and_research_labels_are_covered():
+    src = JS.read_text()
+    for cls in (".tw-sym-ticker", ".tw-wl-sym", ".detail-ticker", ".th-symbol", ".setup-tkr", ".cr-symbol", ".lab-symbol"):
+        assert cls in src
+    assert ".tw-tape" in src          # scrolling tapes keep their measured widths
+    assert "[data-ticker]" in src     # rows tagged with their ticker
