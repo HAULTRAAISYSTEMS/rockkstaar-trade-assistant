@@ -117,29 +117,97 @@ def history_growth(fund: dict | None) -> dict:
 
 # ── Valuation and scenarios ──────────────────────────────────────────────
 
+FADE_YEARS = 10                     # growth slows to its long-run rate over ~10 years
+LONG_RUN = {"conservative": 0.04, "base": 0.06, "optimistic": 0.08}   # mature-company EPS growth
+CASE_START = {"conservative": 0.7, "base": 1.0, "optimistic": 1.2}     # × today's pace
+CASE_PE = {"conservative": 0.85, "base": 1.0, "optimistic": 1.1}
+
+
+def latest_growth(fund: dict | None) -> dict:
+    """Last year's growth of revenue and net income (newest two filed years)."""
+    rows = sorted((fund or {}).get("history") or [], key=lambda r: _f(r.get("year_offset")) or 0)
+    out = {}
+    for key, name in (("revenue_num", "revenue"), ("net_income_num", "net_income")):
+        vals = [_f(r.get(key)) for r in rows if _f(r.get(key)) is not None]
+        if len(vals) >= 2 and vals[1] and vals[1] > 0 and vals[0] > 0:
+            out[name] = vals[0] / vals[1] - 1
+    return out
+
+
+def current_pace(fund: dict | None) -> float | None:
+    """Where the company is now: last year counts 60%, the multi-year trend
+    40%, taking the weaker of revenue and earnings so one good line can't
+    carry it. Clamped to -10%..45%."""
+    hist, last = history_growth(fund), latest_growth(fund)
+    paces = []
+    for k in ("revenue", "net_income"):
+        cagr = (hist.get(k) or {}).get("cagr")
+        lt = last.get(k)
+        if cagr is not None and lt is not None:
+            paces.append(0.6 * lt + 0.4 * cagr)
+        elif cagr is not None or lt is not None:
+            paces.append(cagr if cagr is not None else lt)
+    if not paces:
+        return None
+    return max(-0.10, min(0.45, min(paces)))
+
+
+def faded(g0: float, g_long: float, years: int) -> tuple[float, float]:
+    """Average yearly growth over `years` when growth slides in a straight
+    line from g0 to g_long over FADE_YEARS, and the growth left at the end."""
+    prod = 1.0
+    for t in range(1, years + 1):
+        prod *= 1 + g0 + (g_long - g0) * min(t / FADE_YEARS, 1.0)
+    return prod ** (1 / years) - 1, g0 + (g_long - g0) * min(years / FADE_YEARS, 1.0)
+
+
+def mature_pe(growth_left: float) -> float:
+    """What the market usually pays for that much growth: about 14 + 1.5×
+    the growth rate in percent (6% → 23×, 10% → 29×), between 12× and 35×."""
+    return max(12.0, min(35.0, 14 + 150 * growth_left))
+
+
+def assumptions_for(pace: float | None, pe: float | None, years: int) -> dict:
+    """Starting points for one horizon. Short horizons stay close to today's
+    pace and P/E; long ones fade toward a mature company's growth and P/E.
+    Never assumes the market pays more than today's multiple (optimistic +10%)."""
+    growth, exit_pe = {}, {}
+    for c in ("conservative", "base", "optimistic"):
+        if pace is None:
+            growth[c] = None
+            g_end = LONG_RUN[c]
+        else:
+            # A shrinking company: the bad case shrinks faster, the good case recovers.
+            g0 = min(0.50, pace * CASE_START[c]) if pace > 0 else pace * {"conservative": 1.3, "base": 1.0, "optimistic": 0.5}[c]
+            g_long = min(LONG_RUN[c], max(g0, 0.0) + 0.03)      # a slow grower doesn't speed up
+            avg, g_end = faded(g0, g_long, years)
+            growth[c] = round(avg, 4)
+        if pe and pe > 0:
+            w = min(years / FADE_YEARS, 1.0)
+            blend = pe * (1 - w) + mature_pe(g_end) * w
+            exit_pe[c] = round(min(blend * CASE_PE[c], pe * CASE_PE[c]), 1)
+        else:
+            exit_pe[c] = None
+    return {"growth": growth, "exit_pe": exit_pe}
+
+
 def default_assumptions(fund: dict | None, pe: float | None) -> dict:
-    """Starting points the investor is expected to edit. Derived from the
-    company's own history, never from analyst forecasts (which the app does
-    not have)."""
-    g = history_growth(fund)
-    picks = [x["cagr"] for k, x in g.items() if k in ("revenue", "net_income") and x.get("cagr") is not None]
-    base = min(picks) if picks else None
-    if base is not None:
-        base = max(min(base, 0.30), -0.10)
+    """Starting points the investor is expected to edit, from where the
+    company is now (its own filings — the app has no analyst forecasts) and
+    the horizon. One set per horizon (by_years) so switching 5y → 10y
+    changes them."""
     pe = _f(pe)
+    pace = current_pace(fund)
+    by_years = {n: assumptions_for(pace, pe, n) for n in range(1, 21)}
     return {
-        "years": 5,
-        "growth": {"conservative": None if base is None else round(base * 0.5, 4),
-                   "base": None if base is None else round(base, 4),
-                   "optimistic": None if base is None else round(min(base * 1.5, 0.40), 4)},
-        "exit_pe": {"conservative": None if not pe else round(pe * 0.75, 1),
-                    "base": None if not pe else round(pe, 1),
-                    "optimistic": None if not pe else round(pe * 1.1, 1)},
-        "derived_from": ("Growth: the lower of revenue and net-income growth over the filed years "
-                         "(base), half of it (conservative), one and a half times it (optimistic). "
-                         "Exit P/E: today's trailing P/E, 25% lower, 10% higher. Starting points only: "
-                         "replace them with your own."),
-        "history": g,
+        "years": 5, **by_years[5], "by_years": by_years,
+        "pace": pace, "latest": latest_growth(fund),
+        "derived_from": ("Growth starts at where the company is now (last year 60%, its multi-year trend 40%, "
+                         "the weaker of revenue and earnings), then slows toward a mature 4–8% a year over about "
+                         "10 years — so longer horizons average less. Exit P/E moves from today's toward what the "
+                         "market pays for the growth left at the end (about 14 + 1.5 × growth %), never above "
+                         "today's. Starting points only: replace them with your own."),
+        "history": history_growth(fund),
     }
 
 

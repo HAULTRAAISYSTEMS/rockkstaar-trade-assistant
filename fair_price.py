@@ -246,6 +246,12 @@ def from_fundamentals(fund: dict | None, ticker: str, price: float | None, *, ba
                     delivered_growth=t.get("growth_history"), implied_growth=ig,
                     trailing_pe=val.get("pe"))
         if out.get("available"):
+            # Anchors for the Scenarios helper: what the price needs, what the
+            # company delivered, and where its own P/E has traded.
+            out["anchors"] = {"implied_growth": ig, "delivered_growth": t.get("growth_history"),
+                              "pe_hist": ({"low": mh.get("low"), "median": mh.get("median"), "high": mh.get("high"),
+                                           "today": mh.get("today"), "years": mh.get("years"), "label": mh.get("label")}
+                                          if mh.get("available") else None)}
             out["old_zone"] = {"accum_top": t["base"], "load_top": t["base"] * (1 - thesis.MARGIN_OF_SAFETY),
                                "zone": thesis.zone_for(price, t["base"], t["bull"]) if price else None}
         return out

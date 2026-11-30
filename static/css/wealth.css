@@ -360,3 +360,9 @@
 .wa-chip.is-on { border-color: #2ef59a; color: #2ef59a; background: rgba(46, 245, 154, .08); }
 .wa-scen-msg { font-style: normal; }
 .wa-scen-msg.ok { color: #2ef59a; } .wa-scen-msg.bad { color: #ff6b6b; }
+.wa-chip--ghost { border-style: dashed; color: var(--elite-muted, #8fb0c8); }
+.wa-scen-guide { margin-top: 10px; border: 1px solid var(--elite-border, #28475f); border-radius: 12px; padding: 8px 12px; background: rgba(56, 220, 255, .04); }
+.wa-scen-guide summary { cursor: pointer; font-weight: 700; color: #6fe6ff; }
+.wa-scen-guide h4 { margin: 10px 0 4px; font: 800 11px var(--font-mono, monospace); letter-spacing: .1em; text-transform: uppercase; color: var(--elite-gold, #d4af37); }
+.wa-scen-guide ul { margin: 0; padding-left: 18px; font-size: 13px; line-height: 1.55; color: var(--elite-copy, #dbe6f3); }
+.wa-scen-guide li { margin: 3px 0; }
