@@ -51,6 +51,7 @@
     ('wledger', url_for('wealth.ledger_page', p=portfolio_id), 'Transactions', 'Activity, CSV import and transfer review', 'pen'),
   ]),
   ('Plan', [
+    ('wroadmap', url_for('wealth.roadmap_page', p=portfolio_id), 'Millionaire Roadmap', 'Your plan to the goal, milestones and simulator', 'route'),
     ('wplan', url_for('wealth.planner_page', p=portfolio_id), 'Contributions', 'Contribution plans and IRA limits', 'calendar'),
     ('wnext', url_for('wealth.next_dollar_page', p=portfolio_id), 'Next Dollar', 'Rank and plan your next buy', 'target'),
     ('wlab', url_for('wealth.lab_page', p=portfolio_id), 'Cost Basis Lab', 'See how a purchase affects your cost basis', 'flask'),
@@ -128,7 +129,7 @@
 {% set plain = items|rejectattr('0', 'in', nav_featured)|list %}
 <div class="rm-grid{{ ' rm-grid--markets' if plain|length == 3 }}">
   {% for key, href, title, desc, icon in items %}
-  <a href="{{ href }}"{% if key in ('wealth', 'wperformance', 'wledger', 'wplan', 'wnext', 'wlab') %} data-account-link{% endif %} class="rm-item{{ ' rm-item--feature' if key in nav_featured }}{{ ' rm-item--wide' if items|length == 1 }}"><span class="rm-ic">{{ rm_icon(icon) }}</span><span class="rm-txt"><strong>{{ title }}</strong><small>{{ desc }}</small></span></a>
+  <a href="{{ href }}"{% if key in ('wealth', 'wperformance', 'wledger', 'wroadmap', 'wplan', 'wnext', 'wlab') %} data-account-link{% endif %} class="rm-item{{ ' rm-item--feature' if key in nav_featured }}{{ ' rm-item--wide' if items|length == 1 }}"><span class="rm-ic">{{ rm_icon(icon) }}</span><span class="rm-txt"><strong>{{ title }}</strong><small>{{ desc }}</small></span></a>
   {% endfor %}
 </div>
 {% endfor %}

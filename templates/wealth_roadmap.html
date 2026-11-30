@@ -1,0 +1,175 @@
+{% extends "base.html" %}
+{% from "_elite_navigation.html" import rm_icon with context %}
+{% from "_wealth_macros.html" import portfolio_nav with context %}
+{% block title %}Millionaire Roadmap — Tradestaar Elite{% endblock %}
+{% block workspace_chrome %}{% endblock %}
+{% block body_class %}roadmap-page{% endblock %}
+{% block late_css %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wealth_performance.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/wealth_roadmap.css') }}">{% endblock %}
+{% block content %}
+<div class="rmp" id="roadmap" data-api="{{ url_for('wealth.roadmap_api') }}" data-sim="{{ url_for('wealth.roadmap_simulate') }}"
+     data-account="{{ current.id if current else '' }}" data-performance="{{ url_for('wealth.performance_page', p=current.id if current else None) }}"
+     data-contrib="{{ url_for('wealth.planner_page', p=current.id if current else None) }}" data-schwab="{{ url_for('schwab_account') }}">
+  <div class="pc-navigation">{{ portfolio_nav("roadmap", current) }}</div>
+
+  <header class="rmp-head">
+    <div>
+      <p class="rmp-kicker"><span class="rmp-dot"></span>Wealth plan · <span data-f="scope">All accounts</span></p>
+      <h1>Millionaire Roadmap</h1>
+      <p class="rmp-sub">Your plan, your verified balance, and the road between them.</p>
+    </div>
+    <div class="rmp-head-tools">
+      <label class="rmp-select">Account
+        <select id="rmp-account" aria-label="Account">
+          <option value="">All accounts</option>
+          {% for account in portfolios %}<option value="{{ account.id }}"{% if current and current.id == account.id %} selected{% endif %}>{{ account.name }}</option>{% endfor %}
+        </select>
+      </label>
+      <span class="rmp-source" data-f="source" hidden></span>
+      <button type="button" class="rmp-btn rmp-btn--gold" data-action="edit" disabled>{{ rm_icon('pen') }} Edit plan</button>
+    </div>
+  </header>
+
+  <div class="rmp-alert" data-f="alert" role="status" hidden></div>
+
+  {# ── Loading / error / setup states ── #}
+  <section class="rmp-state" data-state="loading">
+    <div class="rmp-skel rmp-skel--hero"></div><div class="rmp-skel-row"><i></i><i></i><i></i><i></i></div>
+    <p>Reading your verified balances and history…</p>
+  </section>
+  <section class="rmp-state" data-state="error" hidden>
+    <h2>Couldn't load the roadmap</h2><p data-f="error">Try again in a moment.</p>
+    <button type="button" class="rmp-btn" data-action="retry">Try again</button>
+  </section>
+  <section class="rmp-state rmp-state--setup" data-state="setup" hidden>
+    <span class="rmp-badge rmp-badge--gold">New</span>
+    <h2>Set your wealth goal</h2>
+    <p>Tell the roadmap where you start, how much you plan to invest each year and the return you're aiming for. It keeps that plan as your baseline and measures your real balance against it from then on.</p>
+    <button type="button" class="rmp-btn rmp-btn--gold" data-action="edit">{{ rm_icon('target') }} Build my plan</button>
+  </section>
+
+  <div class="rmp-main" data-state="ready" hidden>
+    {# ── Hero: the goal and the road ── #}
+    <section class="rmp-hero">
+      <div class="rmp-goal">
+        <div class="rmp-ring" data-f="ring" style="--p:0">
+          <svg viewBox="0 0 220 220" aria-hidden="true">
+            <defs><linearGradient id="rmp-ring-g" x1="0" x2="1" y1="0" y2="1"><stop offset="0" stop-color="#2bf5a0"/><stop offset="1" stop-color="#f3cd6b"/></linearGradient></defs>
+            <circle class="rmp-ring-track" cx="110" cy="110" r="94"/>
+            <circle class="rmp-ring-fill" cx="110" cy="110" r="94" pathLength="100"/>
+          </svg>
+          <div class="rmp-ring-c">
+            <small>of <b data-f="goal">$1,000,000</b></small>
+            <strong data-f="goal-pct">—</strong>
+            <span data-f="value">—</span>
+          </div>
+        </div>
+        <div class="rmp-status" data-f="status"></div>
+        <dl class="rmp-dates">
+          <div data-fc="plan"><dt><i class="sw sw--gold"></i><span data-f="fc-plan-label">Plan return</span></dt><dd><b data-f="fc-plan">—</b><small data-f="fc-plan-left"></small></dd></div>
+          <div data-fc="pace"><dt><i class="sw sw--green"></i><span>Your measured pace</span></dt><dd><b data-f="fc-pace">—</b><small data-f="fc-pace-left"></small></dd></div>
+          <div data-fc="market"><dt><i class="sw sw--cyan"></i><span>Market average 10%</span></dt><dd><b data-f="fc-market">—</b><small data-f="fc-market-left"></small></dd></div>
+        </dl>
+      </div>
+      <figure class="rmp-chart">
+        <figcaption>
+          <span><b>Wealth progression</b><small>Plan vs verified balance · projections are hypothetical</small></span>
+          <span class="rmp-legend">
+            <i class="sw sw--gold sw--dash"></i>Saved plan <i class="sw sw--gold"></i>Forecast at plan return <i class="sw sw--cyan"></i>Market 10% <i class="sw sw--green"></i>Your balance
+          </span>
+        </figcaption>
+        <div class="rmp-chart-box" data-f="chart" role="img" aria-label="Wealth progression chart"></div>
+      </figure>
+    </section>
+
+    {# ── Wealth command center ── #}
+    <section class="rmp-kpis" aria-label="Wealth command center">
+      <article><small>Current balance</small><b data-f="k-value">—</b><span data-f="k-value-note"></span></article>
+      <article><small>Remaining to goal</small><b data-f="k-remaining">—</b><span data-f="k-goal-pct"></span></article>
+      <article><small>Plan says today</small><b data-f="k-expected">—</b><span data-f="k-variance"></span></article>
+      <article class="rmp-kpi--bar"><small data-f="k-contrib-label">Contributions this year</small><b data-f="k-contrib">—</b>
+        <div class="rmp-bar"><i data-f="k-contrib-bar" style="width:0"></i></div><span data-f="k-contrib-note"></span></article>
+      <article><small>Return this year <em>TWR</em></small><b data-f="k-return">—</b><span data-f="k-return-note"></span></article>
+      <article><small>Investment profit this year</small><b data-f="k-profit">—</b><span data-f="k-profit-note"></span></article>
+      <article><small>Target year-end balance</small><b data-f="k-target-end">—</b><span data-f="k-target-end-note"></span></article>
+      <article><small>Your personal return <em>MWR</em></small><b data-f="k-mwr">—</b><span data-f="k-mwr-note"></span></article>
+    </section>
+
+    {# ── Milestones ── #}
+    <section class="rmp-panel">
+      <header class="rmp-panel-h"><h2>{{ rm_icon('star') }} Milestones</h2><p>Reached dates come from your verified balance history; the rest are estimates at your plan return.</p></header>
+      <ol class="rmp-miles" data-f="miles"></ol>
+    </section>
+
+    {# ── Year-by-year roadmap ── #}
+    <section class="rmp-panel">
+      <header class="rmp-panel-h">
+        <h2>{{ rm_icon('route') }} Year by year</h2>
+        <p data-f="baseline-note">The saved plan is your baseline; actuals fill in as each year closes.</p>
+      </header>
+      <div class="rmp-table-wrap"><table class="rmp-table" data-f="table">
+        <thead><tr>
+          <th>Year</th><th>Start</th><th>Planned in</th><th>Actual in</th><th>Required profit</th><th>Actual profit</th>
+          <th>Target return</th><th>Actual return</th><th>Plan end</th><th>Forecast end</th><th>Actual end</th><th>Vs plan</th><th>Goal</th>
+        </tr></thead><tbody></tbody>
+      </table></div>
+      <details class="rmp-versions"><summary>Plan history</summary><ol data-f="versions"></ol></details>
+    </section>
+
+    {# ── Simulator ── #}
+    <section class="rmp-panel rmp-sim">
+      <header class="rmp-panel-h"><h2>{{ rm_icon('flask') }} Wealth simulator <span class="rmp-badge">Hypothetical</span></h2>
+        <p>Try any starting point, schedule and return side by side. Nothing here changes your plan.</p></header>
+      <form class="rmp-sim-form" data-f="sim-form">
+        <label>Starting balance<input name="start_balance" inputmode="decimal" required></label>
+        <label>Contribution<span class="rmp-pair"><input name="amount" inputmode="decimal" required>
+          <select name="frequency">{% for f in frequencies %}<option value="{{ f }}"{% if f == 'monthly' %} selected{% endif %}>{{ f|capitalize }}</option>{% endfor %}</select></span></label>
+        <label>Raise each year<span class="rmp-suffix"><input name="increase_pct" inputmode="decimal" value="0">%</span></label>
+        <label>Years<input name="years" type="number" min="1" max="60" value="15"></label>
+        <label>Target<input name="target" inputmode="decimal" required></label>
+        <label>Contributions start<input name="start_date" type="date"></label>
+        <fieldset class="rmp-chips"><legend>Return scenarios</legend>
+          {% for key, label, pct in presets %}<label class="rmp-chip"><input type="checkbox" name="preset" value="{{ key }}"{% if key in ('market', 'growth', 'exceptional') %} checked{% endif %}><span>{{ label }} <b>{{ pct|int }}%</b></span></label>{% endfor %}
+          <label class="rmp-chip rmp-chip--custom"><span>Custom</span><input name="custom_return" inputmode="decimal" placeholder="%"></label>
+        </fieldset>
+        <button type="submit" class="rmp-btn rmp-btn--gold">Run</button>
+      </form>
+      <div class="rmp-chart-box rmp-chart-box--sim" data-f="sim-chart"></div>
+      <div class="rmp-table-wrap"><table class="rmp-table rmp-table--sim" data-f="sim-table">
+        <thead><tr><th>Scenario</th><th>Return</th><th>Reaches target</th><th>You put in</th><th>Growth</th><th>Ending value</th></tr></thead><tbody></tbody>
+      </table></div>
+    </section>
+
+    <p class="rmp-foot">
+      Verified numbers come from your synced Schwab accounts and transaction ledger: balance, contributions (deposits minus withdrawals; transfers between your own accounts aren't counted) and time-weighted return. Investment profit is balance change minus net contributions, so deposits are never counted as gains.
+      Projections compound the return monthly with contributions at the end of each period. They are estimates, not promises, and a missed year isn't a reason to take more risk to catch up.
+    </p>
+  </div>
+
+  {# ── Plan editor ── #}
+  <dialog class="rmp-dialog" data-f="dialog">
+    <form method="dialog" data-f="plan-form">
+      <h2>{{ rm_icon('target') }} Your wealth plan</h2>
+      <div class="rmp-grid">
+        <label>Starting balance<input name="start_balance" inputmode="decimal" required></label>
+        <label>Plan starts (year)<input name="start_year" type="number" min="1990" required></label>
+        <label>Contribution per year<input name="annual_contribution" inputmode="decimal" required><small data-f="per-month"></small></label>
+        <label>Paid<select name="frequency">{% for f in frequencies %}<option value="{{ f }}">{{ f|capitalize }}</option>{% endfor %}</select></label>
+        <label>Raise each year<span class="rmp-suffix"><input name="contribution_increase_pct" inputmode="decimal">%</span></label>
+        <label>Target return<span class="rmp-suffix"><input name="return_pct" inputmode="decimal" required>%</span></label>
+        <label>Wealth goal<input name="goal" inputmode="decimal" required></label>
+        <label>Core holdings<input name="core_count" type="number" min="0" max="50"></label>
+        <label>Preferred cost per share<input name="preferred_cost" inputmode="decimal" placeholder="optional"><small>A buying preference only; a low price isn't proof of value.</small></label>
+        <label class="rmp-span">Why the change (optional)<input name="note" maxlength="120" placeholder="e.g. raised contributions after promotion"></label>
+      </div>
+      <p class="rmp-preview" data-f="preview"></p>
+      <label class="rmp-check"><input type="checkbox" name="sync_goals" checked> Use the yearly contribution and return as my Performance and Contributions goals (this year and next, once the plan has started)</label>
+      <p class="rmp-error" data-f="plan-error" role="alert"></p>
+      <div class="rmp-dialog-actions"><button type="button" class="rmp-btn" data-close>Cancel</button><button type="submit" class="rmp-btn rmp-btn--gold">Save plan</button></div>
+      <p class="rmp-fine">Saving a changed plan keeps the old one in Plan history; the new plan becomes the baseline.</p>
+    </form>
+  </dialog>
+</div>
+{% endblock %}
+{% block scripts %}
+<script defer src="{{ url_for('static', filename='js/wealth_roadmap.js') }}"></script>
+{% endblock %}

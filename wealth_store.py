@@ -502,6 +502,43 @@ def save_performance_setting(user_id: int, scope: str, identifier: int, values: 
         conn.close()
 
 
+ROADMAP_KEY = "wealth.roadmap"
+ROADMAP_BASELINES_KEPT = 12
+
+
+def roadmap(user_id: int) -> dict:
+    """The user's Millionaire Roadmap: plan, saved baselines, milestone record."""
+    conn = get_db()
+    try:
+        row = conn.execute("SELECT value FROM user_settings WHERE user_id = ? AND key = ?",
+                           (user_id, ROADMAP_KEY)).fetchone()
+    finally:
+        conn.close()
+    try:
+        data = json.loads(row["value"]) if row else {}
+    except (ValueError, TypeError):
+        data = {}
+    if not isinstance(data, dict):
+        data = {}
+    data.setdefault("plan", None)
+    data.setdefault("baselines", [])
+    data.setdefault("milestones", {})
+    return data
+
+
+def save_roadmap(user_id: int, data: dict) -> None:
+    data = dict(data)
+    data["baselines"] = list(data.get("baselines") or [])[-ROADMAP_BASELINES_KEPT:]
+    conn = get_db()
+    try:
+        conn.execute("INSERT INTO user_settings (user_id, key, value) VALUES (?, ?, ?) "
+                     "ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value",
+                     (user_id, ROADMAP_KEY, json.dumps(data, allow_nan=False)))
+        conn.commit()
+    finally:
+        conn.close()
+
+
 def record_value(user_id: int, scope: str, day: str, value: float, invested: float | None = None) -> None:
     """Keep the latest value seen for (user, scope, day); later readings replace earlier ones."""
     conn = get_db()
