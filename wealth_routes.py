@@ -27,6 +27,7 @@ import wealth_mcff
 import wealth_nextdollar
 import wealth_performance as performance
 import wealth_planner
+import wealth_roadmap as roadmap
 import wealth_service
 import wealth_schwab_history
 import wealth_store
@@ -1007,6 +1008,161 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         wealth_store.save_performance_setting(user_id, "goal", year, setting)
         return jsonify(ok=True)
 
+    # ── Millionaire Roadmap ──────────────────────────────────────────────
+    def roadmap_today():
+        return datetime.now(ZoneInfo("America/New_York")).date()
+
+    def roadmap_record(user_id):
+        """The saved roadmap; the app owner's own plan is filled in on first visit."""
+        data = wealth_store.roadmap(user_id)
+        if data.get("plan") is None and (current_user() or {}).get("is_admin"):
+            plan = dict(roadmap.OWNER_PLAN)
+            base = roadmap.baseline(plan)
+            data["plan"] = plan
+            data["baselines"] = [{"saved_at": roadmap_today().isoformat(), "plan": plan, "goal_date": base["goal_date"],
+                                  "years": base["years"], "path": base["path"], "note": "Starting plan"}]
+            wealth_store.save_roadmap(user_id, data)
+        return data
+
+    @bp.get("/wealth/roadmap")
+    def roadmap_page():
+        user_id = uid()
+        current = owned(user_id, request.args.get("p"))
+        return render_template("wealth_roadmap.html", current=current,
+                               portfolios=wealth_store.list_portfolios(user_id),
+                               presets=roadmap.PRESETS, frequencies=list(roadmap.FREQUENCIES))
+
+    @bp.get("/api/wealth/roadmap")
+    def roadmap_api():
+        user_id = uid()
+        current = owned(user_id, request.args.get("p"))
+        today = roadmap_today()
+        record = roadmap_record(user_id)
+        plan = record.get("plan")
+        try:
+            payload = performance_payload(user_id, current, "all")
+        except Exception as exc:  # the page shows its error state; nothing is guessed
+            logger.warning("roadmap performance payload failed: %s", exc)
+            return jsonify(ok=False, error="Portfolio data is unavailable right now. Try again shortly."), 503
+        position = payload.get("position") or {}
+        value = wealth_calc._f(position.get("value"))
+        sync = payload.get("sync") or {}
+        if sync.get("live"):
+            source = "schwab_live"
+        elif sync.get("stored"):
+            source = "schwab_stored"
+        elif value is not None:
+            source = "ledger"
+        else:
+            source = None
+        history = payload.get("history") or {}
+        net_by_year = {row["year"]: row.get("net") for row in payload.get("goals") or []}
+        goals, _ = wealth_store.performance_settings(user_id)
+        scope = f"p{current['id']}" if current else "all"
+        log = []
+        try:
+            if value is not None and source in ("schwab_live", "ledger"):
+                wealth_store.record_value(user_id, scope, today.isoformat(), value)
+            log = wealth_store.value_log(user_id, scope)
+        except Exception as exc:
+            logger.debug("roadmap value log: %s", exc)
+        meta = dict(ok=True, warnings=payload.get("warnings") or [], sync=sync, value_source=source,
+                    scope="account" if current else "all", account=current["name"] if current else None,
+                    baselines=[{k: b.get(k) for k in ("saved_at", "goal_date", "note", "plan")}
+                               for b in record.get("baselines") or []])
+        if not plan:
+            suggestion = dict(roadmap.DEFAULT_PLAN)
+            suggestion.update(start_balance=round(value, 2) if value is not None else None,
+                              start_year=today.year + 1 if today.month >= 11 else today.year,
+                              annual_contribution=(goals.get(today.year) or {}).get("contribution"))
+            return jsonify(needs_setup=True, suggestion=suggestion, value=value, **meta)
+        baselines = record.get("baselines") or []
+        result = roadmap.build(plan, today=today, value_now=value, value_source=source or "none", history=history,
+                               net_by_year=net_by_year, year_targets=goals,
+                               saved_baseline=baselines[-1] if baselines else None,
+                               recorded_milestones=record.get("milestones"), value_log=log)
+        # Remember the first day a milestone was seen on a verified balance.
+        if source in ("schwab_live", "ledger") and value is not None:
+            seen = dict(record.get("milestones") or {})
+            new = {str(int(m["amount"])): today.isoformat() for m in result["milestones"]
+                   if m["source"] == "today" and str(int(m["amount"])) not in seen}
+            if new:
+                seen.update(new)
+                record["milestones"] = seen
+                wealth_store.save_roadmap(user_id, record)
+        return jsonify({**result, **meta})
+
+    @bp.put("/api/wealth/roadmap")
+    def roadmap_save():
+        user_id = uid()
+        data = request.get_json(silent=True)
+        today = roadmap_today()
+        try:
+            plan = roadmap.clean_plan((data or {}).get("plan"), today)
+        except ValueError as exc:
+            return jsonify(ok=False, error=str(exc)), 400
+        record = wealth_store.roadmap(user_id)
+        changed = record.get("plan") != plan
+        record["plan"] = plan
+        if changed or not record.get("baselines"):
+            # The old plan stays on file; the new one becomes the baseline.
+            base = roadmap.baseline(plan)
+            note = str((data or {}).get("note") or "")[:120] or ("Plan updated" if record.get("baselines") else "Starting plan")
+            record.setdefault("baselines", []).append({"saved_at": today.isoformat(), "plan": plan,
+                                                       "goal_date": base["goal_date"], "years": base["years"],
+                                                       "path": base["path"], "note": note})
+        wealth_store.save_roadmap(user_id, record)
+        synced = []
+        if (data or {}).get("sync_goals"):
+            # Same targets on the Performance and Contributions pages for the
+            # years they track (this year and next), once the plan has begun.
+            goals, _ = wealth_store.performance_settings(user_id)
+            for year in (today.year, today.year + 1):
+                if year < plan["start_year"]:
+                    continue
+                raises = year - plan["start_year"]
+                amount = round(plan["annual_contribution"] * (1 + plan["contribution_increase_pct"] / 100) ** raises, 2)
+                if amount <= 0:
+                    continue
+                setting = {"return_pct": plan["return_pct"], "contribution": amount}
+                if (goals.get(year) or {}).get("contribution_plan") is not None:
+                    setting["contribution_plan"] = goals[year]["contribution_plan"]
+                wealth_store.save_performance_setting(user_id, "goal", year, setting)
+                synced.append(year)
+        return jsonify(ok=True, changed=changed, synced_years=synced)
+
+    @bp.post("/api/wealth/roadmap/simulate")
+    def roadmap_simulate():
+        uid()
+        data = request.get_json(silent=True) or {}
+        f = wealth_calc._f
+        start_balance, contrib = f(data.get("start_balance")), f(data.get("annual_contribution"))
+        target, years = f(data.get("target")), data.get("years")
+        increase = f(data.get("increase_pct")) or 0.0
+        freq = data.get("frequency") or "monthly"
+        try:
+            years = int(years)
+            begin = date.fromisoformat(str(data.get("start_date") or roadmap_today().isoformat())[:10])
+        except (TypeError, ValueError):
+            return jsonify(ok=False, error="Check the duration and start date."), 400
+        if (start_balance is None or not 0 <= start_balance <= 1e10 or contrib is None or not 0 <= contrib <= 1e9
+                or target is None or not 0 < target <= 1e12 or not 1 <= years <= 60
+                or freq not in roadmap.FREQUENCIES or not 0 <= increase <= 100):
+            return jsonify(ok=False, error="Check the simulator inputs."), 400
+        custom = f(data.get("custom_return"))
+        returns = None
+        picked = data.get("presets")
+        if isinstance(picked, list):
+            returns = [pct for key, _, pct in roadmap.PRESETS if key in picked]
+        if custom is not None and -50 <= custom <= 100:
+            returns = sorted(set((returns if returns is not None else [p for _, _, p in roadmap.PRESETS]) + [custom]))
+        rows = roadmap.scenarios(start_balance, contrib, start=roadmap_today(), years=years, frequency=freq,
+                                 increase_pct=increase, target=target, contribution_start=begin, returns=returns)
+        labels = {pct: label for _, label, pct in roadmap.PRESETS}
+        for row in rows:
+            row["label"] = labels.get(row["return_pct"], f"Custom {row['return_pct']:g}%")
+        return jsonify(ok=True, scenarios=rows, hypothetical=True)
+
     @bp.put("/api/wealth/performance/accounts/<int:pid>")
     def performance_account(pid):
         user_id = uid()
@@ -1021,7 +1177,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
 
     @bp.after_request
     def prevent_performance_cache(response):
-        if request.path.startswith(("/api/wealth/performance", "/api/wealth/scoreboard")):
+        if request.path.startswith(("/api/wealth/performance", "/api/wealth/scoreboard", "/api/wealth/roadmap")):
             response.headers["Cache-Control"] = "private, no-store"
         return response
 
