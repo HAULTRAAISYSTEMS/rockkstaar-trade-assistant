@@ -69,7 +69,7 @@
       <div class="pp-list">
         {% for r in l.rows %}{% set q = r.q %}
         <a class="pp-card{{ ' is-' ~ r.move if r.move }}" href="{{ url_for('terminal', ticker=r.ticker) }}" data-ticker="{{ r.ticker }}">
-          <span class="pp-tk"><b>{{ r.ticker }}</b><span class="vz-badge" data-zone-badge="{{ r.ticker }}" hidden></span>
+          <span class="pp-tk"><b data-tk-logo="{{ r.ticker }}">{{ r.ticker }}</b><span class="vz-badge" data-zone-badge="{{ r.ticker }}" hidden></span>
             {% if r.move == 'up' %}<i class="pp-move up" title="Moved up since your last visit">▲ UP</i>{% elif r.move == 'down' %}<i class="pp-move down" title="Moved down since your last visit">▼ DOWN</i>{% elif r.move == 'new' %}<i class="pp-move new" title="New since your last visit">NEW</i>{% endif %}</span>
           <span class="pp-score" title="Setup score out of 10">{% if q.setup is not none %}<b>{{ q.setup }}</b><small>/10</small>{% else %}<b>—</b>{% endif %}</span>
           <span class="pp-type">{{ q.bias ~ ' · ' if q.bias }}{{ q.setup_type or 'No setup' }}</span>

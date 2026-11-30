@@ -18,6 +18,37 @@
 (function () {
   'use strict';
 
+  // Company symbols for the ticker tags on the globe (same source as the
+  // market tape and ticker_logos.js). Loaded once per ticker; a ticker with
+  // no logo just keeps its text tag. The images are only drawn, never read
+  // back, so the tag canvas never needs their pixels.
+  var LOGO_OK = /^[A-Z]{1,5}([.\-][A-Z]{1,2})?$/, LOGO_SKIP = { ES: 1, NQ: 1, YM: 1, RTY: 1, VIX: 1, CL: 1, GC: 1, DXY: 1, BTC: 1, ETH: 1 };
+  var LOGOS = {}, logoBad = {};
+  try { logoBad = JSON.parse(sessionStorage.getItem('tkLogoBad') || '{}') || {}; } catch (e) { logoBad = {}; }
+  function logoFor(sym) {
+    if (!sym || !LOGO_OK.test(sym) || LOGO_SKIP[sym] || logoBad[sym]) return null;
+    var im = LOGOS[sym];
+    if (im === undefined) {
+      im = LOGOS[sym] = new Image(); im.decoding = 'async';
+      im.onerror = function () {
+        if (!im._fb) { im._fb = 1; im.src = 'https://financialmodelingprep.com/image-stock/' + encodeURIComponent(sym) + '.png'; return; }
+        LOGOS[sym] = null; logoBad[sym] = 1;
+        try { sessionStorage.setItem('tkLogoBad', JSON.stringify(logoBad)); } catch (e) {}
+      };
+      im.src = 'https://assets.parqet.com/logos/symbol/' + encodeURIComponent(sym) + '?format=png';
+      return null;
+    }
+    return im && im.complete && im.naturalWidth > 4 ? im : null;
+  }
+  function drawLogo(ctx, im, x, y, size, alpha) {
+    var r = im.naturalWidth / im.naturalHeight, w = size, h = size;
+    if (r > 1) h = size / r; else w = size * r;
+    ctx.save(); ctx.globalAlpha = alpha;
+    ctx.shadowColor = 'rgba(220,235,255,0.55)'; ctx.shadowBlur = 2;
+    ctx.drawImage(im, x + (size - w) / 2, y + (size - h) / 2, w, h);
+    ctx.restore();
+  }
+
   var reduceMotion = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var finePointer = window.matchMedia && window.matchMedia('(hover: hover) and (pointer: fine)').matches;
   var DPR = Math.min(window.devicePixelRatio || 1, 1.5);
@@ -1918,7 +1949,8 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
             : (showPct && nd2.chg != null ? ' ' + (nd2.chg >= 0 ? '+' : '') + Number(nd2.chg).toFixed(2) + '%' : ''));
           var eTxt = nd2.earn != null ? (nd2.earn === 0 ? ' TODAY' : ' ' + nd2.earn + 'd') : '';
           txt += eTxt;
-          var tw3 = textW(fkey + txt, txt), ph = fs + 7, pw = tw3 + 12;
+          var lg = logoFor(nd2.symbol), lgS = fs + 1, lgW = lg ? lgS + 4 : 0;
+          var tw3 = textW(fkey + txt, txt), ph = fs + 7, pw = tw3 + 12 + lgW;
           var spots = [[tip2[0] - pw / 2, tip2[1] - ph - 6], [tip2[0] + 8, tip2[1] - ph / 2], [tip2[0] - pw - 8, tip2[1] - ph / 2], [tip2[0] - pw / 2, tip2[1] + 6]];
           var placed = null;
           for (var sp2 = 0; sp2 < spots.length; sp2++) {
@@ -1934,12 +1966,14 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
           ctx.beginPath();
           if (ctx.roundRect) ctx.roundRect(placed[0], placed[1], pw, ph, 6); else ctx.rect(placed[0], placed[1], pw, ph);
           ctx.fill(); ctx.stroke();
+          if (lg) drawLogo(ctx, lg, placed[0] + 5, placed[1] + (ph - lgS) / 2, lgS, aL);
+          var tx0 = placed[0] + 6 + lgW;
           ctx.fillStyle = 'rgba(232,241,255,' + aL.toFixed(2) + ')';
           var symW = textW(fkey + nd2.symbol, nd2.symbol);
-          ctx.fillText(nd2.symbol, placed[0] + 6, placed[1] + ph / 2 + 0.5);
+          ctx.fillText(nd2.symbol, tx0, placed[1] + ph / 2 + 0.5);
           var mid = txt.slice(nd2.symbol.length, txt.length - eTxt.length);
-          if (mid) { ctx.fillStyle = pMode ? 'rgba(255,227,161,' + aL.toFixed(2) + ')' : rgba(colL, aL); ctx.fillText(mid, placed[0] + 6 + symW, placed[1] + ph / 2 + 0.5); }
-          if (eTxt) { ctx.fillStyle = rgba(VIOLET, aL); ctx.fillText(eTxt, placed[0] + 6 + symW + textW(fkey + mid, mid), placed[1] + ph / 2 + 0.5); }
+          if (mid) { ctx.fillStyle = pMode ? 'rgba(255,227,161,' + aL.toFixed(2) + ')' : rgba(colL, aL); ctx.fillText(mid, tx0 + symW, placed[1] + ph / 2 + 0.5); }
+          if (eTxt) { ctx.fillStyle = rgba(VIOLET, aL); ctx.fillText(eTxt, tx0 + symW + textW(fkey + mid, mid), placed[1] + ph / 2 + 0.5); }
         }
         lastHidden = hiddenNow;
       }
