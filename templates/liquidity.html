@@ -21,11 +21,21 @@
     <span class="es-tag"><i aria-hidden="true"></i>Earnings</span>
     <div class="es-track">
       {% for e in earn_strip %}
-      <a class="es-item is-{{ e.state }}" href="{{ url_for('stock_detail', ticker=e.ticker) }}" data-sym="{{ e.ticker }}" data-es="{{ e.ticker }}">
-        {% if e.state == 'live' %}<span class="es-live">LIVE</span>{% endif %}
-        <b>{{ e.ticker }}</b>
-        {% if e.result %}<em class="is-{{ e.verdict }}">{{ e.result }}</em>
-        {% else %}<span class="es-when">{{ e.when }}{% if e.session %} · {{ e.session }}{% endif %}{% if e.provisional %} <small title="Date not confirmed by the company">(est.)</small>{% endif %}</span>{% endif %}
+      {# A ticket: calendar tile (month / day / weekday) · ticker · session · countdown. #}
+      {% set _d = (e.date or '')[:10] %}
+      {% set _months = ['', 'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'] %}
+      <a class="es-item is-{{ e.state }}{{ ' is-' ~ e.verdict if e.verdict }}" href="{{ url_for('stock_detail', ticker=e.ticker) }}" data-sym="{{ e.ticker }}" data-es="{{ e.ticker }}"
+         title="{{ e.ticker }} reports {{ e.when }}{% if e.session %} · {{ e.session }}{% endif %}">
+        {% if _d|length == 10 %}
+        <span class="es-cal" aria-hidden="true"><small>{{ _months[_d[5:7]|int] }}</small><b>{{ _d[8:10]|int }}</b></span>
+        {% endif %}
+        <span class="es-body">
+          <span class="es-top">{% if e.state == 'live' %}<span class="es-live">LIVE</span>{% endif %}<b>{{ e.ticker }}</b>
+            {% if e.session %}<i class="es-sess" title="{{ e.session }}" aria-label="{{ e.session }}">{{ '☀' if e.session == 'before open' else '☾' }}</i>{% endif %}</span>
+          {% if e.result %}<em class="is-{{ e.verdict }}">{{ e.result }}</em>
+          {% else %}<span class="es-when">{{ e.when }}{% if e.session %} · {{ e.session }}{% endif %}{% if e.provisional %} <small title="Date not confirmed by the company">(est.)</small>{% endif %}</span>{% endif %}
+        </span>
+        {% if not e.result and e.days is not none and e.days >= 0 %}<span class="es-count">{{ 'TODAY' if e.days == 0 else ('IN ' ~ e.days ~ 'D') }}</span>{% endif %}
         <span class="es-move" data-es-move hidden></span>
       </a>
       {% endfor %}
@@ -354,7 +364,7 @@
         {% set wl_earn = (week | selectattr('kind', 'equalto', 'EARNINGS') | selectattr('on_watchlist') | list) if week else [] %}
         <ul id="sig-earn">
           {% for e in wl_earn[:4] %}
-          <li><a href="{{ url_for('stock_detail', ticker=e.ticker) }}"><b>{{ e.ticker }}</b><span>{{ e.date_label }}{% if e.time %} · {{ e.time }}{% endif %}</span></a></li>
+          <li class="is-earn"><a href="{{ url_for('stock_detail', ticker=e.ticker) }}"><b>{{ e.ticker }}</b><span>{{ e.date_label }}{% if e.time %} · {{ e.time }}{% endif %}</span>{% if e.time %}<i class="es-sess" aria-hidden="true">{{ '☀' if 'before' in (e.time|lower) or 'bmo' in (e.time|lower) else '☾' }}</i>{% endif %}</a></li>
           {% else %}
           <li class="cc-empty">None of your watchlist reports this week.</li>
           {% endfor %}
@@ -392,7 +402,7 @@
         {% set is_nx = nx_ev and loop.first %}
         <li class="{{ 'is-high' if e.impact == 'HIGH' }}{{ ' is-next' if is_nx }}"{% if is_nx %} id="gp-next" data-date="{{ nx_ev.date or '' }}" data-time="{{ nx_ev.time or '' }}"{% endif %}>
           <span class="cmd27-ev-when">{{ e.time or '' }}<small>{{ e.date_label or '' }}</small>{% if is_nx %}<em class="cmd27-ev-count" id="gp-countdown">next</em>{% endif %}</span>
-          <span class="cmd27-ev-what">{{ e.title }}{% if e.on_watchlist %} <em class="cc-tag">watchlist</em>{% endif %}{% if e.reason and e.kind != 'EARNINGS' %}<small>{{ e.reason }}</small>{% endif %}</span>
+          <span class="cmd27-ev-what">{{ e.title }}{% if e.impact == 'HIGH' %} <em class="cmd27-ev-hi">High impact</em>{% endif %}{% if e.on_watchlist %} <em class="cc-tag">watchlist</em>{% endif %}{% if e.reason and e.kind != 'EARNINGS' %}<small>{{ e.reason }}</small>{% endif %}</span>
         </li>
         {% endfor %}
       </ul>
