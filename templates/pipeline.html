@@ -1,0 +1,139 @@
+{% extends "hx_base.html" %}
+{% block title %}Setup Pipeline — Tradestaar Elite{% endblock %}
+
+{% block hx_content %}
+<style>
+  /* Setup Pipeline: the scanner's five lists as lanes, best on the left.
+     Same build as the A+ setup cards: glass tiles, coloured edges that mean
+     something (green ready, gold forming, cyan trend, orange extended, red avoid). */
+  .pp{--ready:#22e39a;--forming:#f5c451;--trend:#38dcff;--extended:#ff9f43;--avoid:#ff5470;padding:6px 0 30px}
+  .pp-head{display:flex;flex-wrap:wrap;align-items:flex-end;justify-content:space-between;gap:12px;margin:6px 0 14px}
+  .pp-head h1{margin:0;font:800 26px var(--font-display);letter-spacing:.02em;color:#eef3fa;display:flex;align-items:center;gap:10px}
+  .pp-head h1 i{width:10px;height:10px;border-radius:50%;background:var(--ready);box-shadow:0 0 12px var(--ready)}
+  .pp-head p{margin:4px 0 0;color:#a9bad0;font-size:13px}
+  .pp-links{display:flex;gap:8px;flex-wrap:wrap}
+  .pp-links a{padding:7px 14px;border-radius:99px;border:1px solid rgba(120,160,210,.25);color:#c4d2e4;text-decoration:none;font:700 12px var(--font-mono);letter-spacing:.04em}
+  .pp-links a:hover{border-color:#38dcff;color:#fff}
+  .pp-flow{display:flex;gap:6px;align-items:center;margin:0 0 12px;font:700 11px var(--font-mono);color:#8fa3bd;letter-spacing:.06em}
+  .pp-flow b{color:#eef3fa}
+  .pp-lanes{display:grid;grid-template-columns:repeat(5,minmax(230px,1fr));gap:12px;align-items:start;overflow-x:auto;padding-bottom:8px;scroll-snap-type:x mandatory}
+  .pp-lane{--c:#38dcff;scroll-snap-align:start;border-radius:16px;border:1px solid rgba(120,160,210,.16);background:linear-gradient(180deg,rgba(10,20,38,.86),rgba(7,14,28,.9));-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);overflow:hidden}
+  .pp-lane[data-lane=ready]{--c:var(--ready)}.pp-lane[data-lane=forming]{--c:var(--forming)}.pp-lane[data-lane=trend]{--c:var(--trend)}.pp-lane[data-lane=extended]{--c:var(--extended)}.pp-lane[data-lane=avoid]{--c:var(--avoid)}
+  .pp-lane-hd{padding:12px 14px 10px;border-bottom:1px solid rgba(120,160,210,.14);background:linear-gradient(180deg,color-mix(in srgb,var(--c) 16%,transparent),transparent)}
+  .pp-lane-hd h2{margin:0;display:flex;align-items:center;justify-content:space-between;font:800 13px var(--font-display);letter-spacing:.12em;text-transform:uppercase;color:var(--c)}
+  .pp-lane-hd h2 b{font:800 12px var(--font-mono);color:#0a1220;background:var(--c);border-radius:99px;padding:2px 9px;letter-spacing:0}
+  .pp-lane-hd p{margin:4px 0 0;font-size:11.5px;color:#a9bad0}
+  .pp-list{display:flex;flex-direction:column;gap:6px;padding:10px;max-height:72vh;overflow-y:auto}
+  .pp-card{position:relative;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 8px;padding:9px 10px 9px 14px;border-radius:11px;border:1px solid rgba(120,160,210,.18);background:linear-gradient(180deg,rgba(16,30,52,.92),rgba(9,18,34,.94));text-decoration:none;color:#dbe6f3;transition:transform .15s,border-color .15s}
+  .pp-card:hover{transform:translateY(-2px);border-color:var(--c)}
+  .pp-card:before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--c)}
+  .pp-card.is-up{box-shadow:0 0 0 1px color-mix(in srgb,var(--ready) 40%,transparent)}
+  .pp-tk{grid-column:1;grid-row:1;display:flex;align-items:center;gap:6px;min-width:0}
+  .pp-tk b{font:800 14px var(--font-mono);color:#fff;letter-spacing:.03em}
+  .pp-tk .vz-badge{margin:0;transform:scale(.88);transform-origin:left center}
+  .pp-score{grid-column:2;grid-row:1/span 2;align-self:center;text-align:center;min-width:42px}
+  .pp-score b{display:block;font:800 18px var(--font-mono);color:var(--c)}
+  .pp-score small{font:700 9px var(--font-mono);color:#8fa3bd;letter-spacing:.08em}
+  .pp-type{grid-column:1;grid-row:2;font-size:11.5px;color:#a9bad0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .pp-px{grid-column:1/-1;display:flex;gap:6px;align-items:baseline;font:700 12px var(--font-mono);white-space:nowrap}
+  .pp-px b{color:#eef3fa}.pp-px .up{color:var(--pos-500,#22e39a)}.pp-px .dn{color:var(--neg-500,#ff5470)}
+  .pp-x{grid-column:1/-1;font:700 11px var(--font-mono);color:#c9b8ff;white-space:nowrap}
+  .pp-x .up{color:var(--pos-500,#22e39a)}.pp-x .dn{color:var(--neg-500,#ff5470)}
+  .pp-move{font:800 10px var(--font-mono);padding:1px 6px;border-radius:99px;letter-spacing:.04em}
+  .pp-move.up{color:#0a1220;background:var(--ready)}.pp-move.down{color:#fff;background:rgba(255,84,112,.75)}.pp-move.new{color:#38dcff;border:1px solid rgba(56,220,255,.5)}
+  .pp-empty{padding:16px 12px;color:#8fa3bd;font-size:12.5px;text-align:center}
+  @media(max-width:760px){.pp-lanes{grid-template-columns:repeat(5,86vw)}.pp-list{max-height:none}}
+</style>
+
+<div class="pp">
+  <div class="pp-head">
+    <div>
+      <h1><i aria-hidden="true"></i>Setup Pipeline</h1>
+      <p>The scanner's lists, best to worst. {{ total }} tickers · tickers move between lanes as setups change.
+        {% if moved %}<b style="color:#f5c451">{{ moved }} changed lane since your last visit.</b>{% elif not first_visit %}No lane changes since your last visit.{% endif %}</p>
+    </div>
+    <div class="pp-links">
+      <a href="{{ url_for('dashboard') }}">Setups board →</a>
+      <a href="{{ url_for('watchlists_page') }}">My watchlists →</a>
+    </div>
+  </div>
+  <div class="pp-flow" aria-hidden="true">{% for l in lanes %}<b>{{ l.label }}</b>{% if not loop.last %} → {% endif %}{% endfor %}</div>
+
+  <div class="pp-lanes">
+    {% for l in lanes %}
+    <section class="pp-lane" data-lane="{{ l.key }}" id="lane-{{ l.key }}" aria-labelledby="lane-h-{{ l.key }}">
+      <header class="pp-lane-hd">
+        <h2 id="lane-h-{{ l.key }}">{{ l.label }} <b>{{ l.rows|length }}</b></h2>
+        <p>{{ l.why }}</p>
+      </header>
+      <div class="pp-list">
+        {% for r in l.rows %}{% set q = r.q %}
+        <a class="pp-card{{ ' is-' ~ r.move if r.move }}" href="{{ url_for('terminal', ticker=r.ticker) }}" data-ticker="{{ r.ticker }}">
+          <span class="pp-tk"><b>{{ r.ticker }}</b><span class="vz-badge" data-zone-badge="{{ r.ticker }}" hidden></span>
+            {% if r.move == 'up' %}<i class="pp-move up" title="Moved up since your last visit">▲ UP</i>{% elif r.move == 'down' %}<i class="pp-move down" title="Moved down since your last visit">▼ DOWN</i>{% elif r.move == 'new' %}<i class="pp-move new" title="New since your last visit">NEW</i>{% endif %}</span>
+          <span class="pp-score" title="Setup score out of 10">{% if q.setup is not none %}<b>{{ q.setup }}</b><small>/10</small>{% else %}<b>—</b>{% endif %}</span>
+          <span class="pp-type">{{ q.bias ~ ' · ' if q.bias }}{{ q.setup_type or 'No setup' }}</span>
+          <span class="pp-px" data-pp-px>{% if q.price is not none %}<b>{{ '%.2f'|format(q.price) }}</b>{% if q.chg is not none %}<span class="{{ 'up' if q.chg >= 0 else 'dn' }}">{{ '%+.2f'|format(q.chg) }}%</span>{% endif %}{% else %}<b>—</b>{% endif %}</span>
+        </a>
+        {% else %}
+        <p class="pp-empty">Nothing here right now.</p>
+        {% endfor %}
+      </div>
+    </section>
+    {% endfor %}
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script>
+/* Live prices on the cards: regular-session price, $ and %, plus the
+   pre-market / after-hours / overnight line when 24H prices is on. */
+(function () {
+  var cards = Array.prototype.slice.call(document.querySelectorAll('.pp-card[data-ticker]'));
+  if (!cards.length) return;
+  var tickers = cards.map(function (c) { return c.getAttribute('data-ticker'); }).filter(function (t, i, a) { return a.indexOf(t) === i; });
+  var held = {};
+  var LBL = { pre: 'PRE', post: 'AH', overnight: '24H' }, ICON = { pre: '☀', post: '☾', overnight: '☾' };
+  function num(v) { return typeof v === 'number' && isFinite(v); }
+  function sgn(v, d) { return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(d); }
+  function on24() { return document.documentElement.getAttribute('data-show-24h') === '1'; }
+  function paint(d) {
+    cards.forEach(function (c) {
+      var q = d.quotes[c.getAttribute('data-ticker')]; if (!q) return;
+      var px = c.querySelector('[data-pp-px]');
+      if (px && num(q.price)) {
+        var h = '<b>' + q.price.toFixed(2) + '</b>';
+        if (num(q.change_pct)) { var dol = q.price - q.price / (1 + q.change_pct / 100); h += '<span class="' + (q.change_pct >= 0 ? 'up' : 'dn') + '">' + sgn(dol, 2) + ' ' + sgn(q.change_pct, 2) + '%</span>'; }
+        if (px.innerHTML !== h) px.innerHTML = h;
+      }
+      var x = c.querySelector('.pp-x');
+      if (on24() && d.session !== 'regular' && q.ext && LBL[q.ext] && num(q.ext_price) && num(q.ext_pct)) {
+        if (!x) { x = document.createElement('span'); x.className = 'pp-x'; c.appendChild(x); }
+        var xd = q.ext_price - q.ext_price / (1 + q.ext_pct / 100);
+        x.innerHTML = ICON[q.ext] + ' ' + LBL[q.ext] + ' ' + q.ext_price.toFixed(2) + ' <span class="' + (q.ext_pct >= 0 ? 'up' : 'dn') + '">' + sgn(xd, 2) + ' ' + sgn(q.ext_pct, 2) + '%</span>';
+      } else if (x) { x.remove(); }
+    });
+  }
+  function load() {
+    if (document.hidden) return;
+    fetch('/api/board-quotes?tickers=' + encodeURIComponent(tickers.slice(0, 300).join(',')), { credentials: 'same-origin', cache: 'no-store' })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (!d || !d.ok || !d.quotes) return;
+        var now = Date.now();
+        Object.keys(d.quotes).forEach(function (t) {
+          var q = d.quotes[t];
+          if (q.ext && num(q.ext_price)) held[t] = { at: now, ext: q.ext, ext_pct: q.ext_pct, ext_price: q.ext_price };
+          else if (held[t] && now - held[t].at < 20 * 60000) { q.ext = held[t].ext; q.ext_pct = held[t].ext_pct; q.ext_price = held[t].ext_price; }
+        });
+        paint(d);
+      }).catch(function () {});
+  }
+  load(); setInterval(load, 10000);
+})();
+</script>
+{{ super() }}
+<script>window.VZ_PRELOAD = {{ (zone_preload or {})|tojson }};</script>
+<script src="{{ url_for('static', filename='js/value_badges.js') }}" defer></script>
+{% endblock %}
