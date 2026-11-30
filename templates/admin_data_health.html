@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Data health — Tradestaar Elite{% endblock %}
+{% block content %}
+<style>
+.dh{max-width:1100px;margin:24px auto;padding:0 18px;color:#dce3ea;font-family:"IBM Plex Sans",system-ui,sans-serif}
+.dh h1{font:700 30px Rajdhani,sans-serif;margin:0}.dh .muted{color:#8d97a4;font-size:13px;margin:4px 0 16px}
+.dh-sum{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:16px}
+.dh-sum span{padding:6px 12px;border-radius:99px;font:700 11px "IBM Plex Mono",monospace;letter-spacing:.06em;border:1px solid}
+.dh-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:12px}
+.dh-card{--c:#6f86a0;position:relative;padding:16px 16px 14px 20px;border-radius:14px;border:1px solid #1f2830;background:#0b1015;overflow:hidden}
+.dh-card:before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--c)}
+.dh-card.ok{--c:#2bf5a0}.dh-card.degraded{--c:#f4c45a}.dh-card.down{--c:#ff6973}.dh-card.stale{--c:#ff9f43}.dh-card.unused{--c:#3a4654}
+.dh-card h2{margin:0;font:700 16px "IBM Plex Sans",sans-serif;display:flex;justify-content:space-between;gap:8px}
+.dh-card h2 b{font:800 10px "IBM Plex Mono",monospace;letter-spacing:.1em;color:var(--c);border:1px solid var(--c);padding:2px 8px;border-radius:99px;align-self:center}
+.dh-card p{margin:4px 0 10px;color:#8d97a4;font-size:12.5px}
+.dh-card dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:3px 12px;font:12.5px "IBM Plex Mono",monospace}
+.dh-card dt{color:#6f86a0}.dh-card dd{margin:0;text-align:right}
+.dh-card .err{margin-top:8px;font:12px "IBM Plex Mono",monospace;color:#ffb3ba;word-break:break-word}
+.dh-note{margin-top:18px;color:#8d97a4;font-size:12.5px;line-height:1.6}
+</style>
+<div class="dh">
+  <h1>Data health</h1>
+  <p class="muted">Every outside data source the app calls, when it last answered and when it last failed. Recorded from each call's status only — no request or response content is kept. <a href="?format=json">JSON</a></p>
+  {% set counts = {} %}
+  <div class="dh-sum">
+    {% for st, label, color in [('ok','ANSWERING','#2bf5a0'),('degraded','FAILING LATELY','#f4c45a'),('stale','STALE','#ff9f43'),('down','DOWN','#ff6973'),('unused','NOT CALLED YET','#6f86a0')] %}
+    {% set n = providers|selectattr('state','equalto',st)|list|length %}{% if n %}<span style="color:{{ color }};border-color:{{ color }}">{{ n }} {{ label }}</span>{% endif %}
+    {% endfor %}
+  </div>
+  <div class="dh-grid">
+    {% for p in providers %}
+    <article class="dh-card {{ p.state }}">
+      <h2>{{ p.label }} <b>{{ {'ok':'OK','degraded':'FAILING','stale':'STALE','down':'DOWN','unused':'IDLE'}[p.state] }}</b></h2>
+      <p>{{ p.feeds }}</p>
+      <dl>
+        <dt>Last success</dt><dd>{{ p.ok_ago or '—' }}</dd>
+        <dt>Last failure</dt><dd>{{ p.fail_ago or '—' }}</dd>
+        <dt>Calls ok / failed</dt><dd>{{ p.ok_count }} / {{ p.fail_count }}</dd>
+        {% if p.rate_limited %}<dt>Rate-limited</dt><dd style="color:#f4c45a">{{ p.rate_limited }}×</dd>{% endif %}
+      </dl>
+      {% if p.last_error and p.state != 'ok' %}<div class="err">Last error: {{ p.last_error }}</div>{% endif %}
+    </article>
+    {% endfor %}
+  </div>
+  <p class="dh-note">Counts start from the last deploy. "Failing lately" means the newest call failed but a success came within six hours; "stale" means no success in six hours. An FMP free plan answers 429 once its 250 daily calls are used.</p>
+</div>
+{% endblock %}

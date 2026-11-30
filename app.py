@@ -142,6 +142,10 @@ csrf = CSRFProtect(app)
 # request responsible in the logs. Installed first so it times everything.
 import perf_monitor as _perf
 _perf.install(app)
+# Per-provider health (Schwab, FMP, SEC, FRED, Yahoo, AI): one hook on the
+# HTTP clients records each call's outcome for the admin Data health page.
+import data_health as _data_health
+_data_health.install()
 
 
 class _QuietPollSessionInterface(SecureCookieSessionInterface):
@@ -341,7 +345,7 @@ def _require_login():
             if session.get("username") != user["username"]:
                 session["username"] = user["username"]
     # Always public — Schwab OAuth callback must stay reachable; callback validates PKCE/state.
-    if (request.path in ("/login", "/logout", "/register", "/favicon.ico", "/health",
+    if (request.path in ("/login", "/login/verify", "/logout", "/register", "/favicon.ico", "/health",
                          "/service-worker.js", "/schwab/callback", "/api/csrf-token",
                          # App Store / Google Play: reachable without an account.
                          "/privacy", "/terms", "/support", "/.well-known/assetlinks.json")
@@ -616,6 +620,17 @@ def admin_speed():
     if request.path.startswith("/api/") or request.args.get("format") == "json":
         return jsonify(data)
     return render_template("admin_speed.html", perf=data)
+
+
+@app.route("/admin/data-health")
+@app.route("/api/admin/data-health")
+@require_admin
+def admin_data_health():
+    """Which outside data sources are answering, and when each last worked."""
+    rows = _data_health.status()
+    if request.path.startswith("/api/") or request.args.get("format") == "json":
+        return jsonify(ok=True, providers=rows)
+    return render_template("admin_data_health.html", providers=rows)
 
 
 @app.route("/health")
@@ -11633,16 +11648,31 @@ def login_page():
 
         if user:
             remember = request.form.get("remember_me") == "1"
-            session.clear()
-            session.permanent = remember
-            session["user_id"]   = user["id"]
-            session["username"]  = user["username"]
-            session["is_admin"]  = user["is_admin"]
-            session["credential_stamp"] = _credential_stamp(user)
-            next_url = request.form.get("next") or url_for("liquidity_page")
-            next_url = _safe_login_next(next_url)
-            _refresh_on_signin(user["id"])
-            return redirect(next_url)
+            next_url = _safe_login_next(request.form.get("next") or url_for("liquidity_page"))
+            import security_center as _sec
+            try:
+                _needs_code = _sec.mfa_enabled(user["id"])
+            except Exception:
+                # Can't read whether two-factor is on: fail closed, never skip the code.
+                logger.exception("two-factor state unreadable for user %s", user["id"])
+                return render_template("login.html", next=next_url, registration_enabled=_registration_enabled(),
+                                       error="Sign-in is unavailable for a moment. Try again shortly."), 503
+            if _needs_code:
+                # Password was right; the session stays signed out until the
+                # authenticator code (or a backup code) checks out too.
+                session.clear()
+                session["mfa_pending"] = {"uid": user["id"], "remember": remember,
+                                          "next": next_url, "at": _time.time()}
+                return redirect(url_for("login_verify"))
+            return _complete_signin(user, remember, next_url)
+        try:
+            _known = get_user_by_username(username)
+            if _known:
+                import security_center as _sec
+                _sec.audit(_known["id"], "signin_failed", ip=_login_client_address(),
+                           user_agent=request.headers.get("User-Agent", ""))
+        except Exception:
+            pass
         error = "Invalid username or password."
     if error is None and request.args.get("expired"):
         error = "You were signed out, so that action did not go through. Sign in and try it again."
@@ -11652,9 +11682,138 @@ def login_page():
                            registration_enabled=_registration_enabled())
 
 
+def _complete_signin(user, remember, next_url, how=""):
+    """Start the signed-in session (after the password, and the code when two-factor is on)."""
+    import security_center as _sec
+    session.clear()
+    session.permanent = remember
+    session["user_id"]   = user["id"]
+    session["username"]  = user["username"]
+    session["is_admin"]  = user["is_admin"]
+    session["credential_stamp"] = _credential_stamp(user)
+    _sec.audit(user["id"], "mfa_backup_used" if how == "backup" else "signin",
+               detail="with two-factor" if how else "", ip=_login_client_address(),
+               user_agent=request.headers.get("User-Agent", ""))
+    _refresh_on_signin(user["id"])
+    return redirect(next_url)
+
+
+MFA_PENDING_SECONDS = 300
+
+
+@app.route("/login/verify", methods=["GET", "POST"])
+def login_verify():
+    """Second step of sign-in when two-factor is on: the authenticator code."""
+    import security_center as _sec
+    import login_throttle as _throttle
+    from database import get_db as _tdb
+    pending = session.get("mfa_pending") or {}
+    if not pending or _time.time() - float(pending.get("at") or 0) > MFA_PENDING_SECONDS:
+        session.pop("mfa_pending", None)
+        return redirect(url_for("login_page", expired=1) if pending else url_for("login_page"))
+    uid = int(pending["uid"])
+    error = None
+    if request.method == "POST":
+        scope = "mfa|" + str(uid)
+        conn = None
+        try:
+            conn = _tdb()
+            wait = _throttle.lockout_seconds(_throttle.recent_failures(conn, scope))
+        except Exception:
+            wait = 0
+        if wait > 0:
+            if conn is not None:
+                conn.close()
+            return render_template("login_verify.html", error=_throttle.describe(wait)), 429
+        how = _sec.verify(uid, request.form.get("code", ""))
+        try:
+            if conn is not None:
+                (_throttle.clear if how else _throttle.record_failure)(conn, scope)
+                conn.close()
+        except Exception:
+            pass
+        user = get_user_by_id(uid) if how else None
+        if user:
+            return _complete_signin(user, bool(pending.get("remember")), pending.get("next") or url_for("liquidity_page"), how)
+        _sec.audit(uid, "mfa_challenge_failed", ip=_login_client_address(),
+                   user_agent=request.headers.get("User-Agent", ""))
+        error = "That code didn't match. Use the current 6-digit code from your app, or a backup code."
+    return render_template("login_verify.html", error=error)
+
+
+@app.route("/account/security", methods=["GET", "POST"])
+def account_security():
+    """Two-factor sign-in, backup codes, recent security activity and the data export."""
+    import security_center as _sec
+    uid = current_user_id()
+    user = get_user_by_id(uid) if uid else None
+    if not user:
+        return redirect(url_for("login_page"))
+    ip, ua = _login_client_address(), request.headers.get("User-Agent", "")
+    message = error = None
+    setup_secret = setup_uri = None
+    new_codes = None
+    if request.method == "POST":
+        action = request.form.get("action")
+        if action == "start":
+            try:
+                setup_secret = _sec.begin_setup(uid)
+                setup_uri = _sec.provisioning_uri(setup_secret, user["username"])
+            except ValueError as exc:
+                error = str(exc)
+        elif action == "confirm":
+            new_codes = _sec.confirm_setup(uid, request.form.get("code", ""))
+            if new_codes:
+                _sec.audit(uid, "mfa_enabled", ip=ip, user_agent=ua)
+                message = "Two-factor sign-in is on. Save your backup codes now — they won't be shown again."
+            else:
+                error = "That code didn't match. Check the time on your phone and try the newest code."
+                setup_secret = _sec.pending_secret(uid)
+                setup_uri = _sec.provisioning_uri(setup_secret, user["username"]) if setup_secret else None
+        elif action in ("disable", "regenerate"):
+            if not check_user_password(user["username"], request.form.get("password") or ""):
+                error = "That password isn't right."
+            elif _sec.verify(uid, request.form.get("code", "")) is None:
+                error = "That code didn't match."
+            elif action == "disable":
+                _sec.disable(uid)
+                _sec.audit(uid, "mfa_disabled", ip=ip, user_agent=ua)
+                message = "Two-factor sign-in is off."
+            else:
+                new_codes = _sec.regenerate_backup(uid)
+                _sec.audit(uid, "mfa_backup_regenerated", ip=ip, user_agent=ua)
+                message = "New backup codes created. The old ones no longer work."
+    return render_template("account_security.html", user=user, enabled=_sec.mfa_enabled(uid),
+                           backup_left=_sec.backup_left(uid), activity=_sec.audit_log(uid, 60),
+                           setup_secret=setup_secret, setup_uri=setup_uri, new_codes=new_codes,
+                           message=message, error=error)
+
+
+@app.route("/account/export")
+def account_export():
+    """Download everything stored for your account, as JSON (secrets left out)."""
+    import security_center as _sec
+    uid = current_user_id()
+    if not uid or not get_user_by_id(uid):
+        return redirect(url_for("login_page"))
+    data = _sec.export_data(uid)
+    _sec.audit(uid, "data_export", ip=_login_client_address(), user_agent=request.headers.get("User-Agent", ""))
+    body = _json.dumps(data, indent=2, default=str)
+    resp = app.response_class(body, mimetype="application/json")
+    resp.headers["Content-Disposition"] = f'attachment; filename="tradestaar-export-{_et_now().strftime("%Y-%m-%d")}.json"'
+    resp.headers["Cache-Control"] = "private, no-store"
+    return resp
+
+
 @app.route("/logout", methods=["POST"])
 def logout():
     """Clear session and redirect to login."""
+    if session.get("user_id"):
+        try:
+            import security_center as _sec
+            _sec.audit(session.get("user_id"), "signout", ip=_login_client_address())
+        except Exception:
+            pass
     session.clear()
     return redirect(url_for("login_page"))
 
@@ -11838,6 +11997,11 @@ def admin_user_password(uid):
         flash("Password must be at least 12 characters.", "error")
         return redirect(url_for("admin_users"))
     update_user_password(uid, new_password)
+    try:
+        import security_center as _sec
+        _sec.audit(uid, "password_changed", detail="reset by an admin", ip=_login_client_address())
+    except Exception:
+        pass
     flash("Password updated.", "success")
     return redirect(url_for("admin_users"))
 

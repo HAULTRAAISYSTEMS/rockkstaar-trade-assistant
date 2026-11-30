@@ -1,0 +1,107 @@
+{% extends "base.html" %}
+{% block title %}Security — Tradestaar Elite{% endblock %}
+{% block content %}
+<style>
+  .sec { max-width: 860px; margin: 18px auto 40px; padding: 0 16px; color: #e9f0f8; font-family: "IBM Plex Sans", system-ui, sans-serif; }
+  .sec h1 { font: 700 34px Rajdhani, sans-serif; margin: 0; }
+  .sec .sub { color: #9fb3c8; margin: 4px 0 18px; }
+  .sec-card { border: 1px solid rgba(140,170,210,.18); border-radius: 18px; padding: 20px; margin-bottom: 14px;
+    background: linear-gradient(180deg, rgba(14,26,46,.88), rgba(8,16,30,.92)); }
+  .sec-card h2 { margin: 0 0 6px; font: 700 20px Rajdhani, sans-serif; display: flex; align-items: center; gap: 10px; }
+  .pill { font: 800 10.5px "IBM Plex Mono", monospace; letter-spacing: .08em; padding: 3px 10px; border-radius: 99px; }
+  .pill.on { color: #2bf5a0; border: 1px solid rgba(43,245,160,.45); background: rgba(43,245,160,.1); }
+  .pill.off { color: #ffb36b; border: 1px solid rgba(255,179,107,.45); background: rgba(255,179,107,.08); }
+  .sec p { color: #b8c8da; line-height: 1.6; margin: 6px 0; font-size: 14px; }
+  .sec .btn-g { display: inline-flex; align-items: center; gap: 6px; padding: 9px 16px; border-radius: 99px; border: 0; cursor: pointer;
+    background: linear-gradient(135deg, #f6d77e, #d39b2f); color: #1a1204; font: 700 13px "IBM Plex Sans", sans-serif; text-decoration: none; }
+  .sec .btn-o { display: inline-flex; padding: 8px 14px; border-radius: 99px; border: 1px solid rgba(140,170,210,.3); background: transparent; color: #e9f0f8; font: 600 13px "IBM Plex Sans", sans-serif; cursor: pointer; text-decoration: none; }
+  .sec input { background: rgba(4,12,24,.8); color: #fff; border: 1px solid rgba(140,170,210,.25); border-radius: 10px; padding: 9px 12px; font: 600 15px "IBM Plex Mono", monospace; }
+  .sec .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: end; margin-top: 12px; }
+  .sec label { display: flex; flex-direction: column; gap: 5px; font-size: 12px; color: #9fb3c8; }
+  .secret { font: 700 17px "IBM Plex Mono", monospace; letter-spacing: .12em; padding: 12px 14px; border-radius: 12px; background: rgba(243,205,107,.08); border: 1px dashed rgba(243,205,107,.5); color: #f6e2a8; word-break: break-all; margin: 10px 0; }
+  .codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(130px, 1fr)); gap: 8px; margin: 12px 0; padding: 0; list-style: none; }
+  .codes li { font: 700 15px "IBM Plex Mono", monospace; padding: 9px 10px; border-radius: 10px; background: rgba(43,245,160,.08); border: 1px solid rgba(43,245,160,.3); text-align: center; color: #c9ffe6; }
+  .msg { padding: 10px 14px; border-radius: 12px; margin-bottom: 14px; font-size: 14px; }
+  .msg.ok { background: rgba(43,245,160,.1); border: 1px solid rgba(43,245,160,.4); color: #c9ffe6; }
+  .msg.err { background: rgba(255,107,129,.1); border: 1px solid rgba(255,107,129,.45); color: #ffc2cc; }
+  .log { width: 100%; border-collapse: collapse; font-size: 13px; }
+  .log th { text-align: left; font: 700 10.5px "IBM Plex Mono", monospace; letter-spacing: .08em; color: #8fa3bd; padding: 7px 8px; border-bottom: 1px solid rgba(140,170,210,.18); }
+  .log td { padding: 8px; border-bottom: 1px solid rgba(255,255,255,.04); color: #d6e1ee; vertical-align: top; }
+  .log td.when { font-family: "IBM Plex Mono", monospace; color: #9fb3c8; white-space: nowrap; }
+  .log tr.bad td:first-child { color: #ff8fa0; }
+  .log .ua { color: #6f86a0; font-size: 11.5px; }
+  .wrap { overflow-x: auto; }
+  .steps { margin: 8px 0 0 18px; padding: 0; color: #b8c8da; font-size: 14px; line-height: 1.7; }
+</style>
+<div class="sec">
+  <h1>Security</h1>
+  <p class="sub">Signed in as <b>{{ user.username }}</b>. Two-factor sign-in, your security activity and a copy of your data.</p>
+
+  {% if message %}<div class="msg ok" role="status">{{ message }}</div>{% endif %}
+  {% if error %}<div class="msg err" role="alert">{{ error }}</div>{% endif %}
+
+  <section class="sec-card" aria-labelledby="mfa-h">
+    <h2 id="mfa-h">Two-factor sign-in <span class="pill {{ 'on' if enabled else 'off' }}">{{ 'ON' if enabled else 'OFF' }}</span></h2>
+    {% if new_codes %}
+      <p><b>Your backup codes.</b> Each works once if you lose your phone. Save them somewhere safe (a password manager or printed). They won't be shown again.</p>
+      <ul class="codes">{% for c in new_codes %}<li>{{ c }}</li>{% endfor %}</ul>
+      <button type="button" class="btn-o" onclick="navigator.clipboard && navigator.clipboard.writeText({{ new_codes|join('\n')|tojson }})">Copy codes</button>
+    {% elif setup_secret %}
+      <p>Add Tradestaar Elite to your authenticator app (Google Authenticator, Microsoft Authenticator, 1Password or Authy):</p>
+      <ol class="steps">
+        <li>On your phone, <a href="{{ setup_uri }}" style="color:#f3cd6b">tap here to open your authenticator app</a>, or choose <i>Enter a setup key</i> in the app and type this key:</li>
+      </ol>
+      <div class="secret" aria-label="Setup key">{{ setup_secret|batch(4)|map('join')|join(' ') }}</div>
+      <ol class="steps" start="2"><li>Type the 6-digit code the app shows to finish.</li></ol>
+      <form method="POST" class="row">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="confirm">
+        <label>Code from the app<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required autofocus></label>
+        <button class="btn-g" type="submit">Turn on</button>
+      </form>
+    {% elif enabled %}
+      <p>Signing in now needs your password and a code from your authenticator app. Backup codes left: <b>{{ backup_left }}</b>{% if backup_left <= 3 %} — make new ones soon{% endif %}.</p>
+      <form method="POST" class="row">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <label>Password<input type="password" name="password" required autocomplete="current-password"></label>
+        <label>Current code<input name="code" inputmode="numeric" autocomplete="one-time-code" maxlength="12" required></label>
+        <button class="btn-o" type="submit" name="action" value="regenerate">New backup codes</button>
+        <button class="btn-o" type="submit" name="action" value="disable" style="border-color:rgba(255,107,129,.5);color:#ffb3c0">Turn off</button>
+      </form>
+    {% else %}
+      <p>Protects your account even if your password leaks: signing in will also need a 6-digit code from an app on your phone. It's free and takes about a minute.</p>
+      <form method="POST" class="row">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="action" value="start">
+        <button class="btn-g" type="submit">Set up two-factor sign-in</button>
+      </form>
+    {% endif %}
+  </section>
+
+  <section class="sec-card" aria-labelledby="exp-h">
+    <h2 id="exp-h">Your data</h2>
+    <p>Download everything stored for your account as a JSON file: watchlists, journal, wealth accounts and transactions, roadmap, notes and settings. Passwords, broker tokens and two-factor secrets are never included.</p>
+    <div class="row">
+      <a class="btn-g" href="{{ url_for('account_export') }}">Download my data</a>
+      <a class="btn-o" href="{{ url_for('account_delete') }}">Delete account</a>
+    </div>
+  </section>
+
+  <section class="sec-card" aria-labelledby="log-h">
+    <h2 id="log-h">Recent security activity</h2>
+    <p>Sign-ins, failed attempts and security changes on your account. Anything you don't recognise? Change your password and turn on two-factor sign-in.</p>
+    <div class="wrap">
+    <table class="log">
+      <thead><tr><th>When (UTC)</th><th>Event</th><th>From</th></tr></thead>
+      <tbody>
+      {% for a in activity %}
+        <tr class="{{ 'bad' if 'failed' in a.event }}"><td class="when">{{ a.created_at[:16]|replace('T', ' ') }}</td>
+          <td>{{ a.label }}{% if a.detail %} <span class="ua">· {{ a.detail }}</span>{% endif %}</td>
+          <td>{{ a.ip or '—' }}{% if a.user_agent %}<div class="ua">{{ a.user_agent[:70] }}</div>{% endif %}</td></tr>
+      {% else %}
+        <tr><td colspan="3" style="color:#8fa3bd">No activity recorded yet. Events are recorded from this update on.</td></tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+  </section>
+</div>
+{% endblock %}

@@ -76,6 +76,7 @@
   ]),
   ('Setup', [
     ('overview', url_for('account'), 'Overview', 'Profile and workspace', 'user'),
+    ('security', url_for('account_security'), 'Security', 'Two-factor sign-in, activity, your data', 'shield'),
     ('brokers', url_for('brokers_page'), 'Brokers', 'Schwab and other brokers', 'plug'),
     ('alerts', url_for('browser_push.settings'), 'Browser Alerts', 'Push alerts on this device', 'bell'),
   ]),
@@ -84,6 +85,7 @@
 {% set admin_tools = [
   ('admin', url_for('admin_users'), 'Users & access', 'Accounts, passwords, admins', 'key'),
   ('speed', url_for('admin_speed'), 'Speed monitor', 'Slow endpoints and freezes', 'pulse'),
+  ('datahealth', url_for('admin_data_health'), 'Data health', 'Which data sources are answering', 'plug'),
   ('desk', url_for('live_research.admin_page'), 'Research desk', 'Review and publish live research', 'spark'),
   ('feed', url_for('api_live_status'), 'Live feed status', 'Which source is pricing quotes', 'plug'),
 ] if session.get('is_admin') else [] %}
@@ -183,7 +185,7 @@
 {% set watchlists_active = ep in ('watchlists_page', 'wealth.research_list_page') %}
 {% set portfolio_active = ep == 'schwab_account' or (ep and ep.startswith('wealth.') and not watchlists_active) %}
 {% set learn_active = ep in ('learn_index', 'learn_concept', 'learn_paths', 'learn_path', 'learn_review', 'tradestaar_ai') %}
-{% set account_active = ep in ('account', 'journal', 'risk_settings', 'paper_trading', 'brokers_page', 'browser_push.settings') %}
+{% set account_active = ep in ('account', 'account_security', 'journal', 'risk_settings', 'paper_trading', 'brokers_page', 'browser_push.settings') %}
 {% set destinations = [
   ('Command', 'home', url_for('liquidity_page'), ep == 'liquidity_page', none),
   ('Terminal', 'candles', url_for('terminal'), terminal_active, terminal_groups),
