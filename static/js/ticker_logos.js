@@ -10,11 +10,18 @@
 (function () {
   var SKIP = { ES: 1, NQ: 1, YM: 1, RTY: 1, VIX: 1, CL: 1, GC: 1, SI: 1, DXY: 1, BTC: 1, ETH: 1, TNX: 1, US10Y: 1 };
   var OK = /^[A-Z]{1,5}([.\-][A-Z]{1,2})?$/;
-  var bad = {};
+  var bad = {}, ok = {};
   try { bad = JSON.parse(sessionStorage.getItem('tkLogoBad') || '{}') || {}; } catch (e) { bad = {}; }
+  try { ok = JSON.parse(sessionStorage.getItem('tkLogoOk') || '{}') || {}; } catch (e) { ok = {}; }
+  var okSave = null;
+  function remember(t, url) {
+    ok[t] = url;
+    clearTimeout(okSave);
+    okSave = setTimeout(function () { try { sessionStorage.setItem('tkLogoOk', JSON.stringify(ok)); } catch (e) {} }, 500);
+  }
   var css = '.tk-logo{display:inline-block;width:1.18em;height:1.18em;margin:0 .42em 0 0;vertical-align:-.22em;object-fit:contain;border-radius:3px;' +
     'filter:drop-shadow(0 0 1px rgba(255,255,255,.9)) drop-shadow(0 0 3px rgba(200,220,255,.25));opacity:0;transition:opacity .25s,transform .18s}' +
-    '.tk-logo.is-in{opacity:1}.has-tk-logo{white-space:nowrap}' +
+    '.tk-logo.is-in{opacity:1}.tk-logo.is-instant{transition:none}.has-tk-logo{white-space:nowrap}' +
     'a:hover .tk-logo,.cmd27-chip:hover .tk-logo{transform:scale(1.15) rotate(-4deg)}';
 
   function src(t) { return 'https://assets.parqet.com/logos/symbol/' + encodeURIComponent(t) + '?format=png'; }
@@ -38,11 +45,20 @@
     if (host.querySelector('.tk-logo, .te-tk-mark') || (host.firstElementChild && host.firstElementChild.tagName === 'IMG')) return;
     if (!OK.test(t) || SKIP[t] || bad[t]) return;
     var img = document.createElement('img');
-    img.className = 'tk-logo'; img.alt = ''; img.loading = 'lazy'; img.decoding = 'async';
+    img.className = 'tk-logo'; img.alt = ''; img.decoding = 'async';
     img.setAttribute('aria-hidden', 'true'); img.setAttribute('data-t', t);
-    img.onload = function () { if (img.naturalWidth < 4) { fail(img, t); return; } img.classList.add('is-in'); };
-    img.onerror = function () { fail(img, t); };
-    img.src = src(t);
+    if (ok[t]) {
+      // Seen before: show it straight away from the browser cache. Lists that
+      // redraw every few seconds (orbit chips, movers) then never blink.
+      img.className += ' is-in is-instant';
+      img.src = ok[t];
+      img.onerror = function () { delete ok[t]; fail(img, t); };
+    } else {
+      img.loading = 'lazy';
+      img.onload = function () { if (img.naturalWidth < 4) { fail(img, t); return; } remember(t, img.src); img.classList.add('is-in'); };
+      img.onerror = function () { fail(img, t); };
+      img.src = src(t);
+    }
     host.classList.add('has-tk-logo');
     host.insertBefore(img, firstText(host) || host.firstChild);
   }
@@ -101,6 +117,9 @@
       if (!skipZone(el) || el.closest('.pp-card')) mark(el, el.getAttribute('data-tk-logo'));
     });
   }
+  // For code that draws tickers itself: mark synchronously, before the
+  // element is measured and placed, so the logo is part of its size.
+  window.TkLogo = { mark: mark };
   var queued = false;
   function soon() { if (queued) return; queued = true; requestAnimationFrame(function () { queued = false; scan(document.body); }); }
   function start() {

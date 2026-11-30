@@ -32,3 +32,11 @@ def test_terminal_stock_and_research_labels_are_covered():
         assert cls in src
     assert ".tw-tape" in src          # scrolling tapes keep their measured widths
     assert "[data-ticker]" in src     # rows tagged with their ticker
+
+
+def test_redrawn_lists_show_known_logos_instantly():
+    src = JS.read_text()
+    assert "tkLogoOk" in src and "is-instant" in src      # known logos skip the fade-in
+    assert "window.TkLogo = { mark: mark }" in src
+    picture = (JS.parent / "command_center_picture.js").read_text()
+    assert "window.TkLogo.mark(el.firstChild, sym)" in picture   # orbit chips get the logo before they're measured
