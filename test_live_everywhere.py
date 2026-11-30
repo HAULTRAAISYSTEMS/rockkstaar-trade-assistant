@@ -252,3 +252,24 @@ def test_board_quotes_overlay_extended_moves(client, monkeypatch):
     q = d["quotes"]["NVDA"]
     assert list(d["quotes"]) == ["NVDA"]
     assert q["change_pct"] == -14.01 and q["ext"] == "overnight" and q["ext_pct"] == 5.57 and q["ext_price"] == 132.52
+
+
+def test_board_quotes_hold_the_extended_print_between_refreshes(client, monkeypatch):
+    """After hours, a ticker whose live quote misses one refresh keeps its
+    after-hours line instead of flipping back to the regular session."""
+    monkeypatch.setattr(legacy, "_MKT_AVAILABLE", True)
+    monkeypatch.setattr(legacy, "get_stock_data", lambda t: {"current_price": 100.0, "prev_close": 98.0})
+    monkeypatch.setattr(legacy._mkt, "fast_pulse_quotes", lambda: {})
+    monkeypatch.setattr(legacy._mkt, "pulse_session", lambda now=None: "post")
+    legacy._BOARD_EXT.clear()
+    monkeypatch.setattr(legacy._mkt, "live_quotes", lambda syms: {"NVDA": {"price": 101.5, "ext": "post", "day_close": 100.0}})
+    d = client.get("/api/board-quotes?tickers=NVDA").get_json()
+    assert d["session"] == "post" and d["quotes"]["NVDA"]["ext_price"] == 101.5
+    monkeypatch.setattr(legacy._mkt, "live_quotes", lambda syms: {})          # this refresh missed it
+    q = client.get("/api/board-quotes?tickers=NVDA").get_json()["quotes"]["NVDA"]
+    assert q["ext"] == "post" and q["ext_price"] == 101.5 and q["ext_pct"] == 1.5 and q["ext_held"] is True
+    monkeypatch.setattr(legacy._mkt, "pulse_session", lambda now=None: "regular")  # the bell: back to the day's move
+    q = client.get("/api/board-quotes?tickers=NVDA").get_json()["quotes"]["NVDA"]
+    assert not q.get("ext") and not legacy._BOARD_EXT
+    wl = open("templates/watchlists.html").read()
+    assert "te-tk-ext" in wl and "held[t]" in wl and "sgn(dol, 2)" in wl

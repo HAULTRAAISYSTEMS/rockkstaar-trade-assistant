@@ -95,7 +95,15 @@
   .te-section-list:empty:after{content:"Type a ticker in the box above, or drag one here";grid-column:1/-1;display:block;padding:10px;color:var(--elite-faint);font:600 10px var(--font-mono);text-align:center}
   .te-ticker-row{display:grid;grid-template-columns:14px minmax(0,1fr) 74px 58px 46px 22px;align-items:center;gap:7px;height:34px;padding:0 4px;border-bottom:1px solid rgba(255,255,255,.045);border-radius:6px;transition:background .12s}
   .te-ticker-row:hover{background:rgba(255,255,255,.04)}
-  .te-tk-chg.is-ext{font-size:.92em;white-space:nowrap}.te-ticker-row{grid-template-columns:14px minmax(0,1fr) 74px 74px 46px 22px}
+  .te-tk-chg.is-ext{font-size:.92em;white-space:nowrap}.te-ticker-row{grid-template-columns:14px minmax(0,1fr) 74px 108px 46px 22px}
+  .te-tk-chg em{font-style:normal;opacity:.85;margin-right:2px}
+  .te-ticker-row.has-ext{height:auto;min-height:34px;padding:5px 4px;row-gap:2px}
+  .te-tk-ext{grid-column:2/6;grid-row:2;justify-self:end;display:inline-flex;align-items:baseline;gap:6px;font:700 11px var(--font-mono);color:#c9b8ff;white-space:nowrap}
+  .te-tk-ext b{color:#d9ccff;font-weight:700}.te-tk-ext small{font-size:9.5px;letter-spacing:.08em;color:#a58bff}
+  .te-tk-ext .up{color:var(--pos-500)}.te-tk-ext .dn{color:var(--neg-500)}
+  .te-x-ico{font-style:normal;font-size:12px;color:#b493ff}.te-x-ico.is-pre{color:#f5c451}
+  .te-tk-ext.is-held{opacity:.75}
+  .te-scan-row .te-tk-ext{grid-column:1/-1}
   .te-ticker-row .te-drag-handle{width:14px;opacity:.35}.te-ticker-row:hover .te-drag-handle{opacity:1}
   .te-tk-main{display:flex;align-items:center;gap:6px;min-width:0;overflow:hidden}
   .te-ticker-link{color:var(--elite-copy);font:800 13px var(--font-mono);letter-spacing:.02em;text-decoration:none}.te-ticker-link:hover{color:var(--sec)}
@@ -157,7 +165,7 @@
      Dashed border, same rule as everywhere else in the app. */
   .badge.is-asof{border-style:dashed;cursor:help}
 
-  @media(max-width:720px){.hx-topbar{display:none}.te-bar{flex-wrap:wrap}.te-bar .te-watch-tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding-bottom:4px}.te-bar-2{flex-direction:column;align-items:stretch}.te-tools{justify-content:space-between}.te-top-title h1{font-size:19px}.te-deck>.te-deck-label{display:none}.te-alert-grid,.te-list-guide{grid-template-columns:1fr}.tbl-wrap{display:none}.te-alert-form{grid-template-columns:1fr}.te-alert-form .full{grid-column:auto}.te-symbol-grid{grid-template-columns:1fr 1fr}.te-scan{padding:10px}.te-scan-list{grid-template-columns:1fr}.te-alert-card{grid-template-columns:1fr}.te-alert-actions{justify-content:flex-start}.te-section-stack{padding:10px}.te-section-hd{flex-wrap:wrap;row-gap:6px}.te-section-name-form{flex:1}.te-col-meta{order:5;flex:0 0 auto;padding-left:30px}.te-col-meta .te-breadth,.te-col-meta>span:last-child{display:none}.te-quick-add{order:6;flex:1 1 0}.te-section-hd>form[action*="/delete"]{order:7}.te-section.is-collapsed .te-quick-add{display:none}.te-section.is-collapsed .te-col-meta{order:6;padding-left:0}.te-section.is-collapsed .te-section-hd{flex-wrap:nowrap}.te-section-list{grid-template-columns:1fr;padding:2px 8px 6px 12px}.te-ticker-row{grid-template-columns:12px minmax(0,1fr) 66px 56px 22px}.te-mv{display:none}.te-col-new .hx-input{flex:1 1 100%}.te-board-hd,.te-board-tools{padding:12px}.te-stat{min-width:0;flex:1}.te-global-add{min-width:0;flex:1 1 100%;flex-wrap:wrap}.te-global-add select{flex:1 1 100%}.te-global-add input[name="tickers"]{flex:1 1 0;min-width:0}.te-fold-all{flex:1}.te-stat>span{white-space:nowrap}}
+  @media(max-width:720px){.hx-topbar{display:none}.te-bar{flex-wrap:wrap}.te-bar .te-watch-tabs{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:thin;padding-bottom:4px}.te-bar-2{flex-direction:column;align-items:stretch}.te-tools{justify-content:space-between}.te-top-title h1{font-size:19px}.te-deck>.te-deck-label{display:none}.te-alert-grid,.te-list-guide{grid-template-columns:1fr}.tbl-wrap{display:none}.te-alert-form{grid-template-columns:1fr}.te-alert-form .full{grid-column:auto}.te-symbol-grid{grid-template-columns:1fr 1fr}.te-scan{padding:10px}.te-scan-list{grid-template-columns:1fr}.te-alert-card{grid-template-columns:1fr}.te-alert-actions{justify-content:flex-start}.te-section-stack{padding:10px}.te-section-hd{flex-wrap:wrap;row-gap:6px}.te-section-name-form{flex:1}.te-col-meta{order:5;flex:0 0 auto;padding-left:30px}.te-col-meta .te-breadth,.te-col-meta>span:last-child{display:none}.te-quick-add{order:6;flex:1 1 0}.te-section-hd>form[action*="/delete"]{order:7}.te-section.is-collapsed .te-quick-add{display:none}.te-section.is-collapsed .te-col-meta{order:6;padding-left:0}.te-section.is-collapsed .te-section-hd{flex-wrap:nowrap}.te-section-list{grid-template-columns:1fr;padding:2px 8px 6px 12px}.te-ticker-row{grid-template-columns:12px minmax(0,1fr) 62px 106px 22px}.te-tk-chg{white-space:nowrap}.te-mv{display:none}.te-col-new .hx-input{flex:1 1 100%}.te-board-hd,.te-board-tools{padding:12px}.te-stat{min-width:0;flex:1}.te-global-add{min-width:0;flex:1 1 100%;flex-wrap:wrap}.te-global-add select{flex:1 1 100%}.te-global-add input[name="tickers"]{flex:1 1 0;min-width:0}.te-fold-all{flex:1}.te-stat>span{white-space:nowrap}}
 </style>
 
 {% set alert_hits = price_alerts|selectattr('triggered')|list|length %}
@@ -500,33 +508,64 @@
   var rows = Array.prototype.slice.call(document.querySelectorAll('.te-ticker-row[data-ticker], .te-scan-row[data-ticker]'));
   if (!rows.length) return;
   var tickers = rows.map(function (r) { return r.getAttribute('data-ticker'); }).filter(function (t, i, a) { return t && a.indexOf(t) === i; });
-  var LBL = { pre: 'PRE', post: 'AH', overnight: '24H' }, last = {};
+  var LBL = { pre: 'PRE', post: 'AH', overnight: '24H' }, ICON = { pre: '☀', post: '☾', overnight: '☾' }, last = {}, held = {}, session = 'regular';
   function num(v) { return typeof v === 'number' && isFinite(v); }
   function on24() { return document.documentElement.getAttribute('data-show-24h') === '1'; }
+  function sgn(v, d) { return (v >= 0 ? '+' : '−') + Math.abs(v).toFixed(d); }
+  // Like TradingView: line 1 = regular session (price, $ change, % change);
+  // line 2 = pre-market / after-hours / overnight (☀ / ☾ price, $, %).
   function paint() {
     rows.forEach(function (r) {
-      var q = last[r.getAttribute('data-ticker')]; if (!q) return;
-      var useX = !!(q.ext && LBL[q.ext] && num(q.ext_pct) && (on24() || !num(q.change_pct)));
-      var px = useX && num(q.ext_price) ? q.ext_price : q.price, chg = useX ? q.ext_pct : q.change_pct;
+      var t = r.getAttribute('data-ticker'), q = last[t]; if (!q) return;
       var pe = r.querySelector('.te-tk-px') || r.querySelector('.te-scan-px b');
       var ce = r.querySelector('.te-tk-chg');
       if (!ce && pe && pe.parentNode) { ce = document.createElement('span'); ce.className = 'te-tk-chg'; pe.parentNode.insertBefore(ce, pe.nextSibling); }
-      if (pe && num(px)) { var t = px.toFixed(2); if (pe.textContent !== t) pe.textContent = t; pe.classList.remove('na');
-        pe.title = useX ? LBL[q.ext] + ' price · last session ' + (num(q.price) ? q.price.toFixed(2) : '—') + (num(q.change_pct) ? ' (' + (q.change_pct >= 0 ? '+' : '') + q.change_pct.toFixed(2) + '%)' : '') : (q.live ? 'Live price' : 'Last stored price'); }
-      if (ce && num(chg)) {
-        var tx = (useX ? LBL[q.ext] + ' ' : '') + (chg >= 0 ? '+' : '') + chg.toFixed(2) + '%';
-        if (ce.textContent !== tx) ce.textContent = tx;
-        ce.className = 'te-tk-chg ' + (chg >= 0 ? 'up' : 'dn') + (useX ? ' is-ext is-' + q.ext : '');
+      if (pe && num(q.price)) { var tx = q.price.toFixed(2); if (pe.textContent !== tx) pe.textContent = tx; pe.classList.remove('na');
+        pe.title = (q.live ? 'Last regular-session price' : 'Last stored price'); }
+      if (ce && num(q.change_pct)) {
+        var dol = num(q.price) ? q.price - q.price / (1 + q.change_pct / 100) : null;
+        var html = (dol != null ? '<em>' + sgn(dol, 2) + '</em> ' : '') + sgn(q.change_pct, 2) + '%';
+        if (ce.innerHTML !== html) ce.innerHTML = html;
+        ce.className = 'te-tk-chg ' + (q.change_pct >= 0 ? 'up' : 'dn');
         var bar = r.querySelector('.te-mv i');
-        if (bar) { bar.className = chg >= 0 ? 'up' : 'dn'; bar.style.width = Math.min(Math.abs(chg) / 8 * 50, 50).toFixed(1) + '%'; }
+        if (bar) { bar.className = q.change_pct >= 0 ? 'up' : 'dn'; bar.style.width = Math.min(Math.abs(q.change_pct) / 8 * 50, 50).toFixed(1) + '%'; }
       }
+      // Extended-hours line.
+      var xe = r.querySelector('.te-tk-ext');
+      var show = on24() && session !== 'regular' && q.ext && LBL[q.ext] && num(q.ext_price) && num(q.ext_pct);
+      if (!show) { if (xe) xe.remove(); r.classList.remove('has-ext'); return; }
+      if (!xe) { xe = document.createElement('span'); xe.className = 'te-tk-ext'; r.appendChild(xe); }
+      var xd = q.ext_price - q.ext_price / (1 + q.ext_pct / 100);
+      var xh = '<i class="te-x-ico is-' + q.ext + '" title="' + ({ pre: 'Pre-market', post: 'After hours', overnight: 'Overnight (24-hour market)' })[q.ext] + '">' + ICON[q.ext] + '</i>' +
+        '<small>' + LBL[q.ext] + '</small><b>' + q.ext_price.toFixed(2) + '</b>' +
+        '<span class="' + (q.ext_pct >= 0 ? 'up' : 'dn') + '">' + sgn(xd, 2) + ' ' + sgn(q.ext_pct, 2) + '%</span>';
+      if (xe.innerHTML !== xh) xe.innerHTML = xh;
+      xe.classList.toggle('is-held', !!q.ext_held);
+      xe.title = q.ext_held ? 'Last ' + LBL[q.ext] + ' print (no new trade in this refresh)' : LBL[q.ext] + ' price, measured from the regular close';
+      r.classList.add('has-ext');
     });
   }
   function load() {
     if (document.hidden) return;
     fetch('/api/board-quotes?tickers=' + encodeURIComponent(tickers.join(',')), { credentials: 'same-origin', cache: 'no-store' })
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (d) { if (d && d.ok && d.quotes) { last = d.quotes; paint(); } })
+      .then(function (d) {
+        if (!(d && d.ok && d.quotes)) return;
+        var now = Date.now();
+        if (d.session && d.session !== session) held = {};
+        session = d.session || session;
+        Object.keys(d.quotes).forEach(function (t) {
+          var q = d.quotes[t];
+          // Belt and braces: never drop back to the regular session between
+          // refreshes while the market is in extended hours.
+          if (session !== 'regular') {
+            if (q.ext && num(q.ext_price)) held[t] = { at: now, ext: q.ext, ext_pct: q.ext_pct, ext_price: q.ext_price };
+            else if (held[t] && now - held[t].at < 20 * 60000) { q.ext = held[t].ext; q.ext_pct = held[t].ext_pct; q.ext_price = held[t].ext_price; q.ext_held = true; }
+          }
+          last[t] = q;
+        });
+        paint();
+      })
       .catch(function () {});
   }
   load(); setInterval(load, 5000);
