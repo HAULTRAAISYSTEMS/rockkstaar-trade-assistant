@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_page_contents.html" import contents, back_to_contents %}
 {% from "_elite_navigation.html" import rm_icon with context %}
 {% from "_wealth_macros.html" import portfolio_nav with context %}
 {% block title %}Portfolio Performance Command Center — Tradestaar Elite{% endblock %}
@@ -42,6 +43,8 @@
     <span class="pc-status" id="pc-status" role="status">Loading portfolio performance…</span>
   </div>
 
+  {{ contents([('pc-history-readiness', 'History readiness'), ('pc-history-import', 'Import transactions'), ('pc-return-history', 'Returns & risk'), ('pc-outlook', 'Outlook & plan'), ('pc-contribution-planner', 'Contribution planner'), ('pc-monthly-returns', 'Monthly returns'), ('pc-cash-details', 'Investment & cash details'), ('pc-source-details', 'Data sources')]) }}
+
   <div id="pc-notice" class="pc-notice" hidden>
     <p id="pc-notice-message"></p>
     <button type="button" data-action="retry" hidden>Retry</button>
@@ -64,12 +67,12 @@
   </div>
 
   {# History & data: one line when everything reconciles, opens itself when it doesn't. #}
-  <details class="pc-panel pc-readiness pc-drawer" id="pc-history-readiness" tabindex="-1">
+  <details class="pc-panel pc-readiness pc-drawer" id="pc-history-readiness" data-page-section tabindex="-1">
     <summary><span class="pc-icon" aria-hidden="true">{{ rm_icon('checks') }}</span><b>History &amp; data</b>
       <span id="pc-readiness-status" role="status">Checking transaction coverage…</span></summary>
     <div id="pc-reconciliation" data-ledger="{{ url_for('wealth.ledger_page') }}"></div>
   <details class="pc-import-fold"><summary>Sync or import history · recorded activity</summary>
-<section class="pc-history-import" id="pc-history-import" aria-labelledby="pc-import-title"
+<section class="pc-history-import" id="pc-history-import" data-page-section tabindex="-1" aria-labelledby="pc-import-title"
       data-history="{{ url_for('wealth.performance_recent_transactions', pid=0) }}"
       data-csv-preview="{{ url_for('wealth.import_preview') }}"
       data-csv-commit="{{ url_for('wealth.import_commit') }}">
@@ -129,7 +132,7 @@
   </details>
 
   <div class="pc-grid pc-grid--returns" id="pc-returns">
-    <section class="pc-panel pc-growth" id="pc-return-history">
+    <section class="pc-panel pc-growth" id="pc-return-history" data-page-section tabindex="-1">
       <div class="pc-panel-head">{{ panel_title('pulse', 'Portfolio Growth') }}
         <label class="pc-chart-range"><span class="pc-visually-hidden">Chart period</span><select id="pc-range">
           <option value="ytd">YTD</option><option value="all">All time</option><option value="value">Value &amp; contributions</option>
@@ -170,7 +173,7 @@
     </div>
   </div>
 
-  <section class="pc-outlook" id="pc-outlook" data-api="{{ url_for('wealth.outlook_api') }}"
+  <section class="pc-outlook" id="pc-outlook" data-page-section tabindex="-1" data-api="{{ url_for('wealth.outlook_api') }}"
            data-holdings-api="{{ url_for('wealth.outlook_holdings_api') }}" aria-labelledby="po-title">
     <header class="po-head">
       <div><h2 id="po-title">{{ rm_icon('spark') }} Outlook &amp; plan</h2></div>
@@ -205,7 +208,7 @@
             <small data-field="target-gap">—</small>
           </div>
         </div>
-        <details class="pc-plan pc-contribution-planner" id="pc-contribution-planner"><summary>This year’s contribution plan</summary>
+        <details class="pc-plan pc-contribution-planner" id="pc-contribution-planner" data-page-section tabindex="-1"><summary>This year’s contribution plan</summary>
     <p id="pc-plan-summary">Loading contribution plan…</p>
     <dl class="pc-plan-metrics">
       <div><dt>Recorded net contributions · all accounts</dt><dd id="pc-plan-actual">—</dd></div>
@@ -273,7 +276,7 @@
 
 
   <div class="pc-grid pc-grid--bottom">
-    <section class="pc-panel">
+    <section class="pc-panel" id="pc-monthly-returns" data-page-section tabindex="-1">
       {{ panel_title('calendar', 'Monthly Returns Heatmap') }}
       <div class="pc-scroll" tabindex="0" role="region" aria-label="Monthly returns table">
         <table class="pc-table pc-heat">
@@ -302,7 +305,7 @@
         <tbody id="pc-yearly-returns"><tr><td colspan="5">Loading returns…</td></tr></tbody>
       </table></div>
     </section>
-    <section class="pc-panel" id="pc-cash-details">
+    <section class="pc-panel" id="pc-cash-details" data-page-section tabindex="-1">
       {{ panel_title('vault', 'Investment & Cash Details') }}
       {{ rows([('investment_profit','Total Investment Profit'), ('basis','Total Cost Basis'),
         ('cash','Cash & Sweep'), ('available_cash','Available Cash'), ('deposits','Deposits'), ('withdrawals','Withdrawals'),
@@ -326,7 +329,7 @@
         ('comparison-excess','YTD vs S&P 500 (pp)')]) }}
     </section>
     </div>
-  <details class="pc-panel pc-sources">
+  <details class="pc-panel pc-sources" id="pc-source-details" data-page-section tabindex="-1">
     <summary>Data coverage, sources and methodology</summary>
     <ul id="pc-sources"></ul>
     <ul id="pc-warnings"></ul>
@@ -334,6 +337,7 @@
     <p>The S&amp;P 500 Total Return Index includes reinvested dividends. Comparisons use matching endpoints. Sharpe and Sortino use a 0% risk-free rate. Volatility is annualized with 252 sessions. Stock contribution excludes unallocated cash interest, taxes and account fees.</p>
     <p>To reconcile an internal transfer, add the same <code>transfer:reference</code> note to its two ledger entries. Record both entries on the same effective date. For unrelated cash movements that happen to match, add the note <code>external-transfer</code>. Tax figures use ledger FIFO unless the ledger has other verified basis adjustments.</p>
   </details>
+  {{ back_to_contents() }}
   </details>
 
   <dialog id="pc-goals-dialog" aria-labelledby="pc-goals-title">

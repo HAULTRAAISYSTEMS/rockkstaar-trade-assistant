@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_page_contents.html" import contents, back_to_contents %}
 {% import "_apex_ui.html" as ui with context %}
 {% block title %}Macro & Liquidity — Tradestaar Elite{% endblock %}
 
@@ -18,7 +19,8 @@
     </div>
   </header>
 
-  <section class="apex-card apex-macro">
+  {{ contents([('macro-releases', 'Upcoming releases'), ('card-fed', 'Fed liquidity'), ('card-risk', 'Risk meter'), ('macro-sector-flow', 'Sector money flow'), ('macro-scanner', 'Stock scanner')]) }}
+  <section id="macro-releases" data-page-section tabindex="-1" class="apex-card apex-macro">
     <div class="apex-panel-head"><h2>Upcoming high-impact macro releases</h2><a class="apex-text-link" href="{{ url_for('catalyst_calendar') }}">Catalyst calendar →</a></div>
     {% if upcoming_releases %}<div class="apex-brief">
     {% for event in upcoming_releases %}<a href="{{ url_for('catalyst_calendar') }}" data-tone="amber"><strong>{{ event.title }}</strong><span>{{ event.date_label }} · {{ ui.eastern_time(event.time) }}</span></a>{% endfor %}
@@ -27,6 +29,7 @@
   <div class="liq-status-banner" id="liq-status-banner" style="display:none;"></div>
 
 {% include "_macro_panels.html" %}
+{{ back_to_contents() }}
 
 </div><!-- /liq-page -->
 {% endblock %}

@@ -10255,18 +10255,23 @@ def earnings_center():
 
 @app.route("/industry-map")
 def industry_map():
-    tracked = set(get_user_tracked_tickers(current_user_id()) or [])
-    groups = {}
-    for stock in sorted(get_all_stock_data(), key=lambda row: row["ticker"]):
-        ticker = stock["ticker"]
-        if ticker not in tracked:
-            continue
-        sector = stock.get("company_sector") or "Unclassified sector"
-        industry = stock.get("company_industry") or "Unclassified industry"
-        industries = groups.setdefault(sector, {})
-        industries.setdefault(industry, []).append(ticker)
-    return render_template("industry_map.html", groups=groups, unmapped=sorted(tracked - {
-        ticker for industries in groups.values() for tickers in industries.values() for ticker in tickers}))
+    from database import get_cached_company_classifications
+    from industry_map import build_map
+    from wealth_store import sectors_for
+
+    tracked = get_user_tracked_tickers(current_user_id())
+    profiles = get_cached_company_classifications(tracked)
+    fundamentals = {}
+    # Keep the fallback within SQLite's parameter limit for large watchlists.
+    for start in range(0, len(tracked), 400):
+        fundamentals.update(sectors_for(tracked[start:start + 400]))
+    explorer = build_map(
+        tracked, profiles, fundamentals, view=request.args.get("view", ""),
+        sector=request.args.get("sector", ""), industry=request.args.get("industry", ""),
+        query=request.args.get("q", "").strip()[:80], page=request.args.get("page", 1, type=int),
+    )
+    return render_template("industry_map.html", explorer=explorer)
+
 
 
 @app.route("/trading-lab", methods=["GET", "POST"])

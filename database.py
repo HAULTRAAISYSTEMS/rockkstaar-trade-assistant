@@ -2826,6 +2826,27 @@ def save_company_profile(ticker: str, profile: dict) -> None:
     conn.close()
 
 
+def get_cached_company_classifications(tickers) -> dict:
+    """Read names and classifications for just the requested symbols."""
+    tickers = list(dict.fromkeys(tickers))
+    if not tickers:
+        return {}
+    found = {}
+    conn = get_db()
+    try:
+        for start in range(0, len(tickers), 400):
+            batch = tickers[start:start + 400]
+            marks = ",".join("?" for _ in batch)
+            rows = conn.execute(
+                f"SELECT ticker, company_name, company_sector, company_industry FROM stock_data WHERE ticker IN ({marks})",
+                batch,
+            ).fetchall()
+            found.update((row["ticker"], dict(row)) for row in rows)
+    finally:
+        conn.close()
+    return found
+
+
 def get_company_profile(ticker: str):
     """Return {company_name, sector, industry, description, logo_url, fetched_at} or None."""
     ticker = (ticker or "").upper().strip()

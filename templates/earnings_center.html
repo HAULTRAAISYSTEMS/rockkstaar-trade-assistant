@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "_page_contents.html" import contents, back_to_contents %}
 {% import "_apex_ui.html" as ui with context %}
 {% import "_wealth_macros.html" as wa with context %}
 {% block title %}Earnings Center — Tradestaar{% endblock %}
@@ -14,8 +15,14 @@
     <a class="apex-text-link" href="{{ url_for('catalyst_calendar') }}">Full catalyst calendar <span aria-hidden="true">→</span></a>
   </div>
   {% if saved_on %}<p class="apex-notice" data-tone="amber"><strong>Saved calendar</strong><span>{{ saved_on }} · Verify dates before acting.</span></p>{% endif %}
-  {% for group in events|groupby("date") %}
-  <section class="apex-card earnings-day">
+  {% set days = events|groupby("date") %}
+  {% set jump = namespace(links=[]) %}
+  {% for group in days %}
+    {% set jump.links = jump.links + [('earnings-' ~ group.grouper, group.list[0].month|capitalize ~ ' ' ~ group.list[0].day)] %}
+  {% endfor %}
+  {{ contents(jump.links) }}
+  {% for group in days %}
+  <section id="earnings-{{ group.grouper }}" data-page-section tabindex="-1" class="apex-card earnings-day">
     <header class="earnings-day__head">
       <time class="apex-date" datetime="{{ group.grouper }}"><small>{{ group.list[0].month }}</small><b>{{ group.list[0].day }}</b></time>
       <h2>{{ group.list[0].when if group.list[0].days <= 1 else group.list[0].when.split()[0] }}<small>{{ group.list|length }} {{ 'report' if group.list|length == 1 else 'reports' }}</small></h2>
@@ -44,5 +51,6 @@
   {% else %}
   <section class="apex-card"><h2>No earnings dates available in this view</h2><p>Try the market calendar or check again after the earnings feed refreshes.</p></section>
   {% endfor %}
+  {% if jump.links|length > 1 %}{{ back_to_contents() }}{% endif %}
 </div>
 {% endblock %}

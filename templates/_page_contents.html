@@ -1,0 +1,14 @@
+{% macro contents(links) -%}
+{% if links|length > 1 %}
+<details id="page-contents" class="page-contents" data-page-section>
+  <summary>On this page <span aria-hidden="true">⌄</span></summary>
+  <nav aria-label="On this page">
+    {% for target, label in links %}<a href="#{{ target }}">{{ label }}</a>{% endfor %}
+  </nav>
+</details>
+{% endif %}
+{%- endmacro %}
+
+{% macro back_to_contents() -%}
+<a class="page-contents-back" href="#page-contents">Back to sections <span aria-hidden="true">↑</span></a>
+{%- endmacro %}
