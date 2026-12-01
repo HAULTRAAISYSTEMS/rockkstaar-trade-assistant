@@ -1,16 +1,17 @@
 {% extends "base.html" %}
+{% import "_apex_ui.html" as ui with context %}
 {% block title %}Industry Map — Tradestaar{% endblock %}
 {% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/apex_workspaces.css') }}">{% endblock %}
 {% block content %}
-<div class="apex-page">
-  <header class="apex-heading"><h1>Industry Map</h1><p>See how your tracked companies cluster by sector and industry. Counts reflect symbols in your watchlists.</p></header>
+<div class="apex-page apex-page--industry">
+  {{ ui.heading('Industry Map', 'Explore your watchlist companies by sector and industry.', 'grid') }}
   <nav class="apex-links" aria-label="Industry tools"><a href="{{ url_for('watchlists_page') }}">Manage watchlists</a><a href="{{ url_for('wealth.risk_page') }}">Portfolio exposure</a></nav>
   <div class="apex-grid">
   {% for sector, industries in groups|dictsort %}
-    <section class="apex-card">
-      <h2>{{ sector }}</h2>
+    <section class="apex-card apex-sector">
+      <div class="apex-panel-head"><h2>{{ sector }}</h2><span class="apex-pill">{{ industries.values()|map('length')|sum }} symbols</span></div>
       {% for industry, tickers in industries|dictsort %}
-        <h3>{{ industry }} <small>{{ tickers|length }}</small></h3>
+        <h3>{{ industry }}</h3>
         <div class="apex-links">{% for ticker in tickers %}<a href="{{ url_for('research_page', ticker=ticker) }}">{{ ticker }}</a>{% endfor %}</div>
       {% endfor %}
     </section>

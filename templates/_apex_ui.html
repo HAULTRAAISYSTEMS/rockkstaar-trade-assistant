@@ -1,0 +1,16 @@
+{% from "_elite_navigation.html" import rm_icon with context %}
+{% macro heading(title, description, icon) %}
+<header class="apex-heading">
+  <span class="apex-heading__icon">{{ rm_icon(icon) }}</span>
+  <div><h1>{{ title }}</h1><p>{{ description }}</p></div>
+</header>
+{% endmacro %}
+
+{% macro eastern_time(value) -%}
+  {%- set time = (value or '')|trim -%}
+  {%- if time and time|lower not in ('tbd', 'unknown', 'not announced', '—') -%}
+    {{ time }}{% if time.split()[-1]|upper not in ('ET', 'EST', 'EDT') %} ET{% endif %}
+  {%- else -%}
+    Time TBD
+  {%- endif -%}
+{%- endmacro %}

@@ -883,11 +883,12 @@ html.cc27 .liq-page.cmd27 .cmd27-nx--in .nx-list { display: flex !important; fle
 html[data-earn-strip="0"] .es { display: none; }
 .es {
   margin: 0 0 14px; padding: 10px 12px 12px; border-radius: 15px;
-  background: linear-gradient(156deg, #13253aeb, #0a1426ef 60%); border: 1px solid #2a4059;
+  background: radial-gradient(ellipse at 0% 0%, #4fe3ff20, transparent 52%), linear-gradient(156deg, #172b43e6, #0a1426ef 65%);
+  border: 1px solid var(--cc-edge-hi, #2a4059); box-shadow: var(--cc-shadow);
 }
 .es-head, .es-head > div { display: flex; align-items: baseline; justify-content: space-between; gap: .35rem .7rem; flex-wrap: wrap; }
 .es-head { margin-bottom: 7px; }
-.es-head h2 { margin: 0; color: #eff6ff; font: 700 1rem var(--font-ui, system-ui); }
+.es-head h2 { margin: 0; color: #eff6ff; font: 750 1.1rem var(--font-display, system-ui); }
 .es-head div > span { color: #acbfd4; font-size: .75rem; }
 .es-all { color: #91e5ff; font-weight: 700; font-size: .8rem; text-decoration: none; min-height: 44px; display: inline-flex; align-items: center; gap: .25rem; }
 .es-track { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; padding: 0; margin: 0; list-style: none; }
@@ -895,14 +896,16 @@ html[data-earn-strip="0"] .es { display: none; }
 .es-item {
   --es-accent: #88dffe;
   display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 7px; height: 100%;
-  min-height: 66px; padding: 8px; border: 1px solid #2d465b; border-radius: 10px;
-  background: #0a192d; color: #d2e2f4; text-decoration: none;
+  min-height: 66px; padding: 8px; border: 1px solid #385672; border-inline-start: 3px solid var(--es-accent); border-radius: 10px;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--es-accent) 7%, #10203a), #091625); color: #d2e2f4; text-decoration: none;
 }
 .es-item:hover, .es-item:focus-visible { border-color: var(--es-accent); }
+.es-item[data-session="after close"] { --es-accent: #b9aaff; }
+.es-item[data-session="before open"] { --es-accent: #ffd38c; }
 .es-item.is-today, .es-item.is-live { --es-accent: #ffcf76; }
 .es-item.is-beat { --es-accent: #72e9b7; }
 .es-item.is-miss { --es-accent: #ffa1af; }
-.es-cal { display: grid; justify-items: center; align-content: center; width: 38px; min-height: 42px; border-radius: 8px; background: #162c42; }
+.es-cal { display: grid; justify-items: center; align-content: center; width: 38px; min-height: 42px; border-radius: 8px; background: #142d44; border: 1px solid color-mix(in srgb, var(--es-accent) 32%, transparent); }
 .es-cal small { color: var(--es-accent); font: 700 10px var(--font-mono, monospace); text-transform: uppercase; }
 .es-cal b { color: #fff; font: 750 16px var(--font-mono, monospace); }
 .es-body { display: grid; min-width: 0; gap: 3px; }

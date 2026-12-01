@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% import "_apex_ui.html" as ui with context %}
 {% block title %}Command Center — Tradestaar{% endblock %}
 
 {% block head_extra %}
@@ -25,10 +26,10 @@
       {% for e in earn_strip %}
       <li>
         <a class="es-item is-{{ e.state }}{{ ' is-' ~ e.verdict if e.verdict }}" href="{{ url_for('stock_detail', ticker=e.ticker) }}"
-           data-sym="{{ e.ticker }}" data-es="{{ e.ticker }}">
+           data-sym="{{ e.ticker }}" data-es="{{ e.ticker }}" data-session="{{ e.session }}">
           <time class="es-cal" datetime="{{ e.date }}"><small>{{ e.month }}</small><b>{{ e.day }}</b></time>
           <span class="es-body">
-            <span class="es-top"><b>{{ e.ticker }}</b>
+            <span class="es-top"><b data-tk-holder>{{ e.ticker }}</b>
               {% if e.state == 'reported' %}<span class="es-status">Reported</span>
               {% elif e.state == 'live' and not e.provisional %}<span class="es-status">Release window</span>
               {% elif e.days == 0 %}<span class="es-status">Today</span>
@@ -66,6 +67,7 @@
       </div>
       <div class="cc-shortcuts"><span class="cc-shortcut"><kbd>R</kbd> refresh</span></div>
       <nav class="apex-mode-actions" aria-label="Workspace shortcuts">
+        <button type="button" data-workspace-open data-open-mode aria-label="Switch workspace mode"><span><span data-workspace-mode-label>Trading</span> mode</span><span aria-hidden="true">⌄</span></button>
         {% for mode, links in [
           ('trade', [('terminal','Open Terminal'), ('trading_lab_page','Trading Lab'), ('setup_pipeline','Setup Pipeline')]),
           ('invest', [('wealth.dashboard','Portfolio'), ('wealth.next_dollar_page','Next Dollar'), ('wealth.risk_page','Risk Center')]),
@@ -76,7 +78,6 @@
           {% for route, label in links %}<a href="{{ url_for(route) }}">{{ label }}</a>{% endfor %}
         </span>
         {% endfor %}
-        <button type="button" data-workspace-open data-open-mode>Switch mode</button>
       </nav>
       <div class="cmd27-ptabs" data-ptabs-bar></div>
       <div class="cmd27-orbit-bar" id="cmd27-orbit-bar" data-ptab="Globe">
@@ -272,9 +273,9 @@
         <span class="cmd27-badge">AI insights</span>
       </div>
       <div class="apex-brief">
-        <a href="{{ url_for('macro_page') }}"><small>Market regime</small><strong>{{ pulse.regime|replace('_', ' ')|title if pulse.known and pulse.regime else 'Awaiting snapshot' }}</strong>{% if pulse.snapshot_stale %}<span>Latest saved snapshot</span>{% endif %}</a>
-        <a href="{{ url_for('catalyst_calendar') }}"><small>Next high-impact release</small><strong>{{ next_macro.title if next_macro else 'No dated release in feed' }}</strong>{% if next_macro %}<span>{{ next_macro.date_label }} · {{ next_macro.time }} ET</span>{% endif %}</a>
-        <a href="{{ url_for('earnings_center') }}"><small>Watchlist earnings</small><strong>{{ earn_strip|length }} shown in the strip</strong><span>Reports and estimates</span></a>
+        <a href="{{ url_for('macro_page') }}"><small>Market snapshot</small><strong>{{ pulse.regime|replace('_', ' ')|title if pulse.known and pulse.regime else 'Awaiting snapshot' }}</strong>{% if pulse.snapshot_stale %}<span>Latest saved snapshot</span>{% endif %}</a>
+        <a href="{{ url_for('catalyst_calendar') }}" data-tone="amber"><small>Next high-impact release</small><strong>{{ next_macro.title if next_macro else 'No dated release in feed' }}</strong>{% if next_macro %}<span>{{ next_macro.date_label }} · {{ ui.eastern_time(next_macro.time) }}</span>{% endif %}</a>
+        <a href="{{ url_for('earnings_center') }}" data-tone="violet"><small>Watchlist earnings</small><strong>{{ earn_strip|length }} {{ 'featured report' if earn_strip|length == 1 else 'featured reports' }}</strong><span>Open earnings calendar →</span></a>
       </div>
       <p class="cc-brief-conflict" id="ai-brief-conflict"{% if not (story and story.conflict) %} hidden{% endif %}>{{ story.conflict if story and story.conflict else '' }}</p>
       <div id="ai-brief-body">
