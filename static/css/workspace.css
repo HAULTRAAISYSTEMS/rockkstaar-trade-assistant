@@ -114,7 +114,27 @@ body::before { opacity: .05; }
 .market-tape-freshness.is-stale{color:#f3c26c;border-color:rgba(243,194,108,.45)}
 @media(max-width:700px){.market-tape-freshness{font-size:9px}}
 
-.workspace-mode-button { min-height: 44px; padding: 6px 9px; border: 1px solid var(--workspace-line); border-radius: 8px; background: #101c2a; cursor: pointer; }
-.workspace-mode-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-bottom: 12px; color: #bfd4e7; }
-.workspace-mode-choice select { min-height: 44px; padding: 0 8px; color: #edf7ff; background: #102236; border: 1px solid #3a576e; border-radius: 8px; }
+.workspace-mode-button {
+  min-height: 44px; padding: 6px 10px; border: 1px solid var(--cc-edge, #38556e); border-radius: 999px;
+  background: linear-gradient(140deg, #153a432e, #0c1729e6); color: var(--cc-accent-hi, #a6ffd9); cursor: pointer;
+}
+.workspace-mode-choice {
+  display: flex; justify-content: space-between; flex-wrap: wrap; align-items: center; gap: 9px;
+  padding: 6px 10px; margin-bottom: 12px; color: #c6d9ee; font-size: .82rem;
+  border: 1px solid var(--cc-edge, #28475e); border-radius: 10px; background: #0b192abf;
+}
+.workspace-mode-choice select { min-height: 44px; padding: 0 8px; color: #edf7ff; background: #0d2636; border: 1px solid var(--palette-tone); border-radius: 8px; color-scheme: dark; }
 .workspace-company-results { display: contents; }
+#workspace-search {
+  --palette-tone: var(--cc-accent, #34f5a8);
+  background: radial-gradient(ellipse at 0% 0%, color-mix(in srgb, var(--palette-tone) 12%, transparent), transparent 58%), linear-gradient(150deg, #152945, #081423 65%);
+  border-color: color-mix(in srgb, var(--palette-tone) 40%, transparent);
+}
+:is(#workspace-search, .apex-mode-actions)[data-workspace-mode="research"] { --palette-tone: #85e7ff; }
+:is(#workspace-search, .apex-mode-actions)[data-workspace-mode="invest"] { --palette-tone: var(--cc-accent-hi, #a6ffd9); }
+:is(#workspace-search, .apex-mode-actions)[data-workspace-mode="legacy"] { --palette-tone: #b9aaff; }
+#workspace-search .workspace-search-head h2 { font-family: var(--font-display, system-ui); }
+#workspace-search #workspace-query { border-color: #385672; background: #07131f; }
+#workspace-search .workspace-results a:hover, #workspace-search .workspace-results a:focus-visible { background: #152e44; outline-color: var(--palette-tone); }
+#workspace-search #workspace-ticker { border-color: #3e7991; background: #123044; }
+#workspace-search #workspace-ticker > span { color: #a4eaff; }

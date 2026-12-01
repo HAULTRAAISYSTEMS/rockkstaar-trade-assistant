@@ -30,7 +30,9 @@
       ctx.lineTo(x(rows.length - 1), y(value));
       ctx.stroke();
     }
-    for (const [key, color] of [['hold', '#a2b8ff'], ['value', '#73ead1']]) {
+    const palette = getComputedStyle(canvas);
+    for (const [key, token] of [['hold', '--apex-violet'], ['value', '--apex-mint']]) {
+      const color = palette.getPropertyValue(token).trim();
       ctx.strokeStyle = color;
       ctx.lineWidth = 2;
       ctx.beginPath();

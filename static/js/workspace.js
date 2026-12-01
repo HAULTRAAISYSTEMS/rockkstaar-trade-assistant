@@ -18,8 +18,10 @@
     } catch (_) {}
     function updateMode() {
       const label = mode.selectedOptions[0].text;
+      dialog.dataset.workspaceMode = mode.value;
       document.querySelectorAll('[data-workspace-mode-links]').forEach(el => {
         el.hidden = el.dataset.workspaceModeLinks !== mode.value;
+        el.parentElement.dataset.workspaceMode = mode.value;
       });
       document.querySelectorAll('[data-workspace-mode-label]').forEach(el => { el.textContent = label; });
       destinations.filter(a => a.dataset.mode === mode.value).forEach(a => resultList.append(a));

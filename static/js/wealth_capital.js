@@ -55,6 +55,7 @@ form.addEventListener('submit',async e=>{
  const planGrid=document.createElement('div');planGrid.className='nd-plan-grid';
  (r.allocation_plans||[]).forEach(plan=>{
   const card=document.createElement('div');card.className='nd-plan-card';
+  card.dataset.allocation=plan.deployed ? (Object.keys(plan.allocations).length > 1 ? 'split' : 'single') : 'cash';
   const title=document.createElement('strong');title.textContent=plan.name;
   const split=document.createElement('p');
   split.textContent=Object.entries(plan.allocations||{}).map(([ticker,amount])=>ticker+' '+money(amount)).join(' · ')||'All funds held in cash';

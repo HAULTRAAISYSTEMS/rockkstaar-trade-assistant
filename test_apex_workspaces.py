@@ -61,7 +61,22 @@ def test_earnings_center_respects_watchlist_and_distinguishes_estimate(monkeypat
     with client.session_transaction() as state:
         state["user_id"] = 1
     watch = client.get("/earnings")
-    assert watch.status_code == 200 and "$1.09 · Beat" in watch.get_data(as_text=True)
+    assert watch.status_code == 200
+    html = watch.get_data(as_text=True)
+    assert "$1.09" in html and ">Beat</span>" in html and "Reported EPS" in html
     market = client.get("/earnings?scope=all").get_data(as_text=True)
     assert "$1.25" in market and "Estimated date" in market
-    assert "$1.25" not in watch.get_data(as_text=True)
+    assert "$1.25" not in html
+
+
+
+def test_macro_times_render_eastern_once():
+    from flask import render_template_string
+    from web_app import app
+
+    with app.test_request_context("/macro"):
+        html = render_template_string(
+            "{% import '_apex_ui.html' as ui with context %}"
+            "{{ ui.eastern_time('8:30 AM ET') }}|{{ ui.eastern_time('10:00 AM') }}|{{ ui.eastern_time('TBD') }}"
+        )
+    assert html == "8:30 AM ET|10:00 AM ET|Time TBD"

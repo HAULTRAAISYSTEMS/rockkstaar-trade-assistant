@@ -1,29 +1,48 @@
 {% extends "base.html" %}
+{% import "_apex_ui.html" as ui with context %}
+{% import "_wealth_macros.html" as wa with context %}
 {% block title %}Earnings Center — Tradestaar{% endblock %}
 {% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/apex_workspaces.css') }}">{% endblock %}
 {% block content %}
-<div class="apex-page">
-  <header class="apex-heading"><h1>Earnings Center</h1><p>Upcoming earnings and today’s reported EPS. Dates and release windows use Eastern Time.</p></header>
-  <nav class="apex-links" aria-label="Earnings scope">
-    <a href="{{ url_for('earnings_center', scope='watchlist') }}"{% if scope == 'watchlist' %} aria-current="page"{% endif %}>{{ watchlist_name or 'Your watchlist' }}</a>
-    <a href="{{ url_for('earnings_center', scope='all') }}"{% if scope == 'all' %} aria-current="page"{% endif %}>Market calendar</a>
-    <a href="{{ url_for('catalyst_calendar') }}">Full catalyst calendar</a>
-  </nav>
-  {% if saved_on %}<p class="apex-note">Showing the saved earnings calendar from {{ saved_on }}. Verify dates before acting.</p>{% endif %}
-  {% if events %}
-  {% for group in events|sort(attribute="date")|groupby("date") %}
-  <section class="apex-card">
-    <h2><time datetime="{{ group.grouper }}">{{ group.list[0].month }} {{ group.list[0].day }}</time></h2>
-    <div class="apex-scroll"><table><thead><tr><th>Company</th><th>Release</th><th>EPS estimate</th><th>Reported EPS</th></tr></thead><tbody>
-      {% for event in group.list %}<tr>
-        <th scope="row"><a href="{{ url_for('stock_detail', ticker=event.ticker) }}">{{ event.ticker }}</a></th>
-        <td>{{ event.session|capitalize if event.session else 'Time TBD' }}{% if event.provisional %} · Estimated date{% endif %}</td>
-        <td>{{ '${:,.2f}'.format(event.eps_est) if event.eps_est is not none else '—' }}</td>
-        <td>{% if event.eps_actual is not none and event.state == 'reported' %}{{ '${:,.2f}'.format(event.eps_actual) }}{% if event.verdict %} · {{ {'beat':'Beat','miss':'Missed','inline':'In line'}[event.verdict] }}{% endif %}{% else %}—{% endif %}</td>
-      </tr>{% endfor %}
-    </tbody></table></div>
+<div class="apex-page apex-page--earnings">
+  {{ ui.heading('Earnings Center', 'Upcoming reports and today’s published EPS. All times are Eastern.', 'calendar') }}
+  <div class="apex-toolbar">
+    <nav class="apex-tabs" aria-label="Earnings scope">
+      <a href="{{ url_for('earnings_center', scope='watchlist') }}"{% if scope == 'watchlist' %} aria-current="page"{% endif %}>Watchlist{% if watchlist_name %}<small>{{ watchlist_name }}</small>{% endif %}</a>
+      <a href="{{ url_for('earnings_center', scope='all') }}"{% if scope == 'all' %} aria-current="page"{% endif %}>Market calendar</a>
+    </nav>
+    <a class="apex-text-link" href="{{ url_for('catalyst_calendar') }}">Full catalyst calendar <span aria-hidden="true">→</span></a>
+  </div>
+  {% if saved_on %}<p class="apex-notice" data-tone="amber"><strong>Saved calendar</strong><span>{{ saved_on }} · Verify dates before acting.</span></p>{% endif %}
+  {% for group in events|groupby("date") %}
+  <section class="apex-card earnings-day">
+    <header class="earnings-day__head">
+      <time class="apex-date" datetime="{{ group.grouper }}"><small>{{ group.list[0].month }}</small><b>{{ group.list[0].day }}</b></time>
+      <h2>{{ group.list[0].when if group.list[0].days <= 1 else group.list[0].when.split()[0] }}<small>{{ group.list|length }} {{ 'report' if group.list|length == 1 else 'reports' }}</small></h2>
+    </header>
+    <ul class="apex-grid earnings-day__cards">
+      {% for event in group.list %}
+      {% set timing = 'violet' if event.session == 'after close' else ('amber' if event.session == 'before open' else 'cyan') %}
+      {% set tone = {'beat': 'gain', 'miss': 'loss', 'inline': 'amber'}.get(event.verdict, timing if event.session else 'neutral') %}
+      <li>
+        <a class="earnings-event" data-tone="{{ tone }}" href="{{ url_for('stock_detail', ticker=event.ticker) }}">
+          <span class="earnings-event__head"><strong data-tk-holder>{{ event.ticker }}</strong>
+            {% if event.state == 'reported' %}<span class="apex-pill">{{ {'beat':'Beat','miss':'Missed','inline':'In line'}.get(event.verdict, 'Reported') }}</span>
+            {% elif event.provisional %}<span class="apex-pill" data-tone="amber">Estimated date</span>
+            {% elif event.state == 'live' %}<span class="apex-pill">Release window</span>{% endif %}
+          </span>
+          <span class="earnings-event__timing" data-tone="{{ timing if event.session else 'neutral' }}">{{ event.session|capitalize if event.session else 'Time TBD' }}</span>
+          <dl class="earnings-event__eps">
+            <div><dt>EPS estimate</dt><dd>{{ wa.money(event.eps_est) }}</dd></div>
+            <div><dt>Reported EPS</dt><dd>{{ wa.money(event.eps_actual) if event.state == 'reported' else '—' }}</dd></div>
+          </dl>
+        </a>
+      </li>
+      {% endfor %}
+    </ul>
   </section>
+  {% else %}
+  <section class="apex-card"><h2>No earnings dates available in this view</h2><p>Try the market calendar or check again after the earnings feed refreshes.</p></section>
   {% endfor %}
-  {% else %}<section class="apex-card"><h2>No earnings dates available in this view</h2><p>Try the market calendar or check again after the earnings feed refreshes.</p></section>{% endif %}
 </div>
 {% endblock %}
