@@ -487,7 +487,7 @@
       b.type = 'button'; b.setAttribute('data-sector', r.key);
       b.className = 'cmd27-dock__pill ' + tone(r.avg) + (focused === r.key ? ' is-on' : '');
       b.innerHTML = '<span></span><small></small>';
-      b.firstChild.textContent = r.name.replace(' · OTHER', '').replace('COMMUNICATION', 'COMMS');
+      b.firstChild.textContent = r.name;
       // 24H prices on: the sector's overnight / after-hours average, with a
       // moon, and how many of its stocks are up and down on that move.
       if (r.pm && typeof r.value === 'number') {

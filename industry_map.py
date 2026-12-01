@@ -1,49 +1,15 @@
 """Build a watchlist-only view from classifications already in the app."""
 from collections import defaultdict
 
-MISSING = {"", "-", "—", "n/a", "none", "unknown", "unclassified", "unclassified sector", "unclassified industry"}
+from globe_sectors import SECTOR_NAMES
 
 
-SECTOR_LABELS = {
-    "basic materials": "Materials",
-    "communication": "Communication Services",
-    "consumer cyclical": "Consumer Discretionary",
-    "consumer defensive": "Consumer Staples",
-    "financial": "Financials",
-    "financial services": "Financials",
-    "health care": "Healthcare",
-    "information technology": "Technology",
-}
-
-
-def _label(value):
-    text = str(value or "").strip()
-    return text if text.casefold() not in MISSING else ""
-
-
-def _sector(value):
-    name = _label(value)
-    return SECTOR_LABELS.get(name.casefold(), name)
-
-
-def build_map(tickers, profiles, fundamentals, *, view="", sector="", industry="", query="", page=1):
+def build_map(classifications, *, view="", sector="", industry="", query="", page=1):
     grouped = defaultdict(lambda: defaultdict(list))
     missing = []
-    for ticker in sorted(set(tickers)):
-        profile = profiles.get(ticker, {})
-        fallback_sector, fallback_industry = fundamentals.get(ticker, (None, None))
-        primary_sector = _sector(profile.get("company_sector"))
-        secondary_sector = _sector(fallback_sector)
-        sector_name = primary_sector or secondary_sector
-        industry_name = _label(profile.get("company_industry"))
-        # Avoid pairing an industry with a conflicting sector from another cache.
-        if not industry_name and (not primary_sector or primary_sector.casefold() == secondary_sector.casefold()):
-            industry_name = _label(fallback_industry)
-        company = _label(profile.get("company_name"))
-        row = {"ticker": ticker, "company": company if company.casefold() != ticker.casefold() else "",
-               "sector": sector_name, "industry": industry_name}
-        if sector_name:
-            grouped[sector_name][industry_name].append(row)
+    for ticker, row in sorted(classifications.items()):
+        if row["sector"]:
+            grouped[row["sector"]][row["industry"]].append(row)
         else:
             missing.append(row)
 
@@ -53,8 +19,9 @@ def build_map(tickers, profiles, fundamentals, *, view="", sector="", industry="
         sectors.append({"name": name, "count": count, "industries": industries})
     sectors.sort(key=lambda item: (-item["count"], item["name"].casefold()))
     total = sum(item["count"] for item in sectors) + len(missing)
-    for index, item in enumerate(sectors):
-        item.update(share=item["count"] * 100 / total, tone=index % 5)
+    tones = dict(zip(SECTOR_NAMES.values(), range(len(SECTOR_NAMES))))
+    for item in sectors:
+        item.update(share=item["count"] * 100 / total, tone=tones[item["name"]])
 
     selected = next((item for item in sectors if item["name"] == sector), None)
     if view not in {"all", "coverage"}:
@@ -80,7 +47,7 @@ def build_map(tickers, profiles, fundamentals, *, view="", sector="", industry="
         for section in sections:
             matching = []
             for row in section["rows"]:
-                searchable = " ".join(row.values()).casefold()
+                searchable = " ".join(row[key] for key in ("ticker", "company", "sector", "industry")).casefold()
                 if all(word in searchable for word in search_words):
                     matching.append(row)
             section["rows"] = matching

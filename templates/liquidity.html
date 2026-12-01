@@ -99,6 +99,7 @@
            data-research-url="{{ url_for('research_page', ticker='__T__') }}"
            data-watch-url="{{ url_for('watchlist_add') }}"
            data-sectors="{{ (sector_map or {})|tojson|forceescape }}"
+           data-sector-names="{{ (sector_names or {})|tojson|forceescape }}"
            {%- set _earn = [] %}{% for e in (week or []) if e.kind == 'EARNINGS' and e.ticker and e.date %}{% set _ = _earn.append({'s': e.ticker|upper, 'd': e.date, 't': e.time or ''}) %}{% endfor %}
            data-earnings="{{ _earn|tojson|forceescape }}"
            data-markets="{{ (globe_markets or {})|tojson|forceescape }}"

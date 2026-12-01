@@ -7819,6 +7819,13 @@ def _rebuild_tape_watchlist(uid):
                          key=lambda t: (_TAPE_TIER_RANK[tier_of[t]],
                                         order.index(t)))
         if tickers and _MKT_AVAILABLE:
+            try:
+                from globe_sectors import resolve_unknown_async, sector_map
+                sectors = sector_map(tickers)
+                if _BACKGROUND_ENABLED:
+                    resolve_unknown_async(tickers, known=sectors)
+            except Exception:
+                sectors = {}
             prices = _mkt._fetch_prices_chart(tickers, period="5d")
             for t in tickers:
                 series = prices.get(t) or []
@@ -7827,7 +7834,8 @@ def _rebuild_tape_watchlist(uid):
                        if len(series) >= 2 and series[-2] else None)
                 items.append({"symbol": t, "logo": _mkt.logo_url(t),
                               "price": px, "change_pct": pct,
-                              "watchlist": True, "tier": tier_of[t]})
+                              "watchlist": True, "tier": tier_of[t],
+                              "sector": sectors.get(t)})
             # Pre-market / after-hours moves ride alongside the day's move
             # (PRE / AH on the tape and the globe chips), never replace it.
             _ext = _mkt.extended_quotes(tickers)
@@ -10255,18 +10263,15 @@ def earnings_center():
 
 @app.route("/industry-map")
 def industry_map():
-    from database import get_cached_company_classifications
+    from globe_sectors import classifications_for, resolve_unknown_async
     from industry_map import build_map
-    from wealth_store import sectors_for
 
-    tracked = get_user_tracked_tickers(current_user_id())
-    profiles = get_cached_company_classifications(tracked)
-    fundamentals = {}
-    # Keep the fallback within SQLite's parameter limit for large watchlists.
-    for start in range(0, len(tracked), 400):
-        fundamentals.update(sectors_for(tracked[start:start + 400]))
+    tracked = get_user_tracked_tickers(current_user_id()) or []
+    classifications = classifications_for(tracked)
+    if _BACKGROUND_ENABLED:
+        resolve_unknown_async(tracked, known={ticker for ticker, row in classifications.items() if row["code"]})
     explorer = build_map(
-        tracked, profiles, fundamentals, view=request.args.get("view", ""),
+        classifications, view=request.args.get("view", ""),
         sector=request.args.get("sector", ""), industry=request.args.get("industry", ""),
         query=request.args.get("q", "").strip()[:80], page=request.args.get("page", 1, type=int),
     )
@@ -10826,19 +10831,17 @@ def _command_center_context() -> dict:
     except Exception as exc:
         logger.debug("command centre: watchlist rows unavailable: %s", exc)
 
-    # Ticker → sector fund, so the globe can group pins by sector. Built-in
-    # map + sectors saved from company profiles; unknown watchlist tickers
-    # are looked up in the background and appear on the next load.
+    # The globe and Industry Map use the same classifications for watchlist symbols.
     try:
         import globe_sectors as _gs
-        smap = _gs.sector_map()
-        context["sector_map"] = smap
-        wl = [it.get("symbol") for it in (_WL_TAPE_CACHE.get("items") or []) if isinstance(it, dict)] if _WL_TAPE_CACHE.get("user") == current_user_id() else []
-        wl += [r.get("ticker") for r in context.get("watchlist") or [] if isinstance(r, dict)]
-        _gs.resolve_unknown_async(wl, known=smap)
+        tracked = list(get_user_tracked_tickers(current_user_id()) or []) + list(tickers or [])
+        context["sector_map"] = _gs.builtin_map()
+        sectors = _gs.sector_map(tracked)
+        context["sector_map"].update(sectors)
+        if _BACKGROUND_ENABLED:
+            _gs.resolve_unknown_async(tracked, known=sectors)
     except Exception as exc:
         logger.debug("command centre: sector map unavailable: %s", exc)
-        context["sector_map"] = {}
 
     # World exchanges (sessions, holidays, index pulse) and the scanner's
     # setup scores for the globe's pins. Both are cache/DB reads; neither
@@ -10866,7 +10869,9 @@ def _command_center_context() -> dict:
 @app.route("/opportunity")
 def liquidity_page():
     """Command Center — the market read, in one screen."""
-    return render_template("liquidity.html", **_command_center_context())
+    from globe_sectors import SECTOR_NAMES
+
+    return render_template("liquidity.html", sector_names=SECTOR_NAMES, **_command_center_context())
 
 
 _MOOD_CACHE: dict = {"at": 0.0, "value": None}
@@ -11346,17 +11351,16 @@ _SEMIS = {"NVDA", "AMD", "AVGO", "TSM", "MU", "INTC", "QCOM", "TXN", "ASML", "AM
 
 @app.route("/api/command/holding-sectors")
 def api_command_holding_sectors():
-    """Each holding's sector fund (built-in map, never a slow lookup)."""
-    from market_engine import get_sector_for_ticker
+    """Benchmark a holding against its sector or semiconductor industry."""
+    from globe_sectors import classifications_for
+    tickers = [ticker.strip() for ticker in (request.args.get("tickers") or "").upper().split(",")[:40]]
+    classifications = classifications_for(ticker for ticker in tickers if 0 < len(ticker) <= 10)
     out = {}
-    for t in (request.args.get("tickers") or "").upper().split(",")[:40]:
-        t = t.strip()
-        if t and len(t) <= 10:
-            etf, name = get_sector_for_ticker(t)
-            # Chip makers are compared with the semiconductor fund, not broad tech.
-            if t in _SEMIS:
-                etf, name = "SMH", "Semiconductors"
-            out[t] = {"etf": etf or None, "name": name or None}
+    for ticker, row in classifications.items():
+        etf = row["code"] if row["code"].startswith("XL") else None
+        if etf == "XLK" and (ticker in _SEMIS or row["industry"] == "Semiconductors"):
+            etf = "SMH"
+        out[ticker] = {"etf": etf, "name": row["sector"] or None}
     return jsonify({"ok": True, "sectors": out})
 
 

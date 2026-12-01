@@ -658,6 +658,19 @@ def _profile_description_matches(name: str, description: str) -> bool:
     return bool(words) and all(w in text_words for w in words)
 
 
+def _yahoo_company_info(ticker: str) -> dict:
+    if _yf_is_rate_limited():
+        return {}
+    try:
+        import yfinance as yf
+        return yf.Ticker(ticker).info or {}
+    except Exception as exc:
+        if _is_yf_rate_limit_error(exc):
+            _yf_set_rate_limited()
+        logger.debug("intel/profile yfinance %s: %s", ticker, exc)
+        return {}
+
+
 def fetch_company_profile(ticker: str, force: bool = False) -> dict:
     """
     Return {company_name, sector, industry, description, logo_url}.
@@ -719,19 +732,13 @@ def fetch_company_profile(ticker: str, force: bool = False) -> dict:
         if static_desc:
             profile["description"] = static_desc
 
-    if (not profile.get("description") or not profile.get("sector")) and not _yf_is_rate_limited():
-        try:
-            import yfinance as yf
-            info = yf.Ticker(ticker).info or {}
-            profile["company_name"] = profile.get("company_name") or info.get("longName") or info.get("shortName")
-            profile["sector"]       = profile.get("sector") or info.get("sector")
-            profile["industry"]     = profile.get("industry") or info.get("industry")
-            profile["description"]  = profile.get("description") or info.get("longBusinessSummary")
-            profile["logo_url"]     = profile.get("logo_url") or info.get("logo_url")
-        except Exception as e:
-            if _is_yf_rate_limit_error(e):
-                _yf_set_rate_limited()
-            logger.debug("intel/profile yfinance %s: %s", ticker, e)
+    if not profile.get("description") or not profile.get("sector"):
+        info = _yahoo_company_info(ticker)
+        profile["company_name"] = profile.get("company_name") or info.get("longName") or info.get("shortName")
+        profile["sector"]       = profile.get("sector") or info.get("sector")
+        profile["industry"]     = profile.get("industry") or info.get("industry")
+        profile["description"]  = profile.get("description") or info.get("longBusinessSummary")
+        profile["logo_url"]     = profile.get("logo_url") or info.get("logo_url")
 
     profile["company_name"] = profile.get("company_name") or _company_name(ticker) or ticker
 
