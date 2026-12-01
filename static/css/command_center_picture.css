@@ -373,48 +373,56 @@ html.cc27 .liq-page.cmd27 .cmd27-hero__globe [data-cc3d-orb] { touch-action: non
 .cmd27-sector__foot { margin: 0; padding: 8px 14px 10px; font-size: 11px; color: #6c80a1; border-top: 1px solid rgba(80,160,255,.12); }
 
 .cmd27-dock {
-  grid-column: 1 / -1; grid-row: 1; position: relative; z-index: 3; min-width: 0;
-  padding: 8px 10px 10px; border: 1px solid var(--c-line); border-radius: 16px;
-  background: linear-gradient(115deg, rgba(15, 34, 58, .96), rgba(7, 15, 31, .96));
+  margin-top: 12px; container-type: inline-size; min-width: 0;
+  padding: 8px; border: 1px solid var(--c-line); border-radius: 14px;
+  background: linear-gradient(135deg, rgba(15, 34, 58, .96), rgba(7, 15, 31, .96));
 }
-.cmd27-dock__head { display: flex; align-items: center; gap: 12px; padding: 0 2px 6px; }
+.cmd27-dock__head { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 9px; padding: 0 2px 5px; }
 .cmd27-dock__head h2 { margin: 0 auto 0 0; color: var(--c-cy); font-size: 12px; font-weight: 750; }
 .cmd27-dock__head a, .cmd27-sector__foot a { color: #b5eaff; font-size: 12px; font-weight: 700; text-decoration: none; }
 .cmd27-dock__head a:hover, .cmd27-sector__foot a:hover { color: white; text-decoration: underline; }
 .cmd27-dock__controls { display: flex; gap: 4px; }
 .cmd27-dock__controls button {
-  width: 32px; min-height: 32px; padding: 0; border: 1px solid var(--c-line); border-radius: 8px;
-  color: var(--c-txt); background: #0b1c2e; font-size: 18px; line-height: 1; cursor: pointer;
+  width: 27px; min-height: 27px; padding: 0; display: grid; place-items: center;
+  border: 1px solid var(--c-line); border-radius: 7px; color: var(--c-txt); background: #0b1c2e; cursor: pointer;
 }
 .cmd27-dock__controls button:disabled { opacity: .35; cursor: default; }
+.cmd27-dock__chevron {
+  display: block; width: 6px; height: 6px; border-right: 1.5px solid; border-bottom: 1.5px solid;
+  transform: rotate(45deg); margin-top: -3px;
+}
+[data-sector-scroll="-1"] .cmd27-dock__chevron { transform: rotate(225deg); margin-top: 3px; }
 .cmd27-dock__track {
-  display: flex; align-items: stretch; gap: 6px; overflow-x: auto; padding: 2px 2px 4px;
-  scrollbar-width: thin; scrollbar-color: #2b5470 transparent; scroll-snap-type: x proximity;
+  display: flex; flex-direction: column; max-height: 204px; gap: 4px; overflow: auto; padding: 1px 2px 2px;
+  scrollbar-width: thin; scrollbar-color: #2b5470 transparent;
 }
 .cmd27-dock__pill {
-  flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; white-space: nowrap;
-  scroll-snap-align: start; padding: 0 10px; border: 1px solid var(--c-line); border-radius: 9px;
-  background: #0a192b; color: var(--c-txt); font-size: 12px; font-weight: 700; cursor: pointer;
+  flex: none; display: flex; align-items: center; justify-content: space-between; gap: 5px; min-height: 34px;
+  white-space: nowrap; padding: 0 7px; border: 1px solid var(--c-line); border-radius: 7px;
+  background: #0a192b; color: var(--c-txt); font-size: 12px; font-weight: 700; text-align: start; cursor: pointer;
 }
 .cmd27-dock__pill[hidden] { display: none; }
-.cmd27-dock__pill small { min-width: 4ch; text-align: end; color: var(--c-mute); font: 600 11px var(--font-mono, monospace); }
+.cmd27-dock__pill small { flex: none; text-align: end; color: var(--c-mute); font: 600 11px var(--font-mono, monospace); }
 .cmd27-dock__pill:hover, .cmd27-dock__pill[aria-pressed="true"] { border-color: var(--c-cy); background: #123552; }
 .cmd27-dock button:focus-visible { outline: 2px solid var(--c-cy); outline-offset: -2px; }
+@container (max-width: 252px) {
+  .cmd27-dock__pill { font-size: 11px; padding-inline: 5px; }
+  .cmd27-dock__pill [data-sector-context] { display: none; }
+}
 .cmd27-sector__empty { margin: 0; padding: 14px; font-size: 13px; color: var(--c-mute); }
 .cmd27-sector__foot a { display: inline-flex; align-items: center; gap: 6px; min-height: 30px; }
 #tab-globe, .cmd27-hero__globe { scroll-margin-top: 110px; }
-@media (max-width: 1080px) and (min-width: 761px) {
-  .cmd27-dock { grid-row: 2; }
-  .cmd27 .cmd27-hero__globe { grid-row: 3; }
-}
 @media (max-width: 760px) {
   /* Phones: the sector list is a bottom sheet above the tab bar. */
   .cmd27-sector { position: fixed; left: 8px; right: 8px; top: auto; bottom: calc(84px + env(safe-area-inset-bottom, 0px));
     width: auto; max-height: 40vh; z-index: 60; }
   .cmd27-zoom { right: 2px; bottom: 6px; }
   .cmd27-zoom button { width: 34px; height: 34px; }
-  .cmd27-dock { grid-row: auto; }
+  .cmd27-dock__track { flex-direction: row; max-height: none; scroll-snap-type: x proximity; }
+  .cmd27-dock__pill { min-height: 44px; gap: 8px; padding-inline: 9px; scroll-snap-align: start; }
   .cmd27-dock__controls button { width: 44px; min-height: 44px; }
+  .cmd27-dock__chevron { transform: rotate(-45deg); margin: 0 2px 0 0; }
+  [data-sector-scroll="-1"] .cmd27-dock__chevron { transform: rotate(135deg); margin: 0 0 0 2px; }
 }
 /* Tablet landscape: the globe column is narrow, so the sector panel floats
    over the title column (free while exploring) instead of over the map. */
@@ -556,20 +564,25 @@ html.cc27 .liq-page.cmd27 .cmd27-nx .nx-list > .nx-empty { grid-column: 1 / -1; 
    space between them (cmd27:safe), so it is ~40% bigger and never sits
    under a panel. */
 @media (min-width: 1081px) {
-  html.cc27 .liq-page.cmd27 > .cmd27-hero { position: relative; grid-template-columns: minmax(250px, 300px) minmax(0, 1fr) minmax(290px, 330px) !important;
+  html.cc27 .liq-page.cmd27 > .cmd27-hero {
+    --cmd27-left-width: 300px; --cmd27-globe-overhang: 22px;
+    position: relative; grid-template-columns: minmax(250px, var(--cmd27-left-width)) minmax(0, 1fr) minmax(290px, 330px) !important;
     gap: 10px !important; align-items: start; min-height: 800px; padding: 6px 0 !important; }
-  .cmd27 .cmd27-hero__globe { grid-column: 1 / -1; grid-row: 2; height: 800px; margin: -18px -22px -14px; }
-  .cmd27-hero__left { grid-column: 1; grid-row: 2; position: relative; z-index: 2; padding-top: 8px; pointer-events: none; }
+  .cmd27 .cmd27-hero__globe { grid-column: 1 / -1; grid-row: 1; height: 800px; margin: -18px calc(-1 * var(--cmd27-globe-overhang)) -14px; }
+  .cmd27-hero__left { grid-column: 1; grid-row: 1; position: relative; z-index: 2; padding-top: 8px; pointer-events: none; }
   .cmd27-hero__left > * { pointer-events: auto; }
-  .cmd27-hero__pulse { grid-column: 3; grid-row: 2; position: relative; z-index: 2; align-self: center; }
+  .cmd27-hero__pulse { grid-column: 3; grid-row: 1; position: relative; z-index: 2; align-self: center; }
   .cmd27-title { font-size: clamp(36px, 3.1vw, 54px); }
   .cmd27-sector { left: 0; right: auto; top: 0; width: 300px; max-height: 100%; }
 }
 @media (min-width: 1081px) and (max-width: 1400px) {
-  html.cc27 .liq-page.cmd27 > .cmd27-hero { grid-template-columns: minmax(214px, 228px) minmax(0, 1fr) minmax(262px, 276px) !important; min-height: 680px; }
+  html.cc27 .liq-page.cmd27 > .cmd27-hero {
+    --cmd27-left-width: 228px; --cmd27-globe-overhang: 16px;
+    grid-template-columns: minmax(214px, var(--cmd27-left-width)) minmax(0, 1fr) minmax(262px, 276px) !important; min-height: 680px;
+  }
   .cmd27-sub { font-size: 15px; }
   .cmd27-clock { font-size: 13px; }
-  .cmd27 .cmd27-hero__globe { height: 680px; margin: -14px -16px -10px; }
+  .cmd27 .cmd27-hero__globe { height: 680px; margin: -14px calc(-1 * var(--cmd27-globe-overhang)) -10px; }
   .cmd27-title { font-size: clamp(32px, 3vw, 42px); }
   .cmd27-sector { left: 0; right: auto; width: 270px; }
 }
@@ -763,11 +776,13 @@ html.cc27 .liq-page.cmd27 .cmd27-nx--in .nx-list { display: flex !important; fle
   html.has-ptabs .cmd27-hero__globe, html.has-ptabs .cmd27-hero__pulse, html.has-ptabs .cmd27-orbit-bar, html.has-ptabs .cmd27-dock { margin-top: 0 !important; }
 }
 
-/* The globe box overhangs the page by its negative margin (22px desktop,
-   16px tablet) and the page clips that overhang — so the sector panel
-   starts at the page edge, not the box edge, or its first column is cut. */
-@media (min-width: 1081px) { .cmd27-hero__globe:not(.is-full) .cmd27-sector { left: 22px; } }
-@media (min-width: 1081px) and (max-width: 1400px) { .cmd27-hero__globe:not(.is-full) .cmd27-sector { left: 16px; } }
+/* Keep the sector results beside the left controls on wide screens.
+   Include the globe's negative margin in the offset. */
+@media (min-width: 1081px) {
+  .cmd27-hero__globe:not(.is-full) .cmd27-sector {
+    left: calc(var(--cmd27-left-width) + var(--cmd27-globe-overhang) + 10px);
+  }
+}
 
 /* Compact orbit capsules: ticker · session glyph · %, a hairline that grows
    with the size of the move, and a small card with price / $ change on hover. */

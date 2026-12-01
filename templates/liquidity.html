@@ -90,28 +90,27 @@
         <button type="button" id="cmd27-orbit-reset" class="cmd27-orbit-bar__reset" hidden>Reset</button>
       </div>
       <section class="cmd27-psum" id="cmd27-psum" data-ptab="Globe" aria-live="polite" hidden></section>
-    </div>
-
-    <nav class="cmd27-dock" id="cmd27-dock" aria-labelledby="tab-globe" data-ptab="Globe"
-         data-initial-sector="{{ request.args.get('sector', '')|upper }}">
-      <div class="cmd27-dock__head">
-        <h2 id="tab-globe">Fly to a sector</h2>
-        <a href="{{ url_for('industry_map') }}">Industry Map <span aria-hidden="true">↗</span></a>
-        <div class="cmd27-dock__controls">
-          <button type="button" data-sector-scroll="-1" aria-controls="cmd27-sector-track" aria-label="Previous sectors">‹</button>
-          <button type="button" data-sector-scroll="1" aria-controls="cmd27-sector-track" aria-label="Next sectors">›</button>
+      <nav class="cmd27-dock" id="cmd27-dock" aria-labelledby="tab-globe" data-ptab="Globe"
+           data-initial-sector="{{ request.args.get('sector', '')|upper }}">
+        <div class="cmd27-dock__head">
+          <h2 id="tab-globe">Fly to a sector</h2>
+          <a href="{{ url_for('industry_map') }}">Industry Map <span aria-hidden="true">↗</span></a>
+          <div class="cmd27-dock__controls">
+            <button type="button" data-sector-scroll="-1" aria-controls="cmd27-sector-track" aria-label="Previous sectors"><span class="cmd27-dock__chevron" aria-hidden="true"></span></button>
+            <button type="button" data-sector-scroll="1" aria-controls="cmd27-sector-track" aria-label="Next sectors"><span class="cmd27-dock__chevron" aria-hidden="true"></span></button>
+          </div>
         </div>
-      </div>
-      <div class="cmd27-dock__track" id="cmd27-sector-track">
-        {% set leading = ('XLP', 'XLC', 'XLY') %}
-        {% for code in leading|list + (sector_names|reject('in', leading)|list) + ['pending'] %}
-          <button type="button" class="cmd27-dock__pill" data-sector-code="{{ code }}" aria-pressed="false"
-                  aria-controls="cmd27-sector"{% if code == 'pending' %} hidden{% endif %}>
-            <span>{{ sector_names.get(code, 'Pending classification') }}</span><small>—</small>
-          </button>
-        {% endfor %}
-      </div>
-    </nav>
+        <div class="cmd27-dock__track" id="cmd27-sector-track">
+          {% set leading = ('XLP', 'XLC', 'XLY') %}
+          {% for code in leading|list + (sector_names|reject('in', leading)|list) + ['pending'] %}
+            <button type="button" class="cmd27-dock__pill" data-sector-code="{{ code }}" aria-pressed="false"
+                    aria-controls="cmd27-sector"{% if code == 'pending' %} hidden{% endif %}>
+              <span>{{ sector_names.get(code, 'Pending classification') }}</span><small><span data-sector-context></span><span data-sector-value>—</span></small>
+            </button>
+          {% endfor %}
+        </div>
+      </nav>
+    </div>
 
     <div class="cmd27-hero__globe" data-ptab="Globe">
       <div class="cc3d-orb is-waiting" data-cc3d-orb
