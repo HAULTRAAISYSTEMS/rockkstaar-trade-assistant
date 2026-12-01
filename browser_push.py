@@ -489,7 +489,7 @@ def deliver_pending(conn=None, *, now=None) -> dict:
 # research_posts and would reject a synthetic calendar key.
 # ---------------------------------------------------------------------------
 
-def _send_one(conn, *, now, result, user_id, subscription, key, payload, table):
+def _send_one(conn, *, now, result, user_id, subscription, key, payload, table, inbox=True):
     """Deliver a single payload to a single browser, exactly once, ever.
 
     The UNIQUE(subscription_id, key) row is written BEFORE the send and left
@@ -497,8 +497,9 @@ def _send_one(conn, *, now, result, user_id, subscription, key, payload, table):
     pass: a notification about this morning's open, delivered this evening
     because an endpoint recovered, is worse than one that never arrives.
     """
-    _inbox_from_payload(user_id, payload, conn, kind="fundamentals" if "fundamental" in table else "calendar",
-                        key=f"{table}|{key}")
+    if inbox:   # callers that record their own inbox item pass inbox=False
+        _inbox_from_payload(user_id, payload, conn, kind="fundamentals" if "fundamental" in table else "calendar",
+                            key=f"{table}|{key}")
     exists = conn.execute(
         f"SELECT 1 FROM {table} WHERE subscription_id=? AND alert_key=?",
         (subscription["id"], key),
@@ -634,12 +635,15 @@ def deliver_calendar_alerts(conn=None, *, now=None, calendar=None,
                 continue
 
             watchlist = set(_tracked_tickers(conn, user_id, []))
+            # Results are sent by earnings_scanner (verified from the release,
+            # not capped, keyed per fiscal period); here only the schedule.
+            triggers = [t for t in calendar_alerts.parse_prefs(
+                pref.get("calendar_triggers"), calendar_alerts.DEFAULT_TRIGGERS) if t != "earnings_results"]
             alerts = calendar_alerts.build_alerts(
                 calendar=calendar,
                 macro_events=macro_events,
                 watchlist=watchlist,
-                triggers=calendar_alerts.parse_prefs(
-                    pref.get("calendar_triggers"), calendar_alerts.DEFAULT_TRIGGERS),
+                triggers=triggers,
                 timings=calendar_alerts.parse_prefs(
                     pref.get("calendar_timings"), calendar_alerts.DEFAULT_TIMINGS),
                 now_local=now_local,

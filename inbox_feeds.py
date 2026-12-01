@@ -147,7 +147,11 @@ def _money(v) -> str:
         return "—"
 
 
-def earnings(watch: dict[int, set[str]], *, now: datetime, calendar: dict, add) -> int:
+def earnings(watch: dict[int, set[str]], *, now: datetime, calendar: dict, add, results: bool = True) -> int:
+    """Upcoming reports (today / tomorrow) and, with results=True, results from
+    the calendar's actual EPS. The cron runs this with results=False: results
+    are earnings_scanner's job, which reads the release itself and keys the
+    notification on the fiscal period so no source can send it twice."""
     followers = _followers(watch)
     rows = []
     for bucket in ("today", "tomorrow", "this_week", "coming_up"):
@@ -167,6 +171,8 @@ def earnings(watch: dict[int, set[str]], *, now: datetime, calendar: dict, add) 
         users = followers.get(t) or []
         actual, est = r.get("eps_actual"), r.get("eps_est")
         if actual is not None and away <= 0:
+            if not results:
+                continue
             verdict, sev = "reported", "info"
             try:
                 if est is not None:
@@ -294,15 +300,18 @@ def run(conn=None, *, now: datetime | None = None, ticker_news=None, market_news
         if _due("earnings", now, get, put):
             tickers = sorted({t for ts in watch.values() for t in ts})
             cal = earnings_calendar() if earnings_calendar else ie.fetch_earnings_calendar(tickers or None)
-            out["earnings"] = earnings(watch, now=now, calendar=cal or {}, add=add)
+            out["earnings"] = earnings(watch, now=now, calendar=cal or {}, add=add, results=False)
     except Exception as exc:
         out["errors"].append("earnings:" + type(exc).__name__)
-    try:
-        if watch and _due("releases", now, get, put):
-            import earnings_release
-            out["releases"] = releases(watch, now=now, latest=release_lookup or earnings_release.latest, add=add)
-    except Exception as exc:
-        out["errors"].append("releases:" + type(exc).__name__)
+    # Results ("X reported") come from earnings_scanner, run by the web
+    # process every minute and by live_research_runner as a backstop. The old
+    # 8-K reader here only saw a release filed after the latest 10-Q, which
+    # hid any company that files both the same day (MRVL, Dec 1 2026).
+    if release_lookup is not None and watch:
+        try:
+            out["releases"] = releases(watch, now=now, latest=release_lookup, add=add)
+        except Exception as exc:
+            out["errors"].append("releases:" + type(exc).__name__)
     try:
         if _due("economy", now, get, put):
             events = economic_calendar() if economic_calendar else ie.fetch_economic_calendar()

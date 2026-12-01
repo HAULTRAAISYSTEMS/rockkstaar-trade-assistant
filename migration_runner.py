@@ -21,6 +21,7 @@ MIGRATIONS = (
     "migrations.m0010_fundamentals_alerts",
     "migrations.m0011_insider_feed",
     "migrations.m0012_notifications",
+    "migrations.m0013_earnings_scanner",
 )
 
 
