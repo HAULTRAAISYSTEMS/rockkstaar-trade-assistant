@@ -1,0 +1,74 @@
+{% extends "base.html" %}
+{% block title %}{{ ticker ~ ' ' if ticker }}Investment Committee — Tradestaar Elite{% endblock %}
+{% block workspace_chrome %}{% endblock %}
+{% block body_class %}ic-page{% endblock %}
+{% block late_css %}<link rel="stylesheet" href="{{ url_for('static', filename='css/committee.css') }}">{% endblock %}
+{% block content %}
+<div class="ic" id="committee" data-ticker="{{ ticker }}" data-api="{{ url_for('wealth.committee_api', ticker='__T__') }}"
+     data-page="{{ url_for('wealth.committee_page') }}" data-valuation="{{ url_for('wealth.valuation_page') }}"
+     data-mcff="{{ url_for('fundamentals_page') }}">
+  <header class="ic-head">
+    <div>
+      <p class="ic-kicker"><span class="ic-dot"></span>Tradestaar AI · Investment Committee</p>
+      <h1><span data-tk-holder>{{ ticker or 'Committee' }}</span></h1>
+      <p class="ic-sub">Seven analysts read the same dossier and argue it out. You see who agrees, who dissents and why — the votes are never averaged, and M.C.F.F. still decides what is buyable.</p>
+    </div>
+    <form class="ic-search" data-f="search" role="search">
+      <label for="ic-ticker">Ticker</label>
+      <div><input id="ic-ticker" name="ticker" value="{{ ticker }}" maxlength="10" autocomplete="off" placeholder="e.g. KLAC" spellcheck="false">
+        <button class="ic-btn ic-btn--go" type="submit">Open</button></div>
+      {% if held %}<div class="ic-held">{% for t in held %}<a href="?ticker={{ t }}"{% if t == ticker %} aria-current="true"{% endif %}>{{ t }}</a>{% endfor %}</div>{% endif %}
+    </form>
+  </header>
+
+  {% if not ticker %}
+  <section class="ic-panel ic-empty">
+    <h2>Who sits on the committee</h2>
+    <ul class="ic-roster">{% for k, label, brief in roles %}<li><b>{{ label }}</b><span>{{ brief }}</span></li>{% endfor %}</ul>
+    <p class="ic-note">Pick a ticker to see the dossier they'll read and what a meeting costs before anything runs.</p>
+  </section>
+  {% else %}
+  <section class="ic-panel ic-state" data-state="loading"><div class="ic-skel"></div><p>Gathering the dossier — M.C.F.F., valuation, your portfolio and roadmap…</p></section>
+  <section class="ic-panel ic-state" data-state="error" hidden><h2>Couldn't open the committee</h2><p data-f="error"></p><button type="button" class="ic-btn" data-action="retry">Try again</button></section>
+
+  <div data-state="ready" hidden>
+    <section class="ic-room">
+      <div class="ic-table" data-f="table" aria-label="Committee seats"></div>
+      <div class="ic-convene">
+        <h2>Convene the committee</h2>
+        <p class="ic-note">One AI call, no web search. The analysts can only use the dossier below, cited by fact number.</p>
+        <div class="ic-run">
+          <select data-f="depth" aria-label="Depth"></select>
+          <button type="button" class="ic-btn ic-btn--go" data-action="convene"{% if not ai_on %} disabled{% endif %}>Convene</button>
+        </div>
+        <p class="ic-budget" data-f="budget"></p>
+        {% if not ai_on %}<p class="ic-note ic-warn">AI is off on this server (no Anthropic key).</p>{% endif %}
+        <p class="ic-progress" data-f="progress" hidden></p>
+        <div class="ic-past" data-f="past"></div>
+      </div>
+    </section>
+
+    <section class="ic-gate" data-f="gate" hidden></section>
+
+    <div data-f="meeting" hidden>
+      <section class="ic-panel ic-clashes" data-f="clashes-wrap"><h2>Where they disagree</h2><div data-f="clashes"></div></section>
+      <section class="ic-views" data-f="views"></section>
+      <div class="ic-grid">
+        <section class="ic-panel"><h2>Open questions</h2><ul class="ic-list" data-f="questions"></ul></section>
+        <section class="ic-panel"><h2>What would change their minds</h2><ul class="ic-list" data-f="minds"></ul></section>
+      </div>
+      <p class="ic-meta" data-f="meta"></p>
+    </div>
+
+    <details class="ic-panel ic-dossier" data-f="dossier-wrap">
+      <summary><h2>The dossier <small data-f="dossier-count"></small></h2></summary>
+      <p class="ic-note" data-f="missing"></p>
+      <div class="ic-facts" data-f="dossier"></div>
+    </details>
+    <p class="ic-foot">AI opinions from your app's data — not investment advice. The M.C.F.F. status and your own judgment decide.
+      <a data-f="link-mcff" href="#">M.C.F.F. →</a> <a data-f="link-val" href="#">Valuation →</a></p>
+  </div>
+  {% endif %}
+</div>
+{% endblock %}
+{% block scripts %}<script defer src="{{ url_for('static', filename='js/committee.js') }}"></script>{% endblock %}

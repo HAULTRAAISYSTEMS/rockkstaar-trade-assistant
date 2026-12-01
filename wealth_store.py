@@ -567,7 +567,8 @@ def value_log(user_id: int, scope: str, limit: int = 3650) -> list[dict]:
 def ai_job_start(job_id: str, user_id: int, ticker: str, started: float) -> None:
     conn = get_db()
     try:
-        conn.execute("DELETE FROM wa_ai_jobs WHERE started < ?", (started - 3600,))
+        # Keep 8 days: the 7-day research cache and the daily spend limit both read these rows.
+        conn.execute("DELETE FROM wa_ai_jobs WHERE started < ?", (started - 8 * 86400,))
         conn.execute("INSERT INTO wa_ai_jobs (id, user_id, ticker, status, result, started) VALUES (?, ?, ?, 'running', NULL, ?)",
                      (job_id, user_id, ticker, started))
         conn.commit()
@@ -697,6 +698,36 @@ def save_mcff_history(user_id: int, ticker: str, history: list) -> None:
         conn.execute("INSERT INTO user_settings (user_id, key, value) VALUES (?, ?, ?) "
                      "ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value",
                      (user_id, MCFF_HISTORY_KEY + ticker.upper(), json.dumps(history, allow_nan=False)))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+COMMITTEE_KEY = "committee."
+
+
+def committee_sessions(user_id: int, ticker: str) -> list:
+    """Past Investment Committee meetings for a ticker, newest last."""
+    conn = get_db()
+    try:
+        row = conn.execute("SELECT value FROM user_settings WHERE user_id = ? AND key = ?",
+                           (user_id, COMMITTEE_KEY + ticker.upper())).fetchone()
+    finally:
+        conn.close()
+    try:
+        data = json.loads(row["value"]) if row else []
+    except (ValueError, TypeError):
+        data = []
+    return data if isinstance(data, list) else []
+
+
+def save_committee_session(user_id: int, ticker: str, session: dict, keep: int = 6) -> None:
+    rows = (committee_sessions(user_id, ticker) + [session])[-keep:]
+    conn = get_db()
+    try:
+        conn.execute("INSERT INTO user_settings (user_id, key, value) VALUES (?, ?, ?) "
+                     "ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value",
+                     (user_id, COMMITTEE_KEY + ticker.upper(), json.dumps(rows, allow_nan=False, default=str)))
         conn.commit()
     finally:
         conn.close()
