@@ -195,12 +195,38 @@ def submit(client, model: str, system: str, text: str, gates, max_tokens: int = 
     props["notes"] = {"type": "array", "items": {"type": "string"}}
     tool = {"name": "submit_grades", "description": "Record the grades.",
             "input_schema": {"type": "object", "properties": props, "required": list(gates) if require else []}}
-    resp = client.messages.create(model=model, max_tokens=max_tokens, system=system, tools=[tool],
-                                  tool_choice={"type": "tool", "name": "submit_grades"},
-                                  messages=[{"role": "user", "content": text}])
+    return tool_call(client, model, system, text, tool, max_tokens=max_tokens)
+
+
+def tool_call(client, model: str, system: str, text: str, tool: dict, max_tokens: int = 1800):
+    """Get one tool's JSON input back. Forces the tool where the model allows
+    it; newer models reject a forced tool_choice ("type tool and any are not
+    supported for this model"), so then the tool is offered with auto choice
+    and a plain instruction, and a JSON object written as text is accepted too.
+    Returns (dict or None, last response)."""
+    name = tool["name"]
+    msgs = [{"role": "user", "content": text}]
+    try:
+        resp = client.messages.create(model=model, max_tokens=max_tokens, system=system, tools=[tool],
+                                      tool_choice={"type": "tool", "name": name}, messages=msgs)
+    except Exception as exc:
+        if "tool_choice" not in str(exc):
+            raise
+        msgs = [{"role": "user", "content": text + f"\n\nAnswer only by calling the {name} tool once."}]
+        resp = client.messages.create(model=model, max_tokens=max_tokens, system=system, tools=[tool],
+                                      tool_choice={"type": "auto"}, messages=msgs)
     for b in resp.content or []:
         if getattr(b, "type", "") == "tool_use" and isinstance(getattr(b, "input", None), dict):
             return b.input, resp
+    written = _text(resp.content or [])
+    start, end = written.find("{"), written.rfind("}")
+    if start >= 0 and end > start:
+        try:
+            data = json.loads(written[start:end + 1])
+            if isinstance(data, dict):
+                return data, resp
+        except ValueError:
+            pass
     return None, resp
 
 

@@ -73,6 +73,7 @@
 .ic-past span { font:600 12px "IBM Plex Mono",monospace; } .ic-past b { font:700 13px Rajdhani,sans-serif; text-align:right; }
 .ic-past small { grid-column:1/-1; color:var(--ic-dim); font-size:11px; }
 
+.ic-gate[hidden], .ic [hidden] { display:none !important; }
 .ic-gate { display:flex; gap:10px; align-items:baseline; padding:12px 16px; border-radius:14px; margin-bottom:14px; border:1px solid rgba(243,205,107,.45); background:rgba(243,205,107,.07); color:#ffe9b0; }
 .ic-gate.is-blocked { border-color:rgba(255,107,129,.55); background:rgba(255,107,129,.09); color:#ffd0d8; }
 .ic-gate i { font:800 10px "IBM Plex Mono",monospace; letter-spacing:.12em; text-transform:uppercase; font-style:normal; padding:2px 8px; border-radius:99px; border:1px solid currentColor; }

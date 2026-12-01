@@ -268,15 +268,10 @@ def session(raw: dict | None, d: dict, mcff_status: str | None, *, model: str, c
 
 def call(client, model: str, d: dict, max_tokens: int = 4000):
     """One request: the views come back as a forced tool call's JSON."""
-    resp = client.messages.create(
-        model=model, max_tokens=max_tokens,
-        system=("You run a disciplined investment committee. You never invent data, and you let analysts disagree."),
-        tools=[TOOL], tool_choice={"type": "tool", "name": "submit_committee"},
-        messages=[{"role": "user", "content": prompt(d)}])
-    for b in resp.content or []:
-        if getattr(b, "type", "") == "tool_use" and isinstance(getattr(b, "input", None), dict):
-            return b.input, resp
-    return None, resp
+    import mcff_research
+    return mcff_research.tool_call(
+        client, model, "You run a disciplined investment committee. You never invent data, and you let analysts disagree.",
+        prompt(d), TOOL, max_tokens=max_tokens)
 
 
 def to_json(x) -> str:
