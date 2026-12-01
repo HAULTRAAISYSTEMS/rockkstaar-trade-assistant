@@ -68,7 +68,7 @@
 .industry-map .im-group h3 { color: var(--im-ink); margin: 0 0 7px; font: 750 .98rem var(--font-display, system-ui); }
 .im-group h3 small { display: block; font-size: .7rem; margin-bottom: 2px; }
 .im-group h3 span { display: inline-flex; margin-inline-start: 5px; padding: 2px 6px; border-radius: 9px; background: #142e44; color: #a4d7ec; font: 600 .7rem var(--font-mono, monospace); }
-.im-symbols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 218px), 1fr)); gap: 5px; margin: 0; padding: 0; list-style: none; }
+.im-symbols { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 218px), 1fr)); gap: 5px; margin: 0; padding: 0; list-style: none; }
 .im-symbols li { min-width: 0; }
 .im-symbols a {
   display: flex; height: 100%; align-items: center; justify-content: space-between; gap: 6px; min-height: 47px; padding: 8px;
