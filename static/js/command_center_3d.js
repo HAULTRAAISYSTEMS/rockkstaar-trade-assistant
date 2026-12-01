@@ -347,7 +347,7 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
     Object.keys(REGIONS).forEach(function (key) {
       var region = REGIONS[key];
       ETF_REGION[region.code] = key;
-      region.name = SECTOR_NAMES[region.code] || 'Unclassified';
+      region.name = SECTOR_NAMES[region.code] || 'Pending classification';
       region.lat = region.alat;
       region.lon = region.alon;
       region.spread = 6;
@@ -428,9 +428,12 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
       var known = rows.filter(function (r) { return r.chg != null && !/VIX/.test(r.symbol); });
       var avg = known.length ? known.reduce(function (t, r) { return t + Number(r.chg); }, 0) / known.length : null;
       var nx = rows.filter(function (r) { return r.session; }).length;
-      document.dispatchEvent(new CustomEvent('cmd27:sector', { detail: { key: k, name: rg.name, avg: avg, rows: rows, ext: nx } }));
+      document.dispatchEvent(new CustomEvent('cmd27:sector', { detail: { key: k, code: rg.code || 'pending', name: rg.name, avg: avg, rows: rows, ext: nx, portfolio: pMode } }));
     }
-    document.addEventListener('cmd27:sector-open', function (e) { if (e.detail && e.detail.key) focusRegion(e.detail.key); });
+    document.addEventListener('cmd27:sector-open', function (e) {
+      var d = e.detail;
+      if (d) focusRegion(d.key || (d.code === 'pending' ? 'OTHER' : ETF_REGION[d.code]));
+    });
     // Clear space between the side panels (wide screens), from the page.
     var safeHalf = null;
     var ctlRects = [];
@@ -841,9 +844,9 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
           st.n++; if (nd.chg != null && !/VIX/.test(nd.symbol)) { st.s += Number(nd.chg); st.k++; if (nd.chg > 0.05) st.up++; else if (nd.chg < -0.05) st.dn++; }
           if (nd.session) st.x++;
         });
-        var list2 = Object.keys(sum).map(function (k) { var st = sum[k]; return { key: k, name: st.name, n: st.n, avg: st.k ? st.s / st.k : null, ext: st.x, up: st.up, dn: st.dn, pm: pMode, value: pMode ? st.v : null, w: st.w }; })
+        var list2 = Object.keys(sum).map(function (k) { var st = sum[k]; return { key: k, code: REGIONS[k].code || 'pending', name: st.name, n: st.n, avg: st.k ? st.s / st.k : null, ext: st.x, up: st.up, dn: st.dn, pm: pMode, value: pMode ? st.v : null, w: st.w }; })
           .sort(function (a, b) { return b.n - a.n; });
-        document.dispatchEvent(new CustomEvent('cmd27:regions', { detail: list2 }));
+        document.dispatchEvent(new CustomEvent('cmd27:regions', { detail: { regions: list2, portfolio: pMode } }));
         if (focusKey) sendSector(focusKey);
       }
       var known = uniq.filter(function (t) { return t.change_pct != null; });
@@ -920,7 +923,7 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
     setInterval(updateSync, 5000);
 
     if (!decor) {
-      setData(readTapeFromDom());
+      requestAnimationFrame(function () { if (!lastSet) setData(readTapeFromDom()); });
       document.addEventListener('tradestaar:tape', function (e) { lastTape = e.detail; if (!pMode) setData(e.detail); });
     }
 

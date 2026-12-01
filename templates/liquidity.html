@@ -90,8 +90,28 @@
         <button type="button" id="cmd27-orbit-reset" class="cmd27-orbit-bar__reset" hidden>Reset</button>
       </div>
       <section class="cmd27-psum" id="cmd27-psum" data-ptab="Globe" aria-live="polite" hidden></section>
-      <nav class="cmd27-dock" id="cmd27-dock" aria-label="Fly to a sector" data-ptab="Globe" hidden></nav>
     </div>
+
+    <nav class="cmd27-dock" id="cmd27-dock" aria-labelledby="tab-globe" data-ptab="Globe"
+         data-initial-sector="{{ request.args.get('sector', '')|upper }}">
+      <div class="cmd27-dock__head">
+        <h2 id="tab-globe">Fly to a sector</h2>
+        <a href="{{ url_for('industry_map') }}">Industry Map <span aria-hidden="true">↗</span></a>
+        <div class="cmd27-dock__controls">
+          <button type="button" data-sector-scroll="-1" aria-controls="cmd27-sector-track" aria-label="Previous sectors">‹</button>
+          <button type="button" data-sector-scroll="1" aria-controls="cmd27-sector-track" aria-label="Next sectors">›</button>
+        </div>
+      </div>
+      <div class="cmd27-dock__track" id="cmd27-sector-track">
+        {% set leading = ('XLP', 'XLC', 'XLY') %}
+        {% for code in leading|list + (sector_names|reject('in', leading)|list) + ['pending'] %}
+          <button type="button" class="cmd27-dock__pill" data-sector-code="{{ code }}" aria-pressed="false"
+                  aria-controls="cmd27-sector"{% if code == 'pending' %} hidden{% endif %}>
+            <span>{{ sector_names.get(code, 'Pending classification') }}</span><small>—</small>
+          </button>
+        {% endfor %}
+      </div>
+    </nav>
 
     <div class="cmd27-hero__globe" data-ptab="Globe">
       <div class="cc3d-orb is-waiting" data-cc3d-orb
@@ -151,8 +171,11 @@
       <section class="cmd27-sector" id="cmd27-sector" hidden aria-live="polite">
         <header><div><small>Sector</small><strong id="cmd27-sector-name"></strong></div><b id="cmd27-sector-avg"></b>
           <button type="button" class="cmd27-sector__x" id="cmd27-sector-close" aria-label="Back to the whole world">×</button></header>
+        <p class="cmd27-sector__empty" id="cmd27-sector-empty" hidden></p>
         <ol id="cmd27-sector-list"></ol>
-        <p class="cmd27-sector__foot">Tap a stock to fly to it · ☆ keeps it in your orbit</p>
+        <div class="cmd27-sector__foot">
+          <a id="cmd27-sector-map" href="{{ url_for('industry_map') }}">Explore in Industry Map <span aria-hidden="true">↗</span></a>
+        </div>
       </section>
     </div>
 

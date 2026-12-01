@@ -15,7 +15,7 @@
 {% set active = map.selected %}
 <div class="apex-page apex-page--industry industry-map">
   {{ ui.heading('Industry Map', 'Find the sectors and industries your watchlists lean toward.', 'grid') }}
-  {% if map.total %}
+  {% if map.total or active %}
   {{ contents([('im-overview', 'Watchlist mix'), ('industry-results', 'Browse companies')]) }}
   <section id="im-overview" data-page-section tabindex="-1" class="im-overview apex-card" aria-labelledby="im-overview-title">
     <header class="im-title">
@@ -26,14 +26,14 @@
       </div>
     </header>
     <div class="im-mix" aria-hidden="true">
-      {% for item in map.sectors %}<span data-tone-id="{{ item.tone }}" style="--symbols: {{ item.count }}" title="{{ item.name }} · {{ item.count }}"></span>{% endfor %}
-      {% if map.missing %}<span data-tone-id="missing" style="--symbols: {{ map.missing }}" title="Missing sector · {{ map.missing }}"></span>{% endif %}
+      {% for item in map.sectors if item.count %}<span data-tone-id="{{ item.tone }}" style="--symbols: {{ item.count }}" title="{{ item.name }} · {{ item.count }}"></span>{% endfor %}
+      {% if map.missing %}<span data-tone-id="missing" style="--symbols: {{ map.missing }}" title="Pending classification · {{ map.missing }}"></span>{% endif %}
     </div>
     <dl class="im-stats">
       <div><dt>Tracked symbols</dt><dd>{{ map.total }}</dd></div>
-      <div><dt>Sectors mapped</dt><dd>{{ map.sectors|length }}</dd></div>
-      <div><dt>Sector coverage</dt><dd>{{ (map.mapped * 100 / map.total)|round|int }}% <small>{{ map.mapped }} of {{ map.total }}</small></dd></div>
-      {% if map.missing %}<div><dt>Missing sector</dt><dd><a href="{{ explorer_link(view='coverage') }}">{{ map.missing }} <small>Review <span aria-hidden="true">→</span></small></a></dd></div>{% endif %}
+      <div><dt>Groups represented</dt><dd>{{ map.active_groups }}</dd></div>
+      <div><dt>Sector coverage</dt><dd>{{ (map.mapped * 100 / map.total)|round|int if map.total else 0 }}% <small>{{ map.mapped }} of {{ map.total }}</small></dd></div>
+      {% if map.missing %}<div><dt>Pending classification</dt><dd><a href="{{ explorer_link(view='coverage') }}">{{ map.missing }} <small>Review <span aria-hidden="true">→</span></small></a></dd></div>{% endif %}
     </dl>
   </section>
 
@@ -45,14 +45,14 @@
           <span>All mapped sectors</span><strong>{{ map.mapped }}</strong>
         </a>
         {% for item in map.sectors %}
-        <a class="im-sector-link im-sector-link--share" data-tone-id="{{ item.tone }}" href="{{ explorer_link(sector=item.name) }}"{% if active and active.name == item.name %} aria-current="page"{% endif %}>
+        <a class="im-sector-link im-sector-link--share" data-tone-id="{{ item.tone }}" href="{{ explorer_link(sector=item.code) }}"{% if active and active.name == item.name %} aria-current="page"{% endif %}>
           <span>{{ item.name }}</span><strong>{{ item.count }}</strong>
           <span class="im-sector-meter" aria-hidden="true"><i style="--share: {{ item.share }}%"></i></span>
           <small>{{ '%.1f'|format(item.share) }}% of all symbols</small>
         </a>
         {% endfor %}
         {% if map.missing %}<a class="im-sector-link im-coverage-link" href="{{ explorer_link(view='coverage') }}"{% if map.view == 'coverage' %} aria-current="page"{% endif %}>
-          <span>Missing sector</span><strong>{{ map.missing }}</strong>
+          <span>Pending classification</span><strong>{{ map.missing }}</strong>
         </a>{% endif %}
       </nav>
     </aside>
@@ -62,23 +62,24 @@
         {% if map.sectors %}<form action="{{ url_for('industry_map') }}#industry-results" method="get">
           <label for="im-sector">Browse a sector</label>
           <select id="im-sector" name="sector">
-            {% for item in map.sectors %}<option value="{{ item.name }}"{% if active and active.name == item.name %} selected{% endif %}>{{ item.name }} ({{ item.count }})</option>{% endfor %}
+            {% for item in map.sectors %}<option value="{{ item.code }}"{% if active and active.name == item.name %} selected{% endif %}>{{ item.name }} ({{ item.count }})</option>{% endfor %}
           </select>
           <button type="submit">View</button>
         </form>{% endif %}
         <nav aria-label="Industry views">
           <a href="{{ explorer_link(view='all') }}"{% if map.view == 'all' %} aria-current="page"{% endif %}>All mapped sectors</a>
-          {% if map.missing %}<a href="{{ explorer_link(view='coverage') }}"{% if map.view == 'coverage' %} aria-current="page"{% endif %}>Missing sector</a>{% endif %}
+          {% if map.missing %}<a href="{{ explorer_link(view='coverage') }}"{% if map.view == 'coverage' %} aria-current="page"{% endif %}>Pending classification</a>{% endif %}
         </nav>
       </div>
       <header class="im-title">
         <div>
-          <h2 id="im-results-title">{{ active.name if active else ('Missing sector' if map.view == 'coverage' else 'All mapped sectors') }}</h2>
-          <p>{% if map.view == 'coverage' %}Sector data is pending for these symbols. Any known industry is shown below.{% elif active %}{{ active.count }} {{ 'symbol' if active.count == 1 else 'symbols' }} in this sector{% else %}{{ map.mapped }} mapped symbols{% endif %}</p>
+          <h2 id="im-results-title">{{ active.name if active else ('Pending classification' if map.view == 'coverage' else 'All mapped sectors') }}</h2>
+          <p>{% if map.view == 'coverage' %}These symbols are awaiting sector data. Any known industry is shown below.{% elif active %}{{ active.count }} {{ 'symbol' if active.count == 1 else 'symbols' }} in this sector{% else %}{{ map.mapped }} mapped symbols{% endif %}</p>
         </div>
+        {% if active %}<a class="im-globe-link" href="{{ url_for('liquidity_page', sector=active.code, _anchor='tab-globe') }}">{{ rm_icon('globe') }} Open on globe <span aria-hidden="true">↗</span></a>{% endif %}
       </header>
       <form class="im-filter" method="get" action="{{ url_for('industry_map') }}#industry-results">
-        {% if active %}<input type="hidden" name="sector" value="{{ active.name }}">{% else %}<input type="hidden" name="view" value="{{ map.view }}">{% endif %}
+        {% if active %}<input type="hidden" name="sector" value="{{ active.code }}">{% else %}<input type="hidden" name="view" value="{{ map.view }}">{% endif %}
         <label>Find a symbol or company<input type="search" name="q" maxlength="80" placeholder="Ticker, company or industry" value="{{ map.query }}"></label>
         {% if active and active.industries|length > 1 %}
         <div class="im-filter-industry"><label for="im-industry">Industry</label><select id="im-industry" name="industry">
@@ -89,7 +90,7 @@
         </select></div>
         {% endif %}
         <button type="submit">Filter</button>
-        {% if map.query or map.industry %}<a class="im-action-link" href="{{ explorer_link(view=map.view if not active else None, sector=active.name if active else None) }}">Clear</a>{% endif %}
+        {% if map.query or map.industry %}<a class="im-action-link" href="{{ explorer_link(view=map.view if not active else None, sector=active.code if active else None) }}">Clear</a>{% endif %}
       </form>
 
       {% if map.result_count %}
@@ -112,14 +113,14 @@
       </div>
       {% endfor %}
       {% if map.pages > 1 %}
-      {% set sector = active.name if active else None %}
+      {% set sector = active.code if active else None %}
       <nav class="im-pagination" aria-label="Company results pages">
         {% if map.page > 1 %}<a href="{{ explorer_link(view=map.view, sector=sector, industry=map.industry, q=map.query, page=map.page - 1) }}">← Previous</a>{% endif %}
         <span>Page {{ map.page }} of {{ map.pages }}</span>
         {% if map.page < map.pages %}<a href="{{ explorer_link(view=map.view, sector=sector, industry=map.industry, q=map.query, page=map.page + 1) }}">Next →</a>{% endif %}
       </nav>
       {% endif %}
-      {% else %}<p class="im-empty">{{ 'No symbols match these filters.' if map.query or map.industry else 'No symbols are available in this view.' }}</p>{% endif %}
+      {% else %}<p class="im-empty">{{ 'No symbols match these filters.' if map.query or map.industry else ('No tracked symbols in this sector.' if active else 'No symbols are available in this view.') }}</p>{% endif %}
     </section>
   </div>
   {{ back_to_contents() }}
