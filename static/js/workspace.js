@@ -1,6 +1,19 @@
 /* Shared, keyboard-accessible navigation. No provider calls or fabricated prices. */
 (function () {
   'use strict';
+  const contents = document.querySelector('.page-contents');
+  if (contents) {
+    contents.addEventListener('click', event => {
+      const link = event.target.closest('a[href^="#"]');
+      if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const target = document.getElementById(link.hash.slice(1));
+      if (!target) return;
+      for (let element = target; element; element = element.parentElement) {
+        if (element.tagName === 'DETAILS') element.open = true;
+      }
+      contents.open = false;
+    });
+  }
   const dialog = document.getElementById('workspace-search');
   if (dialog) {
     const query = document.getElementById('workspace-query');
