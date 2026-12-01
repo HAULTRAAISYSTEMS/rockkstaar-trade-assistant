@@ -19,7 +19,7 @@
   {% set all = (researched.keys()|list + held)|unique|sort %}
   {% if not all %}<p class="wa-note">Nothing yet. Open a ticker above to start its M.C.F.F. card.</p>{% else %}
   <div class="wa-scroll"><table class="wa-table" id="rl">
-    <thead><tr><th>Ticker</th><th>Status</th><th>M · C · F · F</th><th>Price</th><th class="hide-sm">Zone</th><th class="hide-sm">Last research</th></tr></thead>
+    <thead><tr><th>Ticker</th><th>Status</th><th>M · C · F · F</th><th>Price</th><th class="hide-sm">Zone</th><th>Watch</th><th class="hide-sm">Last research</th></tr></thead>
     <tbody>
     {% for t in all %}
     <tr data-t="{{ t }}">
@@ -28,12 +28,13 @@
       <td><span class="wa-dots" data-dots><i>M</i><i>C</i><i>F</i><i>F</i></span></td>
       <td data-px>—</td>
       <td class="hide-sm muted" data-zone style="white-space:normal;max-width:280px">—</td>
+      <td data-watch class="muted">—</td>
       <td class="hide-sm muted">{% if t in researched and researched[t].updated_at %}{{ (researched[t].updated_at|string)[:10] }}{% else %}<a href="{{ url_for('fundamentals_page', ticker=t, tab='mcff') }}">Start →</a>{% endif %}</td>
     </tr>
     {% endfor %}
     </tbody>
   </table></div>
-  <p class="wa-note">Status is worked out live: Financials from SEC filings, the other three from your scores. A BUY ZONE row is your buy-zone alert.</p>
+  <p class="wa-note">Status is worked out live: Financials from SEC filings, the other three from your scores. A BUY ZONE row is your buy-zone alert. Watch flags broken thesis checks, weaker scores and quarterly reviews that are due.</p>
   {% endif %}
 </section>
 </div>
@@ -45,7 +46,7 @@ document.getElementById('go').addEventListener('submit', e => { e.preventDefault
   if (!rows.length) return;
   const d = await WA.api('/api/wealth/mcff-status?tickers=' + encodeURIComponent([...rows].map(r => r.dataset.t).join(',')));
   if (!d.ok) return;
-  const cls = {'BUY ZONE': 'BUY', 'HOLD': 'HOLD', 'DO NOT BUY': 'DONT'};
+  const cls = {'BUY ZONE': 'BUY', 'HOLD': 'HOLD', 'DO NOT BUY': 'DONT', 'INSUFFICIENT EVIDENCE': 'INSUF'};
   d.rows.forEach(r => {
     const tr = document.querySelector('#rl [data-t="' + r.ticker + '"]'); if (!tr) return;
     const st = tr.querySelector('[data-st]'); st.textContent = r.status || 'n/a'; st.className = 'wa-chip ' + (cls[r.status] || 'NONE'); st.title = (r.reasons || []).join(' ');
@@ -53,6 +54,9 @@ document.getElementById('go').addEventListener('submit', e => { e.preventDefault
     ['moat', 'ceo', 'financials', 'future'].forEach((g, i) => { const v = (r.gates || {})[g]; dots[i].className = v === true ? 'ok' : v === false ? 'no' : ''; });
     tr.querySelector('[data-px]').textContent = WA.money(r.price);
     tr.querySelector('[data-zone]').textContent = r.zone_text || '—';
+    const w = tr.querySelector('[data-watch]'), al = r.alerts || [];
+    w.innerHTML = al.length ? '<span class="wa-chip DONT" title="' + al.map(a => a.text).join(' ').replace(/"/g, '&quot;') + '">' + al.length + ' alert' + (al.length > 1 ? 's' : '') + '</span>'
+      : r.review_due ? '<span class="wa-chip HOLD" title="A judged gate is due for its quarterly review">Reassess</span>' : (r.researched ? '<span class="up">✓</span>' : '—');
   });
 })();
 </script>

@@ -88,7 +88,7 @@
 <script>
 (function () {
   const PID = {{ current.id }};
-  const CLS = {'BUY ZONE': 'BUY', 'HOLD': 'HOLD', 'DO NOT BUY': 'DONT', 'HOLD CASH': 'CASH'};
+  const CLS = {'BUY ZONE': 'BUY', 'HOLD': 'HOLD', 'DO NOT BUY': 'DONT', 'INSUFFICIENT EVIDENCE': 'INSUF', 'HOLD CASH': 'CASH'};
   const box = document.getElementById('cands');
   document.getElementById('add-b').addEventListener('click', () => {
     const i = document.getElementById('add-t'), t = i.value.trim().toUpperCase();

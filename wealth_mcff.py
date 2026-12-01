@@ -36,6 +36,7 @@ GATE_PROMPTS = {
 }
 DEFAULT_PASS = {"moat": 7.0, "ceo": 6.0, "financials": 6.0, "future": 7.0}
 CONFIDENCE = ("low", "medium", "high")
+INSUFFICIENT = "INSUFFICIENT EVIDENCE"      # nothing failed, but not enough is known to buy
 GOOD_ZONES = ("load", "accumulate")
 
 
@@ -257,11 +258,13 @@ def evaluate(research: dict | None, fin_gate: dict, *, price: float | None, valu
         if pending:
             trial = dict(research)
             for g in pending:
-                trial[g] = {"score": drafts[g]["score"], "origin": "investor"}
+                # Confirming a draft saves its evidence and the filings as the source.
+                trial[g] = {"score": drafts[g]["score"], "origin": "investor",
+                            "evidence": drafts[g].get("evidence") or "", "sources": [{"label": "SEC filings"}]}
             would = evaluate(trial, fin_gate, price=price, value_zone=value_zone)
             out["draft_preview"] = {"gates": pending, "status": would["status"],
                                     "scores": {g: drafts[g]["score"] for g in pending}}
-            if out["status"] == "DO NOT BUY" and not any(out["gates"][g]["passed"] is False for g in GATES):
+            if out["status"] == INSUFFICIENT and not any(out["gates"][g]["passed"] is False for g in GATES):
                 labels = ", ".join(GATE_LABELS[g] for g in pending)
                 out["reasons"].append(f"Data drafts ready for {labels} — confirm them to count "
                                       f"(with the drafts this reads {would['status']}).")
@@ -298,12 +301,20 @@ def evaluate(research: dict | None, fin_gate: dict, *, price: float | None, valu
         in_zone, zone_text, zone_source = None, "No buy zone set and no value zone available.", None
     below_floor = bool(buy_low and price is not None and price < buy_low)
 
+    # A judged score with nothing written under it is an opinion, not evidence.
+    unsupported = [GATE_LABELS[g] for g in ("moat", "ceo", "future")
+                   if gates[g]["passed"] is True and not str(gates[g].get("evidence") or "").strip()
+                   and not gates[g].get("sources")]
     if failed:
-        status = "DO NOT BUY"
+        status = "DO NOT BUY"                       # any failed pillar, whatever else is true
         reasons.append("Fails the " + ", ".join(failed) + " gate" + ("s" if len(failed) > 1 else "") + ".")
-    elif incomplete:
-        status = "DO NOT BUY"
-        reasons.append("Research incomplete: score " + ", ".join(incomplete) + " before buying.")
+    elif incomplete or unsupported:
+        status = INSUFFICIENT
+        if incomplete:
+            reasons.append("Research incomplete: score " + ", ".join(incomplete) + " before buying.")
+        if unsupported:
+            reasons.append("No evidence or sources behind " + ", ".join(unsupported)
+                           + ". Write down what supports the score.")
     elif price is None:
         status = "HOLD"
         reasons.append("No current price, so the buy zone cannot be checked.")
@@ -352,4 +363,6 @@ def clean_research(d: dict) -> dict:
                           "growth": {c: _f((a.get("growth") or {}).get(c)) for c in ("conservative", "base", "optimistic")},
                           "exit_pe": {c: _f((a.get("exit_pe") or {}).get(c)) for c in ("conservative", "base", "optimistic")}}
     out["thesis"] = str(d.get("thesis") or "")[:4000]
+    import mcff_history
+    out["thesis_checks"] = mcff_history.clean_checks(d.get("thesis_checks"))
     return out

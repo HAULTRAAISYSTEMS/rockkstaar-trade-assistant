@@ -46,7 +46,10 @@ def test_a_low_price_never_overrides_a_failed_or_missing_gate():
     r = research(buy_high=150)
     r["ceo"] = {}
     ev = mc.evaluate(r, fin, price=10, value_zone={"zone": "load"})
-    assert ev["status"] == "DO NOT BUY" and "Research incomplete" in ev["reasons"][0]
+    assert ev["status"] == "INSUFFICIENT EVIDENCE" and "Research incomplete" in ev["reasons"][0]
+    # A failed pillar still wins over missing research.
+    r["moat"] = {"score": 2, "origin": "investor", "evidence": "x"}
+    assert mc.evaluate(r, fin, price=10, value_zone={"zone": "load"})["status"] == "DO NOT BUY"
 
 
 def test_ai_draft_scores_do_not_count():
@@ -54,7 +57,7 @@ def test_ai_draft_scores_do_not_count():
     r = research(buy_high=150)
     r["moat"]["origin"] = "ai_draft"
     ev = mc.evaluate(r, fin, price=140, value_zone=None)
-    assert ev["gates"]["moat"]["counted"] is False and ev["status"] == "DO NOT BUY"
+    assert ev["gates"]["moat"]["counted"] is False and ev["status"] == "INSUFFICIENT EVIDENCE"
 
 
 def test_value_zone_is_used_only_without_an_investor_zone():
