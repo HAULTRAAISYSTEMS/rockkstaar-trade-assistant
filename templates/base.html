@@ -90,6 +90,7 @@
     {% if request.endpoint != 'terminal' %}{% include "_market_tape.html" %}{% endif %}
     {% include "_workspace_search.html" %}
   {% endblock %}
+  {% include "_workspace_palette.html" %}
 
   <!-- ===== FLASH MESSAGES ===== -->
   {% with messages = get_flashed_messages(with_categories=true) %}

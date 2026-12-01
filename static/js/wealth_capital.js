@@ -48,8 +48,22 @@ form.addEventListener('submit',async e=>{
  const heading=document.createElement('h3');heading.textContent='Portfolio Intelligence 2.0';section.append(heading);
  const description=document.createElement('p');description.className='lab-muted';description.textContent='Verified sector coverage: '+(exposure.coverage_pct??0)+'%. Unverified ETFs and industries are not assigned to a sector.';section.append(description);
  (exposure.holdings||[]).forEach(h=>{const line=document.createElement('div');line.style.margin='8px 0';const label=document.createElement('span');label.textContent=h.ticker+' · '+(h.weight_pct??'—')+'% · '+(h.industry||'Industry unverified');line.append(label);const track=document.createElement('div');track.style.cssText='height:7px;background:#183543;border-radius:9px;overflow:hidden;margin-top:4px';const fill=document.createElement('div');fill.style.cssText='height:100%;background:#68dce7;border-radius:9px;width:'+Math.max(0,Math.min(100,h.weight_pct||0))+'%';track.append(fill);line.append(track);section.append(line)});
- const plans=document.createElement('h4');plans.textContent='Capital deployment alternatives';section.append(plans);
- (r.allocation_plans||[]).forEach(p=>{const el=document.createElement('p');el.textContent=p.name+': '+Object.entries(p.allocations||{}).map(([t,a])=>t+' '+money(a)).join(' + ')+(Object.keys(p.allocations||{}).length?' · ':'')+'Cash remaining '+money(p.cash_remaining);section.append(el)});
+ const plans=document.createElement('h4');plans.textContent='Compare allocation plans';section.append(plans);
+ const budget=document.createElement('p');budget.className='lab-muted';
+ budget.textContent=money(r.allocation_budget)+' available to allocate after the selected cash reserve.';
+ section.append(budget);
+ const planGrid=document.createElement('div');planGrid.className='nd-plan-grid';
+ (r.allocation_plans||[]).forEach(plan=>{
+  const card=document.createElement('div');card.className='nd-plan-card';
+  const title=document.createElement('strong');title.textContent=plan.name;
+  const split=document.createElement('p');
+  split.textContent=Object.entries(plan.allocations||{}).map(([ticker,amount])=>ticker+' '+money(amount)).join(' · ')||'All funds held in cash';
+  const meter=document.createElement('progress');meter.max=r.amount;meter.value=plan.deployed;
+  meter.setAttribute('aria-label',plan.name+' amount deployed');
+  const total=document.createElement('small');total.textContent=money(plan.deployed)+' invested · '+money(plan.cash_remaining)+' retained';
+  card.append(title,split,meter,total);planGrid.append(card);
+ });
+ section.append(planGrid);
  const look=r.etf_lookthrough||{};
  const lt=document.createElement('details');const ltTitle=document.createElement('summary');
  ltTitle.textContent='ETF holdings look-through · '+(look.portfolio_lookthrough_coverage_pct||0)+'% of portfolio covered';lt.append(ltTitle);

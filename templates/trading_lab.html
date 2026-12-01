@@ -1,0 +1,43 @@
+{% extends "base.html" %}
+{% block title %}Trading Lab — Tradestaar{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/apex_workspaces.css') }}">{% endblock %}
+{% block content %}
+<div class="apex-page">
+  <header class="apex-heading"><h1>Trading Lab</h1><p>Replay one symbol on completed daily candles and compare the strategy with buy and hold.</p></header>
+  <form class="apex-card apex-form" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Symbol<input name="ticker" value="{{ inputs.ticker }}" maxlength="10" required></label>
+    <label>Rule<select name="strategy">{% for key,label in strategies.items() %}<option value="{{ key }}"{% if key == inputs.strategy %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+    <label>Sessions<select name="sessions">{% for days in [63, 126, 252, 504] %}<option{% if days|string == inputs.sessions %} selected{% endif %}>{{ days }}</option>{% endfor %}</select></label>
+    <label>Starting capital ($)<input name="capital" type="number" min="100" max="10000000" step=".01" value="{{ inputs.capital }}" required></label>
+    <label>All-in cost per fill (bps)<input name="cost_bps" type="number" min="0" max="500" step=".1" value="{{ inputs.cost_bps }}" required></label>
+    <button class="apex-action">Run backtest</button>
+  </form>
+  {% if error %}<p class="apex-card" role="status">{{ error }}</p>{% endif %}
+  {% if result %}
+  <section class="apex-card">
+    <h2>{{ inputs.ticker }} · {{ strategies[inputs.strategy] }}</h2>
+    <p>{{ result.curve[0].date }} – {{ result.curve[-1].date }} · {{ result.curve|length }} sessions · {{ provider or 'Chart provider' }}</p>
+    <dl class="apex-metrics">
+      <div><dt>Strategy return after costs</dt><dd>{{ '%+.2f'|format(result.return_pct) }}%</dd></div>
+      <div><dt>{{ inputs.ticker }} buy and hold</dt><dd>{{ '%+.2f'|format(result.hold_pct) }}%</dd></div>
+      <div><dt>Maximum drawdown</dt><dd>{{ '%.2f'|format(result.drawdown) }}%</dd></div>
+      <div><dt>Total modeled fill costs</dt><dd>{{ '${:,.2f}'.format(result.costs) }}</dd></div>
+    </dl>
+    <canvas class="apex-chart" data-backtest-chart role="img" aria-label="Strategy and buy-and-hold closing equity"></canvas>
+    <p class="apex-legend"><span>Strategy</span><span>Buy and hold</span></p>
+    <script type="application/json" id="backtest-series">{{ result.curve|tojson }}</script>
+    <details><summary>{{ result.fills|length }} modeled fills · ends {{ 'invested' if result.in_market else 'in cash' }}</summary>
+      {% if result.fills %}<div class="apex-scroll"><table><thead><tr><th>Date</th><th>Side</th><th>Open price before cost</th></tr></thead><tbody>
+      {% for fill in result.fills|reverse %}<tr><td>{{ fill.date }}</td><td>{{ fill.side }}</td><td>{{ '${:,.2f}'.format(fill.price) }}</td></tr>{% endfor %}
+      </tbody></table></div>{% else %}<p>No fills under this rule in the tested period.</p>{% endif %}
+    </details>
+  </section>
+  {% endif %}
+  <details class="apex-card"><summary>Rules and assumptions</summary>
+    <p>The breakout rule enters after a close above the preceding 20 closes and exits below the preceding 10. The trend rule holds when the 20-session mean is above the 50-session mean. Both act at the next available open.</p>
+    <p>Costs apply at each simulated entry and exit, including the benchmark entry. The final balance marks any open position at the last completed close. Results use fractional shares and price returns. Dividends, taxes, market impact beyond the selected cost, and interest on cash are excluded.</p>
+  </details>
+</div>
+{% endblock %}
+{% block scripts %}<script src="{{ url_for('static', filename='js/apex_workspaces.js') }}"></script>{% endblock %}

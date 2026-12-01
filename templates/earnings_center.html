@@ -1,0 +1,29 @@
+{% extends "base.html" %}
+{% block title %}Earnings Center — Tradestaar{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/apex_workspaces.css') }}">{% endblock %}
+{% block content %}
+<div class="apex-page">
+  <header class="apex-heading"><h1>Earnings Center</h1><p>Upcoming earnings and today’s reported EPS. Dates and release windows use Eastern Time.</p></header>
+  <nav class="apex-links" aria-label="Earnings scope">
+    <a href="{{ url_for('earnings_center', scope='watchlist') }}"{% if scope == 'watchlist' %} aria-current="page"{% endif %}>{{ watchlist_name or 'Your watchlist' }}</a>
+    <a href="{{ url_for('earnings_center', scope='all') }}"{% if scope == 'all' %} aria-current="page"{% endif %}>Market calendar</a>
+    <a href="{{ url_for('catalyst_calendar') }}">Full catalyst calendar</a>
+  </nav>
+  {% if saved_on %}<p class="apex-note">Showing the saved earnings calendar from {{ saved_on }}. Verify dates before acting.</p>{% endif %}
+  {% if events %}
+  {% for group in events|sort(attribute="date")|groupby("date") %}
+  <section class="apex-card">
+    <h2><time datetime="{{ group.grouper }}">{{ group.list[0].month }} {{ group.list[0].day }}</time></h2>
+    <div class="apex-scroll"><table><thead><tr><th>Company</th><th>Release</th><th>EPS estimate</th><th>Reported EPS</th></tr></thead><tbody>
+      {% for event in group.list %}<tr>
+        <th scope="row"><a href="{{ url_for('stock_detail', ticker=event.ticker) }}">{{ event.ticker }}</a></th>
+        <td>{{ event.session|capitalize if event.session else 'Time TBD' }}{% if event.provisional %} · Estimated date{% endif %}</td>
+        <td>{{ '${:,.2f}'.format(event.eps_est) if event.eps_est is not none else '—' }}</td>
+        <td>{% if event.eps_actual is not none and event.state == 'reported' %}{{ '${:,.2f}'.format(event.eps_actual) }}{% if event.verdict %} · {{ {'beat':'Beat','miss':'Missed','inline':'In line'}[event.verdict] }}{% endif %}{% else %}—{% endif %}</td>
+      </tr>{% endfor %}
+    </tbody></table></div>
+  </section>
+  {% endfor %}
+  {% else %}<section class="apex-card"><h2>No earnings dates available in this view</h2><p>Try the market calendar or check again after the earnings feed refreshes.</p></section>{% endif %}
+</div>
+{% endblock %}

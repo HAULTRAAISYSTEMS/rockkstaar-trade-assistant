@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% import "_wealth_macros.html" as wa with context %}
+{% block title %}Legacy Center — Tradestaar{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/apex_workspaces.css') }}">{% endblock %}
+{% block content %}
+<div class="apex-page">
+  <header class="apex-heading"><h1>Legacy Center</h1><p>Build a household net worth baseline and model a long-term wealth target.</p></header>
+  <nav class="apex-links" aria-label="Wealth planning">
+    <a href="{{ url_for('wealth.dashboard', p=current.id if current else None) }}">Portfolio overview</a>
+    <a href="{{ url_for('wealth.roadmap_page', p=current.id if current else None) }}">Millionaire Roadmap</a>
+    <a href="{{ url_for('wealth.legacy_page') }}">Use all included accounts</a>
+  </nav>
+  <section class="apex-card">
+    <h2>{{ current.name if current else 'All included accounts' }}</h2>
+    <dl class="apex-metrics">
+      <div><dt>Portfolio value{% if as_of %} · Schwab snapshot {{ as_of[:10] }}{% endif %}</dt><dd>{{ wa.money(investment) }}</dd></div>
+      <div><dt>Estimated net worth</dt><dd>{{ wa.money(net) }}</dd></div>
+      <div><dt>Projected net worth</dt><dd>{{ wa.money(projection) }}</dd></div>
+      {% if target is not none and projection is not none %}<div><dt>{{ 'Above target' if projection >= target else 'Short of target' }}</dt><dd>{{ wa.money((projection - target)|abs) }}</dd></div>{% endif %}
+    </dl>
+    {% if investment is none %}<p>A portfolio value is unavailable for this selection. Check account coverage in <a href="{{ url_for('wealth.performance_page', p=current.id if current else None) }}">Performance</a>.</p>{% endif %}
+  </section>
+  <form class="apex-card apex-form" method="post">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <label>Assets outside this portfolio ($)<input type="number" min="0" step=".01" name="other_assets" value="{{ plan.other_assets }}" placeholder="0" required></label>
+    <label>Total debts ($)<input type="number" min="0" step=".01" name="debts" value="{{ plan.debts }}" placeholder="0" required></label>
+    <label>Years<input type="number" min="1" max="60" name="years" value="{{ plan.years }}" required></label>
+    <label>Annual portfolio growth (%)<input type="number" min="-50" max="30" step=".1" name="growth" value="{{ plan.growth }}" required></label>
+    <label>Legacy target ($)<input type="number" min="0" step=".01" name="target" value="{{ plan.target }}"></label>
+    <button class="apex-action">Save scenario</button>
+  </form>
+  {% if error or saved %}<p role="status">{{ error or 'Scenario saved.' }}</p>{% endif %}
+  <p>The projection compounds the portfolio at your entered rate and holds outside assets and debts constant. Use the Roadmap to model future contributions. Each account view has its own saved scenario.</p>
+</div>
+{% endblock %}
