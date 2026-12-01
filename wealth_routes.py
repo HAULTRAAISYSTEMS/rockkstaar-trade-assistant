@@ -1684,7 +1684,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         return jsonify({"ok": True, "accounts": choices, "account": acct.get("account_number"), **rec})
 
     # ── M.C.F.F. research ────────────────────────────────────────────────
-    def mcff_for(user_id, ticker, research=None, fair=False):
+    def mcff_for(user_id, ticker, research=None, fair=False, record=False):
         research = research if research is not None else (wealth_store.get_research(user_id, ticker) or {})
         try:
             fund, fetched = fundamentals_lookup(ticker)
@@ -1723,8 +1723,20 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             fbars = None
         fair = fair_price.from_fundamentals(fund, ticker, price, bars=fbars,
                                             quality=(sum(qs) / len(qs)) if len(qs) == 2 else None) if fair else None
+        # M.C.F.F. 2.0: score history, reassessment, thesis checks, alerts.
+        import mcff_history
+        try:
+            hist = wealth_store.mcff_history(user_id, ticker)
+            if record and (research.get("moat") or research.get("ceo") or research.get("future")):
+                hist, moved = mcff_history.append(hist, mcff_history.snapshot(ev, source=record))
+                if moved:
+                    wealth_store.save_mcff_history(user_id, ticker, hist)
+        except Exception as exc:
+            logger.debug("mcff history %s: %s", ticker, exc)
+            hist = []
+        v2 = mcff_history.build(hist, ev, research, fund)
         return {"ticker": ticker, "company": (fund or {}).get("company_name"), "sector": (fund or {}).get("sector"),
-                "fair_price": fair,
+                "fair_price": fair, "v2": v2,
                 "price": price, "price_source": q.get("source"), "price_as_of": q.get("as_of"), "pe": pe,
                 "value_zone": zone, "evaluation": ev, "research": research,
                 "assumptions": merged, "defaults": defaults,
@@ -1864,7 +1876,8 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
     @bp.get("/api/wealth/mcff/<ticker>")
     def mcff_api(ticker):
         user_id = uid()
-        return jsonify({"ok": True, "ai_available": bool(ai_draft or _ai_configured()), **mcff_for(user_id, _tk(ticker))})
+        return jsonify({"ok": True, "ai_available": bool(ai_draft or _ai_configured()),
+                        **mcff_for(user_id, _tk(ticker), record="review")})
 
     @bp.post("/api/wealth/mcff/<ticker>")
     def mcff_save(ticker):
@@ -1878,8 +1891,25 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                 data[g]["drafted_by_ai"] = True
             if (request.get_json(silent=True) or {}).get(g, {}).get("drafted_by_data") or (prev.get(g) or {}).get("drafted_by_data"):
                 data[g]["drafted_by_data"] = True
+        if "thesis_checks" not in (request.get_json(silent=True) or {}):
+            data["thesis_checks"] = prev.get("thesis_checks") or []        # saved on their own
         wealth_store.save_research(user_id, t, data)
-        return jsonify({"ok": True, **mcff_for(user_id, t, data)})
+        return jsonify({"ok": True, **mcff_for(user_id, t, data, record="save")})
+
+    @bp.post("/api/wealth/mcff/<ticker>/thesis-checks")
+    def mcff_save_checks(ticker):
+        """The investor's tripwires, saved without touching the gate write-ups."""
+        import mcff_history
+        user_id = uid()
+        t = _tk(ticker)
+        prev = wealth_store.get_research(user_id, t)
+        if prev is None:
+            prev = wealth_mcff.clean_research({})
+        prev.pop("updated_at", None)
+        prev["thesis_checks"] = mcff_history.clean_checks((request.get_json(silent=True) or {}).get("checks"))
+        wealth_store.save_research(user_id, t, prev)
+        m = mcff_for(user_id, t, prev)
+        return jsonify({"ok": True, "v2": m["v2"]})
 
     @bp.post("/api/wealth/mcff/<ticker>/assumptions")
     def mcff_save_assumptions(ticker):
@@ -1917,7 +1947,9 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                 return {"ticker": t, "status": ev["status"], "reasons": ev["reasons"], "price": m["price"],
                         "gates": {g: ev["gates"][g]["passed"] for g in wealth_mcff.GATES},
                         "zone_text": ev["valuation"]["zone_text"], "researched": t in researched,
-                        "draft_preview": ev.get("draft_preview")}
+                        "draft_preview": ev.get("draft_preview"),
+                        "alerts": [a for a in (m.get("v2") or {}).get("alerts") or [] if a["level"] != "info"],
+                        "review_due": ((m.get("v2") or {}).get("review") or {}).get("due", 0)}
             except Exception as exc:
                 logger.debug("mcff status %s: %s", t, exc)
                 return {"ticker": t, "status": None, "researched": t in researched}

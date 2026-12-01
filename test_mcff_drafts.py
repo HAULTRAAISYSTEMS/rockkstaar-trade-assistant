@@ -43,11 +43,11 @@ def test_drafts_never_count_but_preview_the_status(fund):
     d = mcff_drafts.drafts(fund)
     fin = {"gate": "financials", "score": 9.0, "passed": True, "risks": [], "threshold": 6}
     ev = wealth_mcff.evaluate({}, fin, price=100.0, value_zone={"zone": "accumulate"}, drafts=d)
-    assert ev["status"] == "DO NOT BUY"
+    assert ev["status"] == "INSUFFICIENT EVIDENCE"
     assert all(ev["gates"][g]["passed"] is None for g in ("moat", "ceo", "future"))
     p = ev["draft_preview"]
     assert set(p["gates"]) == {"moat", "ceo", "future"}
-    assert p["status"] in ("BUY ZONE", "HOLD", "DO NOT BUY")
+    assert p["status"] in ("BUY ZONE", "HOLD", "DO NOT BUY")        # drafts carry their evidence
     assert any("Data drafts ready" in r for r in ev["reasons"])
 
 

@@ -29,7 +29,7 @@
   const T = {{ ticker|tojson }};
   let AI = false;
   const root = document.getElementById('mc');
-  const CLS = {'BUY ZONE': 'BUY', 'HOLD': 'HOLD', 'DO NOT BUY': 'DONT'};
+  const CLS = {'BUY ZONE': 'BUY', 'HOLD': 'HOLD', 'DO NOT BUY': 'DONT', 'INSUFFICIENT EVIDENCE': 'INSUF'};
   let M = null, drafted = {}, started = false;
   // Lazy: the first look at a company reads its filings, so wait for the tab.
   window.MCFF = {start: function () {
@@ -236,6 +236,67 @@
       (old.accum_top ? 'Current app zone for comparison: accumulate up to ' + WA.money(old.accum_top) + ', load under ' + WA.money(old.load_top) + '. ' : '') +
       'Preview only — the buy/hold status above still uses the current zone until you switch.</p></details></section>';
   }
+  // ── M.C.F.F. 2.0: alerts, reassessment, score history, thesis checks ──
+  const GL = {moat: 'Moat', ceo: 'CEO', financials: 'Financials', future: 'Future'};
+  const STC = {'BUY ZONE': 'buy', 'HOLD': 'hold', 'DO NOT BUY': 'dont', 'INSUFFICIENT EVIDENCE': 'insuf'};
+  function spark(pts) {
+    const v = pts.filter(p => p.score != null);
+    if (!v.length) return '<span class="muted">no scores yet</span>';
+    const vals = v.map(p => +p.score), lo = Math.max(0, Math.min(...vals) - 1), hi = Math.min(10, Math.max(...vals) + 1);
+    const W = 150, H = 34, n = pts.length, x = i => n < 2 ? W / 2 : 4 + i * (W - 8) / (n - 1), y = s => H - 3 - (s - lo) / ((hi - lo) || 1) * (H - 6);
+    let d = '', on = false;
+    pts.forEach((p, i) => { if (p.score == null) { on = false; return; } d += (on ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(p.score).toFixed(1); on = true; });
+    const last = v[v.length - 1], li = pts.lastIndexOf(last);
+    return '<svg class="m2-spark" viewBox="0 0 ' + W + ' ' + H + '" aria-hidden="true"><path d="' + d + '"/><circle cx="' + x(li).toFixed(1) + '" cy="' + y(last.score).toFixed(1) + '" r="3"/></svg><b>' + (+last.score).toFixed(1) + '</b>';
+  }
+  function checkRow(c) {
+    const L = (M.v2 || {}).metric_labels || {};
+    return '<div class="m2-check" data-check><select name="metric">' + Object.entries(L).map(([k, l]) => '<option value="' + k + '"' + (c.metric === k ? ' selected' : '') + '>' + WA.esc(l) + '</option>').join('') + '</select>' +
+      '<select name="op"><option value="min"' + (c.op !== 'max' ? ' selected' : '') + '>at least</option><option value="max"' + (c.op === 'max' ? ' selected' : '') + '>at most</option></select>' +
+      '<span class="m2-suffix"><input name="value" inputmode="decimal" value="' + (c.value ?? '') + '" placeholder="40">%</span>' +
+      '<input name="note" value="' + WA.esc(c.note || '') + '" placeholder="Why it matters (optional)">' +
+      (c.actual_fmt ? '<span class="m2-now ' + (c.ok === true ? 'up' : c.ok === false ? 'dn' : 'muted') + '">' + (c.ok === true ? '✓ ' : c.ok === false ? '✕ ' : '') + WA.esc(c.actual_fmt) + '</span>' : '<span></span>') +
+      '<button type="button" class="wa-link" data-check-del aria-label="Remove">✕</button></div>';
+  }
+  function v2Card() {
+    const V = M.v2;
+    if (!V || !V.available) return '';
+    const al = V.alerts || [], rv = V.review || {}, hist = V.history || [];
+    const lvl = {high: 'dn', warn: 'warn', info: 'muted'};
+    let h = '<section class="wa-card m2" data-v2><div class="m2-head"><h2>Thesis watch <small>M.C.F.F. 2.0 · quality over time</small></h2>' +
+      '<span class="m2-badge ' + (al.some(a => a.level === 'high') ? 'dn' : al.length ? 'warn' : 'up') + '">' + (al.length ? al.length + ' alert' + (al.length > 1 ? 's' : '') : 'No alerts') + '</span></div>';
+    if (al.length) h += '<ul class="m2-alerts">' + al.map(a => '<li class="' + lvl[a.level] + '"><i>' + WA.esc(a.kind) + '</i>' + WA.esc(a.text) + '</li>').join('') + '</ul>';
+    h += '<div class="m2-grid"><div><h3>Score history</h3><div class="m2-sparks">' +
+      ['moat', 'ceo', 'financials', 'future'].map(g => '<div class="m2-sp"><span>' + GL[g] + '</span>' + spark(V.series[g] || []) + '</div>').join('') + '</div>' +
+      '<div class="m2-timeline" title="Status at each recorded change">' + (hist.length ? hist.slice(-14).map(x => '<span class="m2-dot ' + (STC[x.status] || '') + '" title="' + WA.esc(x.date + ' · ' + x.status + ' · ' + x.source) + '"></span>').join('') +
+        '<em>' + hist.length + ' change' + (hist.length > 1 ? 's' : '') + ' since ' + WA.esc(hist[0].date) + '</em>' : '<em>History starts with your next save.</em>') + '</div></div>' +
+      '<div><h3>Quarterly reassessment</h3>' + ((rv.rows || []).length ? '<ul class="m2-review">' + rv.rows.map(r => '<li class="' + (r.due ? 'due' : '') + '"><b>' + WA.esc(r.label) + '</b><span>' +
+        (r.due ? 'Due — ' + WA.esc(r.why) : 'Next review ' + WA.esc(r.next_review || '—')) + '</span></li>').join('') + '</ul>' : '<p class="wa-note">Score Moat, CEO and Future to start the review clock.</p>') +
+      (rv.latest_filing ? '<p class="wa-note">Latest fiscal year filed: ' + WA.esc(rv.latest_filing) + '.</p>' : '') + '</div></div>';
+    h += '<div class="m2-checks"><h3>Thesis checks <small>your tripwires, tested against the latest filed year' + ((V.metrics || {}).period_end ? ' (' + WA.esc(V.metrics.period_end) + ')' : '') + '</small></h3>' +
+      '<div data-checks>' + (V.checks || []).map(checkRow).join('') + '</div>' +
+      '<div class="m2-actions"><button type="button" class="wa-btn" data-check-add>+ Add a check</button><button type="button" class="wa-btn is-gold" data-check-save>Save checks</button><span class="wa-msg" data-check-msg></span></div></div>' +
+      '<p class="wa-note">Competitors: ' + WA.esc((V.peers || {}).note || '') + '</p></section>';
+    return h;
+  }
+  function bindV2() {
+    const box = root.querySelector('[data-v2]');
+    if (!box) return;
+    const list = box.querySelector('[data-checks]');
+    box.addEventListener('click', async e => {
+      if (e.target.closest('[data-check-add]')) list.insertAdjacentHTML('beforeend', checkRow({op: 'min'}));
+      const del = e.target.closest('[data-check-del]'); if (del) del.closest('[data-check]').remove();
+      if (e.target.closest('[data-check-save]')) {
+        const checks = [...list.querySelectorAll('[data-check]')].map(r => ({metric: r.querySelector('[name=metric]').value, op: r.querySelector('[name=op]').value,
+          value: r.querySelector('[name=value]').value, note: r.querySelector('[name=note]').value})).filter(c => c.value !== '');
+        const msg = box.querySelector('[data-check-msg]'); msg.textContent = 'Saving…';
+        const d = await WA.api('/api/wealth/mcff/' + encodeURIComponent(T) + '/thesis-checks', 'POST', {checks});
+        if (!d.ok) { msg.textContent = d.error || 'Could not save.'; return; }
+        M.v2 = d.v2; box.outerHTML = v2Card(); bindV2();
+        const m2 = root.querySelector('[data-check-msg]'); if (m2) m2.textContent = 'Saved.';
+      }
+    });
+  }
   function render() {
     const ev = M.evaluation, v = ev.valuation, r = M.research || {}, A = M.assumptions;
     let h = '<div class="wa-status-banner ' + CLS[ev.status] + '"><span class="st">' + ev.status + '</span><div class="why"><b>' + WA.esc(M.company || T) + '</b>' +
@@ -245,6 +306,7 @@
         '<button type="button" class="wa-btn" data-research>✦ Run AI research</button><span class="wa-note" data-budget></span></div>' : '') +
       (ev.draft_preview ? '<button type="button" class="wa-btn is-gold" data-confirm-all=\'' + JSON.stringify(ev.draft_preview.gates) + '\'>Confirm ' + ev.draft_preview.gates.length + ' draft' + (ev.draft_preview.gates.length > 1 ? 's' : '') + ' → ' + WA.esc(ev.draft_preview.status) + '</button>' : '') + '</div>';
     h += fairCard();
+    h += v2Card();
     h += '<form id="mf"><div class="wa-gates">' + judged('moat', 1) + judged('ceo', 2) + fin() + judged('future', 4) + '</div>';
     h += '<div class="wa-two" style="margin-top:12px"><section class="wa-card"><h2>Buy zone <small>yours overrides the app\'s value zone</small></h2>' +
       '<div class="wa-form" style="grid-template-columns:1fr 1fr"><label>Buy up to<input name="buy_high" inputmode="decimal" value="' + (r.buy_high || '') + '" placeholder="e.g. 130"></label><label>Floor (re-check below)<input name="buy_low" inputmode="decimal" value="' + (r.buy_low || '') + '" placeholder="optional"></label></div>' +
@@ -260,6 +322,7 @@
       '<p class="wa-note">Price in N years = EPS now × (1 + growth)<sup>N</sup> × exit P/E. EPS now = price ÷ trailing P/E (' + (M.pe ? (+M.pe).toFixed(1) + '×' : 'not available') + '). Blank fields use the starting points: ' + WA.esc(M.defaults.derived_from) + ' These are assumptions, not forecasts.</p></section></div>';
     h += '<div style="display:flex;gap:10px;align-items:center;margin-top:12px"><button class="wa-btn is-gold" type="submit">Save research</button><span class="wa-msg" id="mmsg"></span></div></form>';
     root.innerHTML = h;
+    bindV2();
     root.querySelectorAll('.wa-gate input[type=range]').forEach(rg => rg.addEventListener('input', () => { rg.closest('.wa-gate').querySelector('[data-score-out]').textContent = (+rg.value).toFixed(1); rg.dataset.touched = '1'; }));
     root.querySelectorAll('[data-draft]').forEach(b => b.addEventListener('click', () => {
       b.disabled = true;

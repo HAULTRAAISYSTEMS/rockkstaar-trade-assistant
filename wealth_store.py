@@ -671,3 +671,32 @@ def save_valuation_zone(user_id: int, ticker: str, data: dict) -> None:
         conn.commit()
     finally:
         conn.close()
+
+
+MCFF_HISTORY_KEY = "mcff.history."
+
+
+def mcff_history(user_id: int, ticker: str) -> list:
+    """M.C.F.F. score/status snapshots for a ticker, oldest first."""
+    conn = get_db()
+    try:
+        row = conn.execute("SELECT value FROM user_settings WHERE user_id = ? AND key = ?",
+                           (user_id, MCFF_HISTORY_KEY + ticker.upper())).fetchone()
+    finally:
+        conn.close()
+    try:
+        data = json.loads(row["value"]) if row else []
+    except (ValueError, TypeError):
+        data = []
+    return data if isinstance(data, list) else []
+
+
+def save_mcff_history(user_id: int, ticker: str, history: list) -> None:
+    conn = get_db()
+    try:
+        conn.execute("INSERT INTO user_settings (user_id, key, value) VALUES (?, ?, ?) "
+                     "ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value",
+                     (user_id, MCFF_HISTORY_KEY + ticker.upper(), json.dumps(history, allow_nan=False)))
+        conn.commit()
+    finally:
+        conn.close()

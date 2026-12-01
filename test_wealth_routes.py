@@ -228,7 +228,7 @@ def test_mcff_save_status_and_privacy(env):
     app, *_ = env
     a, b = client(app, 1), client(app, 2)
     first = a.get("/api/wealth/mcff/KLAC").get_json()
-    assert first["ok"] and first["evaluation"]["status"] == "DO NOT BUY"
+    assert first["ok"] and first["evaluation"]["status"] == "INSUFFICIENT EVIDENCE"
     assert first["evaluation"]["gates"]["financials"]["passed"] is True
     g = {"score": 8, "evidence": "e", "origin": "investor"}
     saved = a.post("/api/wealth/mcff/KLAC", json={"moat": g, "ceo": g, "future": g, "buy_high": 1500,
@@ -236,7 +236,7 @@ def test_mcff_save_status_and_privacy(env):
     assert saved["evaluation"]["status"] == "BUY ZONE"                      # price 1,400 ≤ 1,500
     base = [s for s in saved["scenarios"] if s["case"] == "base"][0]
     assert base["growth"] == 0.12 and base["annual_return_pct"] == pytest.approx(12, abs=0.01)
-    assert b.get("/api/wealth/mcff/KLAC").get_json()["evaluation"]["status"] == "DO NOT BUY"   # not user 2's research
+    assert b.get("/api/wealth/mcff/KLAC").get_json()["evaluation"]["status"] == "INSUFFICIENT EVIDENCE"   # not user 2's research
     st = a.get("/api/wealth/mcff-status").get_json()
     assert st["rows"][0]["ticker"] == "KLAC" and st["rows"][0]["status"] == "BUY ZONE"
     d = a.post("/api/wealth/mcff/KLAC/draft", json={"gate": "moat"}).get_json()
@@ -250,11 +250,11 @@ def test_next_dollar_api(env):
     c = client(app, 1)
     pid = make_portfolio(c)
     c.post("/api/wealth/transactions", json={"portfolio_id": pid, "date": "2026-01-01", "type": "DEPOSIT", "amount": 5000})
-    g = {"score": 8, "origin": "investor"}
+    g = {"score": 8, "origin": "investor", "evidence": "pricing power"}
     c.post("/api/wealth/mcff/KLAC", json={"moat": g, "ceo": g, "future": g, "buy_high": 1500})
     r = c.post("/api/wealth/next-dollar", json={"portfolio_id": pid, "amount": 500, "tickers": ["KLAC", "SPY"]}).get_json()
     assert r["ok"] and r["rows"][0]["ticker"] == "KLAC" and r["rows"][1]["ticker"] == "CASH"
-    assert r["rows"][2]["ticker"] == "SPY" and r["rows"][2]["status"] == "DO NOT BUY"
+    assert r["rows"][2]["ticker"] == "SPY" and r["rows"][2]["status"] == "INSUFFICIENT EVIDENCE"
     assert c.post("/api/wealth/next-dollar", json={"portfolio_id": pid, "amount": 0, "tickers": ["KLAC"]}).status_code == 400
 
 
