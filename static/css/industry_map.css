@@ -101,3 +101,11 @@
   .im-mobile-sectors nav { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
   .im-filter label:first-of-type { flex-basis: 100%; }
 }
+
+.im-globe-link {
+  display: inline-flex; align-items: center; min-height: 44px; gap: 8px; padding: 0 12px;
+  border: 1px solid #346578; border-radius: 9px; background: #102d42;
+  color: #c2efff; font-size: .83rem; font-weight: 750; text-decoration: none;
+}
+.im-globe-link:hover { background: #173d54; border-color: #6bd6ee; color: #fff; }
+.im-globe-link svg { width: 17px; height: 17px; }

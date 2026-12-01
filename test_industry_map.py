@@ -91,3 +91,20 @@ def test_unknown_classification_persists_using_provider_taxonomy(monkeypatch):
     globe_sectors._resolve_batch(["ZFOD"])
     row = globe_sectors.classifications_for(["ZFOD"])["ZFOD"]
     assert (row["code"], row["sector"], row["industry"]) == ("XLP", "Consumer Staples", "Food Distribution")
+
+
+
+def test_all_ten_reported_symbols_resolve_and_empty_sectors_remain_browsable():
+    expected = {
+        "AKAM": "XLK", "JBHT": "XLI", "NOK": "XLK", "NTRA": "XLV", "PAYX": "XLI",
+        "PNC": "XLF", "RVMD": "XLV", "SHW": "XLB", "SPGI": "XLF", "VLO": "XLE",
+    }
+    rows = classify_tickers(expected, {}, {})
+    assert {ticker: row["code"] for ticker, row in rows.items()} == expected
+    assert all(row["industry"] for row in rows.values())
+    result = build_map(rows, sector="XLP")
+    assert result["missing"] == 0
+    assert len([sector for sector in result["sectors"] if sector["code"].startswith("XL")]) == 11
+    assert result["selected"]["name"] == "Consumer Staples"
+    assert result["selected"]["count"] == 0
+    assert result["sections"] == []

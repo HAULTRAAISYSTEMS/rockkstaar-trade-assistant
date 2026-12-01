@@ -466,7 +466,11 @@
 
   root.addEventListener('click', function (e) {
     var z = e.target.closest('[data-zoom]'); if (z) { emit('cmd27:zoom-cmd', { dir: z.getAttribute('data-zoom') }); return; }
-    var sec = e.target.closest('[data-sector]'); if (sec) { emit('cmd27:sector-open', { key: sec.getAttribute('data-sector') }); return; }
+    var sec = e.target.closest('[data-sector-code]');
+    if (sec) {
+      emit('cmd27:sector-open', { code: sec.dataset.sectorCode });
+      if (globeBox && globeBox.getBoundingClientRect().top > innerHeight - 180) globeBox.scrollIntoView({ block: 'start' });
+    }
   });
 
   // Hide the orbit chips while zoomed in — the towers carry the names then.
@@ -475,53 +479,84 @@
     if (globeBox) globeBox.classList.toggle('is-zoomed', (e.detail && e.detail.zoom) > 1.15);
   });
 
-  // Sectors dock: one pill per territory, live average, tap to fly in.
-  var dock = $('#cmd27-dock'), focused = null;
-  document.addEventListener('cmd27:regions', function (e) {
-    var list = e.detail || [];
-    if (!dock) return;
-    dock.hidden = !list.length;
-    dock.innerHTML = '<span class="cmd27-dock__lbl">Fly to a sector</span>';
-    list.forEach(function (r) {
-      var b = document.createElement('button');
-      b.type = 'button'; b.setAttribute('data-sector', r.key);
-      b.className = 'cmd27-dock__pill ' + tone(r.avg) + (focused === r.key ? ' is-on' : '');
-      b.innerHTML = '<span></span><small></small>';
-      b.firstChild.textContent = r.name;
-      // 24H prices on: the sector's overnight / after-hours average, with a
-      // moon, and how many of its stocks are up and down on that move.
-      if (r.pm && typeof r.value === 'number') {
-        // My Portfolio: your money in the sector, and its share of the whole.
-        var av = Math.abs(r.value), vs = av >= 1e6 ? (av / 1e6).toFixed(2) + 'M' : av >= 1e3 ? (av / 1e3).toFixed(1) + 'K' : av.toFixed(0);
-        b.lastChild.textContent = '$' + vs + ' · ' + (r.w >= 10 ? r.w.toFixed(0) : r.w.toFixed(1)) + '%';
-        b.title = r.name + ': $' + Math.round(r.value).toLocaleString('en-US') + ' of your money (' + r.w.toFixed(1) + '%), ' + pct(r.avg) + (r.ext ? ' on the 24H move' : ' today');
-        if (r.ext) b.classList.add('is-24h');
-      } else if (r.ext) {
-        b.classList.add('is-24h');
-        b.lastChild.innerHTML = '<i class="cmd27-dock__moon" aria-hidden="true"><svg viewBox="0 0 16 16" width="9" height="9"><path d="M10.8 2.2a6 6 0 1 0 3 9.9A6.3 6.3 0 0 1 10.8 2.2z" fill="currentColor"/></svg></i>';
-        b.lastChild.appendChild(document.createTextNode(pct(r.avg) + ' · ▲' + r.up + ' ▼' + r.dn));
-        b.title = r.name + ': average 24H / extended-hours move of ' + r.n + ' stocks (' + r.ext + ' traded since the close)';
-      } else {
-        b.lastChild.textContent = pct(r.avg) + ' · ' + r.n;
-      }
-      dock.appendChild(b);
+  // Keep the controls mounted when a quote refresh arrives.
+  var dock = $('#cmd27-dock'), track = $('#cmd27-sector-track');
+  var sectorButtons = dock ? Array.from(dock.querySelectorAll('[data-sector-code]')) : [];
+  var scrollButtons = dock ? Array.from(dock.querySelectorAll('[data-sector-scroll]')) : [];
+  function updateScrollButtons() {
+    scrollButtons[0].disabled = track.scrollLeft <= 1;
+    scrollButtons[1].disabled = track.scrollLeft + track.clientWidth >= track.scrollWidth - 1;
+  }
+  if (track) {
+    scrollButtons.forEach(function (button) {
+      button.addEventListener('click', function () {
+        var behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
+        track.scrollBy({ left: Number(button.dataset.sectorScroll) * track.clientWidth * 0.75, behavior: behavior });
+      });
     });
+    track.addEventListener('scroll', updateScrollButtons, { passive: true });
+    window.addEventListener('resize', updateScrollButtons);
+    requestAnimationFrame(function () {
+      updateScrollButtons();
+      var initial = dock.dataset.initialSector;
+      if (initial && sectorButtons.some(function (button) { return button.dataset.sectorCode === initial; })) {
+        emit('cmd27:sector-open', { code: initial });
+      }
+    });
+  }
+  document.addEventListener('cmd27:regions', function (e) {
+    var data = e.detail;
+    var byCode = new Map(data.regions.map(function (region) { return [region.code, region]; }));
+    sectorButtons.forEach(function (button) {
+      var code = button.dataset.sectorCode;
+      var region = byCode.get(code);
+      if (code === 'pending') button.hidden = !region;
+      var metric = button.querySelector('small');
+      metric.className = region ? tone(region.avg) : '';
+      if (!region) {
+        metric.textContent = data.portfolio ? '0 held' : '0 symbols';
+        button.title = 'No symbols in this view';
+        return;
+      }
+      if (data.portfolio) {
+        var value = Math.round(region.value).toLocaleString('en-US');
+        var share = region.w.toFixed(1) + '%';
+        metric.textContent = '$' + value + ' · ' + share;
+        button.title = '$' + value + ' invested · ' + share + ' of holdings';
+      } else {
+        metric.textContent = region.avg == null ? region.n + ' symbols' : (region.ext ? '24H ' : '') + pct(region.avg);
+        button.title = region.n + ' symbols · ' + (region.ext ? '24H average ' : 'Average ') + pct(region.avg) + ' · ' + region.up + ' up / ' + region.dn + ' down';
+      }
+    });
+    if (track) updateScrollButtons();
   });
 
   // Sector panel.
-  var panel = $('#cmd27-sector'), list = $('#cmd27-sector-list');
+  var panel = $('#cmd27-sector'), list = $('#cmd27-sector-list'), focused = null;
+  var mapLink = $('#cmd27-sector-map'), empty = $('#cmd27-sector-empty');
+  var mapUrl = mapLink && mapLink.href;
   var orbitSet = {};
   document.addEventListener('cmd27:orbit', function (e) { orbitSet = {}; ((e.detail && e.detail.tickers) || []).forEach(function (t) { orbitSet[t] = 1; }); });
   document.addEventListener('cmd27:sector', function (e) {
     var d = e.detail;
-    focused = d ? d.key : null;
-    if (dock) Array.prototype.forEach.call(dock.querySelectorAll('[data-sector]'), function (b) { b.classList.toggle('is-on', b.getAttribute('data-sector') === focused); });
+    focused = d ? d.code : null;
+    sectorButtons.forEach(function (button) {
+      button.setAttribute('aria-pressed', button.dataset.sectorCode === focused ? 'true' : 'false');
+    });
     if (!panel) return;
     if (globeBox) globeBox.classList.toggle('has-sector', !!d);
     if (!d) { panel.hidden = true; return; }
     panel.hidden = false;
     $('#cmd27-sector-name').textContent = d.name;
-    var avg = $('#cmd27-sector-avg'); avg.textContent = (d.ext ? '24H ' : '') + pct(d.avg) + ' avg'; avg.className = tone(d.avg);
+    var avg = $('#cmd27-sector-avg');
+    avg.textContent = d.avg == null ? '' : (d.ext ? '24H ' : '') + pct(d.avg) + ' avg';
+    avg.className = tone(d.avg);
+    var destination = new URL(mapUrl);
+    destination.searchParams.set(d.code === 'pending' ? 'view' : 'sector', d.code === 'pending' ? 'coverage' : d.code);
+    destination.hash = 'industry-results';
+    mapLink.href = destination.href;
+    empty.hidden = d.rows.length > 0;
+    empty.textContent = d.portfolio ? 'No holdings in this sector.' : 'No symbols on the market tape in this sector.';
     list.innerHTML = '';
     d.rows.forEach(function (r, i) {
       var li = document.createElement('li'); li.setAttribute('data-ticker', r.symbol);
@@ -1023,7 +1058,11 @@
   if (seg) seg.addEventListener('click', function (e) {
     var b = e.target.closest('[data-mode]'); if (b) setMode(b.getAttribute('data-mode'));
   });
-  try { if (localStorage.getItem(KEY) === 'portfolio') setMode('portfolio', true); } catch (e) {}
+  try {
+    if (!new URLSearchParams(location.search).has('sector') && localStorage.getItem(KEY) === 'portfolio') {
+      setMode('portfolio', true);
+    }
+  } catch (e) {}
 
   // Full screen: the globe fills the screen (the real Fullscreen API where the
   // browser has it, a fixed overlay everywhere else). Esc, F or ⛶ exits.

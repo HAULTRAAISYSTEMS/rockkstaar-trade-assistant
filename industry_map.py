@@ -7,34 +7,35 @@ from globe_sectors import SECTOR_NAMES
 def build_map(classifications, *, view="", sector="", industry="", query="", page=1):
     grouped = defaultdict(lambda: defaultdict(list))
     missing = []
-    for ticker, row in sorted(classifications.items()):
+    for _, row in sorted(classifications.items()):
         if row["sector"]:
             grouped[row["sector"]][row["industry"]].append(row)
         else:
             missing.append(row)
 
+    total = len(classifications)
     sectors = []
-    for name, industries in grouped.items():
+    for tone, (code, name) in enumerate(SECTOR_NAMES.items()):
+        industries = grouped.get(name, {})
         count = sum(map(len, industries.values()))
-        sectors.append({"name": name, "count": count, "industries": industries})
+        sectors.append(dict(code=code, name=name, count=count, industries=industries, tone=tone,
+                            share=count * 100 / total if total else 0))
     sectors.sort(key=lambda item: (-item["count"], item["name"].casefold()))
-    total = sum(item["count"] for item in sectors) + len(missing)
-    tones = dict(zip(SECTOR_NAMES.values(), range(len(SECTOR_NAMES))))
-    for item in sectors:
-        item.update(share=item["count"] * 100 / total, tone=tones[item["name"]])
 
-    selected = next((item for item in sectors if item["name"] == sector), None)
+    selected = next((item for item in sectors if sector in (item["code"], item["name"])), None)
     if view not in {"all", "coverage"}:
-        view = "sector" if sectors else "coverage"
-        if sectors and selected is None:
-            selected = sectors[0]
+        if selected or grouped:
+            view = "sector"
+            selected = selected or sectors[0]
+        else:
+            view = "coverage"
     selected = selected if view == "sector" else None
     industry = industry if selected and industry in selected["industries"] else ""
     search_words = query.casefold().split()
     sections = []
     if view == "coverage":
         rows = sorted(missing, key=lambda row: (not row["industry"], row["ticker"]))
-        sections = [{"name": "Missing sector", "rows": rows}]
+        sections = [{"name": "Pending classification", "rows": rows}]
     else:
         visible_sectors = [selected] if selected else sectors
         for item in visible_sectors:
@@ -65,7 +66,8 @@ def build_map(classifications, *, view="", sector="", industry="", query="", pag
             visible.append({**section, "count": count,
                             "rows": section["rows"][max(0, offset - position):end - position]})
         position += count
-    return dict(sectors=sectors, total=total, missing=len(missing), mapped=total - len(missing),
+    return dict(sectors=sectors, active_groups=len(grouped), total=total,
+                missing=len(missing), mapped=total - len(missing),
                 sections=visible, result_count=result_count, page=page, pages=pages,
                 first=offset + 1, last=min(end, result_count),
                 view=view, selected=selected, industry=industry, query=query)

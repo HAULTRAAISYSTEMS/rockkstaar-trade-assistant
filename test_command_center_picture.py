@@ -259,7 +259,7 @@ def test_centerpiece_globe_fullscreen_and_edit_mode():
     """Bigger globe spanning the hero, a full-screen mode, and the orbit ×
     only while editing."""
     css = (ROOT / "static/css/command_center_picture.css").read_text(encoding="utf-8")
-    assert "grid-column: 1 / -1; grid-row: 1; height: 800px" in css
+    assert "grid-column: 1 / -1; grid-row: 2; height: 800px" in css
     assert ".cmd27 .cmd27-hero__globe.is-full { position: fixed !important" in css
     assert ".cmd27-chip__x { display: none; }" in css
     assert ".cmd27-orbit.is-editing .cmd27-chip__x { display: block" in css
@@ -499,7 +499,7 @@ def test_my_portfolio_view_has_summary_ring_and_warning():
     assert "cmd27-alloc" in js and "mids ? mids[i]" not in js and "mids && !narrow ? mids[i]" in js
     assert "function holdingRows(q)" in js and "__cmd27Zones" in js and "__cmd27Alerts" in js
     # Sector pills show your money in portfolio view.
-    assert "r.pm && typeof r.value === 'number'" in js
+    assert "if (data.portfolio)" in js and "' of holdings'" in js
     # Phones: a 0×0 hero wrapper must not clip every chip to the top row.
     assert "if (hr.height > 0)" in js
 
@@ -512,3 +512,15 @@ def test_chip_card_is_a_labelled_table_without_a_native_tooltip():
     # The summary card and orbit bar swap by style, since [hidden] loses to display rules.
     assert "psum.style.display = isP ? '' : 'none'" in js
     assert "(hover: none) { .cmd27-chip .cmd27-chip__pop { display: none; } }" in css
+
+
+
+def test_globe_dock_exposes_all_sectors_even_without_pins(client):
+    from globe_sectors import SECTOR_NAMES
+
+    html = client.get("/?sector=XLP").get_data(as_text=True)
+    dock = html.split('id="cmd27-dock"', 1)[1].split("</nav>", 1)[0]
+    assert 'data-initial-sector="XLP"' in dock
+    assert all(f'data-sector-code="{code}"' in dock for code in SECTOR_NAMES)
+    assert dock.index('data-sector-code="XLP"') < dock.index('data-sector-code="XLC"') < dock.index('data-sector-code="XLY"')
+    assert 'id="cmd27-sector-map"' in html
