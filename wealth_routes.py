@@ -1084,6 +1084,46 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             wealth_store.save_roadmap(user_id, data)
         return data
 
+    @bp.route("/wealth/legacy", methods=["GET", "POST"])
+    def legacy_page():
+        from database import get_user_setting, set_user_setting
+        import json
+
+        user_id = uid()
+        current = owned(user_id, request.args.get("p"))
+        defaults = {"other_assets": "", "debts": "", "years": "20", "growth": "5", "target": ""}
+        key = f"wealth_legacy_plan:{current['id'] if current else 'all'}"
+        try:
+            saved_plan = json.loads(get_user_setting(user_id, key, "{}"))
+        except (TypeError, ValueError):
+            saved_plan = {}
+        plan = {**defaults, **saved_plan} if isinstance(saved_plan, dict) else defaults.copy()
+        error = None
+        if request.method == "POST":
+            plan = {key: request.form.get(key, "").strip()[:24] for key in defaults}
+            parsed = {key: _num(value) for key, value in plan.items()}
+            asset_keys = ("other_assets", "debts")
+            if (not all(parsed[field] is not None and 0 <= parsed[field] <= 1_000_000_000_000
+                        for field in asset_keys)
+                    or (plan["target"] and (parsed["target"] is None or not 0 <= parsed["target"] <= 1_000_000_000_000))
+                    or parsed["years"] not in range(1, 61) or parsed["growth"] is None
+                    or not -50 <= parsed["growth"] <= 30):
+                error = "Enter nonnegative amounts, 1–60 whole years and a growth rate from −50% to 30%."
+            else:
+                set_user_setting(user_id, key, json.dumps(plan))
+                return redirect(url_for("wealth.legacy_page", p=current["id"] if current else None, saved=1))
+        payload = performance_payload(user_id, current, "all", balance_only=True)
+        position = payload.get("position") or {}
+        investment = _num(position.get("value"))
+        assets, debts = _num(plan["other_assets"]), _num(plan["debts"])
+        net = investment + assets - debts if investment is not None and assets is not None and debts is not None else None
+        projection = None
+        if net is not None and not error:
+            projection = investment * (1 + float(plan["growth"]) / 100) ** int(float(plan["years"])) + assets - debts
+        return render_template("wealth_legacy.html", current=current, plan=plan, error=error,
+                               investment=investment, net=net, projection=projection, target=_num(plan["target"]),
+                               saved=request.args.get("saved") == "1", as_of=(payload.get("sync", {}).get("as_of") or [None])[-1])
+
     @bp.get("/wealth/roadmap")
     def roadmap_page():
         user_id = uid()
@@ -2384,7 +2424,15 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         import wealth_portfolio_intelligence as intelligence
         classifications = {t: intelligence.classify(t, (sectors_lookup.get(t) or (None,))[0]) for t in state["holdings"]}
         result["exposure"] = intelligence.exposure(state, classifications)
-        result["allocation_plans"] = intelligence.split_options(amount, result["rows"])
+        existing_cash = bool(d.get("existing_cash"))
+        reserve = max(0, _num(d.get("cash_reserve")) or 0)
+        denominator = result["portfolio_value"] + (0 if existing_cash else amount)
+        sector_room = {sector: max(0, denominator * sector_limit / 100 - value)
+                       for sector, value in state["sectors"].items()}
+        budget = min(amount, max(0, (state.get("cash") or 0) - reserve)) if existing_cash else max(0, amount - reserve)
+        result["allocation_plans"] = intelligence.split_options(
+            amount, result["rows"], budget=budget, sector_room=sector_room)
+        result["allocation_budget"] = round(budget, 2)
         result["data_quality"] = intelligence.quality_monitor(candidates, state)
         import wealth_etf_lookthrough as etf_lookthrough
         fund_snapshots = etf_lookthrough.load_snapshots(state["holdings"])

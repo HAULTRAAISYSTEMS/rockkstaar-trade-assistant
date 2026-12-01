@@ -6,6 +6,7 @@
 {% block content %}
 <div class="wa">
 {{ wa.head('next', 'Next Dollar', 'Where should the next dollar go? Rank finds the single best place, Split spreads it within your limits, Journal records why. Holding cash is always an option.', portfolios, current, with_all=False) }}
+<p class="wa-note"><a href="{{ url_for('trading_lab_page') }}">Open Trading Lab</a> to test a trading rule separately from a capital allocation plan.</p>
 {% if not portfolios %}
 <section class="wa-card wa-empty"><h2>Create a portfolio first</h2>{{ wa.create_portfolio(quick_start, kinds) }}</section>
 {% else %}

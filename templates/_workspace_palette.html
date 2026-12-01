@@ -1,0 +1,52 @@
+<dialog id="workspace-search" class="workspace-search" aria-labelledby="workspace-search-title" data-user="{{ session.get('user_id', 'local') }}">
+  <div class="workspace-search-head"><div><h2 id="workspace-search-title">Search Tradestaar</h2></div><button type="button" id="workspace-search-close" aria-label="Close search">×</button></div>
+  <label class="workspace-mode-choice">Workspace mode <select id="workspace-mode">
+    <option value="trade">Trading</option><option value="invest">Investing</option><option value="research">Research</option><option value="legacy">Legacy</option>
+  </select></label>
+  <label for="workspace-query" class="workspace-input-label">Company ticker or tool name</label>
+  <input id="workspace-query" type="search" placeholder="Try AMD, Seven Checks, calendar…" autocomplete="off" maxlength="60">
+  <div id="workspace-results" class="workspace-results">
+    <a id="workspace-ticker" href="{{ url_for('research_page') }}" data-research-url="{{ url_for('research_page') }}" hidden><span>COMPANY</span><strong></strong><small>Open financials, filings and valuation →</small></a>
+    <div id="workspace-company-results" class="workspace-company-results"></div>
+    {% for endpoint, title, description, mode in [
+      ('liquidity_page', 'Command Center', 'Market briefing and what changed', 'trade'),
+      ('terminal', 'Terminal', 'Charts, watchlists and trade planning', 'trade'),
+      ('trading_lab_page', 'Trading Lab', 'Backtest strategies after fill costs', 'trade'),
+      ('setup_pipeline', 'Setup Pipeline', 'Ranked trade setups', 'trade'),
+      ('trade_tools.gate_page', 'Pre-Trade Gate', 'Validate and size a setup', 'trade'),
+      ('trade_tools.guardian_page', 'Position Guardian', 'Monitor positions and stops', 'trade'),
+      ('watchlists_page', 'Watchlists', 'Follow tickers and manage alerts', 'trade'),
+      ('earnings_center', 'Earnings Center', 'Upcoming releases and actual EPS', 'research'),
+      ('catalyst_calendar', 'Catalyst Calendar', 'Economic events and earnings', 'research'),
+      ('intel', 'Market Intel', 'News, heat map and market movers', 'research'),
+      ('macro_page', 'Macro & Liquidity', 'Rates, Fed liquidity and market context', 'research'),
+      ('smart_money', 'Smart Money', 'Insiders, funds and Congress', 'research'),
+      ('industry_map', 'Industry Map', 'Sectors and industries in your watchlists', 'research'),
+      ('research_page', 'Company Research', 'Financials, filings, valuation and thesis', 'research'),
+      ('fundamentals_page', 'Seven Checks', 'Read and grade the latest quarter', 'research'),
+      ('wealth.committee_page', 'Investment Committee', 'Compare evidence and investment theses', 'research'),
+      ('live_research.feed', 'Live Research', 'News and source-backed research', 'research'),
+      ('research_memory.notebook', 'Research Notes', 'Saved notes and theses', 'research'),
+      ('wealth.dashboard', 'Portfolio Overview', 'Brokerage balances, holdings and allocation', 'invest'),
+      ('wealth.performance_page', 'Performance', 'Returns, benchmarks and capital flows', 'invest'),
+      ('wealth.ledger_page', 'Transactions', 'Ledger, CSV import and transfer review', 'invest'),
+      ('wealth.next_dollar_page', 'Next Dollar', 'Compare capital deployment plans', 'invest'),
+      ('wealth.risk_page', 'Risk Center', 'Concentration, correlation and stress tests', 'invest'),
+      ('wealth.lab_page', 'Cost Basis Lab', 'Explore the impact of a purchase', 'invest'),
+      ('wealth.research_list_page', 'M.C.F.F. Buy Zones', 'Your value research watchlist', 'invest'),
+      ('schwab_account', 'Schwab Accounts', 'Account sync and preferences', 'invest'),
+      ('wealth.legacy_page', 'Legacy Center', 'Net worth and a long-term wealth target', 'legacy'),
+      ('wealth.roadmap_page', 'Millionaire Roadmap', 'Plan milestones and simulate growth', 'legacy'),
+      ('wealth.planner_page', 'Contributions', 'Contribution schedule and IRA limits', 'legacy'),
+      ('learn_review', 'Review Queue', 'Recall what you learned', ''),
+      ('learn_index', 'Learning Center', 'Build your market knowledge', ''),
+      ('browser_push.settings', 'Browser Alerts', 'Device push notifications and quiet hours', ''),
+      ('account', 'Account', 'Profile and settings', ''),
+      ('account_security', 'Account Security', 'Two-factor authentication', '')
+    ] %}
+    <a href="{{ url_for(endpoint, tab='quarter') if endpoint == 'fundamentals_page' else url_for(endpoint) }}" data-workspace-destination data-mode="{{ mode }}"><strong>{{ title }}</strong><small>{{ description }}</small></a>
+    {% endfor %}
+  </div>
+  <p id="workspace-empty" hidden>No matching tool. For a company, enter its ticker symbol.</p>
+  <p class="workspace-search-help">↑ ↓ to navigate <span>Enter to open · Esc to close</span></p>
+</dialog>

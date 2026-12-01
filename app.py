@@ -10236,6 +10236,70 @@ def _add_watchlist_earnings(rows: list, tickers) -> list:
         row["days_away"], row["date"], _minutes_of_day(row["time"]), row["title"]))
 
 
+@app.route("/earnings")
+def earnings_center():
+    tracked, watchlist_name = _command_watchlist()
+    scope = "all" if request.args.get("scope") == "all" else "watchlist"
+    try:
+        summary = _intel.get_intel_summary() or {}
+    except Exception:
+        summary = {}
+    rows = _add_watchlist_earnings(_build_catalyst_calendar(summary, tracked), tracked)
+    import earnings_strip
+    if scope == "all":
+        rows = [{**row, "on_watchlist": True} for row in rows]
+    events = earnings_strip.build_strip(rows, _et_now(), window=14, limit=200, one_per_symbol=False)
+    return render_template("earnings_center.html", events=events, scope=scope, watchlist_name=watchlist_name,
+                           saved_on=(summary.get("earnings_debug") or {}).get("stale_fallback"))
+
+
+@app.route("/industry-map")
+def industry_map():
+    tracked = set(get_user_tracked_tickers(current_user_id()) or [])
+    groups = {}
+    for stock in sorted(get_all_stock_data(), key=lambda row: row["ticker"]):
+        ticker = stock["ticker"]
+        if ticker not in tracked:
+            continue
+        sector = stock.get("company_sector") or "Unclassified sector"
+        industry = stock.get("company_industry") or "Unclassified industry"
+        industries = groups.setdefault(sector, {})
+        industries.setdefault(industry, []).append(ticker)
+    return render_template("industry_map.html", groups=groups, unmapped=sorted(tracked - {
+        ticker for industries in groups.values() for tickers in industries.values() for ticker in tickers}))
+
+
+@app.route("/trading-lab", methods=["GET", "POST"])
+def trading_lab_page():
+    import trading_lab
+
+    inputs = dict(ticker="SPY", strategy="trend", sessions="252", capital="10000", cost_bps="10")
+    result, error, provider = None, None, None
+    if request.method == "POST":
+        inputs = {key: request.form.get(key, default).strip()[:24] for key, default in inputs.items()}
+        inputs["ticker"] = inputs["ticker"].upper()
+        try:
+            ticker, strategy = inputs["ticker"], inputs["strategy"]
+            if not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,9}", ticker) or strategy not in trading_lab.STRATEGIES:
+                raise ValueError("Enter a valid symbol and strategy.")
+            capital, cost = float(inputs["capital"]), float(inputs["cost_bps"])
+            sessions = int(inputs["sessions"])
+            if not 100 <= capital <= 10_000_000 or not 0 <= cost <= 500 or sessions not in (63, 126, 252, 504):
+                raise ValueError("Use a supported period, $100 to $10 million of capital, and 0–500 bps per fill.")
+            from market_data import fetch_chart_bars
+            period = "1y" if sessions <= 126 else "2y" if sessions == 252 else "5y"
+            bars, meta = fetch_chart_bars(ticker, "1d", period)
+            provider = meta.get("provider")
+            result = trading_lab.simulate(bars or {}, strategy, capital, cost, _et_now().date(), sessions)
+        except (ValueError, OverflowError) as exc:
+            error = str(exc)
+        except Exception:
+            logger.exception("Trading Lab data unavailable")
+            error = "Daily bars are unavailable for this symbol right now."
+    return render_template("trading_lab.html", inputs=inputs, strategies=trading_lab.STRATEGIES,
+                           result=result, error=error, provider=provider)
+
+
 @app.route("/calendar")
 def catalyst_calendar():
     """Mobile-first earnings and economic catalyst calendar."""
@@ -10554,7 +10618,7 @@ def _command_center_context() -> dict:
     feed is cold is worse than one that renders with a gap in it.
     """
     context = {"week": [], "news": [], "setups": [], "watchlist": [], "earn_strip": [],
-               "watchlist_name": "", "pulse": {}, "next_up": None, "sector_map": {},
+               "watchlist_name": "", "pulse": {}, "next_up": None, "next_macro": None, "sector_map": {},
                "globe_markets": {}, "globe_scores": {},
                "story": None, "story_note": "",
                "news_refreshing": False, "news_note": "", "research_digest": {
@@ -10626,6 +10690,8 @@ def _command_center_context() -> dict:
     try:
         rows = _build_catalyst_calendar(summary, tickers)
         upcoming = [r for r in rows if _calendar_event_is_upcoming(r)]
+        context["next_macro"] = next((r for r in upcoming if r["kind"] == "ECONOMIC"
+                                      and r["impact"] == "HIGH"), None)
         # The earnings strip: your reports in the next few days, including
         # today's once they're out (upcoming drops those), with the result.
         try:
@@ -11438,7 +11504,14 @@ def macro_page():
     scrolling past every morning, so it has its own page and the command
     centre carries the headline.
     """
-    return render_template("macro.html")
+    try:
+        summary = _intel.get_intel_summary() or {}
+        upcoming = [row for row in _build_catalyst_calendar(summary)
+                    if row["kind"] == "ECONOMIC" and row["impact"] == "HIGH"
+                    and _calendar_event_is_upcoming(row)][:4]
+    except Exception:
+        upcoming = []
+    return render_template("macro.html", upcoming_releases=upcoming)
 
 
 @app.route("/api/liquidity/status")

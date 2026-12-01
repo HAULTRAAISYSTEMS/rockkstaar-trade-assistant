@@ -207,9 +207,10 @@ def test_workspace_links_and_accessible_search_render(client, monkeypatch):
     sign_in(client, USER)
     monkeypatch.setattr(server, "get_user_by_id", lambda _: USER)
     with server.app.test_request_context("/opportunity"):
-        html = server.render_template("_workspace_search.html")
+        html = server.render_template("_workspace_search.html") + server.render_template("_workspace_palette.html")
     assert 'id="workspace-search"' in html and 'aria-labelledby="workspace-search-title"' in html
     assert '/fundamentals?tab=quarter' in html and '/notifications' in html
+    assert '/trading-lab' in html and '/wealth/legacy' in html and 'id="workspace-mode"' in html
 
 
 def test_smart_watchlist_tolerates_missing_scores():

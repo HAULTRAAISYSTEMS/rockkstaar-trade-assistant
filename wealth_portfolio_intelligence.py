@@ -5,7 +5,7 @@ constituent weights from a trusted dated source; absent data is unclassified.
 """
 from __future__ import annotations
 from datetime import date, datetime, timezone
-from math import isfinite
+from math import floor, isfinite
 
 ETF_TICKERS = {"VOO", "VTI", "SCHD", "GLD", "GLDM", "SGOV", "SPCK"}
 KNOWN_INDUSTRY = {"KLAC": ("Semiconductor equipment", "Semiconductors"),
@@ -84,30 +84,36 @@ def exposure(state, classifications):
                       "Unverified ETFs are excluded from sector and thematic totals, not assigned to Technology."]}
 
 
-def split_options(amount, rows):
-    """Illustrative, no-order plans. Only fully eligible candidates can be deployed."""
+def split_options(amount, rows, *, budget=None, sector_room=None):
+    """Compare eligible plans without exceeding a shared cash or sector budget."""
     amount = float(amount)
-    eligible = [r for r in rows if r.get("eligible") and r.get("max_allocation") is not None
-                and r["max_allocation"] > 0]
-    eligible.sort(key=lambda r: (-(r.get("score") or 0), r["ticker"]))
-    def plan(name, allocations):
+    budget = max(0, min(amount, amount if budget is None else budget))
+    eligible = sorted(
+        (r for r in rows if r.get("eligible") and (r.get("max_allocation") or 0) > 0),
+        key=lambda r: (-(r.get("score") or 0), r["ticker"]),
+    )
+
+    def plan(name, candidates):
+        remaining = budget
+        room = dict(sector_room or {})
+        allocations = {}
+        for row in candidates:
+            sector = row.get("sector")
+            ceiling = min(remaining, row["max_allocation"], room.get(sector, remaining))
+            dollars = floor(max(0, ceiling) * 100 + 1e-8) / 100
+            if dollars <= 0:
+                continue
+            allocations[row["ticker"]] = dollars
+            remaining = round(remaining - dollars, 2)
+            if sector in room:
+                room[sector] = max(0, room[sector] - dollars)
         deployed = round(sum(allocations.values()), 2)
         return {"name": name, "allocations": allocations, "deployed": deployed,
                 "cash_remaining": round(amount - deployed, 2)}
-    plans = [plan("Hold cash", {})]
-    if eligible:
-        first = eligible[0]
-        plans.append(plan("Single candidate", {first["ticker"]: round(min(amount, first["max_allocation"]), 2)}))
-        remaining = amount
-        split = {}
-        for r in eligible:
-            use = round(min(remaining, r["max_allocation"]), 2)
-            if use > 0:
-                split[r["ticker"]] = use
-                remaining = round(remaining - use, 2)
-            if remaining <= 0:
-                break
-        plans.append(plan("Split across eligible candidates", split))
+
+    plans = [plan("Hold cash", ())]
+    if eligible and budget >= 0.01:
+        plans.extend((plan("Single candidate", eligible[:1]), plan("Split across eligible candidates", eligible)))
     return plans
 
 

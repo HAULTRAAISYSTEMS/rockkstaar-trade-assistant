@@ -113,3 +113,8 @@ body::before { opacity: .05; }
 .market-tape-freshness{display:inline-flex;align-items:center;gap:7px;padding:5px 10px;border:1px solid rgba(var(--cc-accent-rgb, 244,202,110),.22);border-radius:999px;background:rgba(9,13,19,.91);color:#c4cbd4;font:10px/1.3 var(--font-mono,monospace);white-space:nowrap}
 .market-tape-freshness.is-stale{color:#f3c26c;border-color:rgba(243,194,108,.45)}
 @media(max-width:700px){.market-tape-freshness{font-size:9px}}
+
+.workspace-mode-button { min-height: 44px; padding: 6px 9px; border: 1px solid var(--workspace-line); border-radius: 8px; background: #101c2a; cursor: pointer; }
+.workspace-mode-choice { display: flex; flex-wrap: wrap; align-items: center; gap: 9px; margin-bottom: 12px; color: #bfd4e7; }
+.workspace-mode-choice select { min-height: 44px; padding: 0 8px; color: #edf7ff; background: #102236; border: 1px solid #3a576e; border-radius: 8px; }
+.workspace-company-results { display: contents; }

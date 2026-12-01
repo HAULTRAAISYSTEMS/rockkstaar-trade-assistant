@@ -1,11 +1,11 @@
-"""Earnings strip: one slim line on the Command Center for YOUR reports.
+"""Normalize dated earnings for the Command Center strip and Earnings Center.
 
-Only companies on your watchlist, only when they report within a few
-trading days, at most five. Each item knows where it stands:
+The default strip displays up to five watchlist symbols within three calendar
+days. The center can expand the window and keep distinct dates per symbol.
 
-  soon      reports in 1-3 days            plain
-  today     reports today, not yet         gold pulse
-  live      inside its release window      red LIVE dot
+  soon      reports after today
+  today     reports today, EPS pending
+  live      inside its scheduled release window
             (before the open 4:00-9:30 ET, or after the close 4:00-8:00 PM ET)
   reported  the actual EPS is in           beat / miss / in line vs the estimate
 
@@ -15,6 +15,7 @@ either is missing the item shows the date and nothing is guessed.
 from __future__ import annotations
 
 from datetime import date, datetime
+from math import isfinite
 
 WINDOW_DAYS = 3
 LIMIT = 5
@@ -24,7 +25,8 @@ _RANK = {"live": 0, "reported": 1, "today": 2, "soon": 3}
 
 def _num(v):
     try:
-        return None if v is None or v == "" else float(v)
+        number = float(v)
+        return number if isfinite(number) else None
     except (TypeError, ValueError):
         return None
 
@@ -65,7 +67,7 @@ def _result(actual, est):
     return verdict, f"{label} · EPS ${actual:,.2f} vs ${est:,.2f}"
 
 
-def build_strip(rows, now_et: datetime, window: int = WINDOW_DAYS, limit: int = LIMIT) -> list[dict]:
+def build_strip(rows, now_et: datetime, window: int = WINDOW_DAYS, limit: int = LIMIT, *, one_per_symbol: bool = True) -> list[dict]:
     """Strip items from the catalyst calendar rows (see app._build_catalyst_calendar)."""
     out, seen = [], set()
     for r in rows or []:
@@ -73,21 +75,26 @@ def build_strip(rows, now_et: datetime, window: int = WINDOW_DAYS, limit: int = 
             continue
         t = str(r.get("ticker") or "").upper()
         try:
-            days = int(r.get("days_away"))
-        except (TypeError, ValueError):
+            event_date = date.fromisoformat(str(r.get("date") or "")[:10])
+        except ValueError:
             continue
-        if not t or t in seen or days < 0 or days > window:
+        days = (event_date - now_et.date()).days
+        if not t or days < 0 or days > window:
             continue
-        seen.add(t)
+        key = t if one_per_symbol else (t, event_date)
+        if key in seen:
+            continue
+        seen.add(key)
         code = str(r.get("time_code") or "").lower()
         actual, est = _num(r.get("eps_actual")), _num(r.get("eps_est"))
         state = _state(days, code, actual, now_et)
         verdict, result = _result(actual, est) if state == "reported" else (None, None)
         out.append({
-            "ticker": t, "days": days, "date": r.get("date"),
+            "ticker": t, "days": days, "date": event_date.isoformat(),
+            "month": event_date.strftime("%b"), "day": event_date.day,
             "when": _when(days, r.get("date") or ""), "session": _SESSION.get(code, ""),
             "state": state, "verdict": verdict, "result": result,
-            "eps_est": est, "provisional": bool(r.get("date_provisional")),
+            "eps_est": est, "eps_actual": actual, "provisional": bool(r.get("date_provisional")),
         })
     out.sort(key=lambda e: (_RANK[e["state"]], e["days"], 0 if e["session"] == "before open" else 1, e["ticker"]))
     return out[:limit]

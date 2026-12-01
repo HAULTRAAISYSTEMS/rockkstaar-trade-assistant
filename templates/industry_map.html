@@ -1,0 +1,24 @@
+{% extends "base.html" %}
+{% block title %}Industry Map — Tradestaar{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/apex_workspaces.css') }}">{% endblock %}
+{% block content %}
+<div class="apex-page">
+  <header class="apex-heading"><h1>Industry Map</h1><p>See how your tracked companies cluster by sector and industry. Counts reflect symbols in your watchlists.</p></header>
+  <nav class="apex-links" aria-label="Industry tools"><a href="{{ url_for('watchlists_page') }}">Manage watchlists</a><a href="{{ url_for('wealth.risk_page') }}">Portfolio exposure</a></nav>
+  <div class="apex-grid">
+  {% for sector, industries in groups|dictsort %}
+    <section class="apex-card">
+      <h2>{{ sector }}</h2>
+      {% for industry, tickers in industries|dictsort %}
+        <h3>{{ industry }} <small>{{ tickers|length }}</small></h3>
+        <div class="apex-links">{% for ticker in tickers %}<a href="{{ url_for('research_page', ticker=ticker) }}">{{ ticker }}</a>{% endfor %}</div>
+      {% endfor %}
+    </section>
+  {% endfor %}
+  {% if unmapped %}<section class="apex-card"><h2>Profiles unavailable</h2><div class="apex-links">
+    {% for ticker in unmapped %}<a href="{{ url_for('research_page', ticker=ticker) }}">{{ ticker }}</a>{% endfor %}
+  </div></section>{% endif %}
+  {% if not groups and not unmapped %}<section class="apex-card"><h2>No tracked companies yet</h2><a href="{{ url_for('watchlists_page') }}">Add symbols to a watchlist</a></section>{% endif %}
+  </div>
+</div>
+{% endblock %}

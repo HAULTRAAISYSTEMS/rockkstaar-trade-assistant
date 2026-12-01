@@ -132,7 +132,7 @@ class TestOneColdFeedIsAGapNotAnErrorPage:
         with web_app.app.test_request_context("/opportunity"):
             context = legacy._command_center_context()
         assert set(context) == {"week", "news", "setups", "watchlist",
-                                "watchlist_name", "pulse", "next_up", "story",
+                                "watchlist_name", "pulse", "next_up", "next_macro", "story",
                                 "story_note", "sector_map",
                                 "globe_markets", "globe_scores",
                                 "news_refreshing", "news_note", "research_digest",

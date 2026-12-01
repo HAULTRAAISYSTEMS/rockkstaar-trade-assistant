@@ -879,35 +879,51 @@ html.cc27 .liq-page.cmd27 .cmd27-nx--in .nx-list { display: flex !important; fle
 @keyframes cmd27-swap-t { 0% { transform: translateY(0); opacity: 1; } 30% { transform: translateY(-8px); opacity: 0; } 31% { transform: translateY(8px); opacity: 0; } 70% { transform: translateY(0); opacity: 1; } }
 @media (prefers-reduced-motion: reduce) { .cmd27-mdot, .cmd27-m.is-swap, .cmd27-m.is-swap strong { animation: none; } }
 
-/* Earnings strip: one slim line for your stocks' reports */
+/* Watchlist earnings strip. Each breakpoint displays complete cards. */
 html[data-earn-strip="0"] .es { display: none; }
-.es { display: flex; align-items: center; gap: 12px; margin: 0 0 14px; padding: 7px 10px 7px 8px; border-radius: 14px;
-  border: 1px solid rgba(245, 196, 81, .28); background: linear-gradient(90deg, rgba(245, 196, 81, .10), rgba(8, 16, 32, .55) 40%);
-  backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); overflow: hidden; }
-.es-tag { flex: none; display: inline-flex; align-items: center; gap: 7px; padding: 4px 10px; border-radius: 999px;
-  font: 800 10.5px var(--font-mono, ui-monospace, monospace); letter-spacing: .12em; text-transform: uppercase; color: #1a1204;
-  background: linear-gradient(90deg, #ffd166, #f5c451); box-shadow: 0 0 14px rgba(245, 196, 81, .35); }
-.es-tag i { width: 6px; height: 6px; border-radius: 50%; background: #1a1204; }
-.es-track { flex: 1; min-width: 0; display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
-.es-track::-webkit-scrollbar { display: none; }
-.es-item { flex: none; display: inline-flex; align-items: center; gap: 8px; padding: 5px 11px; border-radius: 10px; text-decoration: none;
-  color: #c9d6e6; font: 600 12.5px var(--font-ui, inherit); white-space: nowrap; border: 1px solid rgba(255, 255, 255, .08); background: rgba(255, 255, 255, .03); }
-.es-item:hover { border-color: rgba(56, 220, 255, .45); }
-.es-item b { font: 800 13px var(--font-mono, ui-monospace, monospace); color: #f2f6fb; letter-spacing: .04em; }
-.es-when small { color: #8fa3bd; }
-.es-item.is-today { border-color: rgba(245, 196, 81, .55); animation: es-gold 2.4s ease-in-out infinite; }
-.es-item.is-live { border-color: rgba(255, 84, 112, .6); background: rgba(255, 84, 112, .08); }
-.es-live { display: inline-flex; align-items: center; gap: 5px; font: 800 9.5px var(--font-mono, ui-monospace, monospace); letter-spacing: .1em; color: #ff5470; }
-.es-live::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: #ff5470; animation: es-live 1.2s infinite; }
-.es-item em { font-style: normal; font-weight: 700; }
-.es-item em.is-beat { color: #22e39a; } .es-item em.is-miss { color: #ff5470; } .es-item em.is-inline { color: #f5c451; }
-.es-move { font: 800 12px var(--font-mono, ui-monospace, monospace); color: #c9d6e6; }
-.es-move.is-up { color: #22e39a; } .es-move.is-down { color: #ff5470; }
-.es-all { flex: none; color: #7fdcff; font: 700 12px var(--font-ui, inherit); text-decoration: none; }
-@keyframes es-gold { 0%, 100% { box-shadow: 0 0 0 0 rgba(245, 196, 81, 0); } 50% { box-shadow: 0 0 14px 0 rgba(245, 196, 81, .35); } }
-@keyframes es-live { 0% { box-shadow: 0 0 0 0 rgba(255, 84, 112, .6); } 70% { box-shadow: 0 0 0 6px rgba(255, 84, 112, 0); } 100% { box-shadow: 0 0 0 0 rgba(255, 84, 112, 0); } }
-@media (max-width: 640px) { .es { margin: 0 0 10px; padding: 6px 8px; gap: 8px; } .es-all { display: none; } .es-tag { padding: 3px 8px; } }
-@media (prefers-reduced-motion: reduce) { .es-item.is-today, .es-live::before { animation: none; } }
+.es {
+  margin: 0 0 14px; padding: 10px 12px 12px; border-radius: 15px;
+  background: linear-gradient(156deg, #13253aeb, #0a1426ef 60%); border: 1px solid #2a4059;
+}
+.es-head, .es-head > div { display: flex; align-items: baseline; justify-content: space-between; gap: .35rem .7rem; flex-wrap: wrap; }
+.es-head { margin-bottom: 7px; }
+.es-head h2 { margin: 0; color: #eff6ff; font: 700 1rem var(--font-ui, system-ui); }
+.es-head div > span { color: #acbfd4; font-size: .75rem; }
+.es-all { color: #91e5ff; font-weight: 700; font-size: .8rem; text-decoration: none; min-height: 44px; display: inline-flex; align-items: center; gap: .25rem; }
+.es-track { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; padding: 0; margin: 0; list-style: none; }
+.es-track > li { min-width: 0; }
+.es-item {
+  --es-accent: #88dffe;
+  display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 7px; height: 100%;
+  min-height: 66px; padding: 8px; border: 1px solid #2d465b; border-radius: 10px;
+  background: #0a192d; color: #d2e2f4; text-decoration: none;
+}
+.es-item:hover, .es-item:focus-visible { border-color: var(--es-accent); }
+.es-item.is-today, .es-item.is-live { --es-accent: #ffcf76; }
+.es-item.is-beat { --es-accent: #72e9b7; }
+.es-item.is-miss { --es-accent: #ffa1af; }
+.es-cal { display: grid; justify-items: center; align-content: center; width: 38px; min-height: 42px; border-radius: 8px; background: #162c42; }
+.es-cal small { color: var(--es-accent); font: 700 10px var(--font-mono, monospace); text-transform: uppercase; }
+.es-cal b { color: #fff; font: 750 16px var(--font-mono, monospace); }
+.es-body { display: grid; min-width: 0; gap: 3px; }
+.es-top { display: flex; align-items: baseline; flex-wrap: wrap; column-gap: 6px; }
+.es-top b { color: #f1f6ff; font: 750 13px var(--font-mono, monospace); }
+.es-status { color: var(--es-accent); font-size: .68rem; font-weight: 700; }
+.es-item em, .es-when, .es-move { font-size: .72rem; font-style: normal; overflow-wrap: anywhere; }
+.es-item em { color: var(--es-accent); }
+.es-move.is-up { color: #72e9b7; }
+.es-move.is-down { color: #ffa1af; }
+@media (max-width: 1120px) {
+  .es-track { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .es-track > li:nth-child(n+4) { display: none; }
+}
+@media (max-width: 720px) {
+  .es { padding: 8px; }
+  .es-track { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .es-track > li:nth-child(n+3) { display: none; }
+  .es-head > div { flex-direction: column; gap: 2px; }
+}
+@media (max-width: 360px) { .es-cal { width: 31px; } .es-item { padding: 6px; gap: 5px; } }
 
 /* Six-card portfolio strip; return card follows existing session colors. */
 .cmd27-m.cmd27-return{border-color:rgba(90,210,245,.5);box-shadow:inset 0 1px rgba(90,210,245,.14)}
@@ -1084,34 +1100,6 @@ html[data-earn-strip="0"] .es { display: none; }
 .cb-mv b { font: 800 13px var(--font-mono, monospace); color: #fff; } .cb-mv em { font: 700 12.5px var(--font-mono, monospace); font-style: normal; }
 @media (max-width: 760px) { .cb-heat { grid-template-columns: repeat(4, minmax(0, 1fr)); } .cb-macro { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 @media (max-width: 520px) { .cb-heat { grid-template-columns: repeat(3, minmax(0, 1fr)); } .cb-hold a { grid-template-columns: 52px 64px minmax(0, 1fr) auto; } .cb-hold .cb-mcff { display: none; } }
-
-/* ── Earnings tickets (top strip) — same language as the setup cards ───
-   Calendar tile · ticker · ☀ before open / ☾ after close · countdown.
-   Edge colour: upcoming cyan, today gold, live red, reported beat/miss. */
-.es { background: linear-gradient(180deg, rgba(10, 20, 38, .82), rgba(7, 14, 28, .86)); border: 1px solid rgba(120, 160, 210, .2);
-  -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); padding: 8px 10px; }
-.es-track { gap: 10px; padding: 2px; }
-.es-item { position: relative; overflow: hidden; gap: 10px; padding: 6px 12px 6px 14px; border-radius: 12px; border: 1px solid rgba(120, 160, 210, .22);
-  background: linear-gradient(180deg, rgba(16, 30, 52, .92), rgba(9, 18, 34, .94)); color: #dbe6f3; transition: transform .15s, border-color .15s; }
-.es-item:hover { transform: translateY(-2px); border-color: rgba(56, 220, 255, .55); }
-.es-item::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 4px; background: #38dcff; }
-.es-item.is-today::before { background: #f5c451; box-shadow: 0 0 12px rgba(245, 196, 81, .7); }
-.es-item.is-live::before { background: #ff5470; }
-.es-item.is-beat::before { background: #22e39a; } .es-item.is-miss::before { background: #ff5470; } .es-item.is-inline::before { background: #f5c451; }
-.es-cal { display: flex; flex-direction: column; align-items: center; justify-content: center; min-width: 38px; padding: 3px 4px 4px; border-radius: 8px;
-  background: rgba(56, 220, 255, .1); border: 1px solid rgba(56, 220, 255, .35); line-height: 1; }
-.es-cal small { font: 800 9px var(--font-mono, monospace); letter-spacing: .12em; color: #7ce8ff; }
-.es-cal b { font: 800 17px var(--font-mono, monospace); color: #fff; margin-top: 2px; }
-.es-item.is-today .es-cal { background: rgba(245, 196, 81, .14); border-color: rgba(245, 196, 81, .55); } .es-item.is-today .es-cal small { color: #f5c451; }
-.es-body { display: flex; flex-direction: column; gap: 1px; min-width: 0; }
-.es-top { display: inline-flex; align-items: center; gap: 6px; }
-.es-top b { font: 800 14px var(--font-mono, monospace); color: #fff; letter-spacing: .04em; }
-.es-sess { font-style: normal; font-size: 12px; color: #f5c451; }
-.es-when { font-size: 11.5px; color: #a9bad0; white-space: nowrap; }
-.es-count { font: 800 10px var(--font-mono, monospace); letter-spacing: .08em; padding: 3px 7px; border-radius: 99px; color: #7ce8ff;
-  border: 1px solid rgba(56, 220, 255, .4); background: rgba(56, 220, 255, .08); white-space: nowrap; }
-.es-item.is-today .es-count { color: #1a1204; background: #f5c451; border-color: #f5c451; }
-.es-tag { box-shadow: 0 0 14px rgba(245, 196, 81, .35); }
 
 /* ── One visual language for every list on the page ─────────────────────
    Each row is a glass tile with a coloured edge that means something —

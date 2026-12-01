@@ -1,5 +1,5 @@
 """Earnings strip: your reports in the next few days, then the result."""
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import earnings_strip as es
@@ -7,15 +7,15 @@ import earnings_strip as es
 ROOT = Path(__file__).parent
 
 
-def _row(t, days, code="amc", est=0.9, actual=None, watch=True, date="2026-12-01"):
+def _row(t, days, code="amc", est=0.9, actual=None, watch=True, day=None):
     return {"kind": "EARNINGS", "ticker": t, "days_away": days, "time_code": code, "eps_est": est,
-            "eps_actual": actual, "on_watchlist": watch, "date": date}
+            "eps_actual": actual, "on_watchlist": watch, "date": day or (date(2026, 12, 1) + timedelta(days=days)).isoformat()}
 
 
 def test_only_your_stocks_within_three_days_at_most_five():
     rows = [_row("CRWD", 2), _row("ZZZ", 0, watch=False), _row("FAR", 5),
             {"kind": "ECONOMIC", "title": "CPI", "days_away": 0}] + [_row(f"T{i}", 1) for i in range(6)]
-    out = es.build_strip(rows, datetime(2026, 11, 29, 10, 0))
+    out = es.build_strip(rows, datetime(2026, 12, 1, 10, 0))
     assert len(out) == 5 and "ZZZ" not in [e["ticker"] for e in out] and "FAR" not in [e["ticker"] for e in out]
 
 
@@ -38,7 +38,7 @@ def test_result_once_reported_and_nothing_guessed():
 
 
 def test_labels():
-    out = es.build_strip([_row("A", 0, "bmo"), _row("B", 1), _row("C", 3, date="2026-12-03")], datetime(2026, 11, 30, 21, 0))
+    out = es.build_strip([_row("A", 0, "bmo", day="2026-11-30"), _row("B", 1, day="2026-12-01"), _row("C", 3, day="2026-12-03")], datetime(2026, 11, 30, 21, 0))
     by = {e["ticker"]: e for e in out}
     assert by["A"]["when"] == "Today" and by["A"]["session"] == "before open"
     assert by["B"]["when"] == "Tomorrow" and by["C"]["when"] == "Thu Dec 3"

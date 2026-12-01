@@ -1,0 +1,36 @@
+.apex-page { max-width: 1180px; margin-inline: auto; color: #edf5ff; }
+.apex-heading { margin: 0 0 16px; }
+.apex-heading h1 { margin: 0 0 4px; font-size: clamp(1.8rem, 4vw, 3rem); }
+.apex-page p, .apex-page dt, .apex-page small { color: #aebfd3; }
+.apex-card { min-width: 0; padding: clamp(12px, 2vw, 20px); margin-bottom: 12px; border: 1px solid #284a60; border-radius: 14px; background: #0d1b2aee; }
+.apex-card h2 { margin: 0 0 8px; font-size: 1.13rem; }
+.apex-card h3 { margin: 12px 0 4px; font-size: .92rem; }
+.apex-form, .apex-grid, .apex-metrics { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 160px), 1fr)); gap: 12px; }
+.apex-grid { grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr)); }
+.apex-form label { display: grid; gap: 4px; font-size: .8rem; color: #bfd3e9; }
+.apex-form input, .apex-form select { min-height: 44px; width: 100%; padding: 6px 8px; font-size: 1rem; background: #07131f; color: #eaf5ff; border: 1px solid #38586c; border-radius: 8px; }
+.apex-action, .apex-links a { min-height: 44px; display: inline-flex; align-items: center; justify-content: center; padding: 5px 10px; border: 1px solid #388096; border-radius: 8px; background: #102537; color: #b8efff; font-weight: 650; text-decoration: none; cursor: pointer; }
+.apex-action { align-self: end; background: #0d444c; color: #e0fffb; }
+.apex-links { display: flex; gap: 7px; flex-wrap: wrap; margin-bottom: 10px; }
+.apex-links [aria-current="page"] { border-color: #8de7cb; color: #caffe9; }
+.apex-metrics dd { margin: 3px 0 0; font: 700 1.2rem var(--font-mono, monospace); }
+.apex-scroll { overflow: auto; }
+.apex-scroll table { width: 100%; font-size: .85rem; border-collapse: collapse; }
+.apex-scroll :is(td, th) { padding: 9px; border-bottom: 1px solid #254054; text-align: left; }
+.apex-scroll a { color: #a4ebff; }
+.apex-chart { width: 100%; height: 220px; display: block; }
+.apex-legend { display: flex; gap: 14px; }
+.apex-legend span::before { content: "● "; color: #73ead1; }
+.apex-legend span + span::before { color: #a2b8ff; }
+.apex-page summary { cursor: pointer; padding-block: 8px; }
+
+.apex-brief { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 126px), 1fr)); gap: 6px; margin-block: 10px; }
+.apex-brief a { display: grid; align-content: start; gap: 4px; padding: 8px; border: 1px solid #28465d; border-radius: 9px; background: #0b1a2a; color: #edf5ff; text-decoration: none; overflow-wrap: anywhere; }
+.apex-brief a:hover { border-color: #76dcf5; }
+.apex-brief :is(small, span) { color: #a9c6de; font-size: .72rem; }
+.apex-brief strong { font-size: .86rem; }
+
+.apex-mode-actions, .apex-mode-actions > span { display: flex; flex-wrap: wrap; gap: 5px; }
+.apex-mode-actions { margin-bottom: 12px; }
+.apex-mode-actions > span[hidden] { display: none; }
+.apex-mode-actions :is(a, button) { display: inline-flex; align-items: center; min-height: 44px; padding: 4px 8px; background: #102635; border: 1px solid #28465d; border-radius: 8px; color: #c7f3ff; font-size: .76rem; text-decoration: none; cursor: pointer; }

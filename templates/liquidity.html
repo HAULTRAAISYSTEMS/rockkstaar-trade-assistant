@@ -4,6 +4,7 @@
 {% block head_extra %}
   <link rel="preload" as="image" href="{{ url_for('static', filename='img/scene_sky.webp') }}" />
   <link rel="stylesheet" href="{{ url_for('static', filename='css/today.css') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/apex_workspaces.css') }}">
 {% endblock %}
 {% block late_css %}
   <link rel="stylesheet" href="{{ url_for('static', filename='css/command_center_picture.css') }}" />
@@ -14,34 +15,39 @@
 
 {% block content %}
 <div class="liq-page cmd27">
-  {# Earnings strip: your stocks reporting in the next few days, then how
-     they did. Hidden when nothing of yours reports, or by the setting. #}
   {% if earn_strip %}
-  <div class="es" id="earn-strip" role="region" aria-label="Earnings for your stocks">
-    <span class="es-tag"><i aria-hidden="true"></i>Earnings</span>
-    <div class="es-track">
+  <section class="es" id="earn-strip" aria-labelledby="earn-strip-title">
+    <header class="es-head">
+      <div><h2 id="earn-strip-title">Watchlist earnings</h2><span>Next 3 days · Eastern Time</span></div>
+      <a class="es-all" href="{{ url_for('earnings_center', scope='watchlist') }}">Earnings Center <span aria-hidden="true">→</span></a>
+    </header>
+    <ul class="es-track">
       {% for e in earn_strip %}
-      {# A ticket: calendar tile (month / day / weekday) · ticker · session · countdown. #}
-      {% set _d = (e.date or '')[:10] %}
-      {% set _months = ['', 'JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'] %}
-      <a class="es-item is-{{ e.state }}{{ ' is-' ~ e.verdict if e.verdict }}" href="{{ url_for('stock_detail', ticker=e.ticker) }}" data-sym="{{ e.ticker }}" data-es="{{ e.ticker }}"
-         title="{{ e.ticker }} reports {{ e.when }}{% if e.session %} · {{ e.session }}{% endif %}">
-        {% if _d|length == 10 %}
-        <span class="es-cal" aria-hidden="true"><small>{{ _months[_d[5:7]|int] }}</small><b>{{ _d[8:10]|int }}</b></span>
-        {% endif %}
-        <span class="es-body">
-          <span class="es-top">{% if e.state == 'live' %}<span class="es-live">LIVE</span>{% endif %}<b>{{ e.ticker }}</b>
-            {% if e.session %}<i class="es-sess" title="{{ e.session }}" aria-label="{{ e.session }}">{{ '☀' if e.session == 'before open' else '☾' }}</i>{% endif %}</span>
-          {% if e.result %}<em class="is-{{ e.verdict }}">{{ e.result }}</em>
-          {% else %}<span class="es-when">{{ e.when }}{% if e.session %} · {{ e.session }}{% endif %}{% if e.provisional %} <small title="Date not confirmed by the company">(est.)</small>{% endif %}</span>{% endif %}
-        </span>
-        {% if not e.result and e.days is not none and e.days >= 0 %}<span class="es-count">{{ 'TODAY' if e.days == 0 else ('IN ' ~ e.days ~ 'D') }}</span>{% endif %}
-        <span class="es-move" data-es-move hidden></span>
-      </a>
+      <li>
+        <a class="es-item is-{{ e.state }}{{ ' is-' ~ e.verdict if e.verdict }}" href="{{ url_for('stock_detail', ticker=e.ticker) }}"
+           data-sym="{{ e.ticker }}" data-es="{{ e.ticker }}">
+          <time class="es-cal" datetime="{{ e.date }}"><small>{{ e.month }}</small><b>{{ e.day }}</b></time>
+          <span class="es-body">
+            <span class="es-top"><b>{{ e.ticker }}</b>
+              {% if e.state == 'reported' %}<span class="es-status">Reported</span>
+              {% elif e.state == 'live' and not e.provisional %}<span class="es-status">Release window</span>
+              {% elif e.days == 0 %}<span class="es-status">Today</span>
+              {% elif e.days == 1 %}<span class="es-status">Tomorrow</span>{% endif %}
+            </span>
+            {% if e.result %}
+            <em class="is-{{ e.verdict }}">{{ e.result }}</em>
+            {% elif e.state == 'reported' and e.eps_actual is not none %}
+            <span class="es-when">EPS {{ '$%.2f'|format(e.eps_actual) }}</span>
+            {% else %}
+            <span class="es-when">{{ e.session|capitalize if e.session else 'Time TBD' }}{% if e.provisional %} · Est. date{% endif %}</span>
+            {% endif %}
+            <span class="es-move" data-es-move hidden></span>
+          </span>
+        </a>
+      </li>
       {% endfor %}
-    </div>
-    <a class="es-all" href="{{ url_for('catalyst_calendar') }}">Calendar →</a>
-  </div>
+    </ul>
+  </section>
   <script src="{{ url_for('static', filename='js/earnings_strip.js') }}" defer></script>
   {% endif %}
   {# ── Hero: title · globe · market pulse ─────────────────────────────── #}
@@ -59,6 +65,19 @@
         <span class="cc-stamp" id="liq-last-updated" aria-live="polite">Loaded · {{ pulse.as_of or 'live' }}</span>
       </div>
       <div class="cc-shortcuts"><span class="cc-shortcut"><kbd>R</kbd> refresh</span></div>
+      <nav class="apex-mode-actions" aria-label="Workspace shortcuts">
+        {% for mode, links in [
+          ('trade', [('terminal','Open Terminal'), ('trading_lab_page','Trading Lab'), ('setup_pipeline','Setup Pipeline')]),
+          ('invest', [('wealth.dashboard','Portfolio'), ('wealth.next_dollar_page','Next Dollar'), ('wealth.risk_page','Risk Center')]),
+          ('research', [('research_page','Company Research'), ('earnings_center','Earnings Center'), ('industry_map','Industry Map')]),
+          ('legacy', [('wealth.legacy_page','Legacy Center'), ('wealth.roadmap_page','Millionaire Roadmap'), ('wealth.planner_page','Contributions')])
+        ] %}
+        <span data-workspace-mode-links="{{ mode }}"{% if mode != 'trade' %} hidden{% endif %}>
+          {% for route, label in links %}<a href="{{ url_for(route) }}">{{ label }}</a>{% endfor %}
+        </span>
+        {% endfor %}
+        <button type="button" data-workspace-open data-open-mode>Switch mode</button>
+      </nav>
       <div class="cmd27-ptabs" data-ptabs-bar></div>
       <div class="cmd27-orbit-bar" id="cmd27-orbit-bar" data-ptab="Globe">
         <span class="cmd27-orbit-bar__lbl"><b aria-hidden="true">★</b> <span id="cmd27-orbit-label">Orbit · top movers</span></span>
@@ -251,6 +270,11 @@
       <div class="cmd27-card__head">
         <h2><span class="cmd27-spark" aria-hidden="true">✦</span> AI Market Briefing</h2>
         <span class="cmd27-badge">AI insights</span>
+      </div>
+      <div class="apex-brief">
+        <a href="{{ url_for('macro_page') }}"><small>Market regime</small><strong>{{ pulse.regime|replace('_', ' ')|title if pulse.known and pulse.regime else 'Awaiting snapshot' }}</strong>{% if pulse.snapshot_stale %}<span>Latest saved snapshot</span>{% endif %}</a>
+        <a href="{{ url_for('catalyst_calendar') }}"><small>Next high-impact release</small><strong>{{ next_macro.title if next_macro else 'No dated release in feed' }}</strong>{% if next_macro %}<span>{{ next_macro.date_label }} · {{ next_macro.time }} ET</span>{% endif %}</a>
+        <a href="{{ url_for('earnings_center') }}"><small>Watchlist earnings</small><strong>{{ earn_strip|length }} shown in the strip</strong><span>Reports and estimates</span></a>
       </div>
       <p class="cc-brief-conflict" id="ai-brief-conflict"{% if not (story and story.conflict) %} hidden{% endif %}>{{ story.conflict if story and story.conflict else '' }}</p>
       <div id="ai-brief-body">

@@ -12,7 +12,7 @@ import notify_inbox as nx
 from database import get_db, set_setting
 
 U = 987654          # a user id no other test touches
-T0 = datetime(2026, 11, 10, 14, 0, tzinfo=timezone.utc)
+T0 = datetime.now(timezone.utc) - timedelta(minutes=10)
 
 
 @pytest.fixture(autouse=True)
