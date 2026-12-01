@@ -10834,7 +10834,6 @@ def _command_center_context() -> dict:
     # The globe and Industry Map use the same classifications for watchlist symbols.
     try:
         import globe_sectors as _gs
-        context["sector_names"] = _gs.SECTOR_NAMES
         tracked = list(get_user_tracked_tickers(current_user_id()) or []) + list(tickers or [])
         context["sector_map"] = _gs.builtin_map()
         sectors = _gs.sector_map(tracked)
@@ -10870,7 +10869,9 @@ def _command_center_context() -> dict:
 @app.route("/opportunity")
 def liquidity_page():
     """Command Center — the market read, in one screen."""
-    return render_template("liquidity.html", **_command_center_context())
+    from globe_sectors import SECTOR_NAMES
+
+    return render_template("liquidity.html", sector_names=SECTOR_NAMES, **_command_center_context())
 
 
 _MOOD_CACHE: dict = {"at": 0.0, "value": None}
