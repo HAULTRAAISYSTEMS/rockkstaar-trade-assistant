@@ -46,7 +46,7 @@ def _num(v):
 
 
 def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None, broker_summary=None,
-                            fundamentals_lookup=None, zone_lookup=None, ai_draft=None):
+                            fundamentals_lookup=None, zone_lookup=None, ai_draft=None, committee_ai=None):
     bp = Blueprint("wealth", __name__)
     @bp.get("/api/wealth/financial-intelligence/<ticker>")
     def financial_intelligence_api(ticker):
@@ -1827,6 +1827,126 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             return jsonify(ok=False, error="Valuation is unavailable right now. Try again shortly."), 503
         return jsonify({"ok": True, **out})
 
+    # ── Investment Committee ─────────────────────────────────────────────
+    def committee_dossier(user_id, ticker):
+        """One data pull for all seven analysts. Cost basis is left out."""
+        import investment_committee as ic
+        m = mcff_for(user_id, ticker)
+        try:
+            v = valuation_for(user_id, ticker)
+        except Exception as exc:
+            logger.debug("committee valuation %s: %s", ticker, exc)
+            v = None
+        position = portfolio = None
+        try:
+            pos, holdings, _goal, _divs, _today = outlook_inputs(user_id, None)
+            cash = max(0.0, wealth_calc._f(pos.get("cash")) or 0.0)
+            total = sum(float(h["value"]) for h in holdings) + cash
+            if total > 0:
+                top = sorted(((h["ticker"], float(h["value"]) / total) for h in holdings), key=lambda x: -x[1])
+                portfolio = {"total": total, "cash": cash, "top": top}
+                mine = next((h for h in holdings if h["ticker"] == ticker), None)
+                position = ({"held": True, "shares": wealth_calc._f(mine.get("shares")) or 0.0,
+                             "value": float(mine["value"]), "weight": float(mine["value"]) / total}
+                            if mine else {"held": False})
+        except Exception as exc:
+            logger.debug("committee portfolio %s: %s", ticker, exc)
+        plan = (wealth_store.roadmap(user_id) or {}).get("plan")
+        d = ic.dossier(ticker, mcff=m, valuation=v, position=position, portfolio=portfolio, roadmap=plan)
+        return d, (m.get("evaluation") or {}).get("status")
+
+    def _committee_budget(user_id):
+        import investment_committee as ic
+        b = _ai_budget(user_id)
+        return {**b, "estimate": ic.ESTIMATE, "depths": {k: v["label"] for k, v in ic.DEPTHS.items()}}
+
+    @bp.get("/wealth/committee")
+    def committee_page():
+        import investment_committee as ic
+        raw = (request.args.get("ticker") or "").upper().strip()
+        ticker = raw if _TICKER.match(raw) else ""
+        user_id = uid()
+        try:
+            held = {t for lg in ledgers_for(user_id, None)[0].values() for t in lg.positions}
+            held |= {h["ticker"] for h in broker_holdings_for(user_id)}
+        except Exception as exc:
+            logger.debug("committee held list: %s", exc)
+            held = set()
+        return render_template("committee.html", ticker=ticker, held=sorted(held)[:24], roles=ic.ROLES,
+                               ai_on=bool(committee_ai or _ai_configured()))
+
+    @bp.get("/api/wealth/committee/<ticker>")
+    def committee_api(ticker):
+        """The dossier the committee would read, past meetings and the budget. No AI call."""
+        user_id = uid()
+        t = _tk(ticker)
+        try:
+            d, status = committee_dossier(user_id, t)
+        except Exception as exc:
+            logger.warning("committee dossier %s: %s", t, exc)
+            return jsonify(ok=False, error="Couldn't gather the data for the committee. Try again shortly."), 503
+        return jsonify(ok=True, ticker=t, dossier=d, mcff_status=status,
+                       sessions=wealth_store.committee_sessions(user_id, t),
+                       budget=_committee_budget(user_id), ai_on=bool(committee_ai or _ai_configured()))
+
+    @bp.post("/api/wealth/committee/<ticker>")
+    def committee_convene(ticker):
+        """Start a meeting in the background (the AI call can take 20-60 s)."""
+        import time as _time
+        import uuid as _uuid
+        import investment_committee as ic
+        user_id = uid()
+        t = _tk(ticker)
+        if not (committee_ai or _ai_configured()):
+            return jsonify(ok=False, error="AI is off on this server (no ANTHROPIC_API_KEY)."), 503
+        depth = (request.get_json(silent=True) or {}).get("depth")
+        depth = depth if depth in ic.DEPTHS else "quick"
+        key = t + "#IC"
+        now = _time.time()
+        with _JOBS_LOCK:
+            running = wealth_store.ai_job_running(user_id, key, now - 300)
+            if running:
+                return jsonify(ok=False, pending=True, job=running)
+            budget = _committee_budget(user_id)
+            if budget["spent"] + ic.ESTIMATE[depth] > budget["cap"]:
+                return jsonify(ok=False, budget=budget, error=(
+                    f"Daily AI limit reached: ${budget['spent']:.2f} of ${budget['cap']:.2f} spent today. "
+                    "Raise it on the M.C.F.F. tab, or try tomorrow.")), 402
+            d, status = committee_dossier(user_id, t)
+            jid = _uuid.uuid4().hex[:12]
+            wealth_store.ai_job_start(jid, user_id, key, now)
+
+        def run():
+            try:
+                raw, model, spent = (committee_ai or _anthropic_committee)(d, depth)
+                at = datetime.now(ZoneInfo("America/New_York")).isoformat(timespec="minutes")
+                res = ic.session(raw, d, status, model=model, cost=spent, at=at, depth=depth)
+                if not res["views"]:
+                    res = {"ok": False, "error": "The committee answered in a form the app could not read.", "cost": spent}
+                else:
+                    wealth_store.save_committee_session(user_id, t, res, keep=ic.KEEP)
+            except Exception as exc:
+                logger.warning("committee %s: %s", t, exc)
+                res = {"ok": False, "error": _ai_error(exc), "cost": 0}
+            try:
+                wealth_store.ai_job_finish(jid, res)
+            except Exception as exc:
+                logger.warning("committee save %s: %s", t, exc)
+        threading.Thread(target=run, daemon=True, name=f"committee-{t}").start()
+        return jsonify(ok=False, pending=True, job=jid)
+
+    @bp.get("/api/wealth/committee/<ticker>/job/<job>")
+    def committee_job(ticker, job):
+        import time as _time
+        j = wealth_store.ai_job(str(job)[:40])
+        if not j or j["user_id"] != uid() or j["ticker"] != _tk(ticker) + "#IC":
+            return jsonify(ok=False, error="That meeting is no longer available — convene it again."), 404
+        if j["status"] == "running":
+            if _time.time() - j["started"] > 300:
+                return jsonify(ok=False, error="The meeting stopped (the server restarted) — convene it again.")
+            return jsonify(ok=False, pending=True, job=job, seconds=int(_time.time() - j["started"]))
+        return jsonify(j["result"] or {"ok": False, "error": "No result."})
+
     @bp.get("/wealth/research")
     def research_list_page():
         user_id = uid()
@@ -2358,6 +2478,27 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         return jsonify({"ok": True, **_plan_view(user_id, year)})
 
     return bp
+
+
+def _anthropic_committee(d: dict, depth: str = "quick"):
+    """One Investment Committee call. Returns (raw views, model, dollars)."""
+    import os
+    import anthropic
+    import investment_committee as ic
+    import mcff_research
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    if not key:
+        raise RuntimeError("No ANTHROPIC_API_KEY is set on this server.")
+    spec = ic.DEPTHS.get(depth) or ic.DEPTHS["quick"]
+    model = os.environ.get("COMMITTEE_MODEL_DEEP" if depth == "deep" else "COMMITTEE_MODEL") or spec["model"]
+    client = anthropic.Anthropic(api_key=key, timeout=120.0, max_retries=0)
+    try:
+        raw, resp = ic.call(client, model, d, max_tokens=spec["max_tokens"])
+    except anthropic.NotFoundError:
+        from quarter_brief import MODEL
+        model = MODEL
+        raw, resp = ic.call(client, model, d, max_tokens=spec["max_tokens"])
+    return raw, model, mcff_research.cost(model, getattr(resp, "usage", None))
 
 
 def _ai_error(exc) -> str:
