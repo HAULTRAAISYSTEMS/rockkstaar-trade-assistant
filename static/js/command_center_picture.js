@@ -483,15 +483,22 @@
   var dock = $('#cmd27-dock'), track = $('#cmd27-sector-track');
   var sectorButtons = dock ? Array.from(dock.querySelectorAll('[data-sector-code]')) : [];
   var scrollButtons = dock ? Array.from(dock.querySelectorAll('[data-sector-scroll]')) : [];
+  var horizontalDock = matchMedia('(max-width: 760px)');
   function updateScrollButtons() {
-    scrollButtons[0].disabled = track.scrollLeft <= 1;
-    scrollButtons[1].disabled = track.scrollLeft + track.clientWidth >= track.scrollWidth - 1;
+    var horizontal = horizontalDock.matches;
+    var offset = horizontal ? track.scrollLeft : track.scrollTop;
+    var visible = horizontal ? track.clientWidth : track.clientHeight;
+    var total = horizontal ? track.scrollWidth : track.scrollHeight;
+    scrollButtons[0].disabled = offset <= 1;
+    scrollButtons[1].disabled = offset + visible >= total - 1;
   }
   if (track) {
     scrollButtons.forEach(function (button) {
       button.addEventListener('click', function () {
+        var horizontal = horizontalDock.matches;
+        var distance = Number(button.dataset.sectorScroll) * (horizontal ? track.clientWidth : track.clientHeight) * 0.75;
         var behavior = matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth';
-        track.scrollBy({ left: Number(button.dataset.sectorScroll) * track.clientWidth * 0.75, behavior: behavior });
+        track.scrollBy({ left: horizontal ? distance : 0, top: horizontal ? 0 : distance, behavior: behavior });
       });
     });
     track.addEventListener('scroll', updateScrollButtons, { passive: true });
@@ -512,19 +519,24 @@
       var region = byCode.get(code);
       if (code === 'pending') button.hidden = !region;
       var metric = button.querySelector('small');
+      var context = metric.querySelector('[data-sector-context]');
+      var valueText = metric.querySelector('[data-sector-value]');
+      context.textContent = '';
       metric.className = region ? tone(region.avg) : '';
       if (!region) {
-        metric.textContent = data.portfolio ? '0 held' : '0 symbols';
+        valueText.textContent = data.portfolio ? '0 held' : '0 symbols';
         button.title = 'No symbols in this view';
         return;
       }
       if (data.portfolio) {
         var value = Math.round(region.value).toLocaleString('en-US');
         var share = region.w.toFixed(1) + '%';
-        metric.textContent = '$' + value + ' · ' + share;
+        context.textContent = '$' + value + ' · ';
+        valueText.textContent = share;
         button.title = '$' + value + ' invested · ' + share + ' of holdings';
       } else {
-        metric.textContent = region.avg == null ? region.n + ' symbols' : (region.ext ? '24H ' : '') + pct(region.avg);
+        context.textContent = region.avg != null && region.ext ? '24H ' : '';
+        valueText.textContent = region.avg == null ? region.n + ' symbols' : pct(region.avg);
         button.title = region.n + ' symbols · ' + (region.ext ? '24H average ' : 'Average ') + pct(region.avg) + ' · ' + region.up + ' up / ' + region.dn + ' down';
       }
     });
@@ -539,9 +551,19 @@
   document.addEventListener('cmd27:orbit', function (e) { orbitSet = {}; ((e.detail && e.detail.tickers) || []).forEach(function (t) { orbitSet[t] = 1; }); });
   document.addEventListener('cmd27:sector', function (e) {
     var d = e.detail;
+    var changed = d && d.code !== focused;
     focused = d ? d.code : null;
     sectorButtons.forEach(function (button) {
-      button.setAttribute('aria-pressed', button.dataset.sectorCode === focused ? 'true' : 'false');
+      var active = button.dataset.sectorCode === focused;
+      button.setAttribute('aria-pressed', String(active));
+      if (changed && active && !button.hidden && track) {
+        var bounds = track.getBoundingClientRect(), row = button.getBoundingClientRect();
+        if (horizontalDock.matches && (row.left < bounds.left || row.right > bounds.right)) {
+          track.scrollBy({ left: row.left - bounds.left });
+        } else if (!horizontalDock.matches && (row.top < bounds.top || row.bottom > bounds.bottom)) {
+          track.scrollBy({ top: row.top - bounds.top });
+        }
+      }
     });
     if (!panel) return;
     if (globeBox) globeBox.classList.toggle('has-sector', !!d);

@@ -109,10 +109,6 @@ html.cc27 :is(#workspace-main, body) .cmd27-sector {
   z-index: 7 !important;
 }
 html.cc27 .cmd27-hero__globe.has-sector :is(.cmd27-mode, .cmd27-legend) { display: none !important; }
-@media (min-width: 1081px) {
-  /* Wide screens: the panel covers the title column's spot — hide that column meanwhile. */
-  html.cc27 .cmd27-hero:has(.cmd27-hero__globe.has-sector:not(.is-full)) .cmd27-hero__left > * { visibility: hidden; }
-}
 @media (max-width: 760px) {
   /* Phone bottom sheet: the zoom buttons would sit on top of its rows. */
   html.cc27 .cmd27-hero__globe.has-sector .cmd27-zoom { display: none !important; }

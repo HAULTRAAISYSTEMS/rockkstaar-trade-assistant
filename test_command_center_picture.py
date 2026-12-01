@@ -259,7 +259,7 @@ def test_centerpiece_globe_fullscreen_and_edit_mode():
     """Bigger globe spanning the hero, a full-screen mode, and the orbit ×
     only while editing."""
     css = (ROOT / "static/css/command_center_picture.css").read_text(encoding="utf-8")
-    assert "grid-column: 1 / -1; grid-row: 2; height: 800px" in css
+    assert "grid-column: 1 / -1; grid-row: 1; height: 800px" in css
     assert ".cmd27 .cmd27-hero__globe.is-full { position: fixed !important" in css
     assert ".cmd27-chip__x { display: none; }" in css
     assert ".cmd27-orbit.is-editing .cmd27-chip__x { display: block" in css
@@ -475,7 +475,7 @@ def test_glass_never_sets_position_on_cards():
     assert "transition: --cc-wash .3s, transform" in css          # keeps the theme colour fade
     assert ".cmd27-hero__globe.has-sector :is(.cmd27-mode, .cmd27-legend) { display: none !important; }" in css
     pc = (ROOT / "static/css/command_center_picture.css").read_text(encoding="utf-8")
-    assert ".cmd27-hero__globe:not(.is-full) .cmd27-sector { left: 22px; }" in pc
+    assert "left: calc(var(--cmd27-left-width) + var(--cmd27-globe-overhang) + 10px)" in pc
 
 
 def test_orbit_chips_and_view_switch_stay_inside_the_visible_hero():
