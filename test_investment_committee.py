@@ -176,3 +176,47 @@ def test_page_renders_in_the_app_and_is_in_the_research_menu():
     assert 'id="committee"' in html and "Skeptic" in html and 'href="/wealth/committee"' in html
     html = c.get("/wealth/committee?ticker=KLAC").get_data(as_text=True)
     assert 'data-ticker="KLAC"' in html and "not investment advice" in html
+
+
+class _Block:
+    def __init__(self, type, **kw):
+        self.type = type
+        self.__dict__.update(kw)
+
+
+class _Resp:
+    def __init__(self, content):
+        self.content, self.usage, self.stop_reason = content, None, "end_turn"
+
+
+class _Client:
+    """Rejects a forced tool_choice the way newer models do."""
+    def __init__(self, answer):
+        self.answer, self.calls = answer, []
+        self.messages = self
+
+    def create(self, **kw):
+        self.calls.append(kw)
+        if kw.get("tool_choice", {}).get("type") in ("tool", "any"):
+            raise Exception("Error code: 400 - tool_choice: type \"tool\" and \"any\" are not supported for this model.")
+        return _Resp(self.answer)
+
+
+def test_call_falls_back_when_forced_tool_choice_is_rejected():
+    d = dossier()
+    views = {k: view("hold") for k in ic.ROLE_KEYS}
+    c = _Client([_Block("tool_use", input=views)])
+    raw, _ = ic.call(c, "claude-sonnet-5-5", d)
+    assert raw == views and len(c.calls) == 2 and c.calls[1]["tool_choice"] == {"type": "auto"}
+    # Some models write the JSON as text instead of calling the tool.
+    c2 = _Client([_Block("text", text="Here you go: " + __import__("json").dumps(views))])
+    assert ic.call(c2, "m", d)[0] == views
+    assert ic.call(_Client([_Block("text", text="no json")]), "m", d)[0] is None
+
+
+def test_other_errors_are_not_swallowed():
+    class Boom(_Client):
+        def create(self, **kw):
+            raise RuntimeError("Error code: 401 - invalid x-api-key")
+    with pytest.raises(RuntimeError):
+        ic.call(Boom([]), "m", dossier())
