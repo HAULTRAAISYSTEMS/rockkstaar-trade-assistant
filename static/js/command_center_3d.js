@@ -271,7 +271,7 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
       var chEl = el.querySelector('[data-mtape-chg]');
       var px = pxEl ? parseFloat(pxEl.textContent) : NaN;
       var ch = chEl ? parseFloat((chEl.textContent || '').replace('%', '')) : NaN;
-      items.push({ symbol: sym, price: isFinite(px) ? px : null, change_pct: isFinite(ch) ? ch : null });
+      items.push({ symbol: sym, sector: el.getAttribute('data-mtape-sector'), price: isFinite(px) ? px : null, change_pct: isFinite(ch) ? ch : null });
     });
     return items;
   }
@@ -326,32 +326,45 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
 
     /* Sector continents: each sector owns a landmass, pins cluster inside it. */
     var REGIONS = {
-      TECH:   { name: 'TECH',          alat: 38,  alon: -102 },
-      SEMIS:  { name: 'SEMIS',         alat: 30,  alon: 120 },
-      FIN:    { name: 'FINANCIALS',    alat: 48,  alon: 8 },
-      ENERGY: { name: 'ENERGY',        alat: 24,  alon: 48 },
-      CONS:   { name: 'CONSUMER',      alat: -16, alon: -58 },
-      HEALTH: { name: 'HEALTHCARE',    alat: -4,  alon: 22 },
-      COMM:   { name: 'COMMUNICATION', alat: 20,  alon: 80 },
-      INDUS:  { name: 'INDUSTRIALS',   alat: 56,  alon: 96 },
-      OTHER:  { name: 'DEFENSIVE · OTHER', alat: -26, alon: 136 },
-      INDEX:  { name: 'INDEXES',       alat: 58,  alon: -45 },
-      FUT:    { name: 'FUTURES · MACRO', alat: 4, alon: -30 }
+      TECH:    { code: 'XLK',  alat: 38,  alon: -102 },
+      FIN:     { code: 'XLF',  alat: 48,  alon: 8 },
+      INDUS:   { code: 'XLI',  alat: 55,  alon: 96 },
+      STAPLES: { code: 'XLP',  alat: -22, alon: -104 },
+      CONS:    { code: 'XLY',  alat: -16, alon: -58 },
+      COMM:    { code: 'XLC',  alat: 20,  alon: 80 },
+      HEALTH:  { code: 'XLV',  alat: -4,  alon: 22 },
+      ENERGY:  { code: 'XLE',  alat: 24,  alon: 48 },
+      MAT:     { code: 'XLB',  alat: -29, alon: 145 },
+      UTIL:    { code: 'XLU',  alat: 30,  alon: 128 },
+      REAL:    { code: 'XLRE', alat: -28, alon: 76 },
+      INDEX:   { code: 'INDEX', alat: 58, alon: -45 },
+      FUT:     { code: 'FUT',  alat: 4,   alon: -25 },
+      OTHER:   { code: '',     alat: 10,  alon: -157 }
     };
-    Object.keys(REGIONS).forEach(function (k) { var rg = REGIONS[k]; rg.lat = rg.alat; rg.lon = rg.alon; rg.spread = 6; });
-    var ETF_REGION = { XLK: 'TECH', SMH: 'SEMIS', XLF: 'FIN', XLE: 'ENERGY', XLY: 'CONS', XLV: 'HEALTH',
-                       XLC: 'COMM', XLI: 'INDUS', XLB: 'INDUS', XLU: 'OTHER', XLRE: 'OTHER', IWM: 'INDEX' };
+    var SECTOR_NAMES = {};
+    try { SECTOR_NAMES = JSON.parse(host.getAttribute('data-sector-names') || '{}') || {}; } catch (e) {}
+    var ETF_REGION = Object.create(null);
+    Object.keys(REGIONS).forEach(function (key) {
+      var region = REGIONS[key];
+      ETF_REGION[region.code] = key;
+      region.name = SECTOR_NAMES[region.code] || 'Unclassified';
+      region.lat = region.alat;
+      region.lon = region.alon;
+      region.spread = 6;
+    });
     var SECTORS = {};
     try { SECTORS = JSON.parse(host.getAttribute('data-sectors') || '{}') || {}; } catch (e) { SECTORS = {}; }
     var useRegions = !!host.getAttribute('data-sectors');
     // The scanner's 7-check swing score (1–10) per ticker, from its last scan.
     var SCORES = {};
     try { SCORES = JSON.parse(host.getAttribute('data-scores') || '{}') || {}; } catch (e) { SCORES = {}; }
-    function regionFor(sym) {
-      var u = String(sym || '').toUpperCase();
-      if (/^(ES|NQ|YM|RTY|CL|GC|SI|NG|ZB|ZN|DXY|BTC.*|ETH.*)$/.test(u) || /[=\/]/.test(u)) return 'FUT';
-      if (/^(SPY|QQQ|DIA|IWM|VIX|VOO|VTI|TLT|GLD|SLV|USO|UUP)$/.test(u) || /\^/.test(u)) return 'INDEX';
-      return ETF_REGION[SECTORS[u]] || 'OTHER';
+    function regionFor(symbol, sector) {
+      symbol = String(symbol || '').toUpperCase();
+      var code = sector || SECTORS[symbol];
+      if (ETF_REGION[code]) return ETF_REGION[code];
+      if (symbol.startsWith('^')) return 'INDEX';
+      if (symbol.endsWith('=F') || symbol.endsWith('=X')) return 'FUT';
+      return 'OTHER';
     }
     // Starred tickers (the orbit) always get a name tag on the globe.
     var starred = {}, chipSet = {}, chipRects = [];
@@ -431,7 +444,6 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
       var it = e.detail && e.detail.items;
       if (it && it.length) {
         pMode = true;
-        it.forEach(function (h) { if (h.sector && !SECTORS[h.symbol]) SECTORS[h.symbol] = h.sector; });
         setData(it);
       } else if (pMode) {
         pMode = false;
@@ -494,7 +506,7 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
     var layoutKey = '', layoutPos = null, layoutStep = 14;
     function placeInRegions(list) {
       var groups = {};
-      list.forEach(function (t) { var k = regionFor(t.symbol); (groups[k] = groups[k] || []).push(t); });
+      list.forEach(function (t) { var k = regionFor(t.symbol, t.sector); (groups[k] = groups[k] || []).push(t); });
       var keys = Object.keys(groups).sort();
       // Same pins in the same sectors → same layout (pins don't jump on every quote).
       var key = keys.map(function (k) { return k + ':' + groups[k].map(function (t) { return t.symbol; }).sort().join(','); }).join('|') + (pMode ? '|p' : '');

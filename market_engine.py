@@ -16,7 +16,7 @@ Market Regime:
   NO_TRADE   — VIX extreme (>30)
 
 Sector ETFs tracked:
-  XLK, SMH, XLF, XLE, XLY, XLC, XLB, XLI, XLV, XLU, XLRE, IWM
+  XLK, SMH, XLF, XLE, XLY, XLP, XLC, XLB, XLI, XLV, XLU, XLRE, IWM
 
 All data cached with 60-minute TTL.
 Data source: yfinance + Yahoo Finance chart API (no paid key required).
@@ -61,6 +61,7 @@ SECTOR_ETFS: dict[str, str] = {
     "XLF":  "Financials",
     "XLE":  "Energy",
     "XLY":  "Consumer Disc",
+    "XLP":  "Consumer Staples",
     "XLC":  "Communication",
     "XLB":  "Materials",
     "XLI":  "Industrials",
@@ -101,6 +102,8 @@ _TICKER_SECTOR: dict[str, str] = {
     "GOOGL":"XLC", "META": "XLC", "DIS":  "XLC", "T":    "XLC",
 }
 
+_REFERENCE_TICKER_SECTOR = _TICKER_SECTOR.copy()
+
 # yfinance sector → ETF symbol
 _YF_SECTOR_MAP: dict[str, str] = {
     "Technology":             "XLK",
@@ -113,7 +116,7 @@ _YF_SECTOR_MAP: dict[str, str] = {
     "Industrials":            "XLI",
     "Utilities":              "XLU",
     "Real Estate":            "XLRE",
-    "Consumer Defensive":     "XLY",
+    "Consumer Defensive":     "XLP",
     "Technology (Semis)":     "SMH",
 }
 
@@ -1322,7 +1325,8 @@ def _build_tape_items() -> list[dict]:
         for sym, px, chg in raw:
             items.append({"symbol": sym,
                           "logo": logo_url(sym) if sym in _LOGO_OK else "",
-                          "price": px, "change_pct": chg})
+                          "price": px, "change_pct": chg,
+                          "sector": "FUT" if sym in ("ES", "NQ") else "INDEX"})
         # In extended hours the ETFs' last close is not their price —
         # override with the latest pre/post print where one exists.
         _ext = extended_quotes(["SPY", "QQQ", "DIA", "IWM"])

@@ -179,12 +179,12 @@ def test_orbit_needs_a_signed_in_user():
 def test_globe_sectors_cover_common_names_and_profiles():
     import globe_sectors as gs
     m = gs.builtin_map()
-    for t, etf in (("APLD", "XLK"), ("NBIS", "XLK"), ("CRDO", "SMH"), ("RKLB", "XLI"), ("IREN", "XLK"),
-                   ("ALAB", "SMH"), ("COHR", "SMH"), ("NVDA", "XLK"), ("XLF", "XLF")):
+    for t, etf in (("APLD", "XLK"), ("NBIS", "XLK"), ("CRDO", "XLK"), ("RKLB", "XLI"), ("IREN", "XLK"),
+                   ("ALAB", "XLK"), ("COHR", "XLK"), ("NVDA", "XLK"), ("XLF", "XLF")):
         assert m[t] == etf, t
-    assert gs.etf_for("Technology", "Semiconductors") == "SMH"
+    assert gs.etf_for("Technology", "Semiconductors") == "XLK"
     assert gs.etf_for("Financial Services") == "XLF"
-    assert gs.etf_for("Consumer Defensive") == "XLY"
+    assert gs.etf_for("Consumer Defensive") == "XLP"
     assert gs.etf_for("Nonsense") == ""
 
 
@@ -202,7 +202,9 @@ def test_globe_groups_pins_by_sector(client):
     assert 'data-sectors="' in html and "&#34;NVDA&#34;: &#34;XLK&#34;" in html
     js = (ROOT / "static/js/command_center_3d.js").read_text(encoding="utf-8")
     assert "TECH:" in js and "FIN:" in js and "function placeInRegions(" in js
-    assert "XLK: 'TECH'" in js and "XLF: 'FIN'" in js
+    assert "code: 'XLK'" in js and "code: 'XLF'" in js
+    assert all(f"code: '{code}'" in js for code in ("XLP", "XLB", "XLU", "XLRE"))
+    assert "Consumer Staples" in html and "Consumer Discretionary" in html
 
 
 def test_ipad_landscape_keeps_three_columns_and_chips_clear_the_globe():

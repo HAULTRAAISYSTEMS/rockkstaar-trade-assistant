@@ -74,7 +74,7 @@
       <header class="im-title">
         <div>
           <h2 id="im-results-title">{{ active.name if active else ('Missing sector' if map.view == 'coverage' else 'All mapped sectors') }}</h2>
-          <p>{% if map.view == 'coverage' %}These symbols have no sector in the app’s cached sources. Any available industry is shown below.{% elif active %}{{ active.count }} {{ 'symbol' if active.count == 1 else 'symbols' }} in this sector{% else %}{{ map.mapped }} mapped symbols{% endif %}</p>
+          <p>{% if map.view == 'coverage' %}Sector data is pending for these symbols. Any known industry is shown below.{% elif active %}{{ active.count }} {{ 'symbol' if active.count == 1 else 'symbols' }} in this sector{% else %}{{ map.mapped }} mapped symbols{% endif %}</p>
         </div>
       </header>
       <form class="im-filter" method="get" action="{{ url_for('industry_map') }}#industry-results">

@@ -823,7 +823,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         result["year0"] = today.year
         try:
             import globe_sectors as _gs
-            smap = _gs.sector_map()
+            smap = _gs.sector_map(h["ticker"] for h in holdings)
         except Exception:
             smap = {}
         by_t = {h["ticker"]: h for h in holdings}
@@ -1036,7 +1036,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             return jsonify(ok=False, empty=True, error="No holdings yet. Sync Schwab or add transactions first.")
         try:
             import globe_sectors as _gs
-            smap = _gs.sector_map()
+            smap = _gs.sector_map(h["ticker"] for h in holdings)
         except Exception:
             smap = {}
         rows = [{"ticker": h["ticker"], "value": float(h["value"]),
@@ -1536,8 +1536,9 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             sized.append(row)
         try:
             import globe_sectors as _gs
-            smap = _gs.sector_map()
-            _gs.resolve_unknown_async([x["ticker"] for x in sized], known=smap)
+            tickers = [row["ticker"] for row in sized]
+            smap = _gs.sector_map(tickers)
+            _gs.resolve_unknown_async(tickers, known=smap)
         except Exception:
             smap = {}
         for x in sized:

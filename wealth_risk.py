@@ -21,7 +21,7 @@ SECTOR_NAMES = {
     "XLK": "Technology", "SMH": "Semiconductors", "XLF": "Financials", "XLY": "Consumer discretionary",
     "XLV": "Health care", "XLI": "Industrials", "XLC": "Communication", "XLE": "Energy",
     "XLU": "Utilities", "XLB": "Materials", "XLRE": "Real estate", "XLP": "Consumer staples",
-    "IWM": "Small caps",
+    "IWM": "Small caps", "INDEX": "Funds & Indexes", "FUT": "Futures & Macro",
 }
 BROAD_FUNDS = {"SPY", "VOO", "IVV", "VTI", "QQQ", "QQQM", "SCHB", "SCHX", "SCHD", "DIA", "VT", "VXUS",
                "IWM", "RSP", "SPLG", "ITOT", "VUG", "SCHG", "VGT", "XLK", "SMH", "SOXX"}

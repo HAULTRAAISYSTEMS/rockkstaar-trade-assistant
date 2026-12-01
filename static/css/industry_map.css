@@ -9,6 +9,14 @@
 .industry-map [data-tone-id="2"] { --im-tone: #c3acff; }
 .industry-map [data-tone-id="3"] { --im-tone: #ffcc85; }
 .industry-map [data-tone-id="4"] { --im-tone: #9aaded; }
+.industry-map [data-tone-id="5"] { --im-tone: #ffa8ce; }
+.industry-map [data-tone-id="6"] { --im-tone: #98ed95; }
+.industry-map [data-tone-id="7"] { --im-tone: #ff9a85; }
+.industry-map [data-tone-id="8"] { --im-tone: #e8dc87; }
+.industry-map [data-tone-id="9"] { --im-tone: #8bcbff; }
+.industry-map [data-tone-id="10"] { --im-tone: #bea6eb; }
+.industry-map [data-tone-id="11"] { --im-tone: #abd2df; }
+.industry-map [data-tone-id="12"] { --im-tone: #ffaedf; }
 .industry-map [data-tone-id="missing"] { --im-tone: #73859b; }
 .im-title { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 15px; }
 .im-title-actions { display: flex; flex-wrap: wrap; gap: 0 8px; }
