@@ -15,6 +15,42 @@
     <a class="apex-text-link" href="{{ url_for('catalyst_calendar') }}">Full catalyst calendar <span aria-hidden="true">→</span></a>
   </div>
   {% if saved_on %}<p class="apex-notice" data-tone="amber"><strong>Saved calendar</strong><span>{{ saved_on }} · Verify dates before acting.</span></p>{% endif %}
+  <p class="earn-scan-status" id="earn-scan-status">
+    <span class="earn-scan-dot{{ ' is-hot' if scanner_hot }}"></span>
+    Results scanner · {% if scanner_ago %}last check {{ scanner_ago }}{% else %}starting{% endif %}
+    {% if scanner_hot %} · watching {{ scanner_hot|join(', ') }} every minute{% endif %}
+    · SEC 8-K, company press releases, Finnhub/FMP fallback
+  </p>
+  {% if results %}
+  <section class="apex-card earn-results" id="earnings-results" data-page-section tabindex="-1">
+    <header class="earnings-day__head"><h2>Latest results<small>{{ results|length }} in the last two weeks</small></h2></header>
+    <ul class="earn-results__list">
+      {% for r in results %}
+      {% set c = r.compare %}
+      {% set tone = {'BEAT': 'gain', 'MISS': 'loss', 'MEET': 'amber'}.get(c.headline, 'neutral') %}
+      <li class="earn-result{{ ' is-focus' if focus == r.ticker }}" data-tone="{{ tone }}" id="result-{{ r.ticker }}">
+        <div class="earn-result__head">
+          <a href="{{ url_for('stock_detail', ticker=r.ticker) }}"><strong data-tk-holder>{{ r.ticker }}</strong></a>
+          <span class="earn-result__label">{{ r.fiscal_label or ('Quarter ended ' ~ r.period_end if r.period_end else 'Results') }}</span>
+          {% if c.eps_verdict %}<span class="apex-pill" data-tone="{{ {'BEAT':'gain','MISS':'loss','MEET':'amber'}[c.eps_verdict] }}">EPS {{ c.eps_verdict }}</span>{% endif %}
+          {% if c.rev_verdict %}<span class="apex-pill" data-tone="{{ {'BEAT':'gain','MISS':'loss','MEET':'amber'}[c.rev_verdict] }}">Revenue {{ c.rev_verdict }}</span>{% endif %}
+          {% if not r.verified %}<span class="apex-pill" data-tone="amber">Provider data · unconfirmed</span>{% endif %}
+        </div>
+        <dl class="earn-result__nums">
+          {% set d = r.data %}
+          <div><dt>Revenue</dt><dd>{{ big_money(d.revenue) if d.revenue is not none else '—' }}{% if d.revenue_yoy is not none %} <small class="{{ 'is-up' if d.revenue_yoy >= 0 else 'is-down' }}">{{ '%+.0f'|format(d.revenue_yoy * 100) }}% y/y</small>{% endif %}</dd><dd class="earn-est">{{ 'est ' ~ big_money(c.rev_est) if c.rev_est else 'no estimate' }}</dd></div>
+          <div><dt>{{ 'Adj. EPS' if c.eps_basis == 'adjusted' else ('GAAP EPS' if c.eps_basis == 'gaap' else 'EPS') }}</dt><dd>{{ '$%.2f'|format(c.eps_actual) if c.eps_actual is not none else '—' }}</dd><dd class="earn-est">{{ 'est $%.2f'|format(c.eps_est) if c.eps_est is not none else 'no estimate' }}</dd></div>
+          <div><dt>GAAP EPS</dt><dd>{{ '$%.2f'|format(d.eps_gaap) if d.eps_gaap is not none else '—' }}</dd>{% if d.eps_gaap_yoy is not none %}<dd class="earn-est">{{ '%+.0f'|format(d.eps_gaap_yoy * 100) }}% y/y</dd>{% endif %}</div>
+          <div><dt>Net income</dt><dd>{{ big_money(d.net_income) if d.net_income is not none else '—' }}</dd>{% if d.net_income_yoy is not none %}<dd class="earn-est">{{ '%+.0f'|format(d.net_income_yoy * 100) }}% y/y</dd>{% endif %}</div>
+        </dl>
+        {% if d.guidance %}<ul class="earn-guide">{% for g in d.guidance[:3] %}<li><b>Guide · {{ 'revenue' if g.metric == 'revenue' else ('adj. EPS' if g.basis == 'adjusted' else 'GAAP EPS') }}</b> {{ g.text }}</li>{% endfor %}</ul>{% endif %}
+        <p class="earn-result__src">{{ {'sec':'SEC 8-K exhibit 99.1','ir':'Company press release','finnhub':'Finnhub','fmp':'FMP'}.get(r.source, r.source) }}{% if r.filed %} · {{ r.filed }}{% endif %}{% if r.url %} · <a href="{{ r.url }}" target="_blank" rel="noopener">Read the release</a>{% endif %}
+          {% if c.eps_basis == 'adjusted' %} · EPS compared on the adjusted basis the consensus uses{% endif %}</p>
+      </li>
+      {% endfor %}
+    </ul>
+  </section>
+  {% endif %}
   {% set days = events|groupby("date") %}
   {% set jump = namespace(links=[]) %}
   {% for group in days %}
@@ -34,7 +70,7 @@
       <li>
         <a class="earnings-event" data-tone="{{ tone }}" href="{{ url_for('stock_detail', ticker=event.ticker) }}">
           <span class="earnings-event__head"><strong data-tk-holder>{{ event.ticker }}</strong>
-            {% if event.state == 'reported' %}<span class="apex-pill">{{ {'beat':'Beat','miss':'Missed','inline':'In line'}.get(event.verdict, 'Reported') }}</span>
+            {% if event.state == 'reported' %}<span class="apex-pill">{{ {'beat':'Beat','miss':'Missed','inline':'Met'}.get(event.verdict, 'Reported') }}</span>
             {% elif event.provisional %}<span class="apex-pill" data-tone="amber">Estimated date</span>
             {% elif event.state == 'live' %}<span class="apex-pill">Release window</span>{% endif %}
           </span>

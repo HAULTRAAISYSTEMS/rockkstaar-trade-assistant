@@ -1,0 +1,124 @@
+{% extends "base.html" %}
+{% block title %}Earnings scanner — Tradestaar Elite{% endblock %}
+{% block content %}
+<style>
+.es2{max-width:1200px;margin:24px auto;padding:0 18px;color:#dce3ea;font-family:"IBM Plex Sans",system-ui,sans-serif}
+.es2 h1{font:700 30px Rajdhani,sans-serif;margin:0;display:flex;align-items:center;gap:12px}
+.es2 h1 b{font:800 11px "IBM Plex Mono",monospace;letter-spacing:.1em;padding:3px 10px;border-radius:99px;border:1px solid currentColor}
+.es2 .live{color:#2bf5a0}.es2 .dead{color:#ff6973}
+.es2 h2{font:700 19px Rajdhani,sans-serif;margin:22px 0 8px}
+.es2 .muted{color:#8d97a4;font-size:13px;margin:4px 0 14px}
+.es2-kpis{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:10px}
+.es2-kpis div{padding:12px 14px;border:1px solid #1f2830;border-radius:12px;background:#0b1015}
+.es2-kpis small{display:block;color:#6f86a0;font:600 11px "IBM Plex Mono",monospace;letter-spacing:.06em;text-transform:uppercase}
+.es2-kpis strong{font:700 15px "IBM Plex Mono",monospace}
+.es2-src{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:10px}
+.es2-src article{--c:#6f86a0;padding:12px 14px 12px 18px;border:1px solid #1f2830;border-radius:12px;background:#0b1015;position:relative}
+.es2-src article:before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--c);border-radius:12px 0 0 12px}
+.es2-src .ok{--c:#2bf5a0}.es2-src .bad{--c:#ff6973}.es2-src .idle{--c:#3a4654}
+.es2-src h3{margin:0 0 6px;font:700 14px "IBM Plex Sans",sans-serif;text-transform:uppercase;letter-spacing:.06em}
+.es2-src dl{margin:0;display:grid;grid-template-columns:auto 1fr;gap:2px 10px;font:12px "IBM Plex Mono",monospace}
+.es2-src dt{color:#6f86a0}.es2-src dd{margin:0;text-align:right}
+.es2-src .err{margin-top:6px;font:11.5px "IBM Plex Mono",monospace;color:#ffb3ba;word-break:break-word}
+.es2 table{width:100%;border-collapse:collapse;font-size:13px}
+.es2 th{text-align:left;color:#6f86a0;font:600 11px "IBM Plex Mono",monospace;text-transform:uppercase;letter-spacing:.06em;padding:6px 8px;border-bottom:1px solid #1f2830}
+.es2 td{padding:6px 8px;border-bottom:1px solid #141b22;vertical-align:top}
+.es2 .hot{color:#f3cd6b;font-weight:700}
+.es2 .v-BEAT{color:#2bf5a0}.es2 .v-MISS{color:#ff6973}.es2 .v-MEET{color:#f3cd6b}
+.es2 .lv-error{color:#ff9aa4}.es2 .lv-warn{color:#f4c45a}.es2 .lv-info{color:#9fb3c8}
+.es2 .btn{padding:7px 14px;border-radius:99px;border:1px solid #2bf5a066;background:#0f2a22;color:#dfffee;font:700 12px "IBM Plex Sans",sans-serif;cursor:pointer}
+.es2 input{background:#0b1015;color:#dce3ea;border:1px solid #1f2830;border-radius:8px;padding:6px 9px;font:13px "IBM Plex Mono",monospace}
+.es2 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.es2 .msg{font:12px "IBM Plex Mono",monospace;color:#9fb3c8}
+.es2-log{max-height:420px;overflow:auto;border:1px solid #1f2830;border-radius:10px}
+</style>
+{% set h = s.health %}
+<div class="es2">
+  <h1>Earnings scanner <b class="{{ 'live' if s.alive else 'dead' }}">{{ 'RUNNING' if s.alive else 'NOT RUNNING' }}</b></h1>
+  <p class="muted">Checks every watched company for results: SEC 8-K Item 2.02 (exhibit 99.1), the company's IR press-release feed, then Finnhub and FMP as a fallback. Every 60–120 s inside a release window, every 15 min near the date, a full 10-day sweep every 30 min. <a href="?format=json">JSON</a></p>
+  <div class="row"><button class="btn" type="button" id="es2-scan">Run a full sweep now</button><span class="msg" id="es2-msg"></span></div>
+
+  <div class="es2-kpis" style="margin-top:14px">
+    <div><small>Last check</small><strong>{{ (h.last_tick_ok or '—')[:19]|replace('T',' ') }} UTC</strong></div>
+    <div><small>Last full sweep</small><strong>{{ (h.last_sweep or '—')[:19]|replace('T',' ') }} UTC</strong></div>
+    <div><small>Last detection</small><strong>{{ (h.last_detection or '—')[:19]|replace('T',' ') }}</strong></div>
+    <div><small>Calendar refresh</small><strong>{{ (h.last_events or '—')[:19]|replace('T',' ') }}</strong></div>
+    <div><small>Watched tickers</small><strong>{{ h.watch_count or 0 }}</strong></div>
+    <div><small>Polling every minute</small><strong class="hot">{{ (h.hot or [])|join(', ') or 'none right now' }}</strong></div>
+  </div>
+
+  <h2>Sources</h2>
+  <div class="es2-src">
+    {% for src in s.sources %}
+    {% set st = 'idle' if not (src.ok or src.fail) else ('bad' if src.fails_in_row else 'ok') %}
+    <article class="{{ st }}">
+      <h3>{{ {'calendar':'Calendar (schedule)','sec':'SEC EDGAR 8-K','ir':'Company IR feeds','finnhub':'Finnhub','fmp':'FMP'}[src.name] }}</h3>
+      <dl>
+        <dt>Last success</dt><dd>{{ (src.last_ok or '—')[:19]|replace('T',' ') }}</dd>
+        <dt>Last error</dt><dd>{{ (src.last_error_at or '—')[:19]|replace('T',' ') }}</dd>
+        <dt>OK / failed</dt><dd>{{ src.ok or 0 }} / {{ src.fail or 0 }}</dd>
+        <dt>Calls today</dt><dd>{{ src.calls_today or 0 }}</dd>
+        {% if src.fails_in_row %}<dt>Failing in a row</dt><dd style="color:#ff9aa4">{{ src.fails_in_row }}</dd>{% endif %}
+      </dl>
+      {% if src.last_error and src.fails_in_row %}<div class="err">{{ src.last_error }}</div>{% endif %}
+    </article>
+    {% endfor %}
+  </div>
+
+  <h2>Schedule (watched, next two weeks)</h2>
+  <table>
+    <tr><th>Ticker</th><th>Date</th><th>Session</th><th>Fiscal</th><th>EPS est</th><th>Revenue est</th><th>Checking</th></tr>
+    {% for ev in s.events %}
+    <tr><td><b>{{ ev.ticker }}</b></td><td>{{ ev.event_date }}</td><td>{{ ev.session }}</td>
+      <td>{{ ('Q' ~ ev.fiscal_quarter ~ ' FY' ~ ev.fiscal_year) if ev.fiscal_quarter else '—' }}</td>
+      <td>{{ '$%.2f'|format(ev.eps_est) if ev.eps_est is not none else '—' }}</td>
+      <td>{{ ('$%.2fB'|format(ev.rev_est / 1e9)) if ev.rev_est else '—' }}</td>
+      <td class="{{ 'hot' if ev.interval and ev.interval <= 120 }}">{{ ('every ' ~ ev.interval ~ ' s') if ev.interval and ev.interval <= 120 else (('every ' ~ (ev.interval // 60) ~ ' min') if ev.interval else 'sweep') }}</td></tr>
+    {% else %}<tr><td colspan="7" class="muted">No watched reports scheduled — the next calendar refresh fills this.</td></tr>{% endfor %}
+  </table>
+
+  <h2>Detected results (14 days)</h2>
+  <table>
+    <tr><th>Ticker</th><th>Period</th><th>Filed</th><th>Detected</th><th>Source</th><th>Result</th><th>Notified</th></tr>
+    {% for r in s.results %}
+    <tr><td><b>{{ r.ticker }}</b></td><td>{{ r.fiscal_label or r.period_key }}</td><td>{{ r.filed or '—' }}</td>
+      <td>{{ r.detected_at[:16]|replace('T',' ') }}</td>
+      <td>{{ r.source }}{{ '' if r.verified else ' (unverified)' }}{% if r.url %} · <a href="{{ r.url }}" target="_blank" rel="noopener">doc</a>{% endif %}</td>
+      <td class="v-{{ r.compare.headline }}">{{ r.title }}</td><td>{{ (r.notified_at or 'pending')[:16]|replace('T',' ') }}</td></tr>
+    {% else %}<tr><td colspan="7" class="muted">None yet.</td></tr>{% endfor %}
+  </table>
+
+  <h2>Company IR feeds</h2>
+  <p class="muted">The company's own press-release RSS, checked when SEC has nothing yet. Add a ticker and its feed address; leave the address blank to remove.</p>
+  <table>{% for t, url in s.feeds|dictsort %}<tr><td><b>{{ t }}</b></td><td>{{ url }}</td></tr>{% else %}<tr><td class="muted">No feeds.</td></tr>{% endfor %}</table>
+  <div class="row" style="margin-top:8px"><input id="es2-ft" placeholder="TICKER" maxlength="10" style="width:90px;text-transform:uppercase"><input id="es2-fu" placeholder="https://investor.example.com/rss" style="flex:1;min-width:260px"><button class="btn" type="button" id="es2-feed">Save feed</button><span class="msg" id="es2-fmsg"></span></div>
+
+  <h2>Log</h2>
+  <div class="es2-log"><table>
+    <tr><th>Time (UTC)</th><th>Level</th><th>Source</th><th>Ticker</th><th>Message</th></tr>
+    {% for l in s.log %}<tr><td>{{ l.at[:19]|replace('T',' ') }}</td><td class="lv-{{ l.level }}">{{ l.level }}</td><td>{{ l.source }}</td><td>{{ l.ticker }}</td><td>{{ l.message }}</td></tr>
+    {% else %}<tr><td colspan="5" class="muted">Empty.</td></tr>{% endfor %}
+  </table></div>
+</div>
+<script>
+(function () {
+  var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content || '';
+  function post(url, body) {
+    return fetch(url, {method: 'POST', credentials: 'same-origin', headers: {'Content-Type': 'application/json', 'X-CSRFToken': csrf}, body: JSON.stringify(body || {})})
+      .then(function (r) { return r.json(); });
+  }
+  document.getElementById('es2-scan').addEventListener('click', function () {
+    var m = document.getElementById('es2-msg'); m.textContent = 'Sweeping…'; this.disabled = true;
+    post('{{ url_for("admin_earnings_scan_now") }}').then(function (d) {
+      m.textContent = d.ok ? ('Checked ' + (d.swept + d.polled.length) + ' companies · ' + d.new + ' new · ' + d.notified + ' notified. Reloading…') : d.error;
+      if (d.ok) setTimeout(function () { location.reload(); }, 1200);
+    }).catch(function () { m.textContent = 'Request failed.'; });
+  });
+  document.getElementById('es2-feed').addEventListener('click', function () {
+    var m = document.getElementById('es2-fmsg');
+    post('{{ url_for("admin_earnings_feeds") }}', {ticker: document.getElementById('es2-ft').value, url: document.getElementById('es2-fu').value})
+      .then(function (d) { m.textContent = d.ok ? 'Saved.' : d.error; if (d.ok) setTimeout(function () { location.reload(); }, 600); });
+  });
+})();
+</script>
+{% endblock %}

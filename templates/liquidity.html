@@ -25,12 +25,12 @@
     <ul class="es-track">
       {% for e in earn_strip %}
       <li>
-        <a class="es-item is-{{ e.state }}{{ ' is-' ~ e.verdict if e.verdict }}" href="{{ url_for('stock_detail', ticker=e.ticker) }}"
+        <a class="es-item is-{{ e.state }}{{ ' is-' ~ e.verdict if e.verdict }}" href="{{ url_for('earnings_center', focus=e.ticker) ~ '#result-' ~ e.ticker if e.detail else url_for('stock_detail', ticker=e.ticker) }}"{% if e.detail %} title="{{ e.detail }}"{% endif %}
            data-sym="{{ e.ticker }}" data-es="{{ e.ticker }}" data-session="{{ e.session }}">
           <time class="es-cal" datetime="{{ e.date }}"><small>{{ e.month }}</small><b>{{ e.day }}</b></time>
           <span class="es-body">
             <span class="es-top"><b data-tk-holder>{{ e.ticker }}</b>
-              {% if e.state == 'reported' %}<span class="es-status">Reported</span>
+              {% if e.state == 'reported' %}<span class="es-status">{{ e.fiscal_label or 'Reported' }}{% if e.unverified %} · unconfirmed{% endif %}</span>
               {% elif e.state == 'live' and not e.provisional %}<span class="es-status">Release window</span>
               {% elif e.days == 0 %}<span class="es-status">Today</span>
               {% elif e.days == 1 %}<span class="es-status">Tomorrow</span>{% endif %}

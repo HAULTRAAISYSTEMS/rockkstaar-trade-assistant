@@ -17,7 +17,7 @@ import threading
 import time as _time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from flask import Flask, abort, render_template, request, redirect, url_for, flash, jsonify, session, Response, send_from_directory
 from flask_sock import Sock
 from flask_wtf.csrf import CSRFProtect, generate_csrf  # type: ignore[import-untyped]
@@ -633,6 +633,46 @@ def admin_data_health():
     return render_template("admin_data_health.html", providers=rows)
 
 
+@app.route("/admin/earnings-scanner")
+@app.route("/api/admin/earnings-scanner")
+@require_admin
+def admin_earnings_scanner():
+    """Earnings scanner health: last checks, per-source status, error log."""
+    import earnings_scanner
+    data = earnings_scanner.status()
+    if request.path.startswith("/api/") or request.args.get("format") == "json":
+        return jsonify(ok=True, **{k: v for k, v in data.items()})
+    return render_template("admin_earnings_scanner.html", s=data)
+
+
+@app.route("/admin/earnings-scanner/scan", methods=["POST"])
+@require_admin
+def admin_earnings_scan_now():
+    """Full sweep now: refresh the schedule and check every watched company."""
+    import earnings_scanner
+    try:
+        out = earnings_scanner.run_once(force_sweep=True)
+    except Exception as exc:
+        logger.warning("earnings scan now failed: %s", exc)
+        return jsonify(ok=False, error=f"Scan failed: {type(exc).__name__}"), 500
+    return jsonify(ok=True, **out)
+
+
+@app.route("/admin/earnings-scanner/feeds", methods=["POST"])
+@require_admin
+def admin_earnings_feeds():
+    import earnings_scanner
+    body = request.get_json(silent=True) or {}
+    ticker = str(body.get("ticker") or "").upper().strip()
+    url = str(body.get("url") or "").strip()
+    if not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,9}", ticker):
+        return jsonify(ok=False, error="Enter a ticker."), 400
+    if url and not re.match(r"https://[^\s]+$", url):
+        return jsonify(ok=False, error="Use the feed's https:// address."), 400
+    earnings_scanner.set_feed(ticker, url or None)
+    return jsonify(ok=True, feeds=earnings_scanner.status()["feeds"])
+
+
 @app.route("/health")
 def health():
     try:
@@ -928,6 +968,10 @@ try:
         threading.Thread(target=_guardian_loop, daemon=True, name="position-guardian").start()
         import price_alert_engine as _pae
         threading.Thread(target=_pae.loop, daemon=True, name="price-alerts").start()
+        # Earnings results: checks watched companies every 60-120 s around
+        # their release windows (SEC 8-K, IR feed, provider fallback).
+        import earnings_scanner as _earn_scan
+        _earn_scan.start_background()
 except Exception as _loop_err:
     logger.error("intel alert loop failed to start: %s", _loop_err)
 
@@ -10254,11 +10298,24 @@ def earnings_center():
         summary = {}
     rows = _add_watchlist_earnings(_build_catalyst_calendar(summary, tracked), tracked)
     import earnings_strip
+    import earnings_scanner
+    results = earnings_scanner.recent_results(None if scope == "all" else tracked, days=14)
+    rows = earnings_scanner.overlay_calendar_rows(rows, results)
     if scope == "all":
         rows = [{**row, "on_watchlist": True} for row in rows]
     events = earnings_strip.build_strip(rows, _et_now(), window=14, limit=200, one_per_symbol=False)
+    scanner = earnings_scanner.Health.load().data
+    scanner_ago = None
+    try:
+        secs = (datetime.now(timezone.utc) - datetime.fromisoformat(scanner.get("last_tick_ok"))).total_seconds()
+        scanner_ago = "just now" if secs < 90 else (f"{int(secs // 60)} min ago" if secs < 7200 else f"{int(secs // 3600)} h ago")
+    except (TypeError, ValueError):
+        pass
     return render_template("earnings_center.html", events=events, scope=scope, watchlist_name=watchlist_name,
-                           saved_on=(summary.get("earnings_debug") or {}).get("stale_fallback"))
+                           saved_on=(summary.get("earnings_debug") or {}).get("stale_fallback"),
+                           results=results, focus=(request.args.get("focus") or "").upper()[:10],
+                           scanner_ago=scanner_ago, scanner_hot=scanner.get("hot") or [],
+                           big_money=earnings_scanner._money)
 
 
 @app.route("/industry-map")
@@ -10706,7 +10763,10 @@ def _command_center_context() -> dict:
         # today's once they're out (upcoming drops those), with the result.
         try:
             import earnings_strip
-            context["earn_strip"] = earnings_strip.build_strip(rows, _et_now())
+            import earnings_scanner
+            strip_rows = earnings_scanner.overlay_calendar_rows(
+                rows, earnings_scanner.recent_results(tickers, days=3))
+            context["earn_strip"] = earnings_strip.build_strip(strip_rows, _et_now())
         except Exception as exc:
             logger.debug("command centre: earnings strip unavailable: %s", exc)
 

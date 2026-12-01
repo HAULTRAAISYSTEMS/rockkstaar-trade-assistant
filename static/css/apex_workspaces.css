@@ -174,3 +174,28 @@
   .earnings-event { padding: 7px; }
   .earnings-event__eps { grid-template-columns: 1fr; }
 }
+
+/* Earnings Center — scanner status and verified results */
+.earn-scan-status { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0 0 12px; color: #9fb3c8; font: 600 .74rem var(--font-mono, monospace); }
+.earn-scan-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--apex-mint, #2bf5a0); box-shadow: 0 0 8px var(--apex-mint, #2bf5a0); }
+.earn-scan-dot.is-hot { animation: earn-pulse 1.2s ease-in-out infinite; }
+@keyframes earn-pulse { 50% { opacity: .35; } }
+.earn-results__list { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.earn-result { padding: 12px 14px; border: 1px solid #34506a; border-inline-start: 4px solid var(--apex-tone); border-radius: 12px;
+  background: linear-gradient(145deg, color-mix(in srgb, var(--apex-tone) 9%, #10203a), #0a1627); }
+.earn-result.is-focus { box-shadow: 0 0 0 2px var(--apex-tone), 0 0 26px color-mix(in srgb, var(--apex-tone) 35%, transparent); }
+.earn-result__head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
+.earn-result__head a { color: #f3f7ff; text-decoration: none; }
+.earn-result__head strong { font: 800 1.1rem var(--font-mono, monospace); }
+.earn-result__label { color: #9fb3c8; font-weight: 700; font-size: .82rem; }
+.earn-result__nums { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin: 10px 0 0; }
+.earn-result__nums dt { font-size: .68rem; color: #9fb3c8; }
+.earn-result__nums dd { margin: 2px 0 0; font: 750 .92rem var(--font-mono, monospace); }
+.earn-result__nums small { font-size: .72rem; }
+.earn-result__nums .earn-est { font: 600 .7rem var(--font-mono, monospace); color: #8aa0b8; }
+.earn-result .is-up { color: var(--apex-mint, #2bf5a0); } .earn-result .is-down { color: var(--apex-loss, #ff6b81); }
+.earn-guide { margin: 10px 0 0; padding-left: 16px; color: #c5d3e2; font-size: .8rem; display: grid; gap: 4px; }
+.earn-guide b { color: #f3cd6b; font-weight: 700; margin-right: 4px; }
+.earn-result__src { margin: 8px 0 0; color: #8aa0b8; font-size: .74rem; }
+.earn-result__src a { color: var(--apex-cyan, #3fd8ff); }
+@media (max-width: 700px) { .earn-result__nums { grid-template-columns: repeat(2, minmax(0, 1fr)); } }

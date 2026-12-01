@@ -67,6 +67,20 @@ def _result(actual, est):
     return verdict, f"{label} · EPS ${actual:,.2f} vs ${est:,.2f}"
 
 
+def scan_line(scan: dict, actual, est) -> str:
+    """'Beat · Adj. EPS $1.11 vs $1.10 · Rev meet' from a scanner result."""
+    words = {"BEAT": "Beat", "MEET": "Met", "MISS": "Missed"}
+    eps_name = {"adjusted": "Adj. EPS", "gaap": "GAAP EPS"}.get(scan.get("eps_basis"), "EPS")
+    parts = []
+    if scan.get("eps_verdict"):
+        parts.append(words[scan["eps_verdict"]])
+    if actual is not None:
+        parts.append(f"{eps_name} ${actual:,.2f}" + (f" vs ${est:,.2f}" if est is not None else ""))
+    if scan.get("rev_verdict"):
+        parts.append(f"Revenue {words[scan['rev_verdict']].lower()}")
+    return " · ".join(parts) or "Results out"
+
+
 def build_strip(rows, now_et: datetime, window: int = WINDOW_DAYS, limit: int = LIMIT, *, one_per_symbol: bool = True) -> list[dict]:
     """Strip items from the catalyst calendar rows (see app._build_catalyst_calendar)."""
     out, seen = [], set()
@@ -79,7 +93,10 @@ def build_strip(rows, now_et: datetime, window: int = WINDOW_DAYS, limit: int = 
         except ValueError:
             continue
         days = (event_date - now_et.date()).days
-        if not t or days < 0 or days > window:
+        scan = r.get("scan") or None
+        # A result the earnings scanner verified stays on the strip for two
+        # days after the report; anything else drops once its day has passed.
+        if not t or days > window or days < (-2 if scan else 0):
             continue
         key = t if one_per_symbol else (t, event_date)
         if key in seen:
@@ -87,14 +104,21 @@ def build_strip(rows, now_et: datetime, window: int = WINDOW_DAYS, limit: int = 
         seen.add(key)
         code = str(r.get("time_code") or "").lower()
         actual, est = _num(r.get("eps_actual")), _num(r.get("eps_est"))
-        state = _state(days, code, actual, now_et)
-        verdict, result = _result(actual, est) if state == "reported" else (None, None)
+        if scan:
+            state = "reported"
+            verdict = {"beat": "beat", "miss": "miss", "meet": "inline"}.get(scan.get("verdict") or "")
+            result = scan_line(scan, actual, est)
+        else:
+            state = _state(days, code, actual, now_et)
+            verdict, result = _result(actual, est) if state == "reported" else (None, None)
         out.append({
             "ticker": t, "days": days, "date": event_date.isoformat(),
             "month": event_date.strftime("%b"), "day": event_date.day,
             "when": _when(days, r.get("date") or ""), "session": _SESSION.get(code, ""),
             "state": state, "verdict": verdict, "result": result,
             "eps_est": est, "eps_actual": actual, "provisional": bool(r.get("date_provisional")),
+            "fiscal_label": (scan or {}).get("fiscal_label"), "detail": (scan or {}).get("body"),
+            "unverified": bool(scan) and not scan.get("verified"),
         })
     out.sort(key=lambda e: (_RANK[e["state"]], e["days"], 0 if e["session"] == "before open" else 1, e["ticker"]))
     return out[:limit]

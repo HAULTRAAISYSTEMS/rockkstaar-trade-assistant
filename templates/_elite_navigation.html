@@ -93,6 +93,7 @@
   ('admin', url_for('admin_users'), 'Users & access', 'Accounts, passwords, admins', 'key'),
   ('speed', url_for('admin_speed'), 'Speed monitor', 'Slow endpoints and freezes', 'pulse'),
   ('datahealth', url_for('admin_data_health'), 'Data health', 'Which data sources are answering', 'plug'),
+  ('earnscan', url_for('admin_earnings_scanner'), 'Earnings scanner', 'Results detection, sources and errors', 'pulse'),
   ('desk', url_for('live_research.admin_page'), 'Research desk', 'Review and publish live research', 'spark'),
   ('feed', url_for('api_live_status'), 'Live feed status', 'Which source is pricing quotes', 'plug'),
 ] if session.get('is_admin') else [] %}

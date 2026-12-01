@@ -185,6 +185,15 @@ def main():
         print(json.dumps({"inbox_feeds": inbox_feeds.run()}, sort_keys=True, default=str))
     except Exception as exc:
         print(json.dumps({"inbox_feeds_error": type(exc).__name__}))
+    # Earnings results backstop. The web process checks every minute around
+    # release windows; this pass makes sure a stalled or restarting web
+    # worker can't leave a result unsent. Notifications are keyed per fiscal
+    # period, so both running never sends twice.
+    try:
+        import earnings_scanner
+        print(json.dumps({"earnings_scanner": earnings_scanner.run_once()}, sort_keys=True, default=str))
+    except Exception as exc:
+        print(json.dumps({"earnings_scanner_error": type(exc).__name__}))
     return 0
 def _run_with_deadline(seconds: int = 270) -> int:
     """Run main(), but never past `seconds`. The job fires every 5 minutes;
