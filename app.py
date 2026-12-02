@@ -10290,7 +10290,10 @@ def _add_watchlist_earnings(rows: list, tickers) -> list:
 
 @app.route("/earnings")
 def earnings_center():
-    tracked, watchlist_name = _command_watchlist()
+    tracked = _all_watch_tickers()
+    watchlist_name = "All lists" if tracked else ""
+    if not tracked:
+        tracked, watchlist_name = _command_watchlist()
     scope = "all" if request.args.get("scope") == "all" else "watchlist"
     try:
         summary = _intel.get_intel_summary() or {}
@@ -10502,6 +10505,26 @@ def _command_watchlist() -> tuple[list, str]:
         if found:
             return found, row["name"]
     return [], names.get(active, "")
+
+
+def _all_watch_tickers() -> list:
+    """Every ticker on any of this reader's watchlists, in list order.
+
+    Earnings alerts follow every list a company is on, so the earnings strip
+    and the Earnings Center do too. They used to read only the one list the
+    landing page settles on (often "A+ Ready"), which left MRVL — notified,
+    but on another list — off both on December 1, 2026."""
+    out, seen = [], set()
+    for row in get_all_watchlists(current_user_id()) or []:
+        try:
+            for t in get_watchlist_stocks(row["id"]) or []:
+                t = str(t).upper()
+                if t not in seen:
+                    seen.add(t)
+                    out.append(t)
+        except Exception:
+            continue
+    return out
 
 
 def _build_today_pulse(mkt: dict) -> dict:
@@ -10764,8 +10787,10 @@ def _command_center_context() -> dict:
         try:
             import earnings_strip
             import earnings_scanner
+            every = _all_watch_tickers() or tickers
             strip_rows = earnings_scanner.overlay_calendar_rows(
-                rows, earnings_scanner.recent_results(tickers, days=3))
+                _build_catalyst_calendar(summary, every) if set(every) - set(tickers) else rows,
+                earnings_scanner.recent_results(every, days=3))
             context["earn_strip"] = earnings_strip.build_strip(strip_rows, _et_now())
         except Exception as exc:
             logger.debug("command centre: earnings strip unavailable: %s", exc)

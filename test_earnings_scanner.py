@@ -485,3 +485,28 @@ def test_non_result_filings_are_read_once():
     assert es.from_sec("ZZ", "2026-11-30", f, seen_accns=set(), cik_lookup=lambda t: "9") == []
     assert len(calls) == n + 1                       # only the submissions list, not the exhibit again
     es._NOT_RESULTS.discard("acc-n")
+
+
+def test_earnings_page_renders_provider_only_results(db, monkeypatch):
+    """A Finnhub-only result has no revenue or GAAP EPS. The Earnings Center
+    used to 500 on it (production, Dec 1 2026, after #328)."""
+    now = datetime.now(timezone.utc)
+    db.execute("INSERT INTO earnings_results (id,ticker,period_key,fiscal_label,period_end,event_date,filed,detected_at,"
+               "source,verified,accn,url,data,notified_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+               ("ZZZ|2026-10", "ZZZ", "2026-10", None, "2026-10-31", now.date().isoformat(), now.date().isoformat(),
+                now.isoformat(), "finnhub", 0, None, None,
+                json.dumps({"eps_provider": 1.11, "compare": {"eps_actual": 1.11, "eps_basis": "provider"}}), now.isoformat()))
+    db.commit()
+    rows = es.recent_results(["ZZZ"], conn=db)
+    assert rows[0]["data"]["revenue"] is None and rows[0]["compare"]["rev_est"] is None
+    import app as legacy
+    import web_app
+    monkeypatch.setattr(legacy, "_auth_required", lambda: False)
+    monkeypatch.setattr(legacy, "_all_watch_tickers", lambda: ["ZZZ"])
+    c = web_app.app.test_client()
+    with c.session_transaction() as sess:
+        sess["user_id"] = 1
+    r = c.get("/earnings")
+    assert r.status_code == 200
+    html = r.get_data(as_text=True)
+    assert "ZZZ" in html and "Provider data · unconfirmed" in html and "All lists" in html

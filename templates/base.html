@@ -64,6 +64,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/glass_2028.css') }}" />
   <link rel="stylesheet" href="{{ url_for('static', filename='css/context_menu.css') }}" />
   <link rel="stylesheet" href="{{ url_for('static', filename='css/tick_flash.css') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/phone_dock.css') }}" />
 </head>
 <body class="{% block body_class %}{% endblock %}">
   <a class="workspace-skip" href="#workspace-main">Skip to content</a>
@@ -111,6 +112,7 @@
   <script src="{{ url_for('static', filename='js/ws_manager.js') }}"></script>
   <script src="{{ url_for('static', filename='js/notifications.js') }}" defer></script>
   <script src="{{ url_for('static', filename='js/main.js') }}"></script>
+  <script src="{{ url_for('static', filename='js/phone_dock.js') }}" defer></script>
   <script>
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', function () {

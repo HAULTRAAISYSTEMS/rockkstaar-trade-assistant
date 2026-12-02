@@ -51,6 +51,7 @@ def test_earnings_center_respects_watchlist_and_distinguishes_estimate(monkeypat
     from web_app import app
 
     monkeypatch.setattr(legacy, "_command_watchlist", lambda: (["NVDA"], "Core"))
+    monkeypatch.setattr(legacy, "_all_watch_tickers", lambda: ["NVDA"])     # every list the reader keeps
     monkeypatch.setattr(legacy, "_add_watchlist_earnings", lambda rows, tickers: rows)
     monkeypatch.setattr(legacy, "_et_now", lambda: datetime(2026, 11, 30, 17))
     monkeypatch.setattr(legacy._intel, "get_intel_summary", lambda: {"earnings": {"today": [
