@@ -1099,6 +1099,9 @@ _LOCK = threading.Lock()
 _LAST_POLL: dict = {}
 
 
+INTEL_EVENTS_PER_TICK = 3
+
+
 def run_once(**kw) -> dict:
     s = Scanner(**{k: v for k, v in kw.items() if k not in ("now", "force_sweep")})
     try:
@@ -1109,7 +1112,9 @@ def run_once(**kw) -> dict:
         # delays the alert itself.
         try:
             import intel_hub
-            out["intel"] = intel_hub.process_pending(s.conn)
+            # A few events per tick: each can rebuild a scorecard, and the
+            # tick runs inside a web worker. The rest wait for the next minute.
+            out["intel"] = intel_hub.process_pending(s.conn, limit=INTEL_EVENTS_PER_TICK)
             # Use the normal event sweep cadence for release-to-filing follow-up.
             if s.health.data.get("last_events") == now.isoformat(timespec="seconds"):
                 import intrinsic_research
