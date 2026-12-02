@@ -412,6 +412,12 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         return jsonify({"ok": result["connected"], **result})
 
     # ── Pages ────────────────────────────────────────────────────────────
+    def balance_source_label(scope, sync):
+        if scope["schwab"]:
+            source = "Schwab balances" if sync["live"] and not sync["stored"] else "Schwab snapshot"
+            return source + " + manual Wealth" if scope["manual"] else source
+        return "Manual Wealth accounts" if scope["manual"] else None
+
     @bp.get("/wealth")
     def dashboard():
         user_id = uid()
@@ -420,9 +426,14 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         s = summary_for(user_id, current) if portfolios else None
         broker = broker_holdings_for(user_id, current)
         rows = merge_holdings((s or {}).get("holdings") or [], broker)
+        balance = performance_payload(user_id, current, "all", balance_only=True)
+        source = balance_source_label(balance["account_scope"], balance["sync"])
+        share_gaps = [row for account in balance["reconciliation"] if account["has_transactions"] for row in account["positions"]]
+        broker_values = [h.get("market_value") for h in broker]
+        broker_subtotal = sum(broker_values) if broker_values and all(v is not None for v in broker_values) else None
         return render_template("wealth_dashboard.html", portfolios=wealth_store.visible_portfolio_tabs(user_id, portfolios), current=current,
-                               s=s, broker_holdings=broker, rows=rows,
-                               broker_total=sum(h["market_value"] or 0 for h in broker) if broker else None,
+                               s=s, broker_holdings=broker, rows=rows, balance=balance["position"],
+                               balance_source=source, share_gaps=share_gaps, broker_subtotal=broker_subtotal,
                                ring=sector_ring((s or {}).get("sectors") or []),
                                kinds=wealth_store.KIND_LABELS, quick_start=QUICK_START)
 
@@ -1571,6 +1582,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                       "pct": round(open_pnl / basis * 100, 2)} if basis and open_pnl is not None else None
         return jsonify({"ok": True, "empty": False, "source": source, "value": value, "cash": cash,
                         "account_scope": scope, "schwab_sync": data["sync"],
+                        "balance_source": balance_source_label(scope, data["sync"]),
                         "unrealized_total": unrealized,
                         "holdings": sized[:40],
                         "ext_dollars": round(ext_dollars, 2) if ext_n else None,
@@ -1591,8 +1603,8 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
 
         The Command Center strip loads /api/wealth/today once a minute and
         ticks between those loads from this: the shared live-quote feed (the
-        same 3-second prices as the tape), so value, today's move and the
-        best and worst holding move with the market.
+        same 3-second prices as the tape), so today's position moves and the
+        best and worst holding update between balance snapshots.
         """
         syms = []
         for t in (request.args.get("symbols") or "").split(","):

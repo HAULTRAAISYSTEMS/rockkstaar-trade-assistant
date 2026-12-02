@@ -25,7 +25,7 @@
   {% set ep = request.endpoint %}
   {% if with_all %}<a class="wa-pill {{ 'is-on' if not current }}" href="{{ url_for(ep) }}">All portfolios</a>{% endif %}
   {% for p in portfolios %}
-  <a class="wa-pill {{ 'is-on' if current and current.id == p.id }}" data-portfolio-tab="{{ p.id }}" href="{{ url_for(ep, p=p.id) }}">{{ p.name }} <small>{{ kinds.get(p.kind, '') if kinds is defined else '' }}</small></a>
+  <a class="wa-pill {{ 'is-on' if current and current.id == p.id }}" data-portfolio-tab="{{ p.id }}" href="{{ url_for(ep, p=p.id) }}">{{ p.name }}{% if kinds is defined and kinds.get(p.kind, '')|lower != p.name|lower %} <small>{{ kinds.get(p.kind, '') }}</small>{% endif %}</a>
   {% endfor %}
   <button type="button" class="wa-pill" data-manage-tabs aria-expanded="false">Manage tabs</button>
 </div>

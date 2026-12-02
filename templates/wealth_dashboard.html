@@ -2,15 +2,16 @@
 {% import "_wealth_macros.html" as wa with context %}
 {% block title %}Wealth Overview · Wealth Architect — Tradestaar Elite{% endblock %}
 {% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wealth.css') }}">{% endblock %}
+{% block body_class %}wealth-overview-page{% endblock %}
 {% block content %}
 {% set has_ledger = s and s.transaction_count %}
 {% set broker_only = rows|selectattr('source', 'equalto', 'schwab')|list %}
 <div class="wa wa-ov">
-{{ wa.head('dash', 'Wealth Overview', 'Net worth, what it has earned, and where it sits. Ledger figures first; Schwab fills in what the ledger does not have yet.', portfolios, current) }}
+{{ wa.head('dash', 'Wealth Overview', 'Current balances, holdings and recorded investment activity.', portfolios, current) }}
 
 {% if s %}
 {% if s.unpriced %}
-<div class="wa-warn"><b>No price</b><span>{{ s.unpriced|join(', ') }} {{ 'has' if s.unpriced|length == 1 else 'have' }} no price right now, so {{ 'it is' if s.unpriced|length == 1 else 'they are' }} left out of market value, and total return isn't shown until every holding is priced.</span></div>
+<div class="wa-warn"><b>No price</b><span>{{ s.unpriced|join(', ') }} {{ 'has' if s.unpriced|length == 1 else 'have' }} no price right now, so {{ 'it is' if s.unpriced|length == 1 else 'they are' }} left out of the ledger valuation. Ledger return history requires prices for every holding.</span></div>
 {% endif %}
 {% if s.stale %}
 <div class="wa-warn"><b>Old price</b><span>{{ s.stale|join(', ') }}: the live feed has no quote, so the last stored price is used. Hover a price to see its date.</span></div>
@@ -21,29 +22,37 @@
 {% endif %}
 
 {# ── 1. Net worth ─────────────────────────────────────────────── #}
-{% if has_ledger %}
-<section class="wa-card ov-hero" aria-label="Net worth">
+{% if balance_source or has_ledger %}
+<section class="wa-card ov-hero{% if not has_ledger %} is-broker{% endif %}" aria-label="Portfolio value">
   <div class="ov-hero__main">
-    <span class="ov-k">Net worth · {{ current.name if current else 'all portfolios' }}</span>
-    <b class="ov-big">{{ wa.money(s.total_value) }}</b>
-    <span class="ov-day" id="ov-day" aria-live="polite">Today · loading…</span>
+    <span class="ov-k">Portfolio value · {{ current.name if current else 'all portfolios' }}</span>
+    <b class="ov-big">{{ wa.money(balance.value) }}</b>
+    <span class="ov-balance-source">{{ balance_source or 'Balance unavailable' }}</span>
     <div class="ov-split">
-      <span><i class="ov-dot is-inv"></i>{{ wa.money(s.market_value) }} invested</span>
-      <span><i class="ov-dot is-cash"></i>{{ wa.money(s.cash) }} cash · {{ wa.pct((s.cash / s.total_value * 100) if s.total_value else none, False, 1) }}</span>
-      {% if s.unpriced %}<span class="muted">excl. {{ s.unpriced|length }} unpriced</span>{% endif %}
+      {% if balance.value is not none and balance.cash is not none %}<span><i class="ov-dot is-inv"></i>{{ wa.money(balance.value - balance.cash) }} noncash</span>{% endif %}
+      {% if balance.cash is not none %}<span><i class="ov-dot is-cash"></i>{{ wa.money(balance.cash) }} cash{% if balance.value %} · {{ wa.pct(balance.cash / balance.value * 100, False, 1) }}{% endif %}</span>{% endif %}
     </div>
+    {% if balance.value is none and broker_subtotal is not none %}<span class="ov-balance-source">Reported positions {{ wa.money(broker_subtotal) }}</span>{% endif %}
+    {% if has_ledger %}<div class="ov-history-status">
+      <span class="ov-day" id="ov-day" aria-live="polite">{% if share_gaps %}Ledger shares need review for {{ share_gaps|map(attribute='ticker')|unique|join(', ') }}.{% else %}Checking return history…{% endif %}</span>
+      <a href="{{ url_for('wealth.performance_page', p=current.id if current else None, _anchor='pc-history-readiness') }}">Review history</a>
+    </div>{% endif %}
   </div>
-  <figure class="ov-spark" id="ov-spark" aria-label="Growth of one dollar, you versus the S&amp;P 500">
+  {% if has_ledger %}
+  <figure class="ov-spark" id="ov-spark" aria-label="Growth of one dollar, you versus the S&amp;P 500" hidden>
     <svg viewBox="0 0 300 90" preserveAspectRatio="none" aria-hidden="true"><path class="ov-spark__spy" d=""/><path class="ov-spark__you" d=""/></svg>
     <figcaption><span><i class="ov-dot is-you"></i>You <b id="ov-you">—</b></span><span><i class="ov-dot is-spy"></i>S&amp;P 500 <b id="ov-spy">—</b></span><small id="ov-span">time-weighted, since your first deposit</small></figcaption>
   </figure>
+  {% endif %}
 </section>
+{% endif %}
 
+{% if has_ledger %}
 <section class="wa-kpis ov-kpis" aria-label="Key figures">
-  <div class="wa-kpi"><span>Unrealized</span><b class="{{ wa.tone(s.unrealized) }}">{{ wa.money(s.unrealized, True) }}</b><em class="{{ wa.tone(s.unrealized_pct) }}">{{ wa.pct(s.unrealized_pct) }} on priced holdings</em></div>
-  <div class="wa-kpi"><span>Realized</span><b class="{{ wa.tone(s.realized) }}">{{ wa.money(s.realized, True) }}</b><em>short {{ wa.money(s.realized_short, True) }} · long {{ wa.money(s.realized_long, True) }}</em></div>
+  <div class="wa-kpi"><span>Unrealized</span><b class="{{ wa.tone(balance.unrealized) }}">{{ wa.money(balance.unrealized, True) }}</b><em class="{{ wa.tone(balance.unrealized_pct) }}">{{ wa.pct(balance.unrealized_pct) }} on current positions</em></div>
+  <div class="wa-kpi"><span>Ledger realized</span><b class="{{ wa.tone(s.realized) }}">{{ wa.money(s.realized, True) }}</b><em>Short {{ wa.money(s.realized_short, True) }} · long {{ wa.money(s.realized_long, True) }}</em></div>
   <div class="wa-kpi"><span>Dividends</span><b>{{ wa.money(s.dividends) }}</b><em>+ {{ wa.money(s.interest) }} interest{% if s.taxes %} · −{{ wa.money(s.taxes) }} tax{% endif %}</em></div>
-  <div class="wa-kpi" title="Money-weighted (XIRR): includes the timing of your deposits"><span>Annualized</span><b class="{{ wa.tone(s.money_weighted_pct) }}">{{ wa.pct(s.money_weighted_pct) }}</b><em>{% if s.money_weighted_pct is none %}needs 30+ days, all priced{% else %}money-weighted · since {{ s.first_date }}{% endif %}</em></div>
+  <div class="wa-kpi" title="Money-weighted (XIRR): includes the timing of your deposits"><span>Ledger annualized</span><b class="{{ wa.tone(s.money_weighted_pct) }}">{{ wa.pct(s.money_weighted_pct) }}</b><em>{% if s.money_weighted_pct is none %}needs 30+ days, all priced{% else %}money-weighted · since {{ s.first_date }}{% endif %}</em></div>
 </section>
 <details class="wa-card wa-fold ov-more">
   <summary><h2>More numbers <small>cost basis · contributions · total return · vs S&amp;P 500</small></h2></summary>
@@ -54,15 +63,6 @@
     <div class="wa-kpi" id="wa-bench"><span>vs S&amp;P 500 · same deposits</span><b class="muted">…</b><em>loading</em></div>
   </div>
 </details>
-{% elif broker_holdings %}
-<section class="wa-card ov-hero is-broker" aria-label="Schwab snapshot value">
-  <div class="ov-hero__main">
-    <span class="ov-k">Schwab snapshot · read-only</span>
-    <b class="ov-big">{{ wa.money(broker_total) }}</b>
-    <span class="ov-day">{{ broker_holdings|length }} position{{ '' if broker_holdings|length == 1 else 's' }} reported by Schwab</span>
-    <div class="ov-split"><span class="muted">Import your Schwab transaction history to unlock cost basis, returns and the S&amp;P comparison.</span></div>
-  </div>
-</section>
 {% endif %}
 
 {# ── 2. Holdings: one table, ledger + Schwab ──────────────────── #}
@@ -188,13 +188,14 @@
     const v = sb.chart.value, n = v.length, diff = v[n - 1] - v[n - 2];
     const c = sb.chart.contributed || [], flow = (c[n - 1] || 0) - (c[n - 2] || 0);
     const move = diff - flow, base = v[n - 2] || 0;
-    day.textContent = 'Since last close ' + WA.money(move, true) + (base > 0 ? ' · ' + WA.pct(move / base * 100) : '');
+    day.textContent = 'Recorded change since last close ' + WA.money(move, true) + (base > 0 ? ' · ' + WA.pct(move / base * 100) : '');
     day.className = 'ov-day ' + WA.tone(move);
     const you = sb.chart.growth || [], spy = sb.chart.spy || [];
     const all = you.concat(spy).filter(x => x != null);
     if (all.length > 2) {
       const lo = Math.min(...all), hi = Math.max(...all), span = (hi - lo) || 1;
       const path = arr => arr.map((y, i) => (i ? 'L' : 'M') + (i / (arr.length - 1) * 300).toFixed(1) + ' ' + (86 - (y - lo) / span * 82).toFixed(1)).join(' ');
+      document.getElementById('ov-spark').hidden = false;
       const svg = document.querySelector('#ov-spark svg');
       svg.querySelector('.ov-spark__you').setAttribute('d', path(you));
       if (spy.length) svg.querySelector('.ov-spark__spy').setAttribute('d', path(spy));
@@ -205,7 +206,6 @@
     document.getElementById('ov-span').textContent = 'time-weighted · ' + sb.start + ' → ' + sb.end;
   } else {
     day.textContent = (sb && sb.reason) || 'Daily history unavailable right now';
-    document.getElementById('ov-spark').classList.add('is-empty');
   }
   const el = document.getElementById('wa-bench');
   const d = await WA.api('/api/wealth/benchmark' + q);

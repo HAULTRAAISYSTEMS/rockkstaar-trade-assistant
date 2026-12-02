@@ -8,6 +8,13 @@
    any, is the tab order ("Chart,List,Trade"). */
 (function () {
   'use strict';
+  if (window.matchMedia('(max-width: 760px)').matches) {
+    document.querySelectorAll('.wa-nav [aria-current="page"]').forEach(function (link) {
+      var bar = link.parentElement;
+      var bounds = bar.getBoundingClientRect(), current = link.getBoundingClientRect();
+      if (current.right > bounds.right) bar.scrollLeft += current.left - bounds.left;
+    });
+  }
   var tagged = Array.prototype.slice.call(document.querySelectorAll('[data-ptab]'));
   if (!tagged.length) return;
   var mq = window.matchMedia ? window.matchMedia('(max-width: 760px)') : { matches: false };

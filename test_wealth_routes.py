@@ -498,6 +498,12 @@ def test_command_balance_matches_performance_with_imported_and_manual_accounts(e
     performance = c.get("/api/wealth/performance?view=balance").json["position"]
     assert command["source"] == "mixed" and command["account_scope"] == {"schwab": 2, "manual": 1}
     assert command["value"] == performance["value"] == 1415
+    import web_app
+    overview = client(web_app.app, 1).get("/wealth").get_data(as_text=True)
+    assert '<b class="ov-big">$1,415.00</b>' in overview
+    assert 'Schwab balances + manual Wealth' in overview
+    assert 'href="/wealth/performance#pc-history-readiness"' in overview
+
     assert command["cash"] == performance["cash"] == 175
     assert command["holdings"][0]["shares"] == 1
     assert command["unrealized_total"]["dollars"] == performance["unrealized"] == -60
