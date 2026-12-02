@@ -276,7 +276,7 @@ def performance_balance(ledgers, broker_accounts, prices, today):
     """Combine one ledger or one Schwab observation per account."""
     summary = summarize(ledgers, prices, {}, today=today) if ledgers else None
     balances = []
-    holdings = list(summary["holdings"] if summary else [])
+    holdings = [dict(row, source="ledger") for row in summary["holdings"]] if summary else []
     if summary:
         missing = bool(summary["unpriced"])
         open_options = any(ledger.option_positions for ledger in ledgers.values())
@@ -304,7 +304,7 @@ def performance_balance(ledgers, broker_accounts, prices, today):
             basis = basis + cost if basis is not None and cost is not None else None
             unrealized = unrealized + pnl if unrealized is not None and pnl is not None else None
             holdings.append(dict(ticker=h["ticker"], shares=h["shares"], market_value=mv, cost_basis=cost,
-                                 unrealized=pnl, price_source="Schwab", price_as_of=account.get("as_of")))
+                                 unrealized=pnl, source="schwab", price_source="Schwab", price_as_of=account.get("as_of")))
         if value is None and not account.get("live") and cash is not None and market_value is not None:
             value = cash + market_value
         balances.append(dict(value=value, cash=cash, available_cash=wealth_calc._f(account.get("available_funds")),
@@ -320,7 +320,11 @@ def performance_balance(ledgers, broker_accounts, prices, today):
     for h in holdings:
         if h.get("price_source"):
             sources.add((h["price_source"], h.get("price_as_of") or ""))
-        row = combined.setdefault(h["ticker"], dict(ticker=h["ticker"], shares=0., market_value=0., cost_basis=0.))
+        row = combined.setdefault(h["ticker"], dict(ticker=h["ticker"], shares=0., market_value=0., cost_basis=0.,
+                                                   source=h["source"], stale=False))
+        if row["source"] != h["source"]:
+            row["source"] = "mixed"
+        row["stale"] |= bool(h.get("stale"))
         row["shares"] += h["shares"]
         for field in ("market_value", "cost_basis"):
             v = h.get(field)

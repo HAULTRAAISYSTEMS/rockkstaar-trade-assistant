@@ -417,9 +417,11 @@ def fundamentals_fetched_at(ticker: str) -> str | None:
 
 
 # Brokerage snapshots are never posted as trades or tax lots.
-def save_broker_snapshot(user_id: int, account_key: str, snapshot: dict) -> None:
+def save_broker_snapshot(user_id: int, account_key: str, snapshot: dict, *, observed_at: datetime | None = None) -> None:
     if not account_key or not isinstance(snapshot, dict):
         raise ValueError("Valid account and snapshot required")
+    observed_at = observed_at or datetime.now(timezone.utc)
+    timestamp = observed_at.astimezone(timezone.utc).replace(tzinfo=None).isoformat(timespec="microseconds")
     conn = get_db()
     try:
         payload = json.dumps(snapshot, allow_nan=False, separators=(",", ":"))
@@ -427,8 +429,9 @@ def save_broker_snapshot(user_id: int, account_key: str, snapshot: dict) -> None
             "INSERT INTO wa_broker_snapshots (user_id, broker, account_key, snapshot_json, synced_at) "
             "VALUES (?, 'schwab', ?, ?, ?) "
             "ON CONFLICT (user_id, broker, account_key) DO UPDATE SET "
-            "snapshot_json = excluded.snapshot_json, synced_at = excluded.synced_at",
-            (user_id, account_key, payload, _now()))
+            "snapshot_json = excluded.snapshot_json, synced_at = excluded.synced_at "
+            "WHERE wa_broker_snapshots.synced_at <= excluded.synced_at",
+            (user_id, account_key, payload, timestamp))
         conn.commit()
     finally:
         conn.close()

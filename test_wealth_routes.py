@@ -508,6 +508,19 @@ def test_command_balance_matches_performance_with_imported_and_manual_accounts(e
     assert command["holdings"][0]["shares"] == 1
     assert command["unrealized_total"]["dollars"] == performance["unrealized"] == -60
     assert command["schwab_sync"]["live"] == 2 and command["schwab_sync"]["as_of"]
+    assert 'data-position-shares>1 sh' in overview
+    assert 'Ledger recorded 2 sh for the affected account' in overview
+
+    # A process restart or a lost connection must keep the newest saved balance,
+    # rather than falling back to the ledger or a manually synced older balance.
+    import schwab
+    monkeypatch.setattr(schwab, "token_status", lambda uid: {"connected": False})
+    legacy._schwab_account_cache.pop(1)
+    saved = c.get("/api/wealth/performance?view=balance").get_json()
+    assert saved["position"]["value"] == command["value"]
+    assert saved["position"]["holdings"][0]["shares"] == 1
+    assert saved["sync"]["stored"] == 2 and saved["sync"]["live"] == 0
+
 
 
 def test_snapshot_keeps_cash_and_sweep():
