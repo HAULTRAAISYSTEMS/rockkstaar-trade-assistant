@@ -5345,6 +5345,8 @@ def watchlists_page():
     stock_data     = {row["ticker"]: row for row in get_all_stock_data()}
     board_quotes   = _board_quotes(active_tickers, stock_data)
     zone_preload   = _zone_preload(active_tickers, board_quotes)
+    import intrinsic_research
+    intrinsic_points = intrinsic_research.portfolio_view(active_tickers, uid, quotes=board_quotes)
     price_alerts   = get_price_alerts(uid)
     for alert in price_alerts:
         quote = stock_data.get(alert["ticker"], {})
@@ -5371,7 +5373,7 @@ def watchlists_page():
         wl_counts=wl_counts, active_tickers=active_tickers,
         active_structure=active_structure, can_organize=can_organize,
         price_alerts=price_alerts, personal_watchlists=PERSONAL_WATCHLISTS,
-        board_quotes=board_quotes, zone_preload=zone_preload,
+        board_quotes=board_quotes, zone_preload=zone_preload, intrinsic_points=intrinsic_points,
         scanner_rows=_scanner_rows(active_tickers, board_quotes) if not can_organize else [],
         automatic_watchlists=DEFAULT_WATCHLISTS,
         pipeline_status=_pipeline_status(scanner_wls),

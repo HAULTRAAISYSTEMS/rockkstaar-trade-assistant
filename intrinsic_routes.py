@@ -1,0 +1,233 @@
+"""Attach the sourced valuation model to the existing Wealth and earnings routes."""
+from datetime import datetime, timezone
+import logging
+import os
+import re
+
+from flask import abort, current_app, jsonify, request
+from itsdangerous import BadData, URLSafeTimedSerializer
+
+from database import get_db
+import intel_hub as hub
+import intrinsic_research as research
+import intrinsic_value as iv
+
+logger = logging.getLogger(__name__)
+SYMBOL = re.compile(r"[A-Z][A-Z0-9.\-]{0,9}")
+
+
+def _ticker(raw):
+    ticker = str(raw or "").strip().upper()
+    if not SYMBOL.fullmatch(ticker):
+        abort(404)
+    return ticker
+
+
+def _today():
+    return datetime.now(timezone.utc).date()
+
+
+def _signer():
+    return URLSafeTimedSerializer(current_app.secret_key, salt="intrinsic-model-v1")
+
+
+def _risk_free():
+    from market_engine import get_market_context
+    try:
+        ctx = get_market_context(raw=True)
+        stamp = ctx.get("fetched_at")
+        rate = iv.positive(ctx.get("yield_10y"))
+        if rate and iv.recent(stamp, _today(), 3):
+            rate /= 1000 if rate > 20 else 100
+            if .001 <= rate <= .15:
+                return {"rate": rate, "as_of": stamp, "source": "10-year US Treasury yield · Yahoo market context"}
+    except Exception:
+        logger.info("Intrinsic valuation reference yield unavailable")
+    return None
+
+
+def _fundamentals(ticker, lookup):
+    try:
+        fund, fetched = lookup(ticker)
+        return dict(fund, valuation_fetched_at=fetched) if fund else {}
+    except Exception:
+        logger.info("Intrinsic valuation fundamentals unavailable for %s", ticker)
+        return {}
+
+
+def _quotes(tickers, lookup):
+    try:
+        return lookup(tickers) or {}
+    except Exception:
+        logger.info("Intrinsic valuation quote unavailable")
+        return {}
+
+
+def qualification(evaluation):
+    gates = [evaluation.get("gates", {}).get(key, {}).get("passed") for key in ("moat", "ceo", "financials", "future")]
+    return research.qualification(dict(zip(("moat", "ceo", "financials", "future"), gates)))
+
+
+def _release(releases, data):
+    if not releases:
+        return None
+    release = releases[-1]
+    period = iv.day(release.get("period_end"))
+    end = iv.day(data.get("period_end"))
+    return {"event_id": release.get("result_id") or release.get("accn") or release.get("period_end"),
+            "filed": release.get("filed"), "period_end": release.get("period_end"),
+            "pending": bool(period and (not end or end < period or data["missing"]))}
+
+
+def _chart(bars, points, releases, shares):
+    prices = []
+    if (bars or {}).get("currency") == "USD":
+        timestamps = bars.get("timestamps") or []
+        closes = bars.get("closes") or []
+        for ts, price in list(zip(timestamps, closes))[-1260:]:
+            if iv.positive(price) and iv.number(ts) and 0 < ts < 4_000_000_000:
+                prices.append({"date": datetime.fromtimestamp(ts, timezone.utc).date().isoformat(), "value": price})
+    from valuation_history import split_since_filing
+    vals = []
+    for row in points:
+        days = row["created_at"][:10]
+        split = split_since_filing(row["inputs"].get("shares"), shares)
+        # Unverified inferred split factors can represent real issuance. Show
+        # original assumptions and suppress mixed-basis comparison points.
+        values = row["values"] if split == 1 else dict.fromkeys(iv.SCENARIOS)
+        vals.append({"date": days, **values, "mos": row["margin_of_safety"], "split_basis_changed": split != 1})
+    markers = [{"date": str(r.get("filed") or "")[:10], "label": r.get("fiscal_label") or "Verified earnings"}
+               for r in releases if iv.day(r.get("filed"))]
+    return {"prices": prices, "valuations": vals, "earnings": markers,
+            "price_source": (bars or {}).get("intrinsic_source") if prices else None}
+
+
+def _brief_inputs(ticker, model, update):
+    data = model["inputs"]
+    results = model["scenarios"]
+    quality = {"method": data["method_label"], "fcf": data["fcf"], "cfo": data["cfo"], "capex": data["capex"],
+               "financial_verdict": data["financial_verdict"], "financial_risks": data["financial_risks"],
+               "fcf_margin": data["fcf_margin"], "fcf_growth": data["fcf_growth"], "debt": data["debt"],
+               "fundamentals_period": data["period_end"], "assumptions": model["defaults"],
+               "reverse_growth": model["reverse_growth"], "market_price": model["quote"]["price"] if model["quote"]["current"] else None,
+               "base_value": results["base"]["value"], "bear": results["bear"]["value"], "bull": results["bull"]["value"],
+               "sensitivity": model["sensitivity"], "limitations": data["missing"] + model["notes"],
+               "earnings_change": update["change"], "earnings_pending": update["financials_pending"]}
+    brief = hub.brief_inputs(ticker, [], update["comparison"], [], None, [])
+    release = update["release"]
+    brief["result"] = {**(release.get("compare") or {}), "label": release.get("fiscal_label"),
+                       "guidance": release.get("guidance") or []}
+    return {**brief, "valuation": quality}
+
+
+def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for, intel_routes):
+    def compute(conn, ticker, *, fetch_quarters=True):
+        fund = _fundamentals(ticker, fundamentals_lookup)
+        if fetch_quarters:
+            q = hub.quarters(ticker, conn=conn) or {}
+        else:
+            snap = hub.get_snapshot(conn, ticker, "quarters", "latest")
+            q = hub._shape_q(snap) if snap else {}
+        rels = hub.releases(conn, ticker)
+        data = research.inputs(ticker, fund, q, rels[-1] if rels else None, today=_today())
+        data["risk_free"] = _risk_free()
+        quote = research.market(_quotes([ticker], price_lookup).get(ticker), _today())
+        model = research.result(data, quote)
+        snapshot = research.record(conn, ticker, model, release=_release(rels, data))
+        if snapshot:
+            model = research.result(data, quote, baseline=snapshot["assumptions"], costs=snapshot["capital_cost"])
+            model["model_as_of"] = snapshot["created_at"]
+            model["model_id"] = snapshot["id"]
+        return model, q, rels
+
+    def on_earnings(conn, event):
+        if not event["payload"].get("result_id"):
+            return
+        ticker = event["ticker"]
+        # The Intelligence Hub refresh consumer has already loaded the facts.
+        compute(conn, ticker, fetch_quarters=False)
+
+    hub.register("earnings.verified", on_earnings, name="intrinsic_earnings")
+
+    def on_filing(conn, event):
+        ticker = event["ticker"]
+        if research.latest(conn, ticker) or hub.releases(conn, ticker):
+            compute(conn, ticker, fetch_quarters=False)
+
+    hub.register("quarters.updated", on_filing, name="intrinsic_filing")
+
+    @bp.route("/api/wealth/intrinsic/<ticker>", methods=["GET", "POST"])
+    def intrinsic_api(ticker):
+        ticker = _ticker(ticker)
+        user = uid()
+        conn = get_db()
+        try:
+            if request.method == "POST":
+                if request.content_length and request.content_length > 8192:
+                    return jsonify(ok=False, error="Valuation settings are too large."), 413
+                body = request.get_json(silent=True)
+                if not isinstance(body, dict) or set(body) - {"assumptions", "zones", "revision", "save_zones"}:
+                    return jsonify(ok=False, error="Invalid valuation settings."), 400
+                try:
+                    signed = _signer().loads(body.get("revision") or "", max_age=1800)
+                except (BadData, TypeError, AttributeError):
+                    signed = {}
+                row = research.latest(conn, ticker)
+                if (not row or signed.get("id") != row["id"]
+                        or signed.get("user") != user or signed.get("ticker") != ticker):
+                    return jsonify(ok=False, error="Financial inputs changed. Refresh the workbench before editing."), 409
+                data = row["inputs"]
+                q = research.market(signed["quote"], _today())
+                zone_rules = body.get("zones", research.zone_settings(user))
+                updated = research.result(data, q, assumptions=body.get("assumptions"), zones=zone_rules,
+                                          baseline=row["assumptions"], costs=row["capital_cost"])
+                updated["model_as_of"] = row["created_at"]
+                if body.get("save_zones") is True:
+                    research.save_zones(user, updated["zones"])
+                return jsonify(ok=True, model=updated)
+            model, q, rels = compute(conn, ticker)
+            analyst_model = model
+            model = {**model, **research.result(model["inputs"], model["quote"], zones=research.zone_settings(user),
+                                                baseline=model["defaults"], costs=model["capital_cost"])}
+            points = research.history(conn, ticker)
+            # Use the actual current quote on the default screen. Edits pin the
+            # underlying factual snapshot and pass through its associated quote.
+            try:
+                market_bars = bars_lookup(ticker)
+            except Exception:
+                market_bars = None
+            update = research.earnings_update(points, rels, q.get("quarters") or [])
+            mcff = mcff_for(user, ticker, fair=False)
+            qual = mcff["evaluation"]
+            thesis = intel_routes.thesis_for(conn, user, ticker, qs=q.get("quarters") or [],
+                                            v2=mcff.get("v2"), status=qual.get("status"))
+            brief = _brief_inputs(ticker, analyst_model, update)
+            analyst = hub.brief(conn, ticker, brief, user_id=user, allow_ai=False, budget_left=0)
+            revision = (_signer().dumps({"id": model["model_id"], "user": user, "ticker": ticker, "quote": model["quote"]})
+                        if points and points[-1]["id"] == model.get("model_id") and model["available"] else None)
+            snapshots = [{k: p[k] for k in ("created_at", "period_end", "assumptions", "values", "margin_of_safety", "release")}
+                         for p in points]
+            return jsonify(ok=True, model=model, earnings=update, thesis=thesis, mcff=qualification(qual),
+                           history=snapshots, chart=_chart(market_bars, points, rels, model["inputs"]["shares"]),
+                           revision=revision, analyst=analyst,
+                           ai=dict(enabled=bool(os.environ.get("ANTHROPIC_API_KEY")), estimate=hub.BRIEF_ESTIMATE))
+        except ValueError as exc:
+            return jsonify(ok=False, error=str(exc)), 400
+        finally:
+            conn.close()
+
+    @bp.post("/api/wealth/intrinsic/<ticker>/brief")
+    def intrinsic_brief(ticker):
+        ticker, user = _ticker(ticker), uid()
+        conn = get_db()
+        try:
+            m, q, releases = compute(conn, ticker, fetch_quarters=False)
+            update = research.earnings_update(research.history(conn, ticker), releases, q.get("quarters") or [])
+            brief = _brief_inputs(ticker, m, update)
+            enabled = bool(os.environ.get("ANTHROPIC_API_KEY"))
+            analyst = hub.brief(conn, ticker, brief, user_id=user, allow_ai=enabled,
+                                budget_left=intel_routes.budget_left(user),
+                                client_factory=intel_routes._client if enabled else None)
+            return jsonify(ok=True, analyst=analyst)
+        finally:
+            conn.close()

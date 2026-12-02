@@ -23,6 +23,7 @@ MIGRATIONS = (
     "migrations.m0012_notifications",
     "migrations.m0013_earnings_scanner",
     "migrations.m0014_intel_hub",
+    "migrations.m0015_intrinsic_value",
 )
 
 

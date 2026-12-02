@@ -151,5 +151,11 @@
     if (a.dataset.action === "reset" && defaults) { setLab(defaults); load(); }
     if (a.dataset.action === "retry") load();
   });
-  load();
+  var legacyPanel = root.querySelector('[data-legacy-valuation]');
+  if (!legacyPanel || legacyPanel.open) load();
+  else legacyPanel.addEventListener('toggle', function onOpen() {
+    if (!legacyPanel.open) return;
+    legacyPanel.removeEventListener('toggle', onOpen);
+    load();
+  });
 })();

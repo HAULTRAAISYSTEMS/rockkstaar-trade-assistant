@@ -1,0 +1,248 @@
+from datetime import date, datetime, timezone
+
+from flask import Flask, session
+import pytest
+
+import intel_hub as hub
+import intrinsic_research as research
+import intrinsic_value as iv
+
+TODAY = date(2026, 12, 2)
+ENDS = ("2025-12-31", "2026-03-31", "2026-06-30", "2026-09-30")
+OLD_ENDS = ("2024-12-31", "2025-03-31", "2025-06-30", "2025-09-30")
+QUOTE = {"price": 17.5, "as_of": "2026-12-01", "source": "Schwab"}
+FUND = {"company_name": "Fixture", "sector": "Technology", "industry": "Software", "currency": "USD",
+        "capital": {"current_shares": 100, "diluted_shares": [100, 98], "beta": 1.05},
+        "history": [{"period_end": "2025-12-31", "revenue_num": 960, "net_income_num": 137},
+                    {"period_end": "2024-12-31", "revenue_num": 900, "net_income_num": 117}]}
+
+
+def quarters(ends=ENDS, *, cfo=55, capex=12, source="SEC XBRL"):
+    return [{"period_end": d, "label": d, "filed": "2026-10-31", "source": source, "currency": "USD", "revenue": 250,
+             "cfo": cfo, "capex": capex, "fcf": cfo-capex, "cash_interest": 3, "tax_expense": 7.5, "pretax": 30,
+             "debt": 150, "cash": 85, "equity": 650, "dividends": 9, "net_income": 24,
+             "eps": .24, "operating_margin": .19, "fcf_margin": (cfo-capex)/250} for d in ends]
+
+
+def source(rows=None):
+    return {"quarters": quarters() if rows is None else rows, "sources": [{"name": "SEC XBRL"}]}
+
+
+def data(rows=None, fund=FUND):
+    return research.inputs("FIX", fund, source(rows), None, today=TODAY)
+
+
+def test_cash_flow_gordon_and_enterprise_bridge():
+    d = data()
+    assert not d["missing"]
+    assert (d["revenue"], d["cfo"], d["capex"], d["fcf"]) == (1000, 220, 48, 172)
+    assert d["dilution"] == pytest.approx(100/98 - 1)
+    assert d["initial_margin"] == pytest.approx((172 + 12 * .75) / 1000)
+    s = {"years": 5, "growth": 0, "terminal": 0, "margin": .181, "discount": .10}
+    v = iv.project(d, s)
+    assert v["enterprise_value"] == pytest.approx(1810)
+    assert v["equity_value"] == pytest.approx(1745)
+    assert v["value"] == pytest.approx(17.45)
+    assert len(v["forecast"]) == 5
+    assert iv.reverse(v["value"], d, s) == pytest.approx(0, abs=1e-10)
+
+
+def test_scenarios_are_independent_and_sensitivity_is_monotone():
+    d = data()
+    m = iv.calculate(d, 19)
+    cases = m["scenarios"]
+    assert cases["bear"]["value"] < cases["base"]["value"] < cases["bull"]["value"]
+    edited = iv.calculate(d, 19, assumptions={"bear": {"years": 5, "margin": .10}})
+    assert edited["scenarios"]["bear"]["value"] != cases["bear"]["value"]
+    assert edited["scenarios"]["base"] == cases["base"]
+    assert edited["scenarios"]["bull"] == cases["bull"]
+    rows = m["sensitivity"]["rows"]
+    assert rows[0]["values"][2] > rows[4]["values"][2]
+    assert rows[2]["values"][0] < rows[2]["values"][4]
+    assert rows[2]["values"][2] == pytest.approx(cases["base"]["value"])
+    assert m["capital_cost"]["wacc"] == pytest.approx((1900/2050)*.095 + (150/2050)*.08*.75)
+
+
+@pytest.mark.parametrize("params", [{"growth": "NaN"}, {"terminal": .06, "discount": .06}, {"years": 9}, {"discount": True}])
+def test_invalid_assumptions_are_rejected(params):
+    with pytest.raises(ValueError):
+        iv.calculate(data(), 19, assumptions={"base": params})
+
+
+def test_reported_data_gaps_negative_cash_and_stale_prices():
+    negative = data(quarters(cfo=5, capex=35))
+    m = research.result(negative, research.market({**QUOTE, "as_of": "2026-10-01"}, TODAY))
+    assert m["available"] and m["inputs"]["fcf"] < 0
+    assert m["scenarios"]["base"]["forecast"][0]["cash_flow"] < 0
+    assert m["scenarios"]["base"]["market_comparison"]["class"] is None
+    assert m["reverse_growth"] is None
+    assert "Four consecutive comparable reported quarters" in data(quarters()[1:])["missing"]
+    assert data(quarters(source="FMP"))["missing"]
+    assert data(fund={**FUND, "currency": "EUR"})["missing"]
+    assert data(fund={**FUND, "capital": {"diluted_shares": [1000, 100]}})["dilution"] is None
+
+
+def test_alternatives_use_cost_of_equity_and_require_appropriate_inputs():
+    bank = data(fund={**FUND, "business_type": "bank"})
+    assert bank["method"] == "residual_income" and not bank["missing"]
+    b = iv.calculate(bank, 15)
+    assert b["scenarios"]["base"]["enterprise_value"] is None
+    assert b["scenarios"]["base"]["value"] > 0
+    assert b["scenarios"]["base"]["assumptions"]["discount"] == pytest.approx(b["capital_cost"]["cost_of_equity"])
+    reit = data(fund={**FUND, "industry": "Equity REITs"})
+    r = iv.project(reit, {"discount": .09, "terminal": 0, "growth": 0, "years": 5, "margin": None})
+    assert reit["method"] == "ddm" and r["value"] == pytest.approx(36/.09/100)
+    unsupported = data(fund={**FUND, "business_type": "captive"})
+    assert iv.calculate(unsupported, 25)["scenarios"]["base"]["value"] is None
+
+
+def test_price_zones_and_invested_exposure():
+    rules = iv.zones()
+    assert [iv.classify(p, 100, rules)["class"] for p in (65, 75, 100, 120, 140)] == [
+        "Deeply undervalued", "Undervalued", "Fairly valued", "Overvalued", "Significantly overvalued"]
+    assert iv.classify(75, 100, rules)["upside"] == pytest.approx(1/3)
+    assert iv.classify(75, 100, rules)["margin_of_safety"] == .25
+    with pytest.raises(ValueError):
+        iv.zones({"strong": .15})
+    v = research.exposure({"FIX": 600, "OTHER": 400}, {"FIX": {"class": "Overvalued"}})
+    assert v["covered_pct"] == v["overvalued_pct"] == .60
+
+
+@pytest.fixture
+def db(monkeypatch, tmp_path):
+    import database
+
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "val.sqlite"))
+    database.init_db()
+    from migration_runner import run_migrations
+    assert "0015_intrinsic_value" in run_migrations()
+    conn = database.get_db()
+    yield conn
+    conn.close()
+
+
+def test_earnings_rerating_snapshots_and_assumption_audit(db):
+    before = data(quarters(OLD_ENDS[-1:] + ENDS[:3]))
+    q = research.market(QUOTE, TODAY)
+    now = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    research.observe(db, "FIX", before, q, now=now)
+    research.observe(db, "FIX", before, q, now=now)
+    assert len(research.history(db, "FIX")) == 1
+    release = {"period_end": ENDS[-1], "filed": "2026-11-12", "fiscal_label": "Q3", "revenue": 250,
+               "eps_gaap": .24, "compare": {"eps_actual": .24, "eps_est": .22}}
+    research.observe(db, "FIX", before, q, release={"event_id": "q3", "pending": True},
+                     now=datetime(2026, 11, 12, tzinfo=timezone.utc))
+    pending = research.earnings_update(research.history(db, "FIX"), [release], quarters())
+    assert pending["financials_pending"] and pending["change"] is None
+    assert research.cached(db, ["FIX"], today=TODAY)["FIX"]["class"] is None
+    after = research.inputs("FIX", FUND, source(quarters(OLD_ENDS) + quarters(cfo=65)), release, today=TODAY)
+    research.observe(db, "FIX", after, q, release={"event_id": "q3", "pending": False},
+                     now=datetime(2026, 12, 1, tzinfo=timezone.utc))
+    points = research.history(db, "FIX")
+    output = research.earnings_update(points, [release], quarters(OLD_ENDS) + quarters(cfo=65))
+    assert output["change"]["direction"] == "increased"
+    assert output["comparison"]["rows"][0]["year_ago"] == 250
+    assert output["release"]["compare"]["eps_est"] == .22
+    change = output["change"]
+    assert change["input_effect"] + change["assumption_effect"] == pytest.approx(change["difference"])
+    assert len(points) == 3 and points[0]["inputs"]["cfo"] == 220
+
+
+def test_route_edits_only_signed_model_and_preferences_are_private(db, monkeypatch):
+    import intrinsic_routes
+    import wealth_routes
+
+    monkeypatch.setattr(intrinsic_routes, "_today", lambda: TODAY)
+    monkeypatch.setattr(intrinsic_routes, "_risk_free", lambda: None)
+    monkeypatch.setattr(hub, "quarters", lambda *a, **k: source())
+    quote = dict(QUOTE)
+    app = Flask(__name__)
+    app.secret_key = "test-intrinsic"
+    bp = wealth_routes.create_wealth_blueprint(
+        current_user=lambda: {"id": session["user_id"]} if "user_id" in session else None,
+        fundamentals_lookup=lambda _: (FUND, TODAY.isoformat()),
+        price_lookup=lambda ts: {t: quote for t in ts},
+        bars_lookup=lambda _: {"currency": "USD", "timestamps": [1768000000], "closes": [15]},
+    )
+    app.register_blueprint(bp)
+    a, b = app.test_client(), app.test_client()
+    for client, ident in ((a, 1), (b, 2)):
+        with client.session_transaction() as s:
+            s["user_id"] = ident
+    url = "/api/wealth/intrinsic/FIX"
+    initial = a.get(url).get_json()
+    assert initial["ok"] and initial["model"]["available"] and initial["revision"]
+    config = {"revision": initial["revision"], "assumptions": {"base": {"years": 5}},
+              "zones": {"accumulate": .21}, "save_zones": True}
+    assert b.post(url, json=config).status_code == 409
+    edited = a.post(url, json=config).get_json()
+    assert edited["model"]["scenarios"]["base"]["assumptions"]["years"] == 5
+    assert a.get(url).get_json()["model"]["zones"]["accumulate"] == .21
+    assert b.get(url).get_json()["model"]["zones"]["accumulate"] == .20
+    quote["price"] = 25
+    current = a.get(url).get_json()["model"]
+    assert current["quote"]["price"] == 25 and current["scenarios"]["base"]["value"] == initial["model"]["scenarios"]["base"]["value"]
+    quote["as_of"] = "2026-10-01"
+    stale = a.get(url).get_json()["model"]
+    assert stale["capital_cost"]["wacc"] == initial["model"]["capital_cost"]["wacc"]
+    assert stale["scenarios"]["base"]["market_comparison"]["class"] is None
+    assert len(research.history(db, "FIX")) == 1
+    assert a.post(url, json={**config, "assumptions": {"base": {"discount": .04, "terminal": .04}}}).status_code == 400
+
+
+def test_verified_event_records_and_filed_update_revises_once(db, monkeypatch):
+    from flask import Blueprint
+
+    import earnings_scanner
+    import intel_routes
+    import intrinsic_routes
+
+    monkeypatch.setattr(intrinsic_routes, "_today", lambda: TODAY)
+    monkeypatch.setattr(intrinsic_routes, "_risk_free", lambda: None)
+    monkeypatch.setattr(hub, "_CONSUMERS", {})
+    intrinsic_routes.install(Blueprint("test_intrinsic", __name__), uid=lambda: 1,
+                            fundamentals_lookup=lambda _: (FUND, TODAY.isoformat()),
+                            price_lookup=lambda ts: {t: QUOTE for t in ts},
+                            bars_lookup=lambda _: None, mcff_for=None, intel_routes=intel_routes)
+
+    def file(rows, now):
+        hub.quarters("FIX", conn=db, refresh=True, fetch=lambda _: (rows, source()["sources"], "high"), now=now)
+        hub.process_pending(db, now=now)
+
+    old = quarters(OLD_ENDS[-1:] + ENDS[:3])
+    filed_at = datetime(2026, 11, 1, tzinfo=timezone.utc)
+    file(old, filed_at)
+    research.observe(db, "FIX", data(old), research.market(QUOTE, TODAY), now=filed_at)
+    now = datetime(2026, 11, 12, tzinfo=timezone.utc)
+    report = {"period_end": ENDS[-1], "source": "sec", "verified": True, "accn": "0001-26-000007",
+              "filed": now.date().isoformat(), "revenue": 250, "eps_gaap": .25}
+    record, _ = earnings_scanner.record(db, "FIX", report, {"eps_est": .23}, now)
+    assert earnings_scanner.publish_verified(db, record, now)
+    assert not earnings_scanner.publish_verified(db, record, now)
+    assert hub.process_pending(db, now=now) == 1
+    assert research.latest(db, "FIX")["release"]["pending"]
+    assert hub.process_pending(db, now=now) == 0
+
+    queue = []
+    monkeypatch.setattr(hub, "_spawn", queue.append)
+    assert research.recheck_pending(db, now=now) == 1 and queue == ["FIX"]
+    file(quarters(cfo=59), datetime(2026, 11, 15, tzinfo=timezone.utc))
+    saved = research.history(db, "FIX")
+    assert len(saved) == 3 and not saved[-1]["release"]["pending"]
+    assert saved[-1]["values"]["base"] > saved[0]["values"]["base"]
+    assert research.recheck_pending(db, now=now) == 0
+
+
+def test_premium_valuation_adds_capital_guard_without_changing_original_controls():
+    import wealth_capital
+
+    original = {"ticker": "FIX", "sector": "Technology", "sector_verified": True, "valuation_verified": True,
+                "evaluation": {"status": "BUY ZONE", "valuation": {"in_zone": True},
+                               "gates": {g: {"score": 9} for g in ("moat", "ceo", "future", "financials")}}}
+    portfolio = {"total_value": 100_000, "cash": 2_500, "holdings": {"FIX": 1_000}, "sectors": {"Technology": 5_000}}
+    assert wealth_capital.balanced_rank(1_000, [original], portfolio, cash_is_existing=True)["rows"][0]["eligible"]
+    premium = {**original, "intrinsic": {"class": "Overvalued", "current": True}}
+    row = wealth_capital.balanced_rank(1_000, [premium], portfolio, cash_is_existing=True)["rows"][0]
+    assert not row["eligible"] and "intrinsic valuation" in row["blocks"][0]
+    accumulation = {**original, "intrinsic": {"class": "Deeply undervalued", "current": True}}
+    assert not wealth_capital.balanced_rank(3_000, [accumulation], portfolio, cash_is_existing=True)["rows"][0]["eligible"]

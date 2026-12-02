@@ -179,7 +179,7 @@
     return '<section class="wa-card wa-gate' + (useDraft ? ' is-draft' : '') + '" data-g="' + g + '"' + (useDraft ? ' data-unconfirmed="1"' : '') + '><span class="n">' + n + '/4</span><h2>' + M.labels[g] + origin + '</h2>' +
       '<p class="wa-note" style="margin:-4px 0 10px">' + WA.esc(M.prompts[g]) + '</p>' +
       '<div class="wa-gate-score"><b data-score-out>' + (r.score != null ? (+r.score).toFixed(1) : '—') + '</b><span class="' + (ev.passed === true ? 'up' : ev.passed === false ? 'dn' : 'muted') + '">' + (ev.passed === true ? 'passes' : ev.passed === false ? 'fails' : 'not scored') + ' · needs ' + ev.threshold + '</span></div>' +
-      sig + aiOff + '<input type="range" class="wa-range" min="0" max="10" step="0.5" name="score" value="' + (r.score != null ? r.score : 5) + '" aria-label="' + M.labels[g] + ' score">' +
+      sig + aiOff + (g === 'future' ? intrinsicEvidence('future') : '') + '<input type="range" class="wa-range" min="0" max="10" step="0.5" name="score" value="' + (r.score != null ? r.score : 5) + '" aria-label="' + M.labels[g] + ' score">' +
       '<div class="wa-form" style="grid-template-columns:1fr 1fr;margin-top:8px">' +
       '<label class="wide" style="grid-column:1/-1">Evidence<textarea name="evidence" placeholder="What supports this score?">' + WA.esc(plain(r.evidence)) + '</textarea></label>' +
       '<label class="wide" style="grid-column:1/-1">Risks<textarea name="risks" style="min-height:60px" placeholder="What would make you wrong?">' + WA.esc(plain(r.risks)) + '</textarea></label>' +
@@ -187,6 +187,17 @@
       '<label>Confidence<select name="confidence"><option value="">—</option>' + ['low', 'medium', 'high'].map(c => '<option ' + (r.confidence === c ? 'selected' : '') + '>' + c + '</option>').join('') + '</select></label>' +
       '<label>Last verified<input type="date" name="verified_on" value="' + (r.verified_on || '') + '"></label>' +
       '</div>' + (AI ? '<button type="button" class="wa-btn" data-draft="' + g + '" style="margin-top:8px">✦ Redraft with AI</button><div class="wa-note" data-draft-note></div>' : '') + '</section>';
+  }
+  const valuationLink = {{ url_for('wealth.valuation_page', ticker=ticker, _anchor='intrinsic-value')|tojson }};
+  function intrinsicEvidence(gate) {
+    const I = M.intrinsic;
+    const coverage = I && I.as_of ? ' · fiscal period ' + I.as_of : '';
+    const funds = I && I.fcf != null ? 'Trailing free cash flow ' + WA.money(I.fcf)
+      + (I.fcf_margin != null ? ' · ' + WA.pct(100 * I.fcf_margin) + ' margin' : '') : 'Reported cash-flow coverage';
+    const future = I && I.value != null ? 'Base starting growth assumption ' + WA.pct(100 * I.growth)
+      : 'Projected growth assumptions';
+    return '<p class="wa-note"><a href="' + WA.esc(valuationLink) + '">' + WA.esc(gate === 'financials' ? funds : future)
+      + ' ↗</a>' + WA.esc(coverage) + '</p>';
   }
   function fin() {
     const f = M.evaluation.gates.financials;
@@ -197,7 +208,7 @@
       '<ul class="wa-ev">' + (f.evidence || []).map(e => '<li><span>' + WA.esc(e.label) + '</span><b class="' + (e.passed ? 'up' : 'dn') + '">' + WA.esc(e.value) + '</b></li>').join('') + '</ul>' +
       ((f.risks || []).length ? '<p class="wa-note dn">Red flags: ' + f.risks.map(WA.esc).join('; ') + '</p>' : '') +
       '<p class="wa-note">' + (f.sources || []).map(s => s.url ? '<a href="' + WA.esc(s.url) + '">' + WA.esc(s.label) + '</a>' : WA.esc(s.label)).join(' · ') + '</p>' +
-      '<p class="wa-note">Score = the Fundamentals Engine scorecard percentage ÷ 10. Any red flag fails the gate.</p></section>';
+      intrinsicEvidence('financials') + '<p class="wa-note">Score = the Fundamentals Engine scorecard percentage ÷ 10. Any red flag fails the gate.</p></section>';
   }
   let FAIR = null;
   async function loadFair() {
@@ -312,6 +323,11 @@
       (ev.draft_preview ? '<button type="button" class="wa-btn is-gold" data-confirm-all=\'' + JSON.stringify(ev.draft_preview.gates) + '\'>Confirm ' + ev.draft_preview.gates.length + ' draft' + (ev.draft_preview.gates.length > 1 ? 's' : '') + ' → ' + WA.esc(ev.draft_preview.status) + '</button>' : '') + '</div>';
     h += fairCard();
     h += v2Card();
+    const V = M.intrinsic;
+    h += '<section class="wa-card"><h2>Intrinsic valuation</h2><p class="wa-note">Company quality comes from the four gates below. '
+      + (V && V.value != null ? 'The DCF base case estimates ' + WA.money(V.value) + ' per share · ' + WA.esc(V.class || 'Price comparison pending') + '. '
+        : 'Open the DCF workbench to view the latest valuation inputs. ')
+      + '<a href="' + WA.esc(valuationLink) + '">Review intrinsic value →</a></p></section>';
     h += '<form id="mf"><div class="wa-gates">' + judged('moat', 1) + judged('ceo', 2) + fin() + judged('future', 4) + '</div>';
     h += '<div class="wa-two" style="margin-top:12px"><section class="wa-card"><h2>Buy zone <small>yours overrides the app\'s value zone</small></h2>' +
       '<div class="wa-form" style="grid-template-columns:1fr 1fr"><label>Buy up to<input name="buy_high" inputmode="decimal" value="' + (r.buy_high || '') + '" placeholder="e.g. 130"></label><label>Floor (re-check below)<input name="buy_low" inputmode="decimal" value="' + (r.buy_low || '') + '" placeholder="optional"></label></div>' +

@@ -40,6 +40,9 @@ form.addEventListener('submit',async e=>{
  '<p>'+esc(x.score_label||'Research score')+' · '+esc(x.status||'Unverified')+' · '+(x.eligible?'ELIGIBLE':'NOT ELIGIBLE')+' · Evidence coverage '+x.coverage_pct+'%</p>'+
  '<p>Position weight: '+(x.weight_before_pct==null?'Unknown':x.weight_before_pct+'%')+' → '+(x.weight_after_pct==null?'Unknown':x.weight_after_pct+'%')+' · Sector after: '+(x.sector_after_pct==null?'Unknown':x.sector_after_pct+'%')+'</p>'+
  '<p>Valuation: '+(x.valuation_verified?esc(x.zone||'Not available'):'UNVERIFIED — open M.C.F.F. to verify valuation')+' · Quote date: '+esc(x.valuation_as_of||'unknown')+'</p>'+ '<p>Maximum deployment within configured concentration limits: '+money(x.max_allocation)+'</p>'+
+ (x.intrinsic?'<p>Intrinsic '+money(x.intrinsic.value)+' · Market '+money(x.intrinsic.price)+' · '+esc(x.intrinsic.class||'Comparison pending')+
+  (x.intrinsic.margin_of_safety==null?'':' · '+(x.intrinsic.margin_of_safety*100).toFixed(1)+'% margin of safety')+
+  ' · M.C.F.F. '+esc(x.intrinsic.quality)+'</p>':'')+
  '<p class="lab-muted">Moat '+(x.components.quality??'—')+' · Financials '+(x.components.financials??'—')+' · Growth '+(x.components.growth??'—')+' · Valuation '+(x.components.valuation??'—')+' · Diversification '+(x.components.diversification==null?'—':Math.round(x.components.diversification))+'</p>'+
  '<details><summary style="cursor:pointer;color:#ff9da4">'+(x.blocks||[]).length+' eligibility checks need attention</summary>'+(x.blocks||[]).map(b=>'<p class="lab-negative">'+esc(b)+'</p>').join('')+'</details>'+
  '<button class="lab-button" type="button" data-journal-ticker="'+esc(x.ticker)+'">Journal this candidate</button></article>').join('');
@@ -47,6 +50,12 @@ form.addEventListener('submit',async e=>{
  const section=document.createElement('section');section.className='lab-comparison';section.style.margin='16px 0';
  const heading=document.createElement('h3');heading.textContent='Portfolio Intelligence 2.0';section.append(heading);
  const description=document.createElement('p');description.className='lab-muted';description.textContent='Verified sector coverage: '+(exposure.coverage_pct??0)+'%. Unverified ETFs and industries are not assigned to a sector.';section.append(description);
+ const modeled=r.intrinsic_exposure||{};
+ if(modeled.covered_pct>0){
+ const valuation=document.createElement('p');valuation.className='lab-muted';
+ valuation.textContent=(modeled.overvalued_pct*100).toFixed(1)+'% potentially overvalued · '+(modeled.covered_pct*100).toFixed(1)+'% intrinsic valuation coverage by invested value';
+ section.append(valuation);
+ }
  (exposure.holdings||[]).forEach(h=>{const line=document.createElement('div');line.style.margin='8px 0';const label=document.createElement('span');label.textContent=h.ticker+' · '+(h.weight_pct??'—')+'% · '+(h.industry||'Industry unverified');line.append(label);const track=document.createElement('div');track.style.cssText='height:7px;background:#183543;border-radius:9px;overflow:hidden;margin-top:4px';const fill=document.createElement('div');fill.style.cssText='height:100%;background:#68dce7;border-radius:9px;width:'+Math.max(0,Math.min(100,h.weight_pct||0))+'%';track.append(fill);line.append(track);section.append(line)});
  const plans=document.createElement('h4');plans.textContent='Compare allocation plans';section.append(plans);
  const budget=document.createElement('p');budget.className='lab-muted';

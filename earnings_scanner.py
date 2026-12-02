@@ -1102,13 +1102,18 @@ _LAST_POLL: dict = {}
 def run_once(**kw) -> dict:
     s = Scanner(**{k: v for k, v in kw.items() if k not in ("now", "force_sweep")})
     try:
-        out = s.tick(kw.get("now"), force_sweep=kw.get("force_sweep", False), last_poll=_LAST_POLL)
+        now = kw.get("now") or _now()
+        out = s.tick(now, force_sweep=kw.get("force_sweep", False), last_poll=_LAST_POLL)
         # One verified release → every feature that cares (M.C.F.F., thesis,
         # quarter history). Runs after notifications so a slow consumer never
         # delays the alert itself.
         try:
             import intel_hub
             out["intel"] = intel_hub.process_pending(s.conn)
+            # Use the normal event sweep cadence for release-to-filing follow-up.
+            if s.health.data.get("last_events") == now.isoformat(timespec="seconds"):
+                import intrinsic_research
+                intrinsic_research.recheck_pending(s.conn, now=now)
         except Exception as exc:
             log(s.conn, "error", f"intel hub: {type(exc).__name__}: {exc}", source="intel")
         return out

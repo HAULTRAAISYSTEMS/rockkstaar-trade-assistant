@@ -149,6 +149,14 @@
     }
     h += '</section>';
 
+    var impact = d.valuation_impact || {};
+    var valuationChange = impact.change;
+    var valuationText = valuationChange ? 'Base intrinsic value ' + valuationChange.direction + ' from ' +
+      eps(valuationChange.previous) + ' to ' + eps(valuationChange.current) + '.'
+      : impact.financials_pending ? 'Valuation is pending comparable filed cash-flow and balance-sheet evidence.'
+      : 'Open the DCF workbench to review the model and its assumptions.';
+    h += '<section class="ix-sec"><h4>Valuation impact</h4><p>' + esc(valuationText) +
+      ' <a href="/wealth/valuation?ticker=' + encodeURIComponent(t) + '#intrinsic-value">Review intrinsic value</a></p></section>';
     if ((d.red_flags || []).length) h += '<section class="ix-sec"><h4>Red flags</h4><ul class="ix-flags">' + d.red_flags.map(function (f) { return '<li class="is-' + f.level + '">' + esc(f.text) + '</li>'; }).join('') + '</ul></section>';
     h += '<p class="ix-note">' + esc((d.segments || {}).note || '') + '</p>';
     h += '<footer class="ix-src">Sources: ' + (src || 'none') + (d.result && d.result.url ? ' · <a href="' + esc(d.result.url) + '" target="_blank" rel="noopener">Latest release</a>' : '') + '</footer></div>';

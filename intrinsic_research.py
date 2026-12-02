@@ -1,0 +1,447 @@
+"""Tradestaar adapters for the intrinsic model and its Intelligence Hub snapshots."""
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+import json
+import logging
+import re
+
+import business_type
+import intel_hub as hub
+import intrinsic_value as iv
+from valuation_history import split_since_filing
+
+KIND = "intrinsic"
+logger = logging.getLogger(__name__)
+PRICE_MAX_AGE = 7
+FILING_MAX_AGE = 200
+METHOD_NAMES = {"fcff": "Enterprise DCF · FCFF", "residual_income": "Residual income · common equity",
+                "ddm": "Dividend discount · common distributions", "unsupported": "Specialized valuation required"}
+ZONE_SETTING = "intrinsic.value.zone_rules"
+
+
+def _total(rows, key):
+    values = [iv.number(r.get(key)) for r in rows]
+    return sum(values) if rows and all(v is not None for v in values) else None
+
+
+def _four(rows):
+    tail = rows[-4:]
+    dates = [iv.day(r.get("period_end")) for r in tail]
+    if (len(tail) == 4 and all(dates) and all(70 <= (b - a).days <= 115 for a, b in zip(dates, dates[1:]))
+            and len({r.get("source") for r in tail}) == 1
+            and len({r.get("currency") for r in tail}) == 1):
+        return tail
+    return []
+
+
+def _basis_growth(current, previous, basis):
+    if basis == "shares" and split_since_filing(previous, current) != 1:
+        return None
+    return iv.growth(current, previous)
+
+
+def _guide(release, tail, period_end):
+    release_end, filed_end = iv.day(release.get("period_end")), iv.day(period_end)
+    if not tail or not release_end or not filed_end:
+        return None
+    lead = (release_end - filed_end).days
+    if lead != 0 and not 70 <= lead <= 115:
+        return None
+    comparable = tail[0] if lead == 0 else tail[1]
+    for item in release.get("guidance") or []:
+        text = item.get("text") or ""
+        mid = iv.positive(item.get("mid"))
+        if item.get("metric") == "revenue" and mid and re.search(r"\bnext (?:fiscal )?quarter\b", text, re.I):
+            rate = iv.growth(mid, iv.number(comparable.get("revenue")))
+            if rate is not None and -.50 <= rate <= .65:
+                return {"growth": rate, "text": text, "url": release.get("url"), "period": "Next fiscal quarter"}
+    return None
+
+
+def _annual(fund):
+    out = []
+    shares = (fund.get("capital") or {}).get("diluted_shares") or []
+    for i, row in enumerate(fund.get("history") or []):
+        fcf, rev = iv.number(row.get("fcf_num")), iv.number(row.get("revenue_num"))
+        cfo, capex = iv.number(row.get("cfo_num")), iv.number(row.get("capex_num"))
+        fcf = cfo - abs(capex) if cfo is not None and capex is not None else fcf
+        out.append({"period_end": row.get("period_end"), "revenue": rev, "cfo": cfo,
+                    "capex": abs(capex) if capex is not None else None,
+                    "fcf": fcf,
+                    "fcf_margin": iv.ratio(fcf, rev),
+                    "earnings": iv.number(row.get("net_income_num")), "eps": iv.number(row.get("eps_num")),
+                    "shares": iv.positive(shares[i]) if i < len(shares) else None})
+    for i, row in enumerate(out):
+        previous = out[i + 1] if i + 1 < len(out) else {}
+        end, earlier = iv.day(row.get("period_end")), iv.day(previous.get("period_end"))
+        comparable = end and earlier and 330 <= (end - earlier).days <= 400
+        row.update({f"{k}_growth": _basis_growth(row[k], previous.get(k) if comparable else None, k)
+                    for k in ("revenue", "fcf", "earnings", "shares")})
+    return out
+
+
+def inputs(ticker, fund, quarters, release, *, today):
+    fund, quarters, release = fund or {}, quarters or {}, release or {}
+    capital = fund.get("capital") or {}
+    rows = sorted((r for r in quarters.get("quarters", []) if not r.get("release_only")),
+                  key=lambda r: r.get("period_end") or "")
+    tail = _four(rows)
+    latest = rows[-1] if rows else {}
+    historical = _annual(fund)
+    industry = str(fund.get("industry") or "").lower()
+    sector = str(fund.get("sector") or "").lower()
+    business = fund.get("business_type") or business_type.classify(ticker, sector, industry)
+    if not fund or fund.get("error"):
+        method = "unsupported"
+    elif "reit" in industry or "real estate investment trust" in industry:
+        method = "ddm"
+    elif business in ("bank", "insurer") or any(s in industry for s in ("capital markets", "brokerage", "asset management", "credit services")):
+        method = "residual_income"
+    elif business == "captive" or "etf" in industry or "fund" in industry and "exchange" in industry:
+        method = "unsupported"
+    else:
+        method = "fcff"
+
+    missing, notes = [], []
+    shares = iv.positive(capital.get("current_shares"))
+    if shares is None:
+        missing.append("Current shares outstanding on the quote share basis")
+    currency = latest.get("currency")
+    if currency != "USD" or fund.get("currency") not in ("USD", None):
+        missing.append("USD financials with a verified USD listing/share basis")
+    listing = str(fund.get("listing_type") or "").lower()
+    if "adr" in listing or "depositary" in listing or str(fund.get("company_name") or "").upper().endswith((" ADR", " ADS")):
+        missing.append("Verified ordinary-share to depositary-share ratio")
+    if ticker in ("BRK.B", "BRK-B", "BRK.A", "BRK-A"):
+        missing.append("A verified equivalent-share denominator across Berkshire's unequal share classes")
+    if not tail:
+        missing.append("Four consecutive comparable reported quarters")
+    end = latest.get("period_end")
+    if not iv.recent(end, today, FILING_MAX_AGE):
+        missing.append("Recent filed financials")
+    if method == "unsupported":
+        missing.append("An applicable equity valuation model and verified issuer financials")
+    debt, cash, equity = (iv.number(latest.get(k)) for k in ("debt", "cash", "equity"))
+    revenue, cfo, capex = (_total(tail, k) for k in ("revenue", "cfo", "capex"))
+    fcf = cfo - capex if cfo is not None and capex is not None else None
+    interest = _total(tail, "cash_interest")
+    interest_source = "Reported cash interest"
+    if interest is None or interest < 0:
+        interest = _total(tail, "interest_expense")
+        interest_source = "Interest expense proxy"
+    if debt == 0 and interest is None:
+        interest, interest_source = 0, "Explicit zero reported debt"
+    if interest is not None and interest < 0:
+        interest = None
+    tax = iv.ratio(_total(tail, "tax_expense"), _total(tail, "pretax"))
+    tax_source = "Reported trailing effective rate"
+    if tax is None or not 0 <= tax <= .40:
+        tax, tax_source = .25, "25% model assumption"
+    levered_adjustment = fcf + interest * (1 - tax) if fcf is not None and interest is not None else None
+    # SEC US-GAAP cash-flow classification includes cash interest in CFO.
+    # FMP's mixed filing regimes do not establish that classification.
+    if method == "fcff":
+        if not iv.positive(revenue) or fcf is None:
+            missing.append("Trailing revenue, operating cash flow and capital expenditures")
+        if (debt is None or debt < 0 or cash is None or cash < 0
+                or latest.get("cash_tag") == "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"):
+            missing.append("Reported cash and total debt from the same balance-sheet date")
+        if interest is None or latest.get("source") != "SEC XBRL":
+            missing.append("US-GAAP cash-flow classification and reported interest or explicit zero debt")
+        if levered_adjustment is not None and levered_adjustment < 0:
+            notes.append("Negative starting FCFF. Positive terminal margins imply a turnaround; inspect the cash-flow projection.")
+        if interest is not None and interest_source == "Interest expense proxy":
+            notes.append("Interest expense approximates the cash interest in operating cash flow.")
+    dividends, earnings = (_total(tail, k) for k in ("dividends", "net_income"))
+    roe = iv.ratio(earnings, equity)
+    if method == "residual_income" and (not iv.positive(roe) or roe > .50 or dividends is None or dividends < 0):
+        missing.append("Positive common book equity, sustainable trailing ROE and common dividends")
+    if method == "ddm" and not iv.positive(dividends):
+        missing.append("Reported recurring common cash dividends")
+    if method == "ddm":
+        notes.append("Dividend valuation depends on the sustainability of common distributions. NAV and AFFO are outside this model.")
+    if method == "fcff":
+        notes.append("Cash and debt bridge enterprise value to equity. Preferred claims, minority interests, lease adjustments and SBC are not independently modeled.")
+    guide = _guide(release, tail, end)
+    past_tail = _four(rows[:-4])
+    equity_growth = iv.growth(earnings, _total(past_tail, "net_income"))
+    if method == "ddm":
+        equity_growth = iv.growth(dividends, _total(past_tail, "dividends"))
+    latest_revenue_growth = iv.growth(revenue, _total(past_tail, "revenue"))
+    growths = [r["revenue_growth"] for r in historical if r["revenue_growth"] is not None]
+    if latest_revenue_growth is not None:
+        growths.insert(0, latest_revenue_growth)
+    if (method == "fcff" and not growths) or (method in ("ddm", "residual_income") and equity_growth is None):
+        notes.append("No comparable historical growth observations. Starting forecasts use a 3% reference assumption before scenario adjustments.")
+    return {"method": method, "method_label": METHOD_NAMES[method], "currency": currency,
+            "period_end": end, "filed": latest.get("filed"), "shares": shares,
+            "share_source": "Finnhub shares outstanding" if shares else None,
+            "share_fetched_at": fund.get("valuation_fetched_at"),
+            "company": fund.get("company_name"),
+            "financial_verdict": fund.get("verdict"), "financial_risks": list(fund.get("red_flags") or [])[:6],
+            "cash": cash, "debt": debt, "equity": equity, "historical": historical,
+            "revenue": revenue, "cfo": cfo, "capex": capex, "fcf": fcf, "interest": interest,
+            "interest_source": interest_source if interest is not None else None,
+            "fcf_margin": iv.ratio(fcf, revenue),
+            "fcf_growth": iv.growth(fcf, _total(past_tail, "fcf")),
+            "revenue_growth": latest_revenue_growth,
+            "dilution": historical[0]["shares_growth"] if historical else None,
+            "initial_margin": iv.ratio(levered_adjustment, revenue),
+            "dividends": dividends, "earnings": earnings, "roe": roe, "beta": iv.number(capital.get("beta")),
+            "tax_rate": tax, "tax_source": tax_source, "revenue_growths": growths[:5],
+            "equity_growths": [equity_growth] if equity_growth is not None else [],
+            "guide_growth": guide["growth"] if guide else None, "guidance": guide,
+            "sources": quarters.get("sources") or [], "notes": notes, "missing": missing}
+
+
+def market(quote, today):
+    q = quote or {}
+    return {"price": iv.positive(q.get("price")), "as_of": q.get("as_of"), "source": q.get("source"),
+            "current": bool(iv.positive(q.get("price")) and iv.recent(q.get("as_of"), today, PRICE_MAX_AGE))}
+
+
+def result(data, quote, *, assumptions=None, zones=None, costs=None, baseline=None):
+    analysis = iv.calculate(data, quote["price"] if quote["current"] else None, assumptions=assumptions,
+                            zone_settings=zones, baseline=baseline, costs=costs)
+    notes = list(data["notes"])
+    if not quote["current"]:
+        notes.append("A current timestamped quote is unavailable. Price comparisons and reverse DCF are withheld.")
+    if analysis["capital_cost"]["wacc"] is None and data["method"] == "fcff":
+        notes.append("Market capitalization or debt is unavailable. The model uses a 10% required return if cash-flow inputs are complete.")
+    return {**analysis, "inputs": data, "quote": quote, "notes": notes}
+
+
+def _point(row):
+    return {**json.loads(row["data"]), "created_at": row["created_at"], "id": row["id"]}
+
+
+def history(conn, ticker):
+    hub.ensure_tables(conn)
+    rows = conn.execute("SELECT id, data, created_at FROM intel_snapshots WHERE ticker = ? AND kind = ? "
+                        "ORDER BY created_ts DESC, id DESC LIMIT 160", (ticker, KIND)).fetchall()
+    return [_point(r) for r in reversed(rows)]
+
+
+def latest(conn, ticker):
+    hub.ensure_tables(conn)
+    row = conn.execute("SELECT id, data, created_at FROM intel_snapshots WHERE ticker = ? AND kind = ? "
+                       "ORDER BY created_ts DESC, id DESC LIMIT 1", (ticker, KIND)).fetchone()
+    return _point(row) if row else None
+
+
+def _insert(conn, ticker, key, point, now):
+    hub.ensure_tables(conn)
+    cur = conn.execute(
+        "INSERT INTO intel_snapshots (id,ticker,kind,skey,data,sources,as_of,confidence,input_hash,created_at,created_ts) "
+        "VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT (id) DO NOTHING",
+        (f"{KIND}|{ticker}|{key}", ticker, KIND, key, json.dumps(point, allow_nan=False),
+         json.dumps(point["inputs"]["sources"]), point["period_end"], "modeled", key, now.isoformat(), now.timestamp()))
+    conn.commit()
+    return cur.rowcount > 0
+
+
+def record(conn, ticker, model, *, release=None, now=None):
+    """Immutable, idempotent model observations. Save new evidence, never slider edits."""
+    now = now or datetime.now(timezone.utc)
+    data, quote = model["inputs"], model["quote"]
+    release = release or {}
+    if not (model["available"] or release.get("event_id")):
+        return None
+    control = {k: data[k] for k in ("method", "period_end", "filed", "revenue", "fcf", "initial_margin",
+                                    "debt", "cash", "shares", "tax_rate", "beta", "earnings", "equity",
+                                    "dividends", "guide_growth", "revenue_growths", "equity_growths")}
+    evidence = hub.digest([iv.VERSION, control, data["missing"], release.get("event_id"), release.get("pending")])
+    market_evidence = (bool(model["capital_cost"]["market_equity"]), bool(data.get("risk_free")))
+    key = hub.digest([evidence, market_evidence])
+    point = {"version": iv.VERSION, "period_end": data["period_end"], "method": model["method"],
+             "values": {k: v["value"] for k, v in model["scenarios"].items()}, "price": quote["price"] if quote["current"] else None,
+             "margin_of_safety": model["scenarios"]["base"]["market_comparison"]["margin_of_safety"],
+             "inputs": data, "quote": quote, "assumptions": model["defaults"],
+             "capital_cost": model["capital_cost"], "release": release, "evidence": evidence,
+             "market_evidence": market_evidence}
+    sid = f"{KIND}|{ticker}|{key}"
+    previous = latest(conn, ticker)
+    if previous and previous["id"] == sid:
+        return previous
+    if previous and previous.get("evidence") == evidence and previous.get("market_evidence"):
+        if any(old and not new for old, new in zip(previous["market_evidence"], market_evidence)):
+            # An outage does not replace better evidence for the same financial revision.
+            return previous
+    if _insert(conn, ticker, key, point, now):
+        return {**point, "id": sid, "created_at": now.isoformat()}
+    row = conn.execute("SELECT id,data,created_at FROM intel_snapshots WHERE id = ?", (sid,)).fetchone()
+    return _point(row) if row else None
+
+
+def observe(conn, ticker, data, quote, *, release=None, now=None):
+    model = result(data, quote)
+    record(conn, ticker, model, release=release, now=now)
+    return model
+
+
+def change(before, after):
+    if not before or not after or not after["period_end"]:
+        return None
+    a, b = before["values"]["base"], after["values"]["base"]
+    if a is None or b is None or before["method"] != after["method"]:
+        return None
+    if split_since_filing(before["inputs"]["shares"], after["inputs"]["shares"]) != 1:
+        return None
+    fields = ("revenue", "initial_margin", "fcf", "cash", "debt", "shares", "earnings", "equity", "dividends")
+    inputs_changed = [{"field": k, "before": before["inputs"].get(k), "after": after["inputs"].get(k)}
+                      for k in fields if before["inputs"].get(k) != after["inputs"].get(k)]
+    assumptions = [{"field": k, "before": v, "after": after["assumptions"]["base"][k]}
+                   for k, v in before["assumptions"]["base"].items() if v != after["assumptions"]["base"][k]]
+    bridge = iv.project(after["inputs"], before["assumptions"]["base"])["value"]
+    return {"previous": a, "current": b, "difference": b - a,
+            "direction": "increased" if b - a >= .005 else "decreased" if a - b >= .005 else "unchanged",
+            "input_effect": bridge - a if bridge is not None else None,
+            "assumption_effect": b - bridge if bridge is not None else None,
+            "inputs_changed": inputs_changed, "assumptions_changed": assumptions}
+
+
+def earnings_update(points, releases, quarters):
+    rel = releases[-1] if releases else {}
+    end = iv.day(rel.get("period_end"))
+    audited = [r for r in quarters if iv.day(r.get("period_end"))]
+    completed = [p for p in points if p["values"]["base"] is not None]
+    after = completed[-1] if completed else None
+    previous = next((p for p in reversed(completed[:-1])
+                     if iv.day(p.get("period_end")) and end and iv.day(p["period_end"]) < end), None) if after else None
+    matching = bool(after and end and iv.day(after.get("period_end")) == end)
+    comp = hub.comparisons(hub.with_release(audited, {"data": rel, "url": rel.get("url"), "filed": rel.get("filed")}
+                                           if rel else None))
+    return {"release": rel, "comparison": comp, "financials_pending": bool(rel and not matching),
+            "change": change(previous, after) if matching else None}
+
+
+def _latest(conn, tickers, *, batch_size=100):
+    hub.ensure_tables(conn)
+    for i in range(0, len(tickers), batch_size):
+        batch = tickers[i:i + batch_size]
+        qmarks = ",".join("?" for _ in batch)
+        rows = conn.execute(
+            f"SELECT ticker, id, data, created_at FROM (SELECT ticker,id,data,created_at,ROW_NUMBER() OVER "
+            f"(PARTITION BY ticker ORDER BY created_ts DESC,id DESC) AS n FROM intel_snapshots "
+            f"WHERE kind = ? AND ticker IN ({qmarks})) AS valued WHERE n=1", (KIND, *batch)).fetchall()
+        for row in rows:
+            yield row["ticker"], _point(row)
+
+
+def cached(conn, tickers, quotes=None, *, today=None, zone_settings=None):
+    """Read saved estimates in batches. Holdings/watchlists never fan out to filing providers."""
+    today = today or datetime.now(timezone.utc).date()
+    out = {}
+    if not tickers:
+        return out
+    for ticker, point in _latest(conn, sorted(set(tickers))):
+        q = market((quotes or {}).get(ticker, point["quote"]), today)
+        value = point["values"]["base"]
+        data = point["inputs"]
+        current = bool(point.get("version") == iv.VERSION and iv.recent(data["period_end"], today, FILING_MAX_AGE)
+                       and not data["missing"] and not point["release"].get("pending"))
+        z = iv.classify(q["price"] if q["current"] and current else None, value, zone_settings or iv.ZONE_DEFAULTS)
+        out[ticker] = {"value": value, "price": q["price"], "price_as_of": q["as_of"], "as_of": data["period_end"],
+                       "current": current and q["current"], "class": z["class"], "margin_of_safety": z["margin_of_safety"],
+                       "method": point["method"], "accumulation": z["class"] in ("Deeply undervalued", "Undervalued"),
+                       "fcf": data["fcf"], "fcf_margin": data["fcf_margin"], "growth": point["assumptions"]["base"]["growth"]}
+    return out
+
+
+def exposure(positions, valuations):
+    values = {t: iv.positive(v) for t, v in positions.items()}
+    total = sum(v for v in values.values() if v is not None)
+    covered = overpriced = 0
+    for t, value in values.items():
+        zone = (valuations.get(t) or {}).get("class")
+        if value is not None and zone:
+            covered += value
+            if zone in ("Overvalued", "Significantly overvalued"):
+                overpriced += value
+    return {"invested": total, "covered": covered, "overvalued": overpriced,
+            "covered_pct": iv.ratio(covered, total), "overvalued_pct": iv.ratio(overpriced, total)}
+
+
+def qualification(gates):
+    four = [gates.get(key) for key in ("moat", "ceo", "financials", "future")]
+    if any(value is False for value in four):
+        return "Does not qualify"
+    return "Qualifies" if all(value is True for value in four) else "Insufficient evidence"
+
+
+def saved_quality(conn, user, tickers):
+    if not tickers:
+        return {}
+    from wealth_store import MCFF_HISTORY_KEY
+    rows = conn.execute("SELECT key, value FROM user_settings WHERE user_id = ? AND key LIKE ?",
+                        (user, MCFF_HISTORY_KEY + "%")).fetchall()
+    wanted = set(tickers)
+    out = {}
+    for row in rows:
+        ticker = row["key"][len(MCFF_HISTORY_KEY):]
+        if ticker in wanted:
+            try:
+                history = json.loads(row["value"])
+                if history and isinstance(history[-1], dict):
+                    out[ticker] = qualification(history[-1].get("passed") or {})
+            except (ValueError, TypeError, KeyError):
+                continue
+    return out
+
+
+def portfolio_view(tickers, user, *, quotes=None):
+    if not tickers:
+        return {}
+    from database import get_db
+    conn = get_db()
+    try:
+        out = cached(conn, tickers, quotes, zone_settings=zone_settings(user))
+        quality = saved_quality(conn, user, out)
+        for ticker in out:
+            out[ticker]["quality"] = quality.get(ticker, "Insufficient evidence")
+        return out
+    except Exception as exc:
+        logger.warning("Cached intrinsic valuation unavailable: %s", exc)
+        return {}
+    finally:
+        conn.close()
+
+
+def zone_settings(user):
+    from database import get_user_setting
+    try:
+        return iv.zones(json.loads(get_user_setting(user, ZONE_SETTING, "{}")))
+    except (ValueError, TypeError):
+        return iv.zones()
+
+
+def save_zones(user, raw):
+    from database import set_user_setting
+    settings = iv.zones(raw)
+    set_user_setting(user, ZONE_SETTING, json.dumps(settings, allow_nan=False))
+    return settings
+
+
+def recheck_pending(conn, *, now=None):
+    """Retry release-only models through the Hub's existing one-company queue."""
+    now = now or datetime.now(timezone.utc)
+    since = (now - timedelta(days=90)).isoformat()
+    rows = conn.execute(
+        "SELECT ticker,id,data,created_at FROM (SELECT ticker,id,data,created_at,"
+        "ROW_NUMBER() OVER (PARTITION BY ticker ORDER BY created_ts DESC,id DESC) AS n "
+        "FROM intel_snapshots WHERE kind = ? AND created_at >= ?) AS recent WHERE n=1 "
+        "ORDER BY created_at DESC LIMIT 160", (KIND, since)).fetchall()
+    scheduled = 0
+    for row in rows:
+        point = _point(row)
+        if not point["release"].get("pending"):
+            continue
+        latest = hub.get_snapshot(conn, row["ticker"], "quarters", "latest")
+        if latest and now.timestamp() - latest["created_ts"] < 12 * 3600:
+            continue
+        hub._spawn(row["ticker"])
+        scheduled += 1
+        if scheduled >= 2:
+            break
+    return scheduled

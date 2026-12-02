@@ -28,6 +28,8 @@
     <ul class="vx-zone-key">{% for k, label in zones %}<li class="z-{{ k }}"><i></i>{{ label }}</li>{% endfor %}</ul>
   </section>
   {% else %}
+  {% include "_intrinsic_workbench.html" %}
+  <details class="vx-panel" data-legacy-valuation><summary>Traditional fair-price comparison</summary>
   <section class="vx-state" data-state="loading"><div class="vx-skel"></div><p>Pricing {{ ticker }} from its filings and price history…</p></section>
   <section class="vx-state" data-state="error" hidden><h2>Couldn't value {{ ticker }}</h2><p data-f="error"></p><button type="button" class="vx-btn" data-action="retry">Try again</button></section>
 
@@ -103,9 +105,11 @@
     </div>
     <p class="vx-foot">Estimates from filed financials and price history. Not investment advice. <span data-f="asof"></span></p>
   </div>
+  </details>
   {% endif %}
 </div>
 {% endblock %}
 {% block scripts %}
 <script defer src="{{ url_for('static', filename='js/valuation.js') }}"></script>
+<script defer src="{{ url_for('static', filename='js/intrinsic_value.js') }}"></script>
 {% endblock %}

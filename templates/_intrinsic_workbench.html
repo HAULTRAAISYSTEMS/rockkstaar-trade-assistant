@@ -1,0 +1,58 @@
+<section class="iv" id="intrinsic-value" data-model-url="{{ url_for('wealth.intrinsic_api', ticker=ticker) }}"
+         data-brief-url="{{ url_for('wealth.intrinsic_brief', ticker=ticker) }}" aria-labelledby="iv-title">
+  <header class="iv-heading">
+    <div><p class="vx-kicker">INTRINSIC VALUE</p><h2 id="iv-title">DCF &amp; Valuation</h2><p data-iv="method"></p></div>
+    <button class="vx-btn" type="button" data-iv-action="refresh" hidden>Refresh analysis</button>
+  </header>
+  <p class="iv-status" role="status" data-iv="status">Loading reported financials and today’s valuation…</p>
+  <div data-iv="results" hidden>
+    <div class="iv-hero">
+      <div><span>Base intrinsic value</span><strong data-iv="value">—</strong><small data-iv="quote"></small></div>
+      <div><span>Valuation zone</span><strong data-iv="zone">—</strong><small data-iv="safety"></small></div>
+      <div><span>M.C.F.F. business quality</span><strong data-iv="quality">—</strong><small>Four existing gates</small></div>
+    </div>
+    <div class="iv-gauge" data-iv="gauge"></div>
+    <div class="iv-grid">
+      <div class="iv-card"><h3>Scenario comparison</h3><div class="iv-scenarios" data-iv="scenarios"></div></div>
+      <div class="iv-card"><h3>Market expectations</h3><strong class="iv-number" data-iv="reverse">—</strong>
+        <p data-iv="reverse-note"></p><p data-iv="cost"></p></div>
+    </div>
+    <details class="iv-card" open>
+      <summary>Model assumptions</summary>
+      <form data-iv="controls" hidden>
+        <fieldset data-iv="cases"><legend>Edit each scenario</legend></fieldset>
+        <fieldset data-iv="bands"><legend>Valuation boundaries (%)</legend></fieldset>
+        <button type="button" class="vx-btn" data-iv-action="reset">Reset assumptions</button>
+        <button type="button" class="vx-btn" data-iv-action="save-zones">Save price-zone rules</button>
+        <p role="status" data-iv="edit-status"></p>
+      </form>
+    </details>
+    <div class="iv-grid">
+      <section class="iv-card"><h3>Discount and terminal sensitivity</h3><div class="iv-scroll" data-iv="sensitivity"></div></section>
+      <section class="iv-card"><h3>Price zones</h3><dl class="iv-list" data-iv="ranges"></dl></section>
+    </div>
+    <details class="iv-card">
+      <summary>Reported financials and capital structure</summary>
+      <p data-iv="sources"></p><dl class="iv-list" data-iv="financials"></dl>
+      <div class="iv-scroll" data-iv="annual"></div>
+    </details>
+    <details class="iv-card">
+      <summary>Forecast cash flows by year</summary>
+      <div class="iv-scroll" data-iv="forecast"></div>
+    </details>
+    <section class="iv-card">
+      <header class="iv-heading"><div><h3>Valuation history</h3><p data-iv="history-source"></p></div>
+        <label>Display <select data-iv="chart-mode"><option value="value">Share price and valuation</option><option value="mos">Margins of safety</option></select></label>
+      </header>
+      <div data-iv="chart"></div>
+      <label data-iv="history-select-label">Snapshot <select data-iv="history-select"></select></label>
+      <p data-iv="history-detail"></p>
+    </section>
+    <div class="iv-grid">
+      <section class="iv-card"><h3>Latest earnings and thesis</h3><div data-iv="earnings"></div></section>
+      <section class="iv-card"><h3>Investment analyst</h3><div data-iv="analyst"></div>
+        <button class="vx-btn" type="button" data-iv-action="ai" hidden>Generate AI brief</button><p role="status" data-iv="ai-status"></p></section>
+    </div>
+    <p class="iv-notes" data-iv="notes"></p>
+  </div>
+</section>

@@ -1,0 +1,254 @@
+"""Sourced valuation models. Amounts are in reporting currency, rates are decimals."""
+from __future__ import annotations
+
+from datetime import date
+from math import isfinite
+from statistics import median
+
+VERSION = 1
+SCENARIOS = ("bear", "base", "bull")
+ZONE_DEFAULTS = {"strong": .35, "accumulate": .20, "fair": .10, "premium": .35}
+
+
+def number(v):
+    try:
+        n = float(v)
+        return n if isfinite(n) and abs(n) <= 1e30 and not isinstance(v, bool) else None
+    except (ValueError, TypeError, OverflowError):
+        return None
+
+
+def positive(v):
+    n = number(v)
+    return n if n is not None and n > 0 else None
+
+
+def ratio(a, b):
+    return a / b if a is not None and positive(b) else None
+
+
+def growth(a, b):
+    r = ratio(a, b)
+    return r - 1 if r is not None else None
+
+
+def day(value):
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def recent(value, today, max_days):
+    d = day(value)
+    return d is not None and 0 <= (today - d).days <= max_days
+
+
+def clamp(value, low, high):
+    return min(high, max(low, value))
+
+
+def capital_cost(data, price):
+    """Market-value equity; book debt proxy; financing assumptions are explicit."""
+    tax = data["tax_rate"]
+    beta = data["beta"]
+    beta = clamp(beta, .25, 3) if beta is not None else 1.0
+    treasury = data.get("risk_free") or {}
+    rf, erp = treasury.get("rate", .0425), .05
+    equity_rate = rf + beta * erp
+    equity = price * data["shares"] if positive(price) and positive(data["shares"]) else None
+    debt, interest = data["debt"], data["interest"]
+    implied_debt_rate = ratio(interest, debt)
+    cost_debt = (implied_debt_rate if implied_debt_rate is not None and .01 <= implied_debt_rate <= .25
+                 else .055)
+    debt_weight = ratio(debt, equity + debt) if equity is not None and debt is not None and debt >= 0 else None
+    wacc = (equity_rate * (1 - debt_weight) + cost_debt * (1 - tax) * debt_weight
+            if debt_weight is not None else None)
+    return {"risk_free": rf, "risk_free_source": treasury.get("source", "4.25% USD reference assumption"),
+            "risk_free_as_of": treasury.get("as_of"),
+            "equity_risk_premium": erp, "beta": beta,
+            "beta_source": "Finnhub beta (bounded to 0.25–3.00)" if data["beta"] is not None else "Model assumption",
+            "cost_of_equity": equity_rate, "cost_of_debt": cost_debt, "debt_weight": debt_weight,
+            "debt_rate_source": "Interest divided by reported debt" if cost_debt == implied_debt_rate else "5.5% model assumption",
+            "market_equity": equity, "tax_rate": tax, "tax_source": data["tax_source"], "wacc": wacc}
+
+
+def defaults(data, costs):
+    method = data["method"]
+    rates = data["revenue_growths"] if method == "fcff" else data["equity_growths"]
+    historical = median(rates) if rates else .03
+    guide = data.get("guide_growth") if method == "fcff" else None
+    starting_growth = clamp((historical + guide) / 2 if guide is not None else historical, -.20, .40)
+    margin = data.get("initial_margin")
+    discount = costs["wacc"] if method == "fcff" else costs["cost_of_equity"]
+    # When the market cap is missing, an explicit required return can still value
+    # cash flows. The estimated WACC stays unavailable.
+    discount = clamp(discount if discount is not None else .10, .045, .30)
+    out = {}
+    for name, dg, dm, dr, dt in (("bear", -.05, -.04, .015, .015),
+                                  ("base", 0, 0, 0, .025),
+                                  ("bull", .05, .04, -.01, .03)):
+        rate = clamp(discount + dr, .035, .35)
+        goal = None if method != "fcff" or margin is None else clamp(margin + dm, .005, .65)
+        terminal_ceiling = data["roe"] if method == "residual_income" and data["roe"] else .30
+        out[name] = {"growth": round(clamp(starting_growth + dg, -.50, .65), 5),
+                     "margin": round(goal, 5) if goal is not None else None,
+                     "discount": round(rate, 5), "terminal": round(min(dt, rate - .01, terminal_ceiling * .95), 5),
+                     "years": 10}
+    return out
+
+
+def parameters(raw, baseline):
+    """Validate each independently editable scenario. Invalid inputs fail closed."""
+    if raw is None:
+        return {k: dict(v) for k, v in baseline.items()}
+    if not isinstance(raw, dict) or set(raw) - set(SCENARIOS):
+        raise ValueError("Use bear, base or bull scenario settings.")
+    limits = {"growth": (-.50, .65), "margin": (.001, .75), "discount": (.025, .40), "terminal": (-.03, .06)}
+    out = {}
+    for key in SCENARIOS:
+        override = raw.get(key, {})
+        if not isinstance(override, dict) or set(override) - (set(limits) | {"years"}):
+            raise ValueError(f"Unknown {key} scenario setting.")
+        s = dict(baseline[key])
+        for field, value in override.items():
+            v = number(value)
+            if field == "years":
+                if v not in (5, 10):
+                    raise ValueError("Choose a 5- or 10-year forecast.")
+                s[field] = int(v)
+                continue
+            if field == "margin" and s["margin"] is None:
+                raise ValueError("FCFF margin only applies to the enterprise DCF.")
+            low, high = limits[field]
+            if v is None or not low <= v <= high:
+                raise ValueError(f"{key.capitalize()} {field} is outside the supported range.")
+            s[field] = v
+        if s["discount"] - s["terminal"] < .005 - 1e-10:
+            raise ValueError(f"{key.capitalize()} discount rate must exceed terminal growth by at least 0.5 percentage points.")
+        out[key] = s
+    return out
+
+
+def zones(raw=None):
+    if raw is not None and (not isinstance(raw, dict) or set(raw) - set(ZONE_DEFAULTS)):
+        raise ValueError("Unknown valuation boundary.")
+    z = {**ZONE_DEFAULTS, **{k: number(v) for k, v in (raw or {}).items()}}
+    if any(v is None for v in z.values()) or not 0 <= z["fair"] < z["accumulate"] < z["strong"] <= .90 or not z["fair"] < z["premium"] <= 2:
+        raise ValueError("Set strong > accumulation > fair tolerance, and premium > fair tolerance.")
+    return z
+
+
+def classify(price, value, z):
+    if not positive(value):
+        exhausted = value == 0 and positive(price) is not None
+        return {"class": "Significantly overvalued" if exhausted else None,
+                "upside": -1.0 if exhausted else None, "margin_of_safety": None, "ranges": []}
+    deep = value * (1 - z["strong"])
+    entry = value * (1 - z["accumulate"])
+    fair = value * (1 + z["fair"])
+    premium = value * (1 + z["premium"])
+    label = None
+    if positive(price):
+        label = ("Deeply undervalued" if price <= deep else "Undervalued" if price <= entry else
+                 "Fairly valued" if price <= fair else "Overvalued" if price <= premium else
+                 "Significantly overvalued")
+    return {"class": label, "margin_of_safety": 1 - price / value if label else None,
+            "upside": value / price - 1 if label else None,
+            "ranges": [
+                {"label": "Strong accumulation zone", "from": 0, "to": deep},
+                {"label": "Accumulation zone", "from": deep, "to": entry},
+                {"label": "Fair value zone", "from": entry, "to": fair},
+                {"label": "Premium valuation zone", "from": fair, "to": None},
+            ]}
+
+
+def project(data, s):
+    """Enterprise FCFF, clean-surplus residual income, or common dividend DDM."""
+    method = data["method"]
+    unavailable = {"value": None, "enterprise_value": None, "equity_value": None,
+                   "terminal_share": None, "forecast": [], "assumptions": s}
+    if data["missing"]:
+        return unavailable
+    years, discount, terminal = s["years"], s["discount"], s["terminal"]
+    rev, book, earnings, dividends = (data.get(k) for k in ("revenue", "equity", "earnings", "dividends"))
+    # In residual income, project book under clean surplus and converge the
+    # retention rate to terminal growth / terminal ROE. Terminal residual income
+    # then grows at exactly the Gordon rate, even when ROE is below the hurdle.
+    flows = []
+    for year in range(1, years + 1):
+        maturity = year / years
+        g = s["growth"] + (terminal - s["growth"]) * ((year - 1) / (years - 1))
+        if method == "fcff":
+            rev *= 1 + g
+            margin = data["initial_margin"] + (s["margin"] - data["initial_margin"]) * maturity
+            flow = rev * margin
+            row = {"revenue": rev, "margin": margin}
+        elif method == "residual_income":
+            roe = data["roe"] * (1 + (g - terminal) * (1 - maturity))
+            income = book * roe
+            flow = income - book * discount
+            start_retention = clamp(1 - dividends / earnings, 0, 1)
+            end_retention = terminal / roe
+            book += income * (start_retention + (end_retention - start_retention) * maturity)
+            row = {"book": book, "roe": roe}
+        else:
+            dividends *= 1 + g
+            flow = dividends
+            row = {}
+        flows.append({"year": year, "growth": g, "cash_flow": flow, "present_value": flow / (1 + discount)**year, **row})
+    if method == "residual_income":
+        next_flow = book * (data["roe"] - discount)
+    else:
+        next_flow = flow * (1 + terminal)
+    pv_terminal = next_flow / (discount - terminal) / (1 + discount)**years
+    pv = sum(row["present_value"] for row in flows) + pv_terminal
+    enterprise = pv if method == "fcff" else None
+    equity = (pv + data["cash"] - data["debt"] if method == "fcff" else
+              pv + data["equity"] if method == "residual_income" else pv)
+    return {"value": max(0, equity) / data["shares"], "enterprise_value": enterprise, "equity_value": equity,
+            "terminal_share": ratio(pv_terminal, pv), "terminal_pv": pv_terminal, "forecast": flows, "assumptions": s}
+
+
+def reverse(price, data, assumptions):
+    """Solve the starting growth holding margins, financing and terminal fixed."""
+    if not positive(price) or data["missing"] or data["method"] == "residual_income":
+        return None
+    lo, hi = -.50, .65
+    val = lambda g: project(data, {**assumptions, "growth": g})["value"]
+    if not val(lo) <= price <= val(hi):
+        return None
+    for _ in range(54):
+        mid = (lo + hi) / 2
+        if val(mid) < price:
+            lo = mid
+        else:
+            hi = mid
+    return (lo + hi) / 2
+
+
+def calculate(data, price, *, assumptions=None, zone_settings=None, baseline=None, costs=None):
+    costs = capital_cost(data, price) if costs is None else costs
+    baseline = defaults(data, costs) if baseline is None else baseline
+    chosen = parameters(assumptions, baseline)
+    if data["method"] == "residual_income" and not data["missing"] and any(s["terminal"] > data["roe"] for s in chosen.values()):
+        raise ValueError("Residual income terminal growth cannot exceed terminal return on equity.")
+    bands = zones(zone_settings)
+    estimates = {case: project(data, s) for case, s in chosen.items()}
+    for case, model in estimates.items():
+        model["market_comparison"] = classify(price, model["value"], bands)
+    base = estimates["base"]
+    s = chosen["base"]
+    terminal_rates = [s["terminal"] + n * .005 for n in (-2, -1, 0, 1, 2)]
+    sensitivity = []
+    if base["value"] is not None:
+        for offset in (-.02, -.01, 0, .01, .02):
+            rate = s["discount"] + offset
+            values = [project(data, {**s, "discount": rate, "terminal": t})["value"]
+                      if rate >= .025 and rate - t >= .005 - 1e-10
+                      and (data["method"] != "residual_income" or t <= data["roe"]) else None for t in terminal_rates]
+            sensitivity.append({"discount": rate, "values": values})
+    return {"available": base["value"] is not None, "method": data["method"],
+            "scenarios": estimates, "defaults": baseline, "capital_cost": costs,
+            "zones": bands, "sensitivity": {"terminal": terminal_rates, "rows": sensitivity},
+            "reverse_growth": reverse(price, data, s)}
