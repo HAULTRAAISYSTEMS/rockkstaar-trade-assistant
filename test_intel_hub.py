@@ -368,9 +368,10 @@ def test_fetch_concepts_only_downloads_the_tags_it_uses():
             return SimpleNamespace(status_code=200, json=lambda: {"units": full[tag]["units"]})
         return SimpleNamespace(status_code=404, json=lambda: {})
     got = hub.fetch_concepts("320193", get=get)
-    assert all("companyconcept/CIK0000320193/us-gaap/" in u for u in urls)
+    assert all("companyconcept/CIK0000320193/" in u for u in urls)
+    assert sum("/dei/EntityCommonStockSharesOutstanding.json" in u for u in urls) == 1
     assert not any("companyfacts" in u for u in urls)
-    assert len(urls) == len(hub._concept_tags())
+    assert len(urls) == len(hub._concept_tags()) + 1
     assert hub.build_quarters(got) == hub.build_quarters(facts())
 
 

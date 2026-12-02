@@ -255,3 +255,53 @@ def test_ai_prose_cannot_insert_unverified_numbers(monkeypatch):
     assert hub.ai_brief({"valuation": {"base_value": 25}}, object())[0] is None
     monkeypatch.setattr(mcff_research, "tool_call", lambda *a, **k: ({"headline": "Cash generation improved."}, None))
     assert hub.ai_brief({"valuation": {"base_value": 25}}, object())[0]["by"] == "ai"
+
+
+def test_legacy_sec_cache_has_usd_basis_without_fabricating_fmp_currency():
+    rows = quarters()
+    for row in rows:
+        row.pop("currency")
+    assert not data(rows)["missing"]
+    for row in rows:
+        row["source"] = "FMP"
+    assert "USD financials with a verified USD listing/share basis" in data(rows)["missing"]
+
+
+def test_dated_sec_cover_shares_restore_klac_dcf_without_finnhub():
+    from datetime import timezone
+
+    def stamp(day):
+        return datetime.fromisoformat(day).replace(tzinfo=timezone.utc).timestamp()
+
+    facts = {"facts": {"dei": {hub.SHARES_TAG: {"units": {"shares": [
+        {"form": "10-Q", "end": "2026-04-27", "filed": "2026-04-30", "val": 130_627_521},
+        {"form": "10-Q", "end": "2026-10-26", "filed": "2026-10-29", "val": 1_302_962_435},
+    ]}}}}}
+    rows = quarters()
+    rows[-1]["cover_shares"] = hub.cover_shares(facts)
+    fund = {**FUND, "capital": {}}
+    bars = {"symbol": "KLAC", "currency": "USD", "timestamps": [stamp("2025-11-01"), stamp("2026-12-01")],
+            "splits": [{"date": stamp("2026-06-12"), "numerator": 10, "denominator": 1}]}
+    model = research.inputs("KLAC", fund, source(rows), None, today=TODAY, bars=bars)
+    assert model["shares"] == 1_302_962_435 and model["share_as_of"] == "2026-10-26"
+    assert research.result(model, research.market(QUOTE, TODAY))["available"]
+    assert research.inputs("KLAC", fund, source(rows), None, today=TODAY, bars={**bars, "symbol": "NVDA"})["shares"] is None
+    # A newer split can adjust a dated SEC denominator. The split that came
+    # before the October count must not be applied again.
+    rows[-1]["cover_shares"] = {"value": 130_627_521, "as_of": "2026-04-27", "filed": "2026-04-30"}
+    normalized = research.inputs("KLAC", fund, source(rows), None, today=date(2026, 8, 1),
+                                 bars={**bars, "timestamps": [stamp("2025-11-01"), stamp("2026-07-31")]})
+    assert normalized["shares"] == 1_306_275_210
+    assert "adjusted" in normalized["share_source"]
+
+
+def test_dcf_queues_old_quarter_cache_even_if_fresh(db, monkeypatch):
+    queued = []
+    monkeypatch.setattr(hub, "_spawn", queued.append)
+    hub.put_snapshot(db, "KLAC", "quarters", "latest", {"quarters": quarters()}, sources=[],
+                     as_of="2026-10-29", confidence="high")
+    old = hub.quarters("KLAC", conn=db, valuation=True)
+    assert old["valuation_refresh_pending"] and len(old["quarters"]) == 4 and queued == ["KLAC"]
+    hub.quarters("KLAC", conn=db, refresh=True, fetch=lambda _: (quarters(), [], "high"))
+    updated = hub.quarters("KLAC", conn=db, valuation=True)
+    assert "valuation_refresh_pending" not in updated and queued == ["KLAC"]
