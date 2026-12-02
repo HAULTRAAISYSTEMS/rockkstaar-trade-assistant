@@ -1,0 +1,148 @@
+/* Phone dock + glide tabs (≤760px).
+
+   The top of every phone page used to stack four things: an invisible
+   56px row (the Account and Tools buttons, painted underneath the fixed 3D
+   scene, so it read as empty space), the index tape, the search row, and a
+   tall page header. Now there is one glass dock that sits in the status-bar
+   area: account · search · tools · alerts. The tape sits slim beneath it,
+   and section tabs glide a lens to the active tab instead of filling a
+   gradient pill. static/js/phone_dock.js moves the buttons and drives the
+   lens. Loaded last. Phones only: tablets and desktop are untouched. */
+
+@media (max-width: 760px) {
+  /* ── the dock ────────────────────────────────────────────────────────── */
+  html.has-dock body { padding-top: 0; }
+  html.has-dock .nav-phone-tools.is-moved { display: none !important; }
+  .nav-phone-tools { position: relative; z-index: 3; }     /* terminal: keep it above the scene */
+
+  html.has-dock .workspace-bar {
+    position: sticky; top: 0; z-index: 60;
+    display: flex; align-items: center; gap: 8px;
+    max-width: none; margin: 0;
+    padding: calc(env(safe-area-inset-top, 0px) + 6px) 10px 8px !important;
+    background: linear-gradient(180deg, rgba(3, 8, 18, .94), rgba(5, 12, 26, .82));
+    -webkit-backdrop-filter: blur(18px) saturate(1.3); backdrop-filter: blur(18px) saturate(1.3);
+    border-bottom: 1px solid rgba(93, 200, 255, .14);
+    box-shadow: 0 10px 30px rgba(0, 0, 0, .35);
+  }
+  html.has-dock .workspace-bar .workspace-mode-button { display: none; }
+  html.has-dock .workspace-search-open {
+    flex: 1 1 auto; min-width: 0; height: 40px; min-height: 40px; padding: 0 14px !important;
+    border-radius: 14px !important; font-size: 14px !important;
+    background: rgba(255, 255, 255, .05) !important; border: 1px solid rgba(140, 190, 240, .16) !important;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  html.has-dock .workspace-search-open kbd { display: none; }
+  html.has-dock .workspace-bar-actions { gap: 6px; flex: 0 0 auto; }
+  html.has-dock .market-tape-freshness {
+    width: 10px !important; height: 10px !important; min-width: 0 !important; padding: 0 !important;
+    border-radius: 50% !important; font-size: 0 !important; overflow: hidden; border-width: 0 !important;
+    background: #2bf5a0 !important; box-shadow: 0 0 0 3px rgba(43, 245, 160, .18), 0 0 10px rgba(43, 245, 160, .7) !important;
+  }
+  html.has-dock .market-tape-freshness.is-stale {
+    background: #ffb020 !important; box-shadow: 0 0 0 3px rgba(255, 176, 32, .2) !important;
+  }
+  html.has-dock .market-tape-freshness::before, html.has-dock .market-tape-freshness::after { display: none !important; }
+  html.has-dock .workspace-alerts { width: 40px !important; height: 40px !important; min-height: 40px !important;
+    padding: 0 !important; border-radius: 14px !important; justify-content: center; }
+  html.has-dock .workspace-alerts-label { display: none !important; }
+
+  /* Account and Tools, moved in from the row that hid behind the scene */
+  .dock-btn { position: static; flex: 0 0 auto; }
+  .dock-btn > summary {
+    display: grid !important; place-items: center; width: 40px; height: 40px; min-height: 40px !important;
+    padding: 0 !important; border-radius: 14px !important; font-size: 0 !important; list-style: none; cursor: pointer;
+    background: rgba(255, 255, 255, .05) !important; border: 1px solid rgba(140, 190, 240, .16) !important; color: #d7e8f8;
+  }
+  .dock-btn > summary::-webkit-details-marker { display: none; }
+  .dock-btn > summary::after { display: none !important; content: none !important; }
+  .dock-btn[open] > summary { border-color: rgba(93, 242, 192, .6) !important; box-shadow: 0 0 14px rgba(93, 242, 192, .25); }
+  .dock-btn.nav-phone-account > summary { border-radius: 50% !important; overflow: hidden; }
+  .dock-btn .nav-phone-avatar, .dock-btn .nav-phone-avatar svg { width: 22px; height: 22px; }
+  .dock-btn .mobile-app-nav__photo { width: 40px !important; height: 40px !important; object-fit: cover; border-radius: 50%; }
+  .dock-btn.nav-phone-sections > summary::before {
+    content: ""; width: 18px; height: 18px; background: currentColor;
+    -webkit-mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3' y='3' width='7.5' height='7.5' rx='2'/%3E%3Crect x='13.5' y='3' width='7.5' height='7.5' rx='2'/%3E%3Crect x='3' y='13.5' width='7.5' height='7.5' rx='2'/%3E%3Crect x='13.5' y='13.5' width='7.5' height='7.5' rx='3.75'/%3E%3C/svg%3E") center / contain no-repeat;
+            mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect x='3' y='3' width='7.5' height='7.5' rx='2'/%3E%3Crect x='13.5' y='3' width='7.5' height='7.5' rx='2'/%3E%3Crect x='3' y='13.5' width='7.5' height='7.5' rx='2'/%3E%3Crect x='13.5' y='13.5' width='7.5' height='7.5' rx='3.75'/%3E%3C/svg%3E") center / contain no-repeat;
+  }
+  html.has-dock .workspace-bar .nav-phone-panel { top: calc(100% + 6px); left: 8px; right: 8px; }
+
+  /* ── the tape: one slim line under the dock ──────────────────────────── */
+  html.has-dock .market-tape { position: relative; z-index: 2; margin: 0 !important; border-radius: 0 !important;
+    border-width: 0 0 1px !important; border-color: rgba(93, 200, 255, .08) !important; background: rgba(3, 8, 18, .55) !important; }
+  html.has-dock .market-tape-track { padding-block: 3px !important; gap: 6px !important; }
+  html.has-dock .market-tape-item { min-height: 28px !important; padding: 0 10px !important; font-size: 12px !important; border-radius: 10px !important; }
+  html.has-dock .market-tape-logo { width: 16px !important; height: 16px !important; }
+
+  /* ── page headers: say where you are, then get out of the way ────────── */
+  html.has-dock .main-content { padding-top: 10px !important; }
+  html.has-dock .elite-hero-eyebrow, html.has-dock .elite-hero-sub, html.has-dock .wa-kicker { display: none !important; }
+  html.has-dock .apex-heading { padding: 0 !important; margin: 0 0 10px !important; background: none !important; border: 0 !important;
+    box-shadow: none !important; gap: 10px !important; align-items: center !important; min-height: 0 !important; }
+  html.has-dock .apex-heading p { display: none !important; }
+  html.has-dock .apex-heading h1 { font-size: 26px !important; margin: 0 !important; }
+  html.has-dock .apex-heading__icon { width: 36px !important; height: 36px !important; border-radius: 11px !important; }
+  html.has-dock .earn-scan-status { font-size: 10.5px !important; }
+  html.has-dock .earn-scan-status .earn-scan-src { display: none; }
+  html.has-dock .elite-hero-title { font-size: 26px !important; line-height: 1.1 !important; margin: 0 !important; }
+
+  /* Command Center: title, then one line — live chip · refresh · time */
+  html.has-dock .cmd27-hero__left { display: flex !important; flex-wrap: wrap; align-items: center; gap: 8px 8px; }
+  html.has-dock .cmd27-hero__left > * { flex: 1 1 100%; min-width: 0; }
+  html.has-dock .cmd27-title { font-size: 30px !important; line-height: 1.05 !important; margin: 0 !important; }
+  html.has-dock .cmd27-sub, html.has-dock .cmd27-clock, html.has-dock .cc-shortcuts { display: none !important; }
+  html.has-dock .cmd27-live {
+    flex: 0 0 auto !important; width: auto !important; margin: 0 !important; min-height: 32px !important;
+    padding: 0 12px !important; border-radius: 99px !important; font-size: 11px !important; letter-spacing: .12em !important;
+  }
+  html.has-dock .cmd27-actions { flex: 1 1 auto !important; display: flex !important; align-items: center; gap: 8px !important; margin: 0 !important; }
+  html.has-dock .cmd27-actions .cc-refresh {
+    width: 32px; height: 32px; min-height: 32px !important; padding: 0 !important; border-radius: 50% !important;
+    font-size: 0 !important; display: grid; place-items: center;
+  }
+  html.has-dock .cmd27-actions .cc-refresh::before { content: "↻"; font-size: 16px; line-height: 1; }
+  html.has-dock .cmd27-actions .cc-stamp { font-size: 11.5px !important; opacity: .75; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  /* ── glide tabs ──────────────────────────────────────────────────────── */
+  .ptabs, html.cc27 .main-content .wa-nav, .main-content .wa-nav {
+    position: sticky !important; top: calc(var(--dock-h, 0px) + 6px) !important; z-index: 45 !important;
+    padding: 4px !important; border-radius: 16px !important;
+    background: rgba(4, 10, 22, .78) !important;
+    -webkit-backdrop-filter: blur(16px) saturate(1.2); backdrop-filter: blur(16px) saturate(1.2);
+    border: 1px solid rgba(120, 175, 235, .14) !important;
+    box-shadow: 0 10px 28px rgba(0, 0, 0, .4), inset 0 1px 0 rgba(255, 255, 255, .04) !important;
+  }
+  .ptabs__in, .main-content .wa-nav { position: relative; scroll-behavior: smooth; }
+  .main-content .apex-tabs { position: relative; flex-wrap: nowrap !important; overflow-x: auto; scrollbar-width: none;
+    padding: 4px !important; border-radius: 16px !important; background: rgba(4, 10, 22, .78) !important;
+    border: 1px solid rgba(120, 175, 235, .14) !important; }
+  .main-content .apex-tabs a { position: relative; z-index: 1; min-height: 38px !important; background: none !important; border: 0 !important;
+    color: rgba(196, 214, 238, .62) !important; font-weight: 700; box-shadow: none !important; }
+  .main-content .apex-tabs a[aria-current] { color: #f2fbff !important; }
+  .glide-fade-r { -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); }
+  .glide-fade-l { -webkit-mask-image: linear-gradient(90deg, transparent, #000 15%); mask-image: linear-gradient(90deg, transparent, #000 15%); }
+  .glide-fade-l.glide-fade-r { -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); mask-image: linear-gradient(90deg, transparent, #000 12%, #000 88%, transparent); }
+
+  .ptabs__btn, .main-content .wa-nav a {
+    position: relative; z-index: 1; min-height: 38px !important; padding: 0 14px !important;
+    background: none !important; box-shadow: none !important; border: 0 !important;
+    color: rgba(196, 214, 238, .62) !important; font-size: 13px !important; font-weight: 700 !important; letter-spacing: .01em;
+    transition: color .25s ease;
+  }
+  .ptabs__btn.is-on, .main-content .wa-nav a.is-on, .main-content .wa-nav a[aria-current] {
+    color: #f2fbff !important; background: none !important; box-shadow: none !important;
+    text-shadow: 0 0 14px rgba(93, 242, 192, .45);
+  }
+  .glide-lens {
+    position: absolute; z-index: 0; top: 4px; bottom: 4px; left: 0; width: 0; border-radius: 12px; pointer-events: none;
+    background: linear-gradient(180deg, rgba(57, 198, 255, .2), rgba(93, 242, 192, .1));
+    box-shadow: inset 0 0 0 1px rgba(93, 242, 192, .42), 0 8px 20px rgba(57, 198, 255, .22);
+    transition: transform .38s cubic-bezier(.2, .9, .25, 1.12), width .38s cubic-bezier(.2, .9, .25, 1.12);
+  }
+  .glide-lens::after {
+    content: ""; position: absolute; left: 22%; right: 22%; bottom: -1px; height: 2px; border-radius: 2px;
+    background: linear-gradient(90deg, #5df2c0, #39c6ff); box-shadow: 0 0 10px #39c6ff, 0 0 4px #5df2c0;
+  }
+  .glide-lens.is-instant { transition: none; }
+  @media (prefers-reduced-motion: reduce) { .glide-lens { transition: none; } }
+}

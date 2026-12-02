@@ -953,6 +953,13 @@ def _age(stamp: str | None, now: datetime) -> float:
 
 
 # ── reading results for pages ──────────────────────────────────────────────
+DATA_FIELDS = ("revenue", "revenue_prior", "revenue_yoy", "net_income", "net_income_prior", "net_income_yoy",
+               "eps_gaap", "eps_gaap_prior", "eps_gaap_yoy", "eps_adj", "eps_adj_prior", "eps_adj_yoy",
+               "eps_provider", "period_end", "fiscal_quarter", "fiscal_year", "fiscal_label", "filed")
+COMPARE_FIELDS = ("eps_basis", "eps_actual", "eps_est", "rev_est", "eps_verdict", "rev_verdict",
+                  "eps_surprise", "rev_surprise", "headline")
+
+
 def recent_results(tickers=None, *, days: int = 3, conn=None, now: datetime | None = None) -> list[dict]:
     """Detected results from the last `days` days, newest first, ready for pages."""
     conn, owns = _get_conn(conn)
@@ -975,8 +982,17 @@ def recent_results(tickers=None, *, days: int = 3, conn=None, now: datetime | No
         r = dict(r)
         if want is not None and r["ticker"] not in want:
             continue
-        data = json.loads(r["data"]) if r.get("data") else {}
-        cmp = data.get("compare") or {}
+        try:
+            data = json.loads(r["data"]) if r.get("data") else {}
+        except (TypeError, ValueError):
+            data = {}
+        # Every field the pages read, present (None when unknown): a provider-only
+        # result has no revenue or GAAP EPS, and a missing key used to 500 the page.
+        for k in DATA_FIELDS:
+            data.setdefault(k, None)
+        data["guidance"] = data.get("guidance") or []
+        cmp = {**dict.fromkeys(COMPARE_FIELDS), **(data.get("compare") or {})}
+        data["compare"] = cmp
         title, body, sev = message(r["ticker"], {**data, "verified": bool(r["verified"]), "source": r["source"]}, cmp)
         out.append({**r, "data": data, "compare": cmp, "title": title, "body": body, "severity": sev,
                     "session": sessions.get(f"{r['ticker']}|{r.get('event_date')}")})

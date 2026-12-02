@@ -19,7 +19,7 @@
     <span class="earn-scan-dot{{ ' is-hot' if scanner_hot }}"></span>
     Results scanner · {% if scanner_ago %}last check {{ scanner_ago }}{% else %}starting{% endif %}
     {% if scanner_hot %} · watching {{ scanner_hot|join(', ') }} every minute{% endif %}
-    · SEC 8-K, company press releases, Finnhub/FMP fallback
+    <span class="earn-scan-src">· SEC 8-K, company press releases, Finnhub/FMP fallback</span>
   </p>
   {% if results %}
   <section class="apex-card earn-results" id="earnings-results" data-page-section tabindex="-1">
