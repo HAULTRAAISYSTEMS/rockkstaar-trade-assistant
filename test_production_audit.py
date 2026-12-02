@@ -108,7 +108,9 @@ def test_login_preserves_password_spaces(client, monkeypatch):
     monkeypatch.setattr(server, "check_user_password", checker)
     monkeypatch.setattr(server, "_refresh_on_signin", lambda _: None)
     import database
-    monkeypatch.setattr(database, "get_db", Mock(side_effect=RuntimeError("isolated throttle")))
+    import login_throttle
+    monkeypatch.setattr(database, "get_db", Mock(return_value=Mock()))
+    monkeypatch.setattr(login_throttle, "recent_failures", Mock(return_value=[]))
     import security_center
     monkeypatch.setattr(security_center, "mfa_enabled", lambda uid: False)   # two-factor off for this user
     response = client.post("/login", data={"username": "audit", "password": " spaced password ", "next": "/research"})
