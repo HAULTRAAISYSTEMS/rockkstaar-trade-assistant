@@ -834,12 +834,24 @@ BRIEF_SYSTEM = ("You write executive briefs on a company's quarter and any suppl
 
 def ai_brief(inp: dict, client, model: str = BRIEF_MODEL) -> tuple[dict | None, float]:
     import mcff_research
-    data, resp = mcff_research.tool_call(client, model, BRIEF_SYSTEM, json.dumps(inp, default=str), BRIEF_TOOL, max_tokens=1200)
+    valuation = bool(inp.get("valuation"))
+    guidance = BRIEF_SYSTEM
+    tool = BRIEF_TOOL
+    if valuation:
+        guidance += (" For valuation, write qualitative commentary only. The workbench renders the reported actuals, "
+                     "consensus and computed estimates separately. Omit all numeric amounts and estimates from your prose.")
+        schema = BRIEF_TOOL["input_schema"]
+        properties = {k: {field: val for field, val in v.items() if field != "description"}
+                      for k, v in schema["properties"].items()}
+        tool = {**BRIEF_TOOL, "input_schema": {**schema, "properties": properties}}
+    data, resp = mcff_research.tool_call(client, model, guidance, json.dumps(inp, default=str), tool, max_tokens=1200)
     spent = mcff_research.cost(model, getattr(resp, "usage", None))
     if not data or not data.get("headline"):
         return None, spent
     out = {k: [str(x)[:300] for x in (data.get(k) or [])][:5] for k in ("improved", "deteriorated", "guidance", "risks", "material")}
     out["headline"] = str(data["headline"])[:300]
+    if valuation and any(char.isnumeric() for char in json.dumps(out, ensure_ascii=False)):
+        return None, spent
     out["by"] = "ai"
     out["model"] = model
     return out, spent
@@ -854,6 +866,10 @@ def brief(conn, ticker: str, inp: dict, *, user_id: int | None, allow_ai: bool, 
     if hit and (hit["data"].get("by") == "ai" or not allow_ai):
         return {**hit["data"], "cached": True, "created_at": hit["created_at"], "input_hash": h}
     if allow_ai and budget_left >= BRIEF_ESTIMATE and client_factory is not None:
+        rejected = (inp.get("valuation") and user_id is not None
+                    and get_snapshot(conn, ticker, "brief_rejected", h, user_id=user_id))
+        if rejected:
+            return {**plain_brief(inp), "ai_note": "AI commentary did not meet the valuation evidence rules."}
         try:
             out, spent = ai_brief(inp, client_factory())
         except Exception as exc:
@@ -864,6 +880,9 @@ def brief(conn, ticker: str, inp: dict, *, user_id: int | None, allow_ai: bool, 
                          confidence="medium", input_hash=h, charge_user=user_id, cost=spent, now=now)
             # The cost is charged to the user who asked; the brief is shared.
             return {**out, "cached": False, "input_hash": h, "cost": spent}
+        if spent and inp.get("valuation") and user_id is not None:
+            put_snapshot(conn, ticker, "brief_rejected", h, {}, sources=[], as_of=None,
+                         confidence="low", user_id=user_id, cost=spent, now=now)
     out = plain_brief(inp)
     if not hit:
         put_snapshot(conn, ticker, "brief", h, out, sources=[{"name": "Figures on this page"}], as_of=None,

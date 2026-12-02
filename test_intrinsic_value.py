@@ -246,3 +246,12 @@ def test_premium_valuation_adds_capital_guard_without_changing_original_controls
     assert not row["eligible"] and "intrinsic valuation" in row["blocks"][0]
     accumulation = {**original, "intrinsic": {"class": "Deeply undervalued", "current": True}}
     assert not wealth_capital.balanced_rank(3_000, [accumulation], portfolio, cash_is_existing=True)["rows"][0]["eligible"]
+
+
+def test_ai_prose_cannot_insert_unverified_numbers(monkeypatch):
+    import mcff_research
+
+    monkeypatch.setattr(mcff_research, "tool_call", lambda *a, **k: ({"headline": "Earnings were $50 billion."}, None))
+    assert hub.ai_brief({"valuation": {"base_value": 25}}, object())[0] is None
+    monkeypatch.setattr(mcff_research, "tool_call", lambda *a, **k: ({"headline": "Cash generation improved."}, None))
+    assert hub.ai_brief({"valuation": {"base_value": 25}}, object())[0]["by"] == "ai"
