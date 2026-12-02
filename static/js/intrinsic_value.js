@@ -131,7 +131,7 @@
       ['Operating cash flow', amount(d.cfo)], ['Capital expenditures', amount(d.capex)], ['Free cash flow', amount(d.fcf)],
       ['FCF YoY / margin', percent(d.fcf_growth) + ' / ' + percent(d.fcf_margin)], ['Cash / debt', amount(d.cash) + ' / ' + amount(d.debt)],
       ['Current shares outstanding', amount(d.shares)], ['Share-count source', (d.share_source || '—') +
-        (d.share_fetched_at ? ' · fetched ' + d.share_fetched_at.slice(0, 10) : '')], ['Annual dilution', percent(d.dilution)],
+        (d.share_as_of ? ' · as of ' + d.share_as_of : d.share_fetched_at ? ' · fetched ' + d.share_fetched_at.slice(0, 10) : '')], ['Annual dilution', percent(d.dilution)],
       ['Starting FCFF margin', percent(d.initial_margin)], ['Interest', amount(d.interest) + ' · ' + (d.interest_source || '—')],
       ['Tax rate', percent(d.tax_rate) + ' · ' + c.tax_source], ['Cost of debt', percent(c.cost_of_debt) + ' · ' + c.debt_rate_source],
       ['Beta', c.beta + ' · ' + c.beta_source], ['Enterprise value', amount(base.enterprise_value)], ['Equity value', amount(base.equity_value)],
@@ -363,7 +363,21 @@
     node.append(elem('small', data.by === 'ai' ? 'AI analysis · ' + data.model : 'Rules-based analysis of reported data and the displayed model'));
   }
 
+  let refreshTimer;
+  let loadGeneration = 0;
+  function waitForFinancials(generation, retries = 6) {
+    if (!retries) return;
+    refreshTimer = setTimeout(async () => {
+      const coverage = await request(root.dataset.modelUrl + '?coverage=1').catch(() => ({}));
+      if (generation !== loadGeneration) return;
+      if (coverage.refreshed) load();
+      else waitForFinancials(generation, retries - 1);
+    }, 10000);
+  }
+
   async function load() {
+    const generation = ++loadGeneration;
+    clearTimeout(refreshTimer);
     if (pending) pending.abort();
     clearTimeout(timer);
     const status = get('status');
@@ -390,7 +404,13 @@
       action('ai').hidden = !state.ai.enabled;
       if (state.ai.enabled) action('ai').textContent = 'Generate AI brief · ~' + money(state.ai.estimate);
       get('results').hidden = false;
-      status.hidden = true;
+      status.hidden = state.model.available;
+      if (!state.model.available) {
+        status.textContent = state.refreshing_financials
+          ? 'Refreshing the financial inputs. The valuation will update when the filing data arrives.'
+          : 'Pending valuation inputs. ' + state.model.inputs.missing.join(' · ') + '.';
+        if (state.refreshing_financials) waitForFinancials(generation);
+      }
     } catch (error) {
       status.textContent = error.message;
     }

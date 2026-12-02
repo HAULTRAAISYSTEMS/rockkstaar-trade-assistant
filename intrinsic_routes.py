@@ -121,15 +121,24 @@ def _brief_inputs(ticker, model, update):
 
 
 def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for, intel_routes):
-    def compute(conn, ticker, *, fetch_quarters=True):
+    def market_bars(ticker):
+        try:
+            return bars_lookup(ticker)
+        except Exception:
+            return None
+
+    def compute(conn, ticker, *, fetch_quarters=True, bars=None):
         fund = _fundamentals(ticker, fundamentals_lookup)
         if fetch_quarters:
-            q = hub.quarters(ticker, conn=conn) or {}
+            q = hub.quarters(ticker, conn=conn, valuation=True) or {}
         else:
             snap = hub.get_snapshot(conn, ticker, "quarters", "latest")
             q = hub._shape_q(snap) if snap else {}
         rels = hub.releases(conn, ticker)
-        data = research.inputs(ticker, fund, q, rels[-1] if rels else None, today=_today())
+        rows = q.get("quarters") or []
+        if bars is None and rows and rows[-1].get("cover_shares"):
+            bars = market_bars(ticker)
+        data = research.inputs(ticker, fund, q, rels[-1] if rels else None, today=_today(), bars=bars)
         data["risk_free"] = _risk_free()
         quote = research.market(_quotes([ticker], price_lookup).get(ticker), _today())
         model = research.result(data, quote)
@@ -162,6 +171,10 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
         user = uid()
         conn = get_db()
         try:
+            if request.method == "GET" and request.args.get("coverage") == "1":
+                snap = hub.get_snapshot(conn, ticker, "quarters", "latest")
+                return jsonify(ok=True, refreshed=bool(snap and snap["data"].get("schema") == hub.QUARTERS_SCHEMA
+                                                       and (hub._now().timestamp() - snap["created_ts"]) < hub.QUARTERS_TTL))
             if request.method == "POST":
                 if request.content_length and request.content_length > 8192:
                     return jsonify(ok=False, error="Valuation settings are too large."), 413
@@ -185,17 +198,14 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
                 if body.get("save_zones") is True:
                     research.save_zones(user, updated["zones"])
                 return jsonify(ok=True, model=updated)
-            model, q, rels = compute(conn, ticker)
+            bars = market_bars(ticker)
+            model, q, rels = compute(conn, ticker, bars=bars)
             analyst_model = model
             model = {**model, **research.result(model["inputs"], model["quote"], zones=research.zone_settings(user),
                                                 baseline=model["defaults"], costs=model["capital_cost"])}
             points = research.history(conn, ticker)
             # Use the actual current quote on the default screen. Edits pin the
             # underlying factual snapshot and pass through its associated quote.
-            try:
-                market_bars = bars_lookup(ticker)
-            except Exception:
-                market_bars = None
             update = research.earnings_update(points, rels, q.get("quarters") or [])
             mcff = mcff_for(user, ticker, fair=False)
             qual = mcff["evaluation"]
@@ -208,7 +218,8 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
             snapshots = [{k: p[k] for k in ("created_at", "period_end", "assumptions", "values", "margin_of_safety", "release")}
                          for p in points]
             return jsonify(ok=True, model=model, earnings=update, thesis=thesis, mcff=qualification(qual),
-                           history=snapshots, chart=_chart(market_bars, points, rels, model["inputs"]["shares"]),
+                           history=snapshots, chart=_chart(bars, points, rels, model["inputs"]["shares"]),
+                           refreshing_financials=bool(q.get("valuation_refresh_pending")),
                            revision=revision, analyst=analyst,
                            ai=dict(enabled=bool(os.environ.get("ANTHROPIC_API_KEY")), estimate=hub.BRIEF_ESTIMATE))
         except ValueError as exc:

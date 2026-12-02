@@ -25,12 +25,18 @@ def _total(rows, key):
     return sum(values) if rows and all(v is not None for v in values) else None
 
 
+def _currency(row):
+    # The original Hub SEC parser also selected USD facts, but its older
+    # cache entries did not persist that unit.
+    return row.get("currency") or ("USD" if row.get("source") == "SEC XBRL" else None)
+
+
 def _four(rows):
     tail = rows[-4:]
     dates = [iv.day(r.get("period_end")) for r in tail]
     if (len(tail) == 4 and all(dates) and all(70 <= (b - a).days <= 115 for a, b in zip(dates, dates[1:]))
             and len({r.get("source") for r in tail}) == 1
-            and len({r.get("currency") for r in tail}) == 1):
+            and len({_currency(r) for r in tail}) == 1):
         return tail
     return []
 
@@ -81,7 +87,43 @@ def _annual(fund):
     return out
 
 
-def inputs(ticker, fund, quarters, release, *, today):
+def _cover_share_basis(ticker, row, bars, today):
+    """Reconcile a dated SEC count with the split history of the USD listing."""
+    from data_fetcher import _yahoo_sym
+
+    evidence = row.get("cover_shares") or {}
+    bars = bars or {}
+    shares = iv.positive(evidence.get("value"))
+    as_of = iv.day(evidence.get("as_of"))
+    if (not shares or not iv.recent(as_of, today, 135) or not iv.recent(evidence.get("filed"), today, 135)
+            or bars.get("symbol") != _yahoo_sym(ticker) or bars.get("currency") != "USD"
+            or not isinstance(bars.get("splits"), list)):
+        return None
+
+    def session(ts):
+        value = iv.positive(ts)
+        return datetime.fromtimestamp(value, timezone.utc).date() if value and value < 4_000_000_000 else None
+
+    timestamps = bars.get("timestamps") or []
+    if not timestamps or not session(timestamps[0]) or session(timestamps[0]) > as_of or not iv.recent(
+            session(timestamps[-1]), today, PRICE_MAX_AGE):
+        return None
+    adjusted = False
+    for event in bars["splits"]:
+        day = session(event.get("date"))
+        if day is None:
+            return None
+        if as_of < day <= today:
+            factor = iv.ratio(iv.positive(event.get("numerator")), iv.positive(event.get("denominator")))
+            if factor is None:
+                return None
+            shares *= factor
+            adjusted = True
+    return {"value": shares, "as_of": evidence["as_of"],
+            "source": "SEC filing cover page" + (" · adjusted for subsequent reported splits" if adjusted else "")}
+
+
+def inputs(ticker, fund, quarters, release, *, today, bars=None):
     fund, quarters, release = fund or {}, quarters or {}, release or {}
     capital = fund.get("capital") or {}
     rows = sorted((r for r in quarters.get("quarters", []) if not r.get("release_only")),
@@ -104,10 +146,11 @@ def inputs(ticker, fund, quarters, release, *, today):
         method = "fcff"
 
     missing, notes = [], []
-    shares = iv.positive(capital.get("current_shares"))
+    cover = _cover_share_basis(ticker, latest, bars, today)
+    shares = cover["value"] if cover else iv.positive(capital.get("current_shares"))
     if shares is None:
         missing.append("Current shares outstanding on the quote share basis")
-    currency = latest.get("currency")
+    currency = _currency(latest)
     if currency != "USD" or fund.get("currency") not in ("USD", None):
         missing.append("USD financials with a verified USD listing/share basis")
     listing = str(fund.get("listing_type") or "").lower()
@@ -176,8 +219,9 @@ def inputs(ticker, fund, quarters, release, *, today):
         notes.append("No comparable historical growth observations. Starting forecasts use a 3% reference assumption before scenario adjustments.")
     return {"method": method, "method_label": METHOD_NAMES[method], "currency": currency,
             "period_end": end, "filed": latest.get("filed"), "shares": shares,
-            "share_source": "Finnhub shares outstanding" if shares else None,
-            "share_fetched_at": fund.get("valuation_fetched_at"),
+            "share_source": cover["source"] if cover else ("Finnhub shares outstanding" if shares else None),
+            "share_fetched_at": fund.get("valuation_fetched_at") if shares and not cover else None,
+            "share_as_of": cover["as_of"] if cover else None,
             "company": fund.get("company_name"),
             "financial_verdict": fund.get("verdict"), "financial_risks": list(fund.get("red_flags") or [])[:6],
             "cash": cash, "debt": debt, "equity": equity, "historical": historical,

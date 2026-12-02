@@ -36,6 +36,7 @@ logger = logging.getLogger(__name__)
 
 QUARTERS_TTL = 24 * 3600          # quarter history refetched at most daily (or on an event)
 QUARTERS_KEEP = 12
+QUARTERS_SCHEMA = 2
 BRIEF_MODEL = "claude-haiku-5-5"
 BRIEF_ESTIMATE = 0.02             # dollars, shown before a brief is written
 EVENT_KINDS = ("earnings.verified", "mcff.reassessed", "thesis.changed")
@@ -234,7 +235,7 @@ TAGS = {
             "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"],
     "capex": ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"],
     "cash_interest": ["InterestPaidNet", "InterestPaid"],
-    "interest_expense": ["InterestExpense", "InterestAndDebtExpense"],
+    "interest_expense": ["InterestExpense", "InterestAndDebtExpense", "InterestExpenseNonoperating"],
     "tax_expense": ["IncomeTaxExpenseBenefit"],
     "pretax": ["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
                "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"],
@@ -439,7 +440,22 @@ def with_release(quarters: list[dict], result: dict | None) -> list[dict]:
     return (quarters + [q])[-QUARTERS_KEEP:]
 
 
-CONCEPT_URL = "https://data.sec.gov/api/xbrl/companyconcept/CIK{cik}/us-gaap/{tag}.json"
+CONCEPT_URL = "https://data.sec.gov/api/xbrl/companyconcept/CIK{cik}/{namespace}/{tag}.json"
+SHARES_TAG = "EntityCommonStockSharesOutstanding"
+
+
+def cover_shares(facts):
+    """Single reported cover-page count, as of its own measurement date."""
+    concept = (facts.get("facts", {}).get("dei", {}).get(SHARES_TAG, {}).get("units", {}))
+    filings = [r for r in concept.get("shares", [])
+               if r.get("form") in ("10-K", "10-Q") and _d(r.get("filed")) and _d(r.get("end"))
+               and _d(r["end"]) <= _d(r["filed"]) and isinstance(r.get("val"), (int, float)) and r["val"] > 0]
+    if not filings:
+        return None
+    row = max(filings, key=lambda r: (r["end"], r["filed"]))
+    if any(r["val"] != row["val"] for r in filings if (r["end"], r["filed"]) == (row["end"], row["filed"])):
+        return None
+    return {"value": row["val"], "as_of": row["end"], "filed": row["filed"]}
 
 
 def _concept_tags() -> list[str]:
@@ -465,25 +481,32 @@ def fetch_concepts(cik: str, *, get=None, workers: int = 4) -> dict:
     get = get or fe._req_module.get
     cik10 = str(cik).zfill(10)
 
-    def one(tag):
+    def one(concept):
+        namespace, tag = concept
         try:
-            r = get(CONCEPT_URL.format(cik=cik10, tag=tag), timeout=12, headers=fe._EDGAR_HEADERS)
+            r = get(CONCEPT_URL.format(cik=cik10, tag=tag, namespace=namespace), timeout=12, headers=fe._EDGAR_HEADERS)
             if r.status_code != 200:
-                return tag, None
-            return tag, {"units": (r.json() or {}).get("units") or {}}
+                return namespace, tag, None
+            return namespace, tag, {"units": (r.json() or {}).get("units") or {}}
         except Exception as exc:
             logger.debug("intel concept %s %s: %s", cik, tag, exc)
-            return tag, None
+            return namespace, tag, None
+    concepts = [("us-gaap", t) for t in _concept_tags()] + [("dei", SHARES_TAG)]
+    got = {"us-gaap": {}, "dei": {}}
     with ThreadPoolExecutor(max_workers=workers) as pool:
-        got = {t: v for t, v in pool.map(one, _concept_tags()) if v}
-    return {"facts": {"us-gaap": got}}
+        for namespace, tag, value in pool.map(one, concepts):
+            if value:
+                got[namespace][tag] = value
+    return {"facts": got}
 
 
 def _fetch_quarters(ticker: str) -> tuple[list[dict], list[dict], str]:
     import fundamentals_engine as fe
     cik, _name = fe._edgar_cik(ticker)
-    qs = build_quarters(fetch_concepts(cik), cik) if cik else []
+    facts = fetch_concepts(cik) if cik else {}
+    qs = build_quarters(facts, cik) if facts else []
     if len(qs) >= 2:
+        qs[-1]["cover_shares"] = cover_shares(facts)
         return qs, [{"name": "SEC EDGAR XBRL (10-Q / 10-K)",
                      "url": f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik}" if cik else None}], "high"
     try:
@@ -506,7 +529,7 @@ QUEUE_MAX = 40
 
 
 def quarters(ticker: str, *, conn=None, refresh: bool = False, background: bool = False,
-             fetch=None, now: datetime | None = None) -> dict | None:
+             valuation: bool = False, fetch=None, now: datetime | None = None) -> dict | None:
     """Cached quarter history: {quarters, sources, as_of, confidence, age_hours}.
 
     With ``background`` a cold ticker is built on a thread and None is
@@ -517,6 +540,12 @@ def quarters(ticker: str, *, conn=None, refresh: bool = False, background: bool 
     try:
         snap = get_snapshot(conn, t, "quarters", "latest")
         fresh = bool(snap) and (now or _now()).timestamp() - snap["created_ts"] < QUARTERS_TTL
+        if valuation and not refresh:
+            obsolete = not snap or snap["data"].get("schema") != QUARTERS_SCHEMA
+            if obsolete or not fresh:
+                _spawn(t)
+                return {**(_shape_q(snap, now) if snap else {}), "valuation_refresh_pending": True}
+            return _shape_q(snap, now)
         if snap and not refresh:
             if not fresh and background:
                 _spawn(t)
@@ -529,10 +558,10 @@ def quarters(ticker: str, *, conn=None, refresh: bool = False, background: bool 
         if not qs and snap:
             return _shape_q(snap, now)
         latest = (qs[-1]["filed"] if qs else None)
-        snap = put_snapshot(conn, t, "quarters", "latest", {"quarters": qs}, sources=sources, as_of=latest,
+        snap = put_snapshot(conn, t, "quarters", "latest", {"quarters": qs, "schema": QUARTERS_SCHEMA}, sources=sources, as_of=latest,
                             confidence=conf if qs else "low", now=now)
         if qs:
-            evidence = digest(qs[-4:])
+            evidence = digest([QUARTERS_SCHEMA, qs[-4:]])
             publish(conn, "quarters.updated", t, f"{t}|{evidence}", {"period_end": qs[-1]["period_end"]}, now=now)
         return _shape_q(snap, now)
     finally:
