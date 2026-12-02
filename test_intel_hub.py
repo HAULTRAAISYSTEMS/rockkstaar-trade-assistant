@@ -354,3 +354,45 @@ def test_verified_release_reassesses_followers_and_explains(monkeypatch):
             next(gen)
         except StopIteration:
             pass
+
+
+# ── memory: small concept files, one company at a time ────────────────────
+def test_fetch_concepts_only_downloads_the_tags_it_uses():
+    urls = []
+    full = facts()["facts"]["us-gaap"]
+
+    def get(url, timeout, headers):
+        urls.append(url)
+        tag = url.rsplit("/", 1)[1][:-5]
+        if tag in full:
+            return SimpleNamespace(status_code=200, json=lambda: {"units": full[tag]["units"]})
+        return SimpleNamespace(status_code=404, json=lambda: {})
+    got = hub.fetch_concepts("320193", get=get)
+    assert all("companyconcept/CIK0000320193/us-gaap/" in u for u in urls)
+    assert not any("companyfacts" in u for u in urls)
+    assert len(urls) == len(hub._concept_tags())
+    assert hub.build_quarters(got) == hub.build_quarters(facts())
+
+
+def test_background_builds_run_one_at_a_time(monkeypatch):
+    import threading
+    import time
+    live, peak, done = [0], [0], []
+    lock = threading.Lock()
+
+    def fake(t, refresh=False, **kw):
+        with lock:
+            live[0] += 1
+            peak[0] = max(peak[0], live[0])
+        time.sleep(0.02)
+        with lock:
+            live[0] -= 1
+            done.append(t)
+    monkeypatch.setattr(hub, "quarters", fake)
+    for t in ("AAA", "BBB", "CCC", "DDD", "AAA"):
+        hub._spawn(t)
+    for _ in range(200):
+        if len(done) >= 4 and not hub._BUILDING:
+            break
+        time.sleep(0.01)
+    assert sorted(done) == ["AAA", "BBB", "CCC", "DDD"] and peak[0] == 1
