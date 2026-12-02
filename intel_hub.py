@@ -419,12 +419,52 @@ def with_release(quarters: list[dict], result: dict | None) -> list[dict]:
     return (quarters + [q])[-QUARTERS_KEEP:]
 
 
+CONCEPT_URL = "https://data.sec.gov/api/xbrl/companyconcept/CIK{cik}/us-gaap/{tag}.json"
+
+
+def _concept_tags() -> list[str]:
+    seen, out = set(), []
+    for tags in (*TAGS.values(), EPS_TAGS, DEBT_TAGS, DEBT_CURRENT_TAGS, CASH_TAGS):
+        for t in tags:
+            if t not in seen:
+                seen.add(t)
+                out.append(t)
+    return out
+
+
+def fetch_concepts(cik: str, *, get=None, workers: int = 4) -> dict:
+    """Only the XBRL concepts the history uses, one small file each.
+
+    The full company-facts document is tens of megabytes for a large filer
+    and several times that once parsed; downloading it for every holding at
+    once ran a 512 MB server out of memory. Each concept file is a few
+    hundred kilobytes at most, and is dropped as soon as it is merged.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+    import fundamentals_engine as fe
+    get = get or fe._req_module.get
+    cik10 = str(cik).zfill(10)
+
+    def one(tag):
+        try:
+            r = get(CONCEPT_URL.format(cik=cik10, tag=tag), timeout=12, headers=fe._EDGAR_HEADERS)
+            if r.status_code != 200:
+                return tag, None
+            return tag, {"units": (r.json() or {}).get("units") or {}}
+        except Exception as exc:
+            logger.debug("intel concept %s %s: %s", cik, tag, exc)
+            return tag, None
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        got = {t: v for t, v in pool.map(one, _concept_tags()) if v}
+    return {"facts": {"us-gaap": got}}
+
+
 def _fetch_quarters(ticker: str) -> tuple[list[dict], list[dict], str]:
-    import quarter_facts as qf
-    facts, cik = qf.fetch_facts(ticker)
-    qs = build_quarters(facts, cik) if facts else []
+    import fundamentals_engine as fe
+    cik, _name = fe._edgar_cik(ticker)
+    qs = build_quarters(fetch_concepts(cik), cik) if cik else []
     if len(qs) >= 2:
-        return qs, [{"name": "SEC EDGAR company facts (10-Q / 10-K XBRL)",
+        return qs, [{"name": "SEC EDGAR XBRL (10-Q / 10-K)",
                      "url": f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik}" if cik else None}], "high"
     try:
         import quarter_fmp as qfmp
@@ -435,11 +475,14 @@ def _fetch_quarters(ticker: str) -> tuple[list[dict], list[dict], str]:
             return from_fmp_rows(inc, cf, bal), [{"name": "Financial Modeling Prep quarterly statements", "url": None}], "medium"
     except Exception as exc:
         logger.info("intel quarters fmp %s: %s", ticker, exc)
-    return qs, [{"name": "SEC EDGAR company facts", "url": None}], "low"
+    return qs, [{"name": "SEC EDGAR XBRL", "url": None}], "low"
 
 
 _BUILDING: set = set()
 _BUILD_LOCK = threading.Lock()
+_QUEUE: list = []
+_WORKER: threading.Thread | None = None
+QUEUE_MAX = 40
 
 
 def quarters(ticker: str, *, conn=None, refresh: bool = False, background: bool = False,
@@ -482,12 +525,26 @@ def _shape_q(snap: dict, now: datetime | None = None) -> dict:
 
 
 def _spawn(t: str) -> None:
+    """Queue a background build. One worker per process, one company at a
+    time: a page listing twenty holdings queues twenty small jobs instead of
+    starting twenty downloads at once."""
+    global _WORKER
     with _BUILD_LOCK:
-        if t in _BUILDING:
+        if t in _BUILDING or len(_QUEUE) >= QUEUE_MAX:
             return
         _BUILDING.add(t)
+        _QUEUE.append(t)
+        if _WORKER is None or not _WORKER.is_alive():
+            _WORKER = threading.Thread(target=_drain, daemon=True, name="intel-quarters")
+            _WORKER.start()
 
-    def run():
+
+def _drain() -> None:
+    while True:
+        with _BUILD_LOCK:
+            if not _QUEUE:
+                return
+            t = _QUEUE.pop(0)
         try:
             quarters(t, refresh=True)
         except Exception as exc:
@@ -495,7 +552,6 @@ def _spawn(t: str) -> None:
         finally:
             with _BUILD_LOCK:
                 _BUILDING.discard(t)
-    threading.Thread(target=run, daemon=True, name=f"intel-q-{t}").start()
 
 
 # ── comparisons ────────────────────────────────────────────────────────────
