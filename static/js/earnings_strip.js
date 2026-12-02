@@ -3,6 +3,15 @@
   'use strict';
   var strip = document.getElementById('earn-strip');
   if (!strip) return;
+  var phone = document.getElementById('earn-strip-phone');
+  var desktop = document.getElementById('earn-strip-desktop');
+  var narrow = matchMedia('(max-width: 760px)');
+  function placeStrip() {
+    var slot = narrow.matches ? phone : desktop;
+    if (slot && slot.nextElementSibling !== strip) slot.after(strip);
+  }
+  narrow.addEventListener('change', placeStrip);
+  placeStrip();
   function render(items) {
     if (!Array.isArray(items) || !items.length) return;
     var L = { pre: 'PRE ', post: 'AH ', overnight: '24H ' };

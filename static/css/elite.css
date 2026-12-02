@@ -877,7 +877,6 @@ table tbody tr:hover, .tbl tbody tr:hover { background: rgba(var(--cc-accent-rgb
 .market-tape {
   position: relative;
   overflow: hidden;
-  padding-top: env(safe-area-inset-top, 0px);
   border-bottom: 1px solid rgba(var(--cc-accent-rgb, 229,185,79),.55);
   background:
     linear-gradient(180deg, rgba(var(--cc-accent-rgb, 229,185,79),.10), rgba(var(--cc-accent-rgb, 229,185,79),0) 75%),

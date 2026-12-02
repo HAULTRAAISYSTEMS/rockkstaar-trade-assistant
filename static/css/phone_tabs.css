@@ -2,7 +2,7 @@
 .ptabs { display: none; }
 @media (max-width: 760px) {
   .ptab-off { display: none !important; }
-  .ptabs {
+  .ptabs, html.cc27 .main-content .wa-nav {
     display: block; position: sticky; top: calc(env(safe-area-inset-top, 0px) + 4px); z-index: 40;
     margin: 6px 0 12px; padding: 4px;
     border-radius: 16px; border: 1px solid rgba(57, 198, 255, .22);
@@ -12,16 +12,24 @@
   }
   .ptabs__in { display: flex; gap: 4px; overflow-x: auto; scrollbar-width: none; -webkit-overflow-scrolling: touch; }
   .ptabs__in::-webkit-scrollbar { display: none; }
-  .ptabs__btn {
-    flex: 1 0 auto; min-height: 38px; padding: 0 10px; border: 0; border-radius: 12px; cursor: pointer;
+  .ptabs__btn, html.cc27 .main-content .wa-nav a {
+    flex: 1 0 auto; min-height: 40px; padding: 0 10px; border: 0; border-radius: 12px; cursor: pointer;
     background: none; color: rgba(200, 215, 240, .72); font-size: 12.5px; font-weight: 700; line-height: 1; font-family: inherit; letter-spacing: .01em;
-    white-space: nowrap;
+    white-space: nowrap; text-transform: none; text-decoration: none;
   }
-  .ptabs__btn.is-on {
+  .ptabs__btn.is-on, html.cc27 .main-content .wa-nav a.is-on {
     color: #031019; background: linear-gradient(135deg, #5df2c0, #39c6ff);
     box-shadow: 0 0 16px rgba(57, 198, 255, .35);
   }
-  .ptabs__btn:focus-visible { outline: 2px solid #39c6ff; outline-offset: 2px; }
+  .ptabs__btn:focus-visible, html.cc27 .main-content .wa-nav a:focus-visible { outline: 2px solid #39c6ff; outline-offset: 2px; }
+
+  html.cc27 .main-content .wa-nav {
+    position: static; display: flex; flex-wrap: nowrap; gap: 4px; width: 100%; overflow-x: auto;
+    margin: 0; box-shadow: none; scrollbar-width: thin;
+  }
+  html.cc27 .main-content .wa-nav a { display: flex; align-items: center; justify-content: center; }
+  html.cc27 .workspace-bar { padding-block: 5px; }
+  html.cc27 .market-tape-track { padding-block: 4px; }
 
   /* Compact page headers on phones: the content starts right away. */
   html.has-ptabs .elite-hero { padding-top: 6px !important; padding-bottom: 4px !important; margin-bottom: 4px !important; gap: 8px !important; }

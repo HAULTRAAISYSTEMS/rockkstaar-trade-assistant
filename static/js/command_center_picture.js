@@ -731,7 +731,7 @@
       '<polyline points="' + pts.join(' ') + '" class="l ' + (up ? 'up' : 'dn') + '"/>';
   }
 
-  function renderReturn(d, mode) {
+  function renderReturn(d) {
     var u = d && d.unrealized_total;
     var tile = strip && strip.querySelector('[data-m="return"]');
     if (!tile) return;
@@ -741,10 +741,6 @@
       basis.textContent = ''; return;
     }
     var mv = u.market_value;
-    if (mode !== 'close' && d.source === 'wealth') (d.holdings || []).forEach(function(h) {
-      var q = LQ[h.ticker];
-      if (q && num(q.price) && num(h.price) && num(h.shares)) mv += (q.price - h.price) * h.shares;
-    });
     var gain = mv - u.cost_basis;
     setTile('return', pct(gain / u.cost_basis * 100), cents(gain, true) + ' open P/L', gain);
     basis.textContent = 'Basis ' + cents(u.cost_basis);
@@ -766,12 +762,9 @@
       rows.push({ ticker: m.ticker, pct: pc, dollars: dol });
       day += dol; base += b * m.shares; if (pc > 0.004) up++; else if (pc < -0.004) dn++;
     });
-    // Value: the loaded total, moved by each holding's change since then.
+    // Account balances use the shared snapshot. Quote ticks still drive position moves.
     var value = d.value;
-    if (num(value) && mode !== 'close' && d.source === 'wealth') (d.holdings || []).forEach(function (h) {
-      var q = LQ[h.ticker]; if (q && num(q.price) && num(h.price) && num(h.shares)) value += (q.price - h.price) * h.shares;
-    });
-    var unr = renderReturn(d, mode) || null;
+    var unr = renderReturn(d) || null;
     window.__cmd27Money = value;
     var dayPct = base > 0 ? day / base * 100 : null;
     // The My Portfolio card on the globe (the phone's main view) ticks too.
@@ -786,7 +779,7 @@
     rows.sort(function (a, b) { return a.pct - b.pct; });
     var best = rows[rows.length - 1], worst = rows[0];
     document.dispatchEvent(new CustomEvent('cmd27:money-live', { detail: mode === 'close' ? null : {
-      value: value, day: day, day_pct: dayPct, best: best || null, worst: worst || null,
+      day: day, day_pct: dayPct, best: best || null, worst: worst || null,
       unrealized: unr, label: mode === 'live' ? 'Today' : ({ pre: 'Pre-market', post: 'After hours', overnight: '24H' }[session] || '24H'),
       ext: mode === 'ext' } }));
     if (best) {
@@ -833,9 +826,7 @@
       var source = strip.querySelector('[data-balance-source]');
       if (source) {
         var sync = d.schwab_sync || {}, stamps = sync.as_of || [];
-        var label = d.source === 'wealth' ? 'Manual Wealth accounts'
-          : (sync.live && !sync.stored ? 'Schwab balances' : 'Schwab snapshot');
-        if (d.source === 'mixed') label += ' + manual Wealth';
+        var label = d.balance_source || 'Portfolio balances';
         if (stamps.length) {
           var stamp = new Date(stamps[0]);
           if (!isNaN(stamp)) label += ' · ' + stamp.toLocaleString('en-US', {
@@ -1042,13 +1033,13 @@
     var hs = d.holdings || [], unrealized = L && L.unrealized || d.unrealized_total;
     var unr = unrealized && unrealized.dollars, unrPct = unrealized && unrealized.pct;
     var best = L ? L.best : d.best, worst = L ? L.worst : d.worst;
-    var value = L ? L.value : d.value, dayD = L ? L.day : d.day_dollars, dayP = L ? L.day_pct : d.day_pct;
+    var value = d.value, dayD = L ? L.day : d.day_dollars, dayP = L ? L.day_pct : d.day_pct;
     var dayLbl = L ? L.label + ' <i class="cmd27-mdot' + (L.ext ? ' is-ext' : '') + '" aria-hidden="true"></i>' : e2(d.day_label ? d.day_label + ' close' : 'Today');
     if (useX) {
       var xs = hs.filter(function (h) { return nm(h.ext_pct); }).sort(function (a, b) { return a.ext_pct - b.ext_pct; });
       if (xs.length) { worst = { ticker: xs[0].ticker, pct: xs[0].ext_pct, dollars: xs[0].ext_dollars }; best = { ticker: xs[xs.length - 1].ticker, pct: xs[xs.length - 1].ext_pct, dollars: xs[xs.length - 1].ext_dollars }; }
     }
-    var html = '<header><span>My portfolio</span><small>' + (d.positions || hs.length) + ' positions' + (d.source === 'schwab' ? ' · Schwab' : '') + '</small></header>' +
+    var html = '<header><span>My portfolio</span><small>' + (d.positions || hs.length) + ' positions' + (d.balance_source ? ' · ' + e2(d.balance_source) : '') + '</small></header>' +
       '<strong class="psum-val"><span>' + usd2(value) + '</span></strong>' +
       '<div class="psum-rows">' +
       '<div><span>' + dayLbl + '</span><b class="' + tn(dayD) + '"><span>' + usd2(dayD, true) + '</span> <small>' + pc(dayP) + '</small></b></div>' +

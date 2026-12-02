@@ -119,6 +119,14 @@
   .scanner-rank{grid-column:1/-1;display:flex;flex-direction:row;align-items:center;gap:9px;width:auto;padding:0 13px 12px}.scanner-score{font-size:15px;margin-left:auto}.scanner-meter{width:64px}.scanner-impact{white-space:nowrap}
   .intel-feed-state,#intel-empty{grid-column:1/-1}
   @media(max-width:720px){.intel-news{grid-template-columns:1fr;padding:13px}.intel-news-item{grid-template-columns:116px minmax(0,1fr);min-height:178px}.intel-story-media{width:102px;height:82px;min-height:0;margin:12px 0 0 12px}.scanner-rank{grid-column:1/-1}.intel-summary{-webkit-line-clamp:2}}
+.intel-phone-earnings,.intel-title .intel-phone-title{display:none}
+  @media(max-width:760px){
+    .intel-quicklinks .intel-desktop-shortcut,.intel-desktop-title{display:none}
+    .intel-title .intel-phone-title{display:inline;color:inherit;background:none;-webkit-text-fill-color:currentColor}
+    html.has-ptabs .intel-quicklinks{grid-template-columns:repeat(2,minmax(0,1fr)) !important}
+    .intel-quicklinks a{min-height:40px;align-content:center}
+    .intel-quicklinks .intel-phone-earnings{display:inline-flex}
+  }
 </style>
 {% endblock %}
 
@@ -136,12 +144,12 @@
   <section class="intel-hero">
     <div>
       <div class="intel-kicker">Tradestaar Elite Intelligence</div>
-      <h1 class="intel-title">See the market.<span>Move with clarity.</span></h1>
+      <h1 class="intel-title"><b class="intel-desktop-title">See the market.<span>Move with clarity.</span></b><span class="intel-phone-title">Market Research</span></h1>
       <p class="intel-subtitle">A focused command center for market-moving headlines, earnings risk, economic catalysts and verified smart-money activity.</p>
     </div>
     {# Research box removed: the search bar at the top of every page opens any company. #}
     <div class="intel-search-panel">
-      <div class="intel-quicklinks"><a href="{{ url_for('sentiment') }}">Sentiment</a><a href="{{ url_for('catalyst_calendar') }}">Calendar</a><a href="{{ url_for('smart_money') }}">Smart Money</a></div>
+      <div class="intel-quicklinks"><a href="{{ url_for('sentiment') }}">Sentiment</a><a class="intel-desktop-shortcut" href="{{ url_for('catalyst_calendar') }}">Calendar</a><a class="intel-desktop-shortcut" href="{{ url_for('smart_money') }}">Smart Money</a><a class="intel-phone-earnings" href="{{ url_for('earnings_center', scope='watchlist') }}">Earnings Center</a></div>
     </div>
   </section>
 

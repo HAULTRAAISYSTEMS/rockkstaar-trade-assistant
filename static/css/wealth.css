@@ -406,3 +406,14 @@
 .m2-now{font:700 12.5px "IBM Plex Mono",monospace;text-align:right}
 .m2-actions{display:flex;gap:8px;align-items:center;margin-top:8px;flex-wrap:wrap}
 @media (max-width:860px){.m2-grid{grid-template-columns:1fr}.m2-check{grid-template-columns:1fr 1fr 1fr;}.m2-check [name=note]{grid-column:1/-1;order:5}}
+
+.ov-balance-source { color: #a9c9e3; font-size: 12px; }
+.ov-history-status { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 8px; }
+.ov-history-status .ov-day { font: 500 12px/1.4 var(--font-ui, system-ui); }
+.ov-history-status a { color: #99e6ff; font-size: 12px; font-weight: 700; }
+.ov-spark[hidden] { display: none; }
+@media (max-width: 760px) {
+  .wealth-overview-page .wa-head { gap: 8px; margin-top: 0; }
+  .wealth-overview-page .wa-head p { display: none; }
+  .wealth-overview-page .wa-ov { gap: 10px; }
+}

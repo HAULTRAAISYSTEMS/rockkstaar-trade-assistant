@@ -16,13 +16,14 @@
 
 {% block content %}
 <div class="liq-page cmd27">
-  {% if earn_strip %}
+  <template id="earn-strip-desktop"></template>
   <section class="es" id="earn-strip" aria-labelledby="earn-strip-title">
     <header class="es-head">
       <div><h2 id="earn-strip-title">Watchlist earnings</h2><span>Next 3 days · Eastern Time</span></div>
       <a class="es-all" href="{{ url_for('earnings_center', scope='watchlist') }}">Earnings Center <span aria-hidden="true">→</span></a>
     </header>
-    <ul class="es-track">
+    {% if earn_strip %}
+    <ul class="es-track" aria-label="Upcoming and reported earnings">
       {% for e in earn_strip %}
       <li>
         <a class="es-item is-{{ e.state }}{{ ' is-' ~ e.verdict if e.verdict }}" href="{{ url_for('earnings_center', focus=e.ticker) ~ '#result-' ~ e.ticker if e.detail else url_for('stock_detail', ticker=e.ticker) }}"{% if e.detail %} title="{{ e.detail }}"{% endif %}
@@ -48,9 +49,9 @@
       </li>
       {% endfor %}
     </ul>
+    {% else %}<p class="es-empty">No watchlist reports to show right now.</p>{% endif %}
   </section>
   <script src="{{ url_for('static', filename='js/earnings_strip.js') }}" defer></script>
-  {% endif %}
   {# ── Hero: title · globe · market pulse ─────────────────────────────── #}
   <header class="elite-hero cmd27-hero cc-hero-xl is-{{ (pulse.regime or 'neutral')|lower|replace('_', '-') }}">
     <div class="cmd27-hero__left">
@@ -66,6 +67,8 @@
         <span class="cc-stamp" id="liq-last-updated" aria-live="polite">Loaded · {{ pulse.as_of or 'live' }}</span>
       </div>
       <div class="cc-shortcuts"><span class="cc-shortcut"><kbd>R</kbd> refresh</span></div>
+      <div class="cmd27-ptabs" data-ptabs-bar></div>
+      <template id="earn-strip-phone"></template>
       <nav class="apex-mode-actions" aria-label="Workspace shortcuts">
         <button type="button" data-workspace-open data-open-mode aria-label="Switch workspace mode"><span><span data-workspace-mode-label>Trading</span> mode</span><span aria-hidden="true">⌄</span></button>
         {% for mode, links in [
@@ -79,7 +82,6 @@
         </span>
         {% endfor %}
       </nav>
-      <div class="cmd27-ptabs" data-ptabs-bar></div>
       <div class="cmd27-orbit-bar" id="cmd27-orbit-bar" data-ptab="Globe">
         <span class="cmd27-orbit-bar__lbl"><b aria-hidden="true">★</b> <span id="cmd27-orbit-label">Orbit · top movers</span></span>
         <span class="cmd27-orbit-bar__hint" id="cmd27-orbit-hint">Tap a pin, then ☆ to keep it here</span>
