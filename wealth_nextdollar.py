@@ -55,6 +55,25 @@ def rank(amount: float, candidates: list[dict], *, total_value: float, holdings:
             blocks.append("No base-case return: fill in growth and exit P/E.")
         elif hurdle is not None and base < hurdle:
             blocks.append(f"Base case {base:.1f}%/yr is under your {hurdle:g}% hurdle.")
+        # Intelligence Hub evidence: thesis status, latest verified earnings, red flags.
+        intel = c.get("intel") or {}
+        th = intel.get("thesis") or {}
+        evidence, uncertainty = [], []
+        if th.get("status") == "Broken":
+            blocks.append("Thesis broken: " + " ".join(th.get("reasons") or []))
+        elif th.get("status") == "Weakening":
+            uncertainty.append("Thesis weakening: " + " ".join((th.get("reasons") or [])[:2]))
+        elif th.get("status") == "Insufficient Evidence":
+            uncertainty.append("Too little filed history to judge the thesis.")
+        if th.get("status") in ("Strengthening", "Intact"):
+            evidence.append(f"Thesis {th['status'].lower()}: " + " ".join((th.get("reasons") or [])[:2]))
+        e = intel.get("earnings") or {}
+        if e.get("label"):
+            evidence.append(f"Latest verified results {e['label']}: EPS {e.get('eps') or 'no estimate'}, revenue {e.get('rev') or 'no estimate'}.")
+        else:
+            uncertainty.append("No verified earnings release on record yet.")
+        for f in (intel.get("red_flags") or [])[:2]:
+            uncertainty.append(f.get("text") if isinstance(f, dict) else str(f))
         if status == "BUY ZONE":
             why.append(ev.get("valuation", {}).get("zone_text") or "Inside the buy zone.")
         if base is not None:
@@ -69,14 +88,15 @@ def rank(amount: float, candidates: list[dict], *, total_value: float, holdings:
                      "shares": (amount / price) if price else None,
                      "weight_before_pct": w_before, "weight_after_pct": w_after,
                      "sector": sec, "sector_after_pct": s_after,
-                     "why": why, "blocks": blocks})
+                     "why": why, "blocks": blocks, "evidence": evidence, "uncertainty": uncertainty,
+                     "thesis": th.get("status")})
     eligible = sorted([r for r in rows if r["eligible"]],
                       key=lambda r: (-(r["base_pct"] or -999), -(r["conservative_pct"] or -999), r["ticker"]))
     others = sorted([r for r in rows if not r["eligible"]],
                     key=lambda r: ({"BUY ZONE": 0, "HOLD": 1}.get(r["status"], 2), -(r["base_pct"] or -999)))
     cash = {"ticker": "CASH", "status": "HOLD CASH", "eligible": True, "base_pct": 0.0,
             "why": ["Keeps the money ready for a company that reaches its buy zone. "
-                    "Cash interest, if any, is not included."], "blocks": []}
+                    "Cash interest, if any, is not included."], "blocks": [], "evidence": [], "uncertainty": []}
     ordered = (eligible + [cash] if eligible else [cash]) + others
     for i, r in enumerate(ordered, start=1):
         r["rank"] = i

@@ -639,6 +639,24 @@ def record(conn, ticker: str, res: dict, ev: dict | None, now: datetime) -> tupl
     return _existing(conn, rid), inserted
 
 
+def publish_verified(conn, row: dict, now: datetime) -> bool:
+    """Tell the Intelligence Hub a verified result exists. Keyed on the
+    result id, so a re-detection or a provider→filing upgrade publishes once."""
+    try:
+        import intel_hub
+        data = json.loads(row["data"]) if isinstance(row.get("data"), str) else (row.get("data") or {})
+        cmp = data.get("compare") or {}
+        title, body, _sev = message(row["ticker"], {**data, "verified": True, "source": row.get("source")}, cmp)
+        return intel_hub.publish(conn, "earnings.verified", row["ticker"], row["id"], {
+            "result_id": row["id"], "fiscal_label": row.get("fiscal_label"), "period_end": row.get("period_end"),
+            "source": SOURCE_LABEL.get(row.get("source"), row.get("source")), "url": row.get("url"),
+            "title": title, "body": body, "eps_verdict": cmp.get("eps_verdict"), "rev_verdict": cmp.get("rev_verdict")},
+            now=now)
+    except Exception as exc:
+        logger.debug("intel publish %s: %s", row.get("id"), exc)
+        return False
+
+
 def notify(conn, row: dict, followers: list[int], now: datetime, *, push=None, add=None) -> dict:
     """In-app for every follower, browser push where allowed. Idempotent: the
     inbox and push delivery tables both reject a second copy of the same key."""
@@ -846,6 +864,8 @@ class Scanner:
         for r in found:
             ev = self._event_for(ticker, r, events)
             row, is_new = record(self.conn, ticker, r, ev, now)
+            if row and row.get("verified"):
+                publish_verified(self.conn, row, now)
             if row and is_new:
                 new.append(row)
                 log(self.conn, "info", f"detected {row.get('fiscal_label') or row['period_key']} from "
@@ -1082,7 +1102,16 @@ _LAST_POLL: dict = {}
 def run_once(**kw) -> dict:
     s = Scanner(**{k: v for k, v in kw.items() if k not in ("now", "force_sweep")})
     try:
-        return s.tick(kw.get("now"), force_sweep=kw.get("force_sweep", False), last_poll=_LAST_POLL)
+        out = s.tick(kw.get("now"), force_sweep=kw.get("force_sweep", False), last_poll=_LAST_POLL)
+        # One verified release → every feature that cares (M.C.F.F., thesis,
+        # quarter history). Runs after notifications so a slow consumer never
+        # delays the alert itself.
+        try:
+            import intel_hub
+            out["intel"] = intel_hub.process_pending(s.conn)
+        except Exception as exc:
+            log(s.conn, "error", f"intel hub: {type(exc).__name__}: {exc}", source="intel")
+        return out
     finally:
         s.close()
 

@@ -28,7 +28,7 @@
       {% for r in results %}
       {% set c = r.compare %}
       {% set tone = {'BEAT': 'gain', 'MISS': 'loss', 'MEET': 'amber'}.get(c.headline, 'neutral') %}
-      <li class="earn-result{{ ' is-focus' if focus == r.ticker }}" data-tone="{{ tone }}" id="result-{{ r.ticker }}">
+      <li class="earn-result{{ ' is-focus' if focus == r.ticker }}" data-tone="{{ tone }}" id="result-{{ r.ticker }}" data-dossier-host>
         <div class="earn-result__head">
           <a href="{{ url_for('stock_detail', ticker=r.ticker) }}"><strong data-tk-holder>{{ r.ticker }}</strong></a>
           <span class="earn-result__label">{{ r.fiscal_label or ('Quarter ended ' ~ r.period_end if r.period_end else 'Results') }}</span>
@@ -46,6 +46,8 @@
         {% if d.guidance %}<ul class="earn-guide">{% for g in d.guidance[:3] %}<li><b>Guide · {{ 'revenue' if g.metric == 'revenue' else ('adj. EPS' if g.basis == 'adjusted' else 'GAAP EPS') }}</b> {{ g.text }}</li>{% endfor %}</ul>{% endif %}
         <p class="earn-result__src">{{ {'sec':'SEC 8-K exhibit 99.1','ir':'Company press release','finnhub':'Finnhub','fmp':'FMP'}.get(r.source, r.source) }}{% if r.filed %} · {{ r.filed }}{% endif %}{% if r.url %} · <a href="{{ r.url }}" target="_blank" rel="noopener">Read the release</a>{% endif %}
           {% if c.eps_basis == 'adjusted' %} · EPS compared on the adjusted basis the consensus uses{% endif %}</p>
+        <button type="button" class="ix-open" data-dossier="{{ r.ticker }}" aria-expanded="false"{% if dossier == r.ticker %} data-auto-open="1"{% endif %}>Report dossier</button>
+        <div class="ix-slot" hidden></div>
       </li>
       {% endfor %}
     </ul>

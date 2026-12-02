@@ -1737,7 +1737,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         return jsonify({"ok": True, "accounts": choices, "account": acct.get("account_number"), **rec})
 
     # ── M.C.F.F. research ────────────────────────────────────────────────
-    def mcff_for(user_id, ticker, research=None, fair=False, record=False):
+    def mcff_for(user_id, ticker, research=None, fair=False, record=False, force=False):
         research = research if research is not None else (wealth_store.get_research(user_id, ticker) or {})
         try:
             fund, fetched = fundamentals_lookup(ticker)
@@ -1781,7 +1781,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         try:
             hist = wealth_store.mcff_history(user_id, ticker)
             if record and (research.get("moat") or research.get("ceo") or research.get("future")):
-                hist, moved = mcff_history.append(hist, mcff_history.snapshot(ev, source=record))
+                hist, moved = mcff_history.append(hist, mcff_history.snapshot(ev, source=record, fund=fund), force=force)
                 if moved:
                     wealth_store.save_mcff_history(user_id, ticker, hist)
         except Exception as exc:
@@ -1796,6 +1796,11 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                 "scenarios": wealth_mcff.scenarios(price, pe, merged),
                 "drafts": drafts,
                 "prompts": wealth_mcff.GATE_PROMPTS, "labels": wealth_mcff.GATE_LABELS}
+
+    # Intelligence Hub: dossier/holdings/morning endpoints and the consumer
+    # that reassesses M.C.F.F. when a verified earnings release lands.
+    import intel_routes
+    intel_routes.install(bp, uid=uid, mcff_for=mcff_for, ledgers_for=ledgers_for)
 
     def _tk(ticker):
         t = (ticker or "").upper().strip()
@@ -2366,6 +2371,9 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                     "evaluation": m["evaluation"], "scenarios": m["scenarios"], "company": m["company"]}
         with ThreadPoolExecutor(max_workers=6) as pool:
             cands = list(pool.map(one, tickers))
+        intel = intel_routes.evidence(user_id, tickers)
+        for c in cands:
+            c["intel"] = intel.get(c["ticker"])
         out = wealth_nextdollar.rank(amount, cands, total_value=s["total_value"], holdings=holdings, sectors=sectors,
                                      max_position_pct=(p or {}).get("max_position_pct"), hurdle_pct=_num(d.get("hurdle_pct")))
         out["cash_available"] = s["cash"]
