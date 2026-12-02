@@ -187,7 +187,7 @@
 .ov-flagcount{color:var(--warn-500)}
 .ov-src{display:inline-block;margin-left:6px;padding:1px 7px;border-radius:999px;font:700 8.5px var(--font-mono);letter-spacing:.06em;text-transform:uppercase;vertical-align:2px;
   border:1px solid rgba(255,255,255,.14);color:var(--elite-muted);background:rgba(255,255,255,.04)}
-.ov-src.is-both{border-color:color-mix(in srgb,var(--pos-500) 45%,transparent);color:var(--pos-500)}
+.ov-src.is-mixed{border-color:color-mix(in srgb,var(--pos-500) 45%,transparent);color:var(--pos-500)}
 .ov-src.is-schwab{border-color:rgba(95,179,255,.5);color:#8cc8ff}
 .ov-flag{display:inline-block;margin-top:4px;padding:2px 8px;border-radius:7px;font:700 10px var(--font-ui);text-decoration:none;
   color:var(--warn-500);background:color-mix(in srgb,var(--warn-500) 12%,transparent);border:1px dashed color-mix(in srgb,var(--warn-500) 50%,transparent)}

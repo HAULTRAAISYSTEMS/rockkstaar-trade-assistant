@@ -282,33 +282,6 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                     entry["basis_known"] = False
         return list(by_ticker.values())
 
-    def merge_holdings(ledger_rows, broker_rows):
-        """One holdings list: ledger positions and Schwab snapshot positions.
-
-        Ledger figures win when both exist (they carry lots and cost basis);
-        the snapshot only adds what the ledger doesn't have yet. Each row says
-        where it came from so nothing is counted twice or passed off as
-        ledger-verified.
-        """
-        broker = {h["ticker"]: h for h in broker_rows or []}
-        out = []
-        for h in ledger_rows:
-            b = broker.pop(h["ticker"], None)
-            row = dict(h, source="both" if b else "ledger", broker_shares=b["shares"] if b else None)
-            row["share_gap"] = bool(b and abs((b["shares"] or 0) - (h["shares"] or 0)) > 1e-6)
-            out.append(row)
-        for b in broker.values():
-            avg = (b["basis"] / b["shares"]) if b.get("basis_known") and b.get("shares") else None
-            mv = b.get("market_value")
-            unreal = (mv - b["basis"]) if (mv is not None and b.get("basis_known") and b.get("basis")) else None
-            out.append({"ticker": b["ticker"], "shares": b["shares"], "avg_cost": avg, "price": None,
-                        "market_value": mv, "unrealized": unreal,
-                        "unrealized_pct": (unreal / b["basis"] * 100) if unreal is not None else None,
-                        "weight_pct": None, "sector": None, "stale": False,
-                        "source": "schwab", "as_of": b.get("as_of"), "share_gap": False})
-        out.sort(key=lambda r: -(r.get("market_value") or 0))
-        return out
-
     RING_COLORS = ("#e5b94f", "#5fb3ff", "#4fd1a5", "#c98bff", "#ff8a5c", "#f06292", "#9ccc65", "#8d9db6")
 
     def sector_ring(sectors):
@@ -338,6 +311,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         except Exception:
             logger.exception("wealth brokerage discovery failed")
             return jsonify({"ok": False, "error": "Brokerage data is temporarily unavailable."}), 503
+        observed_at = datetime.now(timezone.utc)
         portfolios = wealth_store.list_portfolios(user_id)
         aliases = None
         if snapshot and snapshot.get("connected"):
@@ -366,7 +340,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             if any(key not in live_aliases for a in accounts for key in wealth_broker_sync.account_keys(a)):
                 return jsonify(ok=False, error="Conflicting Schwab account identifiers."), 503
             if cache is not None and broker_summary is _default_broker:
-                cache[user_id] = {"data": dict(snapshot, accounts=accounts), "ts": time.time()}
+                cache[user_id] = {"data": dict(snapshot, accounts=accounts), "ts": observed_at.timestamp()}
             import schwab_account_preferences as prefs
             preferences = prefs.get_preferences(user_id)
             accounts = [a for a in accounts
@@ -401,7 +375,8 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             try:
                 # Preserve existing mappings and stored ledger history when the live identifier changes form.
                 stored_key = portfolios_by_id[pid]["broker_account"]
-                wealth_store.save_broker_snapshot(user_id, stored_key, {**account, "account_id": key})
+                wealth_store.save_broker_snapshot(user_id, stored_key, {**account, "account_id": key},
+                                                  observed_at=observed_at)
                 txs = wealth_store.list_transactions(user_id, pid)
                 ledger = wealth_ledger.build(txs)
                 account["discrepancies"] = wealth_broker_sync.reconcile(
@@ -414,6 +389,8 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
     # ── Pages ────────────────────────────────────────────────────────────
     def balance_source_label(scope, sync):
         if scope["schwab"]:
+            if not sync["live"] and not sync["stored"]:
+                return "Schwab balance unavailable"
             source = "Schwab balances" if sync["live"] and not sync["stored"] else "Schwab snapshot"
             return source + " + manual Wealth" if scope["manual"] else source
         return "Manual Wealth accounts" if scope["manual"] else None
@@ -424,16 +401,34 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         portfolios = wealth_store.list_portfolios(user_id)
         current = owned(user_id, request.args.get("p"))
         s = summary_for(user_id, current) if portfolios else None
-        broker = broker_holdings_for(user_id, current)
-        rows = merge_holdings((s or {}).get("holdings") or [], broker)
         balance = performance_payload(user_id, current, "all", balance_only=True)
-        source = balance_source_label(balance["account_scope"], balance["sync"])
-        share_gaps = [row for account in balance["reconciliation"] if account["has_transactions"] for row in account["positions"]]
-        broker_values = [h.get("market_value") for h in broker]
-        broker_subtotal = sum(broker_values) if broker_values and all(v is not None for v in broker_values) else None
+        position = balance["position"]
+        scope, sync = balance["account_scope"], balance["sync"]
+        rows = position["holdings"]
+        share_gaps = {}
+        unrecorded = set()
+        for account in balance["reconciliation"]:
+            for gap in account["positions"]:
+                if account["has_transactions"]:
+                    share_gaps.setdefault(gap["ticker"], []).append(gap)
+                if gap["status"] == "missing_history":
+                    unrecorded.add(gap["ticker"])
+        ledger_sectors = {row["ticker"]: row.get("sector") for row in (s or {}).get("holdings", [])}
+        unrecorded.update(row["ticker"] for row in rows
+                          if row["source"] == "schwab" and row["ticker"] not in ledger_sectors)
+        values = [row["market_value"] for row in rows]
+        subtotal = sum(values) if values and all(value is not None for value in values) else None
+        observed_at = min(sync["as_of"], default=None)
+        if observed_at:
+            stamp = datetime.fromisoformat(observed_at)
+            if stamp.tzinfo is None:
+                stamp = stamp.replace(tzinfo=timezone.utc)
+            observed_at = stamp.astimezone(ZoneInfo("America/New_York")).strftime("%b %d · %I:%M %p ET")
         return render_template("wealth_dashboard.html", portfolios=wealth_store.visible_portfolio_tabs(user_id, portfolios), current=current,
-                               s=s, broker_holdings=broker, rows=rows, balance=balance["position"],
-                               balance_source=source, share_gaps=share_gaps, broker_subtotal=broker_subtotal,
+                               s=s, rows=rows, balance=position, balance_source=balance_source_label(scope, sync),
+                               share_gaps=share_gaps, unrecorded=unrecorded, ledger_sectors=ledger_sectors,
+                               broker_subtotal=subtotal,
+                               broker_as_of=observed_at, schwab_in_scope=bool(scope["schwab"]),
                                ring=sector_ring((s or {}).get("sectors") or []),
                                kinds=wealth_store.KIND_LABELS, quick_start=QUICK_START)
 
@@ -497,13 +492,27 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         included = [a for a in accounts
                     if wealth_broker_sync.is_in_wealth(wealth_broker_sync.preference_keys(a, aliases), preferences)]
         discovered = wealth_broker_sync.discover(dict(cached, accounts=included), portfolios, [], aliases=aliases)
-        as_of = datetime.fromtimestamp(stamp, timezone.utc).isoformat()
+        observed_at = datetime.fromtimestamp(stamp, timezone.utc)
+        as_of = observed_at.isoformat()
+        stored_as_of = observed_at.replace(tzinfo=None).isoformat(timespec="microseconds")
+        portfolios_by_id = {p["id"]: p for p in portfolios}
         snapshots = {}
         for account in discovered["accounts"]:
             key = account["account_id"]
             previous = stored.get(key, {})
+            if previous.get("as_of", "") > stored_as_of:
+                snapshots[key] = previous
+                continue
             last_four = account.get("account_last_four") or previous.get("account_last_four")
             snapshots[key] = dict(account, account_last_four=last_four, as_of=as_of, live=True)
+            if wealth_calc._f(account.get("total_value")) is not None and stored_as_of > previous.get("as_of", ""):
+                portfolio = portfolios_by_id.get(account.get("portfolio_id"))
+                stored_key = portfolio["broker_account"] if portfolio else key
+                try:
+                    wealth_store.save_broker_snapshot(user_id, stored_key,
+                        dict(account, account_last_four=last_four), observed_at=observed_at)
+                except Exception:
+                    logger.warning("Unable to save the current Schwab observation", exc_info=True)
         excluded = {wealth_broker_sync.account_keys(a)[0] for a in accounts if a not in included}
         preferences.update({key: {"include_wealth": False} for key in excluded})
         return snapshots, aliases, preferences, True

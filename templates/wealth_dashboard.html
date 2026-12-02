@@ -5,7 +5,6 @@
 {% block body_class %}wealth-overview-page{% endblock %}
 {% block content %}
 {% set has_ledger = s and s.transaction_count %}
-{% set broker_only = rows|selectattr('source', 'equalto', 'schwab')|list %}
 <div class="wa wa-ov">
 {{ wa.head('dash', 'Wealth Overview', 'Current balances, holdings and recorded investment activity.', portfolios, current) }}
 
@@ -27,14 +26,18 @@
   <div class="ov-hero__main">
     <span class="ov-k">Portfolio value · {{ current.name if current else 'all portfolios' }}</span>
     <b class="ov-big">{{ wa.money(balance.value) }}</b>
-    <span class="ov-balance-source">{{ balance_source or 'Balance unavailable' }}</span>
+    <span class="ov-balance-source">{{ balance_source or 'Balance unavailable' }}{% if broker_as_of %} · {{ broker_as_of }}{% endif %}</span>
     <div class="ov-split">
       {% if balance.value is not none and balance.cash is not none %}<span><i class="ov-dot is-inv"></i>{{ wa.money(balance.value - balance.cash) }} noncash</span>{% endif %}
       {% if balance.cash is not none %}<span><i class="ov-dot is-cash"></i>{{ wa.money(balance.cash) }} cash{% if balance.value %} · {{ wa.pct(balance.cash / balance.value * 100, False, 1) }}{% endif %}</span>{% endif %}
     </div>
     {% if balance.value is none and broker_subtotal is not none %}<span class="ov-balance-source">Reported positions {{ wa.money(broker_subtotal) }}</span>{% endif %}
+    {% if schwab_in_scope %}<div class="ov-history-status">
+      <button class="wa-btn" id="ov-sync" type="button" data-sync-url="{{ url_for('wealth.performance_sync') }}">Refresh Schwab</button>
+      <span class="wa-note" id="ov-sync-status" role="status" hidden></span>
+    </div>{% endif %}
     {% if has_ledger %}<div class="ov-history-status">
-      <span class="ov-day" id="ov-day" aria-live="polite">{% if share_gaps %}Ledger shares need review for {{ share_gaps|map(attribute='ticker')|unique|join(', ') }}.{% else %}Checking return history…{% endif %}</span>
+      <span class="ov-day" id="ov-day" aria-live="polite">{% if share_gaps %}Ledger shares need review for {{ share_gaps|join(', ') }}.{% else %}Checking return history…{% endif %}</span>
       <a href="{{ url_for('wealth.performance_page', p=current.id if current else None, _anchor='pc-history-readiness') }}">Review history</a>
     </div>{% endif %}
   </div>
@@ -69,10 +72,8 @@
 {% if rows %}
 <section class="wa-card ov-holdings" id="wa-holdings" aria-label="Holdings">
   <div class="ov-cardhead">
-    <h2>Holdings <small>{{ rows|length }} position{{ '' if rows|length == 1 else 's' }}{% if has_ledger %} · priced {{ s.as_of }}{% endif %}{% if broker_only %} · <span class="ov-flagcount">{{ broker_only|length }} not in your ledger yet</span>{% endif %}</small></h2>
-    {% if broker_holdings %}<button class="wa-btn" id="ov-sync" type="button" title="Re-read positions from Schwab. Nothing in your ledger changes.">Sync Schwab</button>{% endif %}
+    <h2>Holdings <small>{{ rows|length }} position{{ '' if rows|length == 1 else 's' }}{% if unrecorded %} · <span class="ov-flagcount">{{ unrecorded|length }} not in your ledger yet</span>{% endif %}</small></h2>
   </div>
-  <p class="wa-note" id="ov-sync-status" hidden></p>
   <div class="wa-scroll">
   <table class="wa-table ov-table">
     <thead><tr><th>Stock</th><th class="hide-sm">Shares</th><th class="hide-sm">Avg cost</th><th>Value</th><th>Unrealized</th><th class="hide-sm">Weight</th><th class="hide-sm" aria-label="Analyze"></th></tr></thead>
@@ -81,15 +82,19 @@
     <tr class="ov-row is-{{ h.source }}">
       <td>
         <a class="wa-tk" href="{{ url_for('fundamentals_page', ticker=h.ticker, tab='mcff') }}">{{ h.ticker }}</a>
-        <span class="ov-src is-{{ h.source }}" title="{{ {'both': 'In your ledger and reported by Schwab', 'ledger': 'From your ledger only', 'schwab': 'Reported by Schwab; not recorded in your ledger'}[h.source] }}">{% if h.source == 'both' %}<span class="is-long">Schwab + Ledger</span><span class="is-short">Both</span>{% else %}{{ {'ledger': 'Ledger', 'schwab': 'Schwab'}[h.source] }}{% endif %}</span>
-        <span class="wa-sub">{{ wa.qty(h.shares) }} sh{% if h.weight_pct is not none %} · {{ wa.pct(h.weight_pct, False, 1) }}{% endif %}{% if h.sector %} · {{ h.sector }}{% endif %}</span>
-        {% if h.source == 'schwab' %}<a class="ov-flag" href="{{ url_for('wealth.ledger_page', p=current.id if current else None) }}">Not in your ledger yet · import</a>{% endif %}
-        {% if h.share_gap %}<span class="ov-flag is-gap">Schwab shows {{ wa.qty(h.broker_shares) }} sh</span>{% endif %}
+        <span class="ov-src is-{{ h.source }}">{{ {'schwab': 'Schwab', 'ledger': 'Manual ledger', 'mixed': 'Schwab + manual'}[h.source] }}</span>
+        <span class="wa-sub" data-position-shares>{{ wa.qty(h.shares) }} sh{% if h.weight_pct is not none %} · {{ wa.pct(h.weight_pct, False, 1) }}{% endif %}{% if ledger_sectors.get(h.ticker) %} · {{ ledger_sectors[h.ticker] }}{% endif %}</span>
+        {% set gaps = share_gaps.get(h.ticker, []) %}
+        {% if gaps %}
+          <a class="ov-flag is-gap" href="{{ url_for('wealth.performance_page', p=current.id if current else None, _anchor='pc-history-readiness') }}">{% if gaps|length == 1 and h.source == 'schwab' %}Ledger recorded {{ wa.qty(gaps[0].ledger_shares) }} sh for the affected account{% else %}Review ledger share discrepancy{% endif %}</a>
+        {% elif h.ticker in unrecorded %}
+          <a class="ov-flag" href="{{ url_for('wealth.ledger_page', p=current.id if current else None) }}">Not in your ledger yet · import</a>
+        {% endif %}
       </td>
       <td class="hide-sm">{{ wa.qty(h.shares) }}</td>
-      <td class="hide-sm">{{ wa.money(h.avg_cost) }}</td>
-      <td{% if h.price is not none %} title="{{ wa.money(h.price) }} · {{ h.price_source }} · {{ h.price_as_of or 'time unknown' }}"{% endif %}>{{ wa.money(h.market_value) }}{% if h.stale %}<span class="wa-stale">OLD</span>{% endif %}{% if h.source == 'schwab' %}<span class="wa-sub">Schwab value</span>{% endif %}</td>
-      <td class="{{ wa.tone(h.unrealized) }}">{{ wa.money(h.unrealized, True) }}<span class="wa-sub {{ wa.tone(h.unrealized_pct) }}">{{ wa.pct(h.unrealized_pct) }}{% if h.source == 'schwab' and h.unrealized is not none %} · broker basis{% endif %}</span></td>
+      <td class="hide-sm">{{ wa.money(h.cost_basis / h.shares if h.cost_basis is not none and h.shares else none) }}</td>
+      <td>{{ wa.money(h.market_value) }}{% if h.stale %}<span class="wa-stale">OLD</span>{% endif %}</td>
+      <td class="{{ wa.tone(h.unrealized) }}">{{ wa.money(h.unrealized, True) }}<span class="wa-sub {{ wa.tone(h.return_pct) }}">{{ wa.pct(h.return_pct) }}</span></td>
       <td class="hide-sm">{% if h.weight_pct is not none %}{{ wa.pct(h.weight_pct, False, 1) }}<span class="wa-wbar {{ 'over' if s and h.ticker in s.over_limit }}"><i style="width:{{ [h.weight_pct or 0, 100]|min }}%"></i></span>{% else %}—{% endif %}</td>
       <td class="hide-sm"><a class="wa-btn ov-go" href="{{ url_for('fundamentals_page', ticker=h.ticker, tab='mcff') }}" aria-label="Analyze {{ h.ticker }}">Analyze</a></td>
     </tr>
@@ -98,7 +103,7 @@
     </tbody>
   </table>
   </div>
-  <p class="wa-note">Ledger rows use your own transactions and live prices (Schwab → Alpaca → Yahoo; OLD after 3 days). Schwab rows are the broker's latest snapshot and never change your ledger, lots or returns. Tap a stock to open it in the Fundamentals Analyzer. Under each stock: thesis status (tap it for the evidence), M.C.F.F. now and before, revenue trend, valuation zone and latest verified results, from SEC filings and your own M.C.F.F. record.</p>
+  <p class="wa-note">Schwab provides current shares and values for linked accounts. Manual portfolios use their ledger and the latest available prices. Tap a stock to open it in the Fundamentals Analyzer. Under each stock: thesis status (tap it for the evidence), M.C.F.F. now and before, revenue trend, valuation zone and latest verified results, from SEC filings and your own M.C.F.F. record.</p>
 </section>
 {% else %}
 <section class="wa-card ov-holdings" id="wa-holdings" aria-label="Holdings">
@@ -160,19 +165,21 @@
 {{ wa.common_js() }}
 <script>
 (function () {
+  window.addEventListener('pageshow', event => {
+    if (event.persisted) location.reload();
+  });
   const sync = document.getElementById('ov-sync');
   if (sync) sync.addEventListener('click', async function () {
     const note = document.getElementById('ov-sync-status');
     sync.disabled = true; note.hidden = false; note.textContent = 'Reading positions from Schwab…';
     try {
-      const r = await fetch('/api/wealth/brokerage/discovery', {credentials: 'same-origin', cache: 'no-store'});
-      if (!r.ok) throw new Error();
+      const r = await fetch(sync.dataset.syncUrl, {method: 'POST', credentials: 'same-origin', cache: 'no-store'});
       const d = await r.json();
-      const opts = (d.accounts || []).reduce((n, a) => n + (a.unsupported_positions || 0), 0);
-      note.textContent = 'Synced · ' + d.new_holdings + ' not in your ledger' + (opts ? ' · ' + opts + ' option position(s) left out' : '') + '. Refreshing…';
-      setTimeout(() => location.reload(), 600);
+      if (!r.ok || !d.ok) throw new Error();
+      note.textContent = 'Schwab refreshed. Reloading balances and holdings…';
+      location.reload();
     } catch (_) {
-      note.textContent = 'Schwab is not connected or is unavailable right now. Your ledger is unaffected.';
+      note.textContent = 'Could not refresh Schwab. Check your connection in Schwab Accounts.';
       sync.disabled = false;
     }
   });
