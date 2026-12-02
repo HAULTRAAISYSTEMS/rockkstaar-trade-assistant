@@ -121,8 +121,8 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
 
     def _default_bars(ticker):
         from market_data import fetch_chart_bars
-        bars, _ = fetch_chart_bars(ticker, "1d", "max")
-        return bars
+        bars, meta = fetch_chart_bars(ticker, "1d", "max")
+        return dict(bars, intrinsic_source=(meta or {}).get("provider")) if bars else None
 
     def _performance_bars(ticker):
         from data_fetcher import _yahoo_sym
@@ -424,10 +424,14 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             if stamp.tzinfo is None:
                 stamp = stamp.replace(tzinfo=timezone.utc)
             observed_at = stamp.astimezone(ZoneInfo("America/New_York")).strftime("%b %d · %I:%M %p ET")
+        import intrinsic_research
+        points = intrinsic_research.portfolio_view([r["ticker"] for r in rows], user_id)
+        valuation_exposure = intrinsic_research.exposure({r["ticker"]: r["market_value"] for r in rows}, points)
         return render_template("wealth_dashboard.html", portfolios=wealth_store.visible_portfolio_tabs(user_id, portfolios), current=current,
                                s=s, rows=rows, balance=position, balance_source=balance_source_label(scope, sync),
                                share_gaps=share_gaps, unrecorded=unrecorded, ledger_sectors=ledger_sectors,
                                broker_subtotal=subtotal,
+                               intrinsic_points=points, intrinsic_exposure=valuation_exposure,
                                broker_as_of=observed_at, schwab_in_scope=bool(scope["schwab"]),
                                ring=sector_ring((s or {}).get("sectors") or []),
                                kinds=wealth_store.KIND_LABELS, quick_start=QUICK_START)
@@ -1810,6 +1814,9 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
     # that reassesses M.C.F.F. when a verified earnings release lands.
     import intel_routes
     intel_routes.install(bp, uid=uid, mcff_for=mcff_for, ledgers_for=ledgers_for)
+    import intrinsic_routes
+    intrinsic_routes.install(bp, uid=uid, fundamentals_lookup=fundamentals_lookup, price_lookup=price_lookup,
+                             bars_lookup=outlook_bars, mcff_for=mcff_for, intel_routes=intel_routes)
 
     def _tk(ticker):
         t = (ticker or "").upper().strip()
@@ -2063,8 +2070,11 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
     @bp.get("/api/wealth/mcff/<ticker>")
     def mcff_api(ticker):
         user_id = uid()
+        t = _tk(ticker)
+        import intrinsic_research
+        valuation = intrinsic_research.portfolio_view([t], user_id).get(t)
         return jsonify({"ok": True, "ai_available": bool(ai_draft or _ai_configured()),
-                        **mcff_for(user_id, _tk(ticker), record="review")})
+                        "intrinsic": valuation, **mcff_for(user_id, t, record="review")})
 
     @bp.post("/api/wealth/mcff/<ticker>")
     def mcff_save(ticker):
@@ -2400,6 +2410,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
     @bp.post("/api/wealth/capital/rank")
     def capital_rank_api():
         import wealth_capital
+        import intrinsic_research
         user_id = uid()
         d = request.get_json(silent=True) or {}
         p = owned(user_id, d.get("portfolio_id"))
@@ -2416,6 +2427,17 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         summary = summary_for(user_id, p)
         brokers = broker_holdings_for(user_id, p)
         state = wealth_capital.portfolio_state(summary, brokers)
+        balance = performance_payload(user_id, p, "all", balance_only=True)
+        if balance["account_scope"]["schwab"]:
+            pos = balance["position"]
+            state.update(holdings={h["ticker"]: h["market_value"] for h in pos["holdings"] if h["market_value"] is not None},
+                         cash=pos["available_cash"] or 0, total_value=pos["value"] or 0,
+                         unknown_market_values=[h["ticker"] for h in pos["holdings"] if h["market_value"] is None]
+                         + pos["unpriced"] + (["Unverified brokerage concentration"]
+                         if not pos["concentration"] and (pos["holdings"] or any(
+                             a.get("unsupported_positions") for a in balance["reconciliation"])) else []))
+        saved = intrinsic_research.portfolio_view(list(set(state["holdings"]) | set(tickers)), user_id,
+                                                 quotes=intrinsic_routes._quotes(tickers, price_lookup))
         sectors_lookup = wealth_store.sectors_for(list(state["holdings"]) + tickers)
         sectors = {}
         for ticker, value in state["holdings"].items():
@@ -2434,10 +2456,11 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             except (ValueError, TypeError):
                 age = None
             valuation_verified = bool(m["evaluation"].get("valuation", {}).get("zone_source") == "investor" and price_date and age is not None and 0 <= age <= 7)
+            modeled = dict(saved[t], quality=intrinsic_routes.qualification(m["evaluation"])) if t in saved else None
             return {"ticker": t, "price": m["price"], "company": m["company"],
                     "sector": sector, "sector_verified": bool(sector and sector != "Unclassified" and not state["unknown_sectors"]),
                     "valuation_verified": valuation_verified, "valuation_as_of": price_date,
-                    "evaluation": m["evaluation"]}
+                    "evaluation": m["evaluation"], "intrinsic": modeled}
         with ThreadPoolExecutor(max_workers=6) as pool:
             candidates = list(pool.map(one, tickers))
         try:
@@ -2445,6 +2468,9 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             sector_limit = _num(d.get("sector_limit")) or 40
             if not (1 <= position_limit <= 100 and 1 <= sector_limit <= 100):
                 return jsonify({"ok": False, "error": "Limits must be 1–100%"}), 400
+            profile_limit = _num((p or {}).get("max_position_pct"))
+            if profile_limit is not None and 1 <= profile_limit <= 100:
+                position_limit = min(position_limit, profile_limit)
             result = wealth_capital.balanced_rank(
                 amount, candidates, state, position_limit=position_limit,
                 sector_limit=sector_limit, cash_is_existing=bool(d.get("existing_cash")),
@@ -2454,6 +2480,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         import wealth_portfolio_intelligence as intelligence
         classifications = {t: intelligence.classify(t, (sectors_lookup.get(t) or (None,))[0]) for t in state["holdings"]}
         result["exposure"] = intelligence.exposure(state, classifications)
+        result["intrinsic_exposure"] = intrinsic_research.exposure(state["holdings"], saved)
         existing_cash = bool(d.get("existing_cash"))
         reserve = max(0, _num(d.get("cash_reserve")) or 0)
         denominator = result["portfolio_value"] + (0 if existing_cash else amount)

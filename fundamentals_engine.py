@@ -2778,6 +2778,9 @@ def score_fundamentals(raw: dict) -> dict:
                 "net_income": _fmt(ni),
                 "fcf": _fmt(fcf),
                 "ocf": _fmt(ocf),
+                "cfo_num": ocf,
+                "capex_num": v(raw_data.get("capex"), i),
+                "eps_num": v(raw_data.get("diluted_eps"), i),
                 "gross_margin": _pct_fmt(gm),
                 "operating_margin": _pct_fmt(om),
                 "net_margin": _pct_fmt(nm),
@@ -2909,7 +2912,7 @@ def score_fundamentals(raw: dict) -> dict:
 # streak, the ROE line, split handling - shipped and deployed correctly and then
 # appeared not to work, because the page kept serving a scorecard computed by the
 # previous code. Hours went into re-diagnosing bugs that were already fixed.
-SCORECARD_VERSION = "2026-11-15.1"
+SCORECARD_VERSION = "2026-11-15.2"
 
 # The unit buckets in EDGAR are keyed by currency. Everything read only "USD",
 # so a filer that reports in its own currency lost every figure with no USD
@@ -3146,6 +3149,9 @@ def get_fundamentals(ticker: str, force_refresh: bool = False) -> dict:
 
     # ── Step 3: score ─────────────────────────────────────────────────────────
     result = score_fundamentals(raw)
+    metric = (locals().get("_metrics") or {}).get("_raw_metric") or {}
+    result["capital"]["current_shares"] = _current_shares(locals().get("_metrics"))
+    result["capital"]["beta"] = metric.get("beta")
     result["scorecard_version"] = SCORECARD_VERSION
     result["source_notes"] = raw.get("_source_notes", [])
     result["fiscal_period_ends"] = raw.get("fiscal_period_ends", [])

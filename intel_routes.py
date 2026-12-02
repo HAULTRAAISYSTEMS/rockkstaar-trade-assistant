@@ -117,10 +117,13 @@ def install(bp, *, uid, mcff_for, ledgers_for):
         import notify_inbox
         import wealth_store
         t, p = ev["ticker"], ev["payload"]
+        users = research_users(conn, t)
+        if not users:
+            return
         label = p.get("fiscal_label") or "latest quarter"
         q = hub.quarters(t, conn=conn) or {}
         qs = hub.with_release(q.get("quarters") or [], hub.latest_result(conn, t))
-        for u in research_users(conn, t):
+        for u in users:
             try:
                 before = wealth_store.mcff_history(u, t)
                 m = mcff_for(u, t, record=f"earnings {label} ({p.get('source') or 'filing'})", force=True)
@@ -164,9 +167,13 @@ def install(bp, *, uid, mcff_for, ledgers_for):
         try:
             d = hub.dossier(t, conn=conn, user_id=u)
             b = hub.brief(conn, t, d.pop("inputs"), user_id=u, allow_ai=False, budget_left=0)
+            import intrinsic_research
+            impact = intrinsic_research.earnings_update(intrinsic_research.history(conn, t), hub.releases(conn, t),
+                                                        [q for q in d["quarters"] if not q.get("release_only")])
         finally:
             conn.close()
         d["brief"] = b
+        d["valuation_impact"] = {"change": impact["change"], "financials_pending": impact["financials_pending"]}
         d["ai"] = {"configured": bool(os.environ.get("ANTHROPIC_API_KEY")), "left": round(budget_left(u), 2),
                    "estimate": hub.BRIEF_ESTIMATE}
         return jsonify(d)

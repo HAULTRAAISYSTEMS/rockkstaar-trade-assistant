@@ -93,6 +93,9 @@ def balanced_rank(amount, candidates, state, *, position_limit=25, sector_limit=
             blocks.append("Insufficient verified evidence for a confident balanced ranking")
         if not c.get("valuation_verified"):
             blocks.append("Valuation source or freshness unverified")
+        intrinsic = c.get("intrinsic") or {}
+        if intrinsic.get("current") and intrinsic.get("class") in ("Overvalued", "Significantly overvalued"):
+            blocks.append("Current intrinsic valuation is above the configured fair-value range")
         if not c.get("sector_verified"):
             blocks.append("Sector classification unverified")
         if total <= 0:
@@ -109,7 +112,7 @@ def balanced_rank(amount, candidates, state, *, position_limit=25, sector_limit=
                      "weight_before_pct": round(100 * current / total, 2) if total else None,
                      "weight_after_pct": round(pos_after, 2) if pos_after is not None else None,
                      "sector_after_pct": round(sector_after, 2) if sector_after is not None else None,
-                     "zone": valuation.get("zone_text"), "blocks": blocks,
+                     "zone": valuation.get("zone_text"), "intrinsic": c.get("intrinsic"), "blocks": blocks,
                      "reasons": ev.get("reasons") or []})
     rows.sort(key=lambda r: (not r["eligible"], -(r["score"] if r["score"] is not None else -1), r["ticker"]))
     return {"amount": amount, "mode": "balanced", "portfolio_value": total,

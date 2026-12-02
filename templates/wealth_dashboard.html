@@ -74,6 +74,9 @@
   <div class="ov-cardhead">
     <h2>Holdings <small>{{ rows|length }} position{{ '' if rows|length == 1 else 's' }}{% if unrecorded %} · <span class="ov-flagcount">{{ unrecorded|length }} not in your ledger yet</span>{% endif %}</small></h2>
   </div>
+  {% if intrinsic_exposure.covered_pct %}
+    <p class="wa-note">{{ wa.pct(100 * intrinsic_exposure.overvalued_pct, False, 1) }} of priced holdings are potentially overvalued · valuations cover {{ wa.pct(100 * intrinsic_exposure.covered_pct, False, 1) }} by market value.</p>
+  {% endif %}
   <div class="wa-scroll">
   <table class="wa-table ov-table">
     <thead><tr><th>Stock</th><th class="hide-sm">Shares</th><th class="hide-sm">Avg cost</th><th>Value</th><th>Unrealized</th><th class="hide-sm">Weight</th><th class="hide-sm" aria-label="Analyze"></th></tr></thead>
@@ -84,6 +87,8 @@
         <a class="wa-tk" href="{{ url_for('fundamentals_page', ticker=h.ticker, tab='mcff') }}">{{ h.ticker }}</a>
         <span class="ov-src is-{{ h.source }}">{{ {'schwab': 'Schwab', 'ledger': 'Manual ledger', 'mixed': 'Schwab + manual'}[h.source] }}</span>
         <span class="wa-sub" data-position-shares>{{ wa.qty(h.shares) }} sh{% if h.weight_pct is not none %} · {{ wa.pct(h.weight_pct, False, 1) }}{% endif %}{% if ledger_sectors.get(h.ticker) %} · {{ ledger_sectors[h.ticker] }}{% endif %}</span>
+        {% set iv = intrinsic_points.get(h.ticker) %}
+        <a class="wa-sub" href="{{ url_for('wealth.valuation_page', ticker=h.ticker, _anchor='intrinsic-value') }}">{% if iv and iv.value is not none %}Intrinsic {{ wa.money(iv.value) }} · Market {{ wa.money(iv.price) }} · {{ iv.class or 'Comparison pending' }}{% if iv.margin_of_safety is not none %} · {{ wa.pct(100 * iv.margin_of_safety) }} margin of safety{% endif %} · M.C.F.F. {{ iv.quality|lower }}{% else %}Open intrinsic valuation{% endif %}</a>
         {% set gaps = share_gaps.get(h.ticker, []) %}
         {% if gaps %}
           <a class="ov-flag is-gap" href="{{ url_for('wealth.performance_page', p=current.id if current else None, _anchor='pc-history-readiness') }}">{% if gaps|length == 1 and h.source == 'schwab' %}Ledger recorded {{ wa.qty(gaps[0].ledger_shares) }} sh for the affected account{% else %}Review ledger share discrepancy{% endif %}</a>

@@ -289,6 +289,24 @@
       <button class="btn btn-primary btn-sm" type="submit">Add</button>
     </form>
   </div>
+    {% if intrinsic_points %}
+    <details class="te-list-guide" style="display:block">
+      <summary>Intrinsic values for this list</summary>
+      <div class="tbl-wrap" style="display:block;overflow:auto">
+        <table class="tbl">
+          <thead><tr><th>Symbol</th><th>Market price</th><th>Intrinsic value</th><th>Margin of safety</th><th>Valuation</th><th>M.C.F.F.</th></tr></thead>
+          <tbody>{% for t, iv in intrinsic_points|dictsort %}<tr>
+            <td><a href="{{ url_for('wealth.valuation_page', ticker=t, _anchor='intrinsic-value') }}">{{ t }}</a></td>
+            <td>{{ '$%.2f'|format(iv.price) if iv.price is not none else '—' }}</td>
+            <td>{{ '$%.2f'|format(iv.value) if iv.value is not none else '—' }}</td>
+            <td>{{ '%+.1f%%'|format(iv.margin_of_safety * 100) if iv.margin_of_safety is not none else '—' }}</td>
+            <td>{{ iv.class or 'Pending current evidence' }}{% if iv.as_of %} · {{ iv.as_of }}{% endif %}</td>
+            <td>{{ iv.quality }}</td>
+          </tr>{% endfor %}</tbody>
+        </table>
+      </div>
+    </details>
+    {% endif %}
   <div class="te-drop" id="te-manage" hidden>
     <div class="te-list-guide" aria-label="Personal watchlist guide">
       <article><b>BUY &amp; HOLD</b><span>Long-term companies you want to own through normal market noise.</span></article>
@@ -394,6 +412,7 @@
             <details class="te-tk-menu">
               <summary aria-label="Options for {{ t }}">⋯</summary>
               <div class="te-tk-pop">
+                <a href="{{ url_for('wealth.valuation_page', ticker=t, _anchor='intrinsic-value') }}">Intrinsic valuation</a>
                 <form class="te-move-form" action="{{ url_for('watchlist_ticker_section', wl_id=active_id, ticker=t) }}" method="POST">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                   <label>Move to<select class="te-section-select" name="section_id" aria-label="Move {{ t }} to section" onchange="this.form.submit()">
@@ -447,6 +466,7 @@
             <details class="te-tk-menu">
               <summary aria-label="Options for {{ t }}">⋯</summary>
               <div class="te-tk-pop">
+                <a href="{{ url_for('wealth.valuation_page', ticker=t, _anchor='intrinsic-value') }}">Intrinsic valuation</a>
                 <form class="te-move-form" action="{{ url_for('watchlist_ticker_section', wl_id=active_id, ticker=t) }}" method="POST">
                   <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
                   <label>Move to<select class="te-section-select" name="section_id" aria-label="Move {{ t }} to section" onchange="this.form.submit()">
@@ -507,6 +527,7 @@
         <details class="te-tk-menu">
           <summary aria-label="Options for {{ t }}">⋯</summary>
           <div class="te-tk-pop">
+                <a href="{{ url_for('wealth.valuation_page', ticker=t, _anchor='intrinsic-value') }}">Intrinsic valuation</a>
             <a class="te-pop-link" href="{{ url_for('stock_detail', ticker=t) }}">Open profile</a>
             <a class="te-pop-link" href="/thesis?ticker={{ t }}">Open thesis</a>
             <form action="{{ url_for('watchlist_remove', ticker=t) }}" method="POST" style="margin:0"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="next" value="{{ nexturl }}"><button type="submit" class="te-remove" title="Remove {{ t }}">Remove {{ t }}</button></form>
