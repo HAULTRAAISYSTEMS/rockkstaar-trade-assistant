@@ -642,6 +642,15 @@ def ai_spend_since(user_id: int, since: float) -> float:
             total += float((_json.loads(dict(r)["result"] or "{}") or {}).get("cost") or 0)
         except (ValueError, TypeError):
             pass
+    try:                       # Intelligence Hub briefs count toward the same daily limit
+        import intel_hub
+        conn = get_db()
+        try:
+            total += intel_hub.ai_spend_since(conn, user_id, since)
+        finally:
+            conn.close()
+    except Exception:
+        pass
     return total
 
 

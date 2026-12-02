@@ -57,27 +57,77 @@ def _day(v) -> date | None:
 
 
 # ── snapshots ──────────────────────────────────────────────────────────────
-def snapshot(evaluation: dict, *, source: str, now: datetime | None = None) -> dict:
+def snapshot(evaluation: dict, *, source: str, now: datetime | None = None, fund: dict | None = None) -> dict:
     now = now or datetime.now(timezone.utc)
     gates = evaluation.get("gates") or {}
-    return {"at": now.isoformat(timespec="seconds"), "date": now.date().isoformat(), "source": source,
+    snap = {"at": now.isoformat(timespec="seconds"), "date": now.date().isoformat(), "source": source,
             "status": evaluation.get("status"),
             "scores": {g: (gates.get(g) or {}).get("score") if (gates.get(g) or {}).get("counted", g == "financials")
                        else None for g in mc.GATES},
             "passed": {g: (gates.get(g) or {}).get("passed") for g in mc.GATES}}
+    if fund is not None:
+        # The filed figures the Financials gate saw, so a later snapshot can say what moved.
+        snap["metrics"] = {k: v for k, v in (metrics(fund).get("values") or {}).items() if v is not None}
+        snap["filing"] = latest_filing(fund)
+    return snap
 
 
 def _same(a: dict, b: dict) -> bool:
     return a.get("status") == b.get("status") and a.get("scores") == b.get("scores")
 
 
-def append(history: list | None, snap: dict) -> tuple[list, bool]:
-    """Add the snapshot unless nothing moved since the last one."""
+def append(history: list | None, snap: dict, *, force: bool = False) -> tuple[list, bool]:
+    """Add the snapshot unless nothing moved since the last one. ``force``
+    keeps it anyway: a reassessment after an earnings release is part of the
+    record even when it changed nothing."""
     hist = list(history or [])
-    if hist and _same(hist[-1], snap):
+    if hist and _same(hist[-1], snap) and not force:
         return hist, False
+    if hist and force and _same(hist[-1], snap):
+        snap = {**snap, "unchanged": True}
     hist.append(snap)
     return hist[-KEEP:], True
+
+
+def explain(prev: dict | None, cur: dict) -> dict:
+    """Why an assessment moved, or why it did not, from the two snapshots.
+
+    Only the Financials gate is re-scored by the app (from filings). Moat,
+    CEO and Future are the investor's judgment: when they did not move, the
+    explanation says so rather than implying they were re-checked.
+    """
+    why, changed = [], False
+    if not prev:
+        return {"changed": True, "summary": f"First assessment: {cur.get('status')}.", "why": []}
+    if prev.get("status") != cur.get("status"):
+        changed = True
+        why.append(f"Status {prev.get('status')} → {cur.get('status')}.")
+    ps, cs = prev.get("scores") or {}, cur.get("scores") or {}
+    pp, cp = prev.get("passed") or {}, cur.get("passed") or {}
+    for g in mc.GATES:
+        a, b = ps.get(g), cs.get(g)
+        if a is not None and b is not None and abs(a - b) >= 0.05:
+            changed = True
+            why.append(f"{mc.GATE_LABELS[g]} {a:.1f} → {b:.1f}.")
+        if pp.get(g) is not cp.get(g) and cp.get(g) is not None and pp.get(g) is not None:
+            changed = True
+            why.append(f"{mc.GATE_LABELS[g]} {'now passes' if cp.get(g) else 'now fails'}.")
+    pm, cm = prev.get("metrics") or {}, cur.get("metrics") or {}
+    moves = []
+    for k, meta in METRICS.items():
+        a, b = pm.get(k), cm.get(k)
+        if a is not None and b is not None and abs(a - b) >= 0.005:
+            moves.append(f"{meta['label']} {a * 100:.1f}% → {b * 100:.1f}%")
+    if moves:
+        why.append("Filed figures: " + "; ".join(moves[:4]) + ".")
+    if cur.get("filing") and cur.get("filing") == prev.get("filing"):
+        why.append(f"No newer annual filing than {cur['filing']} yet, so the Financials gate read the same statements.")
+    if not changed:
+        summary = f"Unchanged at {cur.get('status')}" + (" — the new figures did not move any gate." if moves else ".")
+    else:
+        summary = "; ".join(w for w in why if not w.startswith("Filed figures") and not w.startswith("No newer"))
+    why.append("Moat, CEO and Future are your judgment and are not re-scored automatically.")
+    return {"changed": changed, "summary": summary, "why": why}
 
 
 def series(history: list | None) -> dict:
@@ -208,7 +258,10 @@ def build(history: list | None, evaluation: dict, research: dict | None, fund: d
     try:
         review = reassessment(research, fund, today=today)
         checks = run_checks((research or {}).get("thesis_checks"), fund)
-        return {"available": True, "history": (history or [])[-KEEP:], "series": series(history),
+        hist = history or []
+        changes = [{"date": b.get("date"), "source": b.get("source"), "status": b.get("status"), **explain(a, b)}
+                   for a, b in zip(hist, hist[1:])][-6:][::-1]
+        return {"available": True, "history": hist[-KEEP:], "series": series(history), "changes": changes,
                 "review": review, "checks": checks, "alerts": alerts(history, evaluation, checks, review),
                 "metrics": metrics(fund), "metric_labels": {k: v["label"] for k, v in METRICS.items()},
                 "peers": {"available": False,

@@ -10318,6 +10318,7 @@ def earnings_center():
                            saved_on=(summary.get("earnings_debug") or {}).get("stale_fallback"),
                            results=results, focus=(request.args.get("focus") or "").upper()[:10],
                            scanner_ago=scanner_ago, scanner_hot=scanner.get("hot") or [],
+                           dossier=(request.args.get("dossier") or "").upper()[:10],
                            big_money=earnings_scanner._money)
 
 

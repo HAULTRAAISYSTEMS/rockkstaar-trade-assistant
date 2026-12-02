@@ -273,6 +273,11 @@
       '<div><h3>Quarterly reassessment</h3>' + ((rv.rows || []).length ? '<ul class="m2-review">' + rv.rows.map(r => '<li class="' + (r.due ? 'due' : '') + '"><b>' + WA.esc(r.label) + '</b><span>' +
         (r.due ? 'Due — ' + WA.esc(r.why) : 'Next review ' + WA.esc(r.next_review || '—')) + '</span></li>').join('') + '</ul>' : '<p class="wa-note">Score Moat, CEO and Future to start the review clock.</p>') +
       (rv.latest_filing ? '<p class="wa-note">Latest fiscal year filed: ' + WA.esc(rv.latest_filing) + '.</p>' : '') + '</div></div>';
+    const ch = V.changes || [];
+    if (ch.length) h += '<div class="m2-why"><h3>Why it moved <small>each reassessment, newest first</small></h3><ul class="m2-review">' +
+      ch.map(c => '<li class="' + (c.changed ? 'due' : '') + '"><b>' + WA.esc(c.date || '') + ' · ' + WA.esc(c.source || '') + '</b><span>' + WA.esc(c.summary) +
+        ((c.why || []).filter(w => !w.startsWith('Status') && !w.startsWith('Moat, CEO')).length ? ' ' + WA.esc(c.why.filter(w => !w.startsWith('Status') && !w.startsWith('Moat, CEO')).join(' ')) : '') + '</span></li>').join('') +
+      '</ul><p class="wa-note">After each verified earnings release the app re-reads the filings and re-scores Financials. Moat, CEO and Future stay as you scored them until you change them.</p></div>';
     h += '<div class="m2-checks"><h3>Thesis checks <small>your tripwires, tested against the latest filed year' + ((V.metrics || {}).period_end ? ' (' + WA.esc(V.metrics.period_end) + ')' : '') + '</small></h3>' +
       '<div data-checks>' + (V.checks || []).map(checkRow).join('') + '</div>' +
       '<div class="m2-actions"><button type="button" class="wa-btn" data-check-add>+ Add a check</button><button type="button" class="wa-btn is-gold" data-check-save>Save checks</button><span class="wa-msg" data-check-msg></span></div></div>' +

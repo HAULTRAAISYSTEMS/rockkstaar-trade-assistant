@@ -93,11 +93,12 @@
       <td class="hide-sm">{% if h.weight_pct is not none %}{{ wa.pct(h.weight_pct, False, 1) }}<span class="wa-wbar {{ 'over' if s and h.ticker in s.over_limit }}"><i style="width:{{ [h.weight_pct or 0, 100]|min }}%"></i></span>{% else %}—{% endif %}</td>
       <td class="hide-sm"><a class="wa-btn ov-go" href="{{ url_for('fundamentals_page', ticker=h.ticker, tab='mcff') }}" aria-label="Analyze {{ h.ticker }}">Analyze</a></td>
     </tr>
+    <tr class="ix-tr"><td colspan="7"><div class="ix-row-intel" data-intel-ticker="{{ h.ticker }}" aria-live="polite" aria-label="{{ h.ticker }} intelligence"></div></td></tr>
     {% endfor %}
     </tbody>
   </table>
   </div>
-  <p class="wa-note">Ledger rows use your own transactions and live prices (Schwab → Alpaca → Yahoo; OLD after 3 days). Schwab rows are the broker's latest snapshot and never change your ledger, lots or returns. Tap a stock to open it in the Fundamentals Analyzer.</p>
+  <p class="wa-note">Ledger rows use your own transactions and live prices (Schwab → Alpaca → Yahoo; OLD after 3 days). Schwab rows are the broker's latest snapshot and never change your ledger, lots or returns. Tap a stock to open it in the Fundamentals Analyzer. Under each stock: thesis status (tap it for the evidence), M.C.F.F. now and before, revenue trend, valuation zone and latest verified results, from SEC filings and your own M.C.F.F. record.</p>
 </section>
 {% else %}
 <section class="wa-card ov-holdings" id="wa-holdings" aria-label="Holdings">

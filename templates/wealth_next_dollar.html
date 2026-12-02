@@ -113,7 +113,9 @@
         '<span class="wa-chip ' + (CLS[r.status] || 'NONE') + '">' + WA.esc(r.status) + '</span>' +
         (!cash && r.price ? '<span class="muted" style="font:600 11px var(--font-mono)">' + WA.money(r.price) + (r.shares ? ' · ' + (+r.shares).toFixed(4).replace(/\.?0+$/, '') + ' sh' : '') + '</span>' : '') + '</div>' +
         (r.why.length ? '<ul>' + r.why.map(x => '<li>' + WA.esc(x) + '</li>').join('') + '</ul>' : '') +
-        (r.blocks.length ? '<ul class="blocks">' + r.blocks.map(x => '<li>' + WA.esc(x) + '</li>').join('') + '</ul>' : '') + '</div>' +
+        (r.blocks.length ? '<ul class="blocks">' + r.blocks.map(x => '<li>' + WA.esc(x) + '</li>').join('') + '</ul>' : '') +
+        ((r.evidence || []).length ? '<div class="ix-ev"><b>Evidence</b><ul>' + r.evidence.map(x => '<li>' + WA.esc(x) + '</li>').join('') + '</ul></div>' : '') +
+        ((r.uncertainty || []).length ? '<div class="ix-ev is-unsure"><b>Uncertain</b><ul>' + r.uncertainty.map(x => '<li>' + WA.esc(x) + '</li>').join('') + '</ul></div>' : '') + '</div>' +
         (cash ? '' : '<div class="nums"><span>Cons.</span><span>Base</span><span>Opt.</span><b class="' + WA.tone(r.conservative_pct) + '">' + WA.pct(r.conservative_pct, 1) + '</b><b class="' + WA.tone(r.base_pct) + '">' + WA.pct(r.base_pct) + '</b><b class="' + WA.tone(r.optimistic_pct) + '">' + WA.pct(r.optimistic_pct) + '</b>' +
           '<span>Weight</span><span>after</span><span>Sector</span><b>' + (r.weight_before_pct != null ? r.weight_before_pct.toFixed(1) + '%' : '—') + '</b><b>' + (r.weight_after_pct != null ? r.weight_after_pct.toFixed(1) + '%' : '—') + '</b><b>' + (r.sector_after_pct != null ? r.sector_after_pct.toFixed(1) + '%' : '—') + '</b></div>') +
         '</article>';
