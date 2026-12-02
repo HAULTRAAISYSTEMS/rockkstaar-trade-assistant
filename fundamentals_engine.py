@@ -212,6 +212,39 @@ def clear_edgar_extract_cache() -> None:
     _EDGAR_EXTRACT_CACHE.clear()
 
 
+# One full company-facts document per process at a time.
+#
+# The document is tens of megabytes for a large filer and several times that
+# once parsed. Every scorecard rebuild downloads one; when many rebuild at once
+# (a SCORECARD_VERSION bump invalidates every cached scorecard, then Holdings,
+# Next Dollar, the value-zone scan and the earnings consumers all ask), the
+# parses overlap and a 512 MB instance runs out of memory: the app freezes and
+# even sign-in hangs. Callers queue here instead. A caller that waits too long
+# gets None (EDGAR unavailable) rather than holding a request past the
+# gunicorn timeout.
+import threading as _threading
+EDGAR_FACTS_GATE = _threading.BoundedSemaphore(1)
+EDGAR_FACTS_WAIT = 75.0           # seconds
+_EDGAR_BUSY = _threading.local()   # set when this thread skipped EDGAR for a busy slot
+
+
+def edgar_facts_slot(wait: float = EDGAR_FACTS_WAIT):
+    """Context manager: hold the one company-facts slot, or yield False."""
+    import contextlib
+    import gc
+
+    @contextlib.contextmanager
+    def slot():
+        got = EDGAR_FACTS_GATE.acquire(timeout=wait)
+        try:
+            yield got
+        finally:
+            if got:
+                EDGAR_FACTS_GATE.release()
+                gc.collect()          # hand the parsed document back before the next one
+    return slot()
+
+
 def fetch_fundamentals_edgar(ticker: str) -> dict | None:
     """Cached wrapper. See _fetch_fundamentals_edgar for the extraction."""
     import copy
@@ -224,7 +257,15 @@ def fetch_fundamentals_edgar(ticker: str) -> dict | None:
         # cached extraction must stay as EDGAR reported it.
         return copy.deepcopy(hit[1])
 
-    result = _fetch_fundamentals_edgar(ticker)
+    with edgar_facts_slot() as ok:
+        if not ok:
+            logger.warning("EDGAR facts for %s skipped: another download held the slot too long", ticker)
+            _EDGAR_BUSY.skipped = True      # get_fundamentals must not cache a scorecard built without EDGAR
+            return None
+        hit = _EDGAR_EXTRACT_CACHE.get(key)          # filled while this caller waited
+        if hit and (_time.time() - hit[0]) < _EDGAR_EXTRACT_TTL:
+            return copy.deepcopy(hit[1])
+        result = _fetch_fundamentals_edgar(ticker)
     if result is not None:
         if len(_EDGAR_EXTRACT_CACHE) >= _EDGAR_EXTRACT_MAX:
             oldest = min(_EDGAR_EXTRACT_CACHE, key=lambda k: _EDGAR_EXTRACT_CACHE[k][0])
@@ -3037,6 +3078,7 @@ def get_fundamentals(ticker: str, force_refresh: bool = False) -> dict:
       3. score_fundamentals(raw)       — scores using TTM-injected values
     """
     ticker = ticker.upper().strip()
+    _EDGAR_BUSY.skipped = False
 
     # ── Cache check ──────────────────────────────────────────────────────────
     if not force_refresh:
@@ -3157,6 +3199,13 @@ def get_fundamentals(ticker: str, force_refresh: bool = False) -> dict:
     result["fiscal_period_ends"] = raw.get("fiscal_period_ends", [])
 
     # ── Save to cache ─────────────────────────────────────────────────────────
+    # Not when EDGAR was skipped only because the download slot was busy: that
+    # scorecard is a stopgap, and caching it would serve it for a day.
+    if getattr(_EDGAR_BUSY, "skipped", False):
+        _EDGAR_BUSY.skipped = False
+        result["source_notes"] = list(result.get("source_notes") or []) + [
+            "SEC filings were busy loading for other companies; refresh in a minute for the full scorecard."]
+        return result
     try:
         from database import save_fundamentals_cache
         save_fundamentals_cache(ticker, result)

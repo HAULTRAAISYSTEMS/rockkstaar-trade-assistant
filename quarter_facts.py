@@ -564,18 +564,25 @@ def fetch_facts(ticker: str) -> tuple[dict | None, str | None]:
     cik, _name = fe._edgar_cik(ticker)
     if not cik:
         return None, None
-    try:
-        resp = fe._req_module.get(
-            fe._EDGAR_FACTS_URL.format(cik=cik),
-            timeout=15, headers=fe._EDGAR_HEADERS,
-        )
-        if resp.status_code != 200:
-            logger.warning("quarter facts: EDGAR %s for %s", resp.status_code, ticker)
+    # Same one-at-a-time slot as the scorecard (fundamentals_engine). The
+    # caller holds the parsed document briefly after this returns; the slot
+    # still stops two downloads from parsing at once.
+    with fe.edgar_facts_slot() as ok:
+        if not ok:
+            logger.warning("quarter facts: %s skipped, EDGAR slot busy", ticker)
             return None, cik
-        return resp.json(), cik
-    except Exception as exc:
-        logger.warning("quarter facts: fetch failed for %s: %s", ticker, exc)
-        return None, cik
+        try:
+            resp = fe._req_module.get(
+                fe._EDGAR_FACTS_URL.format(cik=cik),
+                timeout=15, headers=fe._EDGAR_HEADERS,
+            )
+            if resp.status_code != 200:
+                logger.warning("quarter facts: EDGAR %s for %s", resp.status_code, ticker)
+                return None, cik
+            return resp.json(), cik
+        except Exception as exc:
+            logger.warning("quarter facts: fetch failed for %s: %s", ticker, exc)
+            return None, cik
 
 
 # ── When there is nothing to read ─────────────────────────────────────────────
