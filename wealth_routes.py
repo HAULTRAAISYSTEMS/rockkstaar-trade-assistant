@@ -148,7 +148,6 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
     bars_lookup = bars_lookup or _default_bars
     broker_summary = broker_summary or _default_broker
     fundamentals_lookup = fundamentals_lookup or _default_fundamentals
-    zone_lookup = zone_lookup or (lambda ticker, price: None)
     closes_cache: dict = {}
     closes_lock = threading.Lock()
 
@@ -1759,11 +1758,22 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             fund, fetched = None, None
         q = (price_lookup([ticker]) or {}).get(ticker) or {}
         price = q.get("price")
-        try:
-            zone = zone_lookup(ticker, price)
-        except Exception as exc:
-            logger.debug("mcff zone %s: %s", ticker, exc)
-            zone = None
+        import intrinsic_research
+        modeled = intrinsic_research.portfolio_view([ticker], user_id, quotes={ticker: q}).get(ticker)
+        zone = None
+        if modeled and modeled["class"]:
+            classification = modeled["class"]
+            automatic = {"Deeply undervalued": "load", "Undervalued": "accumulate"}
+            zone = {"zone": automatic.get(classification, classification), "zone_label": classification,
+                    "accum_top": next((r["to"] for r in modeled["ranges"] if r["label"] == "Accumulation zone"), None)}
+        elif zone_lookup is not None:
+            try:
+                zone = zone_lookup(ticker, price)
+            except Exception as exc:
+                logger.debug("mcff zone %s: %s", ticker, exc)
+        if zone and modeled and modeled["class"] and not research.get("buy_high"):
+            price = modeled["price"]
+            q = {"source": modeled["price_source"], "as_of": modeled["price_as_of"]}
         fin = wealth_mcff.financials_gate(fund, fetched_at=fetched)
         import mcff_drafts
         drafts = mcff_drafts.drafts(fund)
@@ -1804,7 +1814,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         return {"ticker": ticker, "company": (fund or {}).get("company_name"), "sector": (fund or {}).get("sector"),
                 "fair_price": fair, "v2": v2,
                 "price": price, "price_source": q.get("source"), "price_as_of": q.get("as_of"), "pe": pe,
-                "value_zone": zone, "evaluation": ev, "research": research,
+                "value_zone": zone, "evaluation": ev, "research": research, "intrinsic": modeled,
                 "assumptions": merged, "defaults": defaults,
                 "scenarios": wealth_mcff.scenarios(price, pe, merged),
                 "drafts": drafts,
@@ -1825,7 +1835,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         return t
 
     # ── Valuation Intelligence ───────────────────────────────────────────
-    def valuation_for(user_id, ticker, raw_assumptions=None):
+    def valuation_for(user_id, ticker, raw_assumptions=None, *, track_zone=True):
         """Fair value, DCF, reverse DCF, scenarios and zones for one ticker.
         Quality (investor-scored moat + CEO) only tunes the margin of safety;
         cost basis is never read."""
@@ -1848,10 +1858,10 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         except Exception:
             bars = None
         fair = fair_price.from_fundamentals(fund, ticker, price, bars=bars, quality=quality)
-        stored = wealth_store.valuation_zone(user_id, ticker)
+        stored = wealth_store.valuation_zone(user_id, ticker) if track_zone else {}
         out = valuation_engine.analyze(fair, fund, price, assumptions=raw_assumptions, quality=quality,
                                        previous=stored.get("current"))
-        if out.get("available") and not out.get("edited") and out.get("zone"):
+        if track_zone and out.get("available") and not out.get("edited") and out.get("zone"):
             # The zone record follows the default assumptions only, so trying
             # numbers in the sliders never rewrites the history.
             now = out["snapshot"]
@@ -1876,14 +1886,13 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         raw = (request.args.get("ticker") or "").upper().strip()
         ticker = raw if _TICKER.match(raw) else ""
         user_id = uid()
-        import valuation_engine
         try:
             held = {t for lg in ledgers_for(user_id, None)[0].values() for t in lg.positions}
             held |= {h["ticker"] for h in broker_holdings_for(user_id)}
         except Exception as exc:
             logger.debug("valuation held list: %s", exc)
             held = set()
-        return render_template("valuation.html", ticker=ticker, held=sorted(held)[:24], zones=valuation_engine.ZONES)
+        return render_template("valuation.html", ticker=ticker, held=sorted(held)[:24])
 
     @bp.get("/api/wealth/valuation/<ticker>")
     def valuation_api(ticker):
@@ -1895,7 +1904,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                 raw[k] = v / 100 if v is not None else None       # the page sends percents
         user_id = uid()
         try:
-            out = valuation_for(user_id, ticker, raw or None)
+            out = valuation_for(user_id, ticker, raw or None, track_zone=request.args.get("comparison") != "1")
         except Exception as exc:
             logger.warning("valuation %s failed: %s", ticker, exc)
             return jsonify(ok=False, error="Valuation is unavailable right now. Try again shortly."), 503
@@ -2071,10 +2080,8 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
     def mcff_api(ticker):
         user_id = uid()
         t = _tk(ticker)
-        import intrinsic_research
-        valuation = intrinsic_research.portfolio_view([t], user_id).get(t)
         return jsonify({"ok": True, "ai_available": bool(ai_draft or _ai_configured()),
-                        "intrinsic": valuation, **mcff_for(user_id, t, record="review")})
+                        **mcff_for(user_id, t, record="review")})
 
     @bp.post("/api/wealth/mcff/<ticker>")
     def mcff_save(ticker):

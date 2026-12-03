@@ -193,6 +193,6 @@ def test_page_renders_in_the_app_and_is_in_the_research_menu():
     assert 'id="valuation"' in html and "Pick a company" in html
     assert 'href="/wealth/valuation"' in html                  # Research → My Research menu
     html = c.get("/wealth/valuation?ticker=KLAC").get_data(as_text=True)
-    assert 'data-ticker="KLAC"' in html and "Assumptions lab" in html and "Not investment advice" in html
+    assert 'data-ticker="KLAC"' in html and "Primary valuation" in html and "Compare Methods" in html
     bad = c.get("/wealth/valuation?ticker=%3Cscript%3E").get_data(as_text=True)
     assert "<script>" not in bad.split('id="valuation"')[1][:400]

@@ -10,6 +10,7 @@ import time
 import uuid
 
 from flask import Blueprint, request, jsonify, abort
+import business_overview
 
 _POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix='research-lab')
 _SLOTS = BoundedSemaphore(6)
@@ -228,6 +229,26 @@ def create_blueprint(current_user):
     def public_section(ticker, part):
         try:
             result = section(ticker, part, request.args.get('refresh') == '1')
+            if result['status'] == 'ready' and part == 'snapshot':
+                from database import get_db
+                from intrinsic_research import portfolio_view, saved_quality
+                from wealth_store import get_research
+                user, ticker = int(current_user()['id']), symbol(ticker)
+                valuation = portfolio_view([ticker], user).get(ticker)
+                conn = get_db()
+                try:
+                    quality = saved_quality(conn, user, [ticker]).get(ticker, 'Insufficient evidence')
+                finally:
+                    conn.close()
+                data = result['data']
+                data['primary_valuation'] = valuation
+                data['business'] = {'description': business_overview.profile_summary(data.get('profile')),
+                                    'quality': quality, 'notes': business_overview.notes(get_research(user, ticker))}
+            if result['status'] == 'ready' and part == 'financials':
+                from mcff_drafts import drafts
+                data = result['data']
+                data['business_history'] = business_overview.annual(data)
+                data['business_notes'] = business_overview.notes(None, drafts(data))
             return jsonify(result), 200 if result['status'] == 'ready' else 202
         except ValueError as exc:
             return jsonify(error=str(exc)), 400

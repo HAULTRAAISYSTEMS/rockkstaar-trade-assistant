@@ -88,8 +88,9 @@ def test_zone_preload_restates_at_the_stored_price(legacy):
     assert set(out) == {"MRVL"} and out["MRVL"]["zone"] == "load"
 
 
-def test_badge_script_paints_the_preload_first():
+def test_watchlists_uses_primary_estimate_instead_of_legacy_badges():
     js = open("static/js/value_badges.js", encoding="utf-8").read()
     tpl = open("templates/watchlists.html", encoding="utf-8").read()
     assert "window.VZ_PRELOAD" in js and "paint(pre[t])" in js and "tries < 14" in js
-    assert "window.VZ_PRELOAD = {{ (zone_preload or {})|tojson }}" in tpl
+    assert "intrinsic_points" in tpl and "iv.method_label" in tpl
+    assert "VZ_PRELOAD" not in tpl and "data-zone-badge" not in tpl

@@ -75,8 +75,24 @@
     write('value', money(base.value));
     write('quote', model.quote.price == null ? 'Quote unavailable' :
       (model.quote.current ? 'Market ' : 'Last known ') + money(model.quote.price) + ' · ' + (model.quote.as_of || 'timestamp unavailable'));
-    write('quality', state.mcff);
-    write('zone', comparison.class || 'Unclassified');
+    write('range', [money(model.scenarios.bear.value), money(model.scenarios.bull.value)].join(' / '));
+    write('model-date', d.period_end ? 'Financials through ' + d.period_end : 'Fiscal period unavailable');
+    const sensitivity = model.discount_zone_changes || [];
+    const zoneNote = get('zone-note');
+    const nearFair = comparison.class === 'Fairly valued' || sensitivity.some(row => row.zone === 'Fairly valued');
+    zoneNote.replaceChildren();
+    zoneNote.hidden = !sensitivity.length;
+    if (sensitivity.length) {
+      zoneNote.append(elem('b', nearFair ? 'Near fair value under some assumptions.' : 'The price zone is sensitive to the discount rate.'));
+      zoneNote.append(' Holding other inputs fixed, ' + sensitivity.map(row =>
+        percent(row.discount) + ' gives ' + money(row.value) + ' (' + row.zone.toLowerCase() + ')').join(' and ') + '.');
+    }
+    root.dispatchEvent(new CustomEvent('primary-valuation', {bubbles: true, detail: {
+      label: d.method_label, value: base.value, assumptions: base.assumptions,
+      basis: {fcff: 'Enterprise cash flow, adjusted for cash and debt',
+        ddm: 'Common dividends', residual_income: 'Book equity and residual earnings'}[model.method] || 'Model inputs unavailable'
+    }}));
+    write('zone', comparison.class || 'Comparison pending');
     const measures = [];
     if (comparison.margin_of_safety != null) measures.push(percent(comparison.margin_of_safety) + ' margin of safety');
     if (comparison.upside != null) measures.push(percent(comparison.upside) + ' implied move');
@@ -386,6 +402,13 @@
     status.textContent = 'Loading reported financials and today’s valuation…';
     try {
       state = await request(root.dataset.modelUrl);
+      const quality = get('quality');
+      quality.textContent = 'M.C.F.F. · ' + state.mcff;
+      const business = state.business || {};
+      window.renderBusinessOverview?.(get('business'), business, quality.href);
+      get('business-card').hidden = false;
+      const company = document.querySelector('#valuation [data-f="company"]');
+      if (company && state.model.inputs.company) company.textContent = state.model.inputs.company;
       renderModel(state.model);
       controls(state.model);
       const select = get('history-select');

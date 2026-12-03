@@ -9,6 +9,7 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 
 from database import get_db
 import intel_hub as hub
+import business_overview
 import intrinsic_research as research
 import intrinsic_value as iv
 
@@ -147,7 +148,7 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
             model = research.result(data, quote, baseline=snapshot["assumptions"], costs=snapshot["capital_cost"])
             model["model_as_of"] = snapshot["created_at"]
             model["model_id"] = snapshot["id"]
-        return model, q, rels
+        return model, q, rels, fund
 
     def on_earnings(conn, event):
         if not event["payload"].get("result_id"):
@@ -193,20 +194,22 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
                 q = research.market(signed["quote"], _today())
                 zone_rules = body.get("zones", research.zone_settings(user))
                 updated = research.result(data, q, assumptions=body.get("assumptions"), zones=zone_rules,
-                                          baseline=row["assumptions"], costs=row["capital_cost"])
+                                          baseline=row["assumptions"], costs=row["capital_cost"],
+                                          release_pending=row["release"].get("pending", False))
                 updated["model_as_of"] = row["created_at"]
                 if body.get("save_zones") is True:
                     research.save_zones(user, updated["zones"])
                 return jsonify(ok=True, model=updated)
             bars = market_bars(ticker)
-            model, q, rels = compute(conn, ticker, bars=bars)
+            model, q, rels, fund = compute(conn, ticker, bars=bars)
             analyst_model = model
-            model = {**model, **research.result(model["inputs"], model["quote"], zones=research.zone_settings(user),
-                                                baseline=model["defaults"], costs=model["capital_cost"])}
             points = research.history(conn, ticker)
+            update = research.earnings_update(points, rels, q.get("quarters") or [])
+            model = {**model, **research.result(model["inputs"], model["quote"], zones=research.zone_settings(user),
+                                                baseline=model["defaults"], costs=model["capital_cost"],
+                                                release_pending=update["financials_pending"])}
             # Use the actual current quote on the default screen. Edits pin the
             # underlying factual snapshot and pass through its associated quote.
-            update = research.earnings_update(points, rels, q.get("quarters") or [])
             mcff = mcff_for(user, ticker, fair=False)
             qual = mcff["evaluation"]
             thesis = intel_routes.thesis_for(conn, user, ticker, qs=q.get("quarters") or [],
@@ -217,7 +220,16 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
                         if points and points[-1]["id"] == model.get("model_id") and model["available"] else None)
             snapshots = [{k: p[k] for k in ("created_at", "period_end", "assumptions", "values", "margin_of_safety", "release")}
                          for p in points]
+            from database import get_company_profile
+            from intel_engine import _company_description
+            profile = get_company_profile(ticker) or {}
+            if not profile.get("description"):
+                profile["description"] = _company_description(ticker)
+            business = {"description": business_overview.profile_summary(profile),
+                        "history": business_overview.annual(fund),
+                        "notes": business_overview.notes(mcff.get("research"), mcff.get("drafts"))}
             return jsonify(ok=True, model=model, earnings=update, thesis=thesis, mcff=qualification(qual),
+                           business=business,
                            history=snapshots, chart=_chart(bars, points, rels, model["inputs"]["shares"]),
                            refreshing_financials=bool(q.get("valuation_refresh_pending")),
                            revision=revision, analyst=analyst,
@@ -232,7 +244,7 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
         ticker, user = _ticker(ticker), uid()
         conn = get_db()
         try:
-            m, q, releases = compute(conn, ticker, fetch_quarters=False)
+            m, q, releases, _ = compute(conn, ticker, fetch_quarters=False)
             update = research.earnings_update(research.history(conn, ticker), releases, q.get("quarters") or [])
             brief = _brief_inputs(ticker, m, update)
             enabled = bool(os.environ.get("ANTHROPIC_API_KEY"))

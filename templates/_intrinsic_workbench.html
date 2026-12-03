@@ -1,23 +1,38 @@
 <section class="iv" id="intrinsic-value" data-model-url="{{ url_for('wealth.intrinsic_api', ticker=ticker) }}"
          data-brief-url="{{ url_for('wealth.intrinsic_brief', ticker=ticker) }}" aria-labelledby="iv-title">
+  <section class="iv-card iv-business" aria-labelledby="iv-business-title" data-iv="business-card" hidden>
+    <header class="iv-heading">
+      <h2 id="iv-business-title">The business</h2>
+      <a class="vx-btn" href="{{ url_for('fundamentals_page', ticker=ticker, tab='mcff') }}" data-iv="quality">M.C.F.F. evidence</a>
+    </header>
+    <div data-iv="business"></div>
+  </section>
   <header class="iv-heading">
-    <div><p class="vx-kicker">INTRINSIC VALUE</p><h2 id="iv-title">DCF &amp; Valuation</h2><p data-iv="method"></p></div>
+    <div><h2 id="iv-title">Primary valuation</h2><p data-iv="method"></p></div>
     <button class="vx-btn" type="button" data-iv-action="refresh" hidden>Refresh analysis</button>
   </header>
   <p class="iv-status" role="status" data-iv="status">Loading reported financials and today’s valuation…</p>
   <div data-iv="results" hidden>
     <div class="iv-hero">
-      <div><span>Base intrinsic value</span><strong data-iv="value">—</strong><small data-iv="quote"></small></div>
+      <div><span>Base estimate per share</span><strong data-iv="value">—</strong><small data-iv="quote"></small></div>
       <div><span>Valuation zone</span><strong data-iv="zone">—</strong><small data-iv="safety"></small></div>
-      <div><span>M.C.F.F. business quality</span><strong data-iv="quality">—</strong><small>Four existing gates</small></div>
+      <div><span>Bear / bull per share</span><strong data-iv="range">—</strong><small data-iv="model-date"></small></div>
+      <p class="iv-zone-note" data-iv="zone-note" hidden></p>
     </div>
+    <details class="iv-card iv-compare" id="compare-methods" data-legacy-valuation>
+      <summary>Compare Methods</summary>
+      <p>Enterprise DCF values cash flows available to debt and equity holders, then adds cash and subtracts debt. Traditional DCF projects free cash flow per share. The Blended Estimate takes the median of its available methods.</p>
+      <div class="iv-compare-rows" data-f="methods"></div>
+      <p role="status" data-f="compare-status"></p>
+      <button type="button" class="vx-btn" data-f="retry" hidden>Try again</button>
+    </details>
     <div class="iv-gauge" data-iv="gauge"></div>
     <div class="iv-grid">
-      <div class="iv-card"><h3>Scenario comparison</h3><div class="iv-scenarios" data-iv="scenarios"></div></div>
+      <details class="iv-card"><summary>Scenario details</summary><div class="iv-scenarios" data-iv="scenarios"></div></details>
       <div class="iv-card"><h3>Market expectations</h3><strong class="iv-number" data-iv="reverse">—</strong>
         <p data-iv="reverse-note"></p><p data-iv="cost"></p></div>
     </div>
-    <details class="iv-card" open>
+    <details class="iv-card">
       <summary>Model assumptions</summary>
       <form data-iv="controls" hidden>
         <fieldset data-iv="cases"><legend>Edit each scenario</legend></fieldset>
