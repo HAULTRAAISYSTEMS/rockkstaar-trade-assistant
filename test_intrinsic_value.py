@@ -32,6 +32,67 @@ def data(rows=None, fund=FUND):
     return research.inputs("FIX", fund, source(rows), None, today=TODAY)
 
 
+def test_cycle_defaults_use_fiscal_years_and_project_products_and_services():
+    annual = [
+        {"period_end": end, "revenue": revenue, "cfo": cash, "capex": 25, "diluted_shares": 100}
+        for end, revenue, cash in [("2026-06-30", 950, 190), ("2025-06-30", 840, 150),
+                                   ("2024-06-30", 900, 140), ("2023-06-30", 780, 170)]
+    ]
+    mix = {"source": "https://www.sec.gov/Archives/example/", "filed": "2026-08-01",
+           "history": [{"period_end": r["period_end"], "product": r["revenue"] - service, "services": service}
+                       for r, service in zip(annual, [280, 240, 210])]}
+    report = data(fund={**FUND, "business_history": annual, "sales_mix": mix})
+    m = iv.calculate(report, QUOTE["price"])
+    bear, base, bull = (m["scenarios"][case] for case in iv.SCENARIOS)
+    assert len(report["cycle"]["years"]) == 4
+    assert bear["assumptions"]["growth"] < base["assumptions"]["growth"] < bull["assumptions"]["growth"]
+    assert bear["assumptions"]["growth"] < .04
+    assert base["forecast"][0]["growth"] == pytest.approx(base["assumptions"]["growth"])
+    assert base["forecast"][-1]["growth"] == pytest.approx(base["assumptions"]["terminal"])
+    for year in base["forecast"]:
+        assert year["revenue"] == pytest.approx(year["product_revenue"] + year["service_revenue"])
+    assert base["revenue_cagr"] == pytest.approx((base["forecast"][-1]["revenue"] / 1000)**.1 - 1)
+    assert base["forecast_pv"] + base["terminal_pv"] == pytest.approx(base["enterprise_value"])
+    assert iv.reverse(base["value"], report, base["assumptions"]) == pytest.approx(base["assumptions"]["growth"])
+    # A reporting gap leaves too little consecutive history to infer a cycle.
+    incomplete = data(fund={**FUND, "business_history": annual[1:]})
+    assert incomplete["cycle"] is None
+
+
+def test_cross_check_uses_normalized_fcf_and_refuses_mismatched_split_basis():
+    fiscal = [{"period_end": f"{year}-06-30", "revenue": rev, "cfo": cf + 20, "capex": 20, "diluted_shares": 100}
+              for year, rev, cf in [(2026, 950, 190), (2025, 900, 180), (2024, 800, 160), (2023, 700, 140)]]
+    report = data(fund={**FUND, "business_history": fiscal})
+    bars = {"symbol": "FIX", "currency": "USD", "intrinsic_source": "Yahoo", "data_granularity": "1d", "splits": [],
+            "timestamps": [datetime.fromisoformat(r["period_end"] + "T14:30:00+00:00").timestamp() for r in reversed(fiscal)],
+            "closes": [14, 16, 18, 19]}
+    check = research.cash_flow_cross_check("FIX", report, bars, 22, TODAY)
+    assert check["normalized_fcf"] == pytest.approx(200)
+    assert check["multiple"] == pytest.approx(10)
+    assert check["current_multiple"] == pytest.approx(11)
+    assert check["value"] == pytest.approx(20)
+    assert research.cash_flow_cross_check("FIX", {**report, "shares": 1000}, bars, 22, TODAY) is None
+    assert research.cash_flow_cross_check("FIX", report, {**bars, "splits": None}, 22, TODAY) is None
+
+
+def test_kla_inline_xbrl_requires_matching_reported_sales():
+    from kla_filing_mix import parse
+
+    xml = """<r xmlns:i="urn:ix" xmlns:x="urn:xbrl">
+      <x:unit id="usd"><x:measure>iso4217:USD</x:measure></x:unit>
+      <x:context id="p"><x:explicitMember dimension="srt:ProductOrServiceAxis">us-gaap:ProductMember</x:explicitMember>
+        <x:period><x:startDate>2025-07-01</x:startDate><x:endDate>2026-06-30</x:endDate></x:period></x:context>
+      <x:context id="s"><x:explicitMember dimension="srt:ProductOrServiceAxis">us-gaap:ServiceMember</x:explicitMember>
+        <x:period><x:startDate>2025-07-01</x:startDate><x:endDate>2026-06-30</x:endDate></x:period></x:context>
+      <i:nonFraction contextRef="p" unitRef="usd" name="us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax" scale="3">10,454</i:nonFraction>
+      <i:nonFraction contextRef="s" unitRef="usd" name="us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax" scale="3">3,126</i:nonFraction>
+    </r>"""
+    assert parse(xml, {"2026-06-30": 13_580_000}) == [
+        {"period_end": "2026-06-30", "product": 10_454_000, "services": 3_126_000}
+    ]
+    assert parse(xml, {"2026-06-30": 14_000_000}) == []
+
+
 def test_one_point_discount_shift_can_move_base_from_premium_to_fair():
     report = data()
     baseline = iv.calculate(report, None)["scenarios"]["base"]

@@ -19,13 +19,21 @@
     </details>
     <details class="iv-card iv-compare" id="compare-methods" data-legacy-valuation>
       <summary>Compare Methods</summary>
+      <section class="iv-benchmark" data-f="cash-flow-check" aria-label="Historical cash-flow cross-check"></section>
       <p>Enterprise DCF values cash flows available to debt and equity holders, then adds cash and subtracts debt. Traditional DCF projects free cash flow per share. The Blended Estimate takes the median of its available methods.</p>
       <div class="iv-compare-rows" data-f="methods"></div>
       <p role="status" data-f="compare-status"></p>
       <button type="button" class="vx-btn" data-f="retry" hidden>Try again</button>
     </details>
+    <details class="iv-card" data-iv="bridge-card" hidden>
+      <summary>How the base value is calculated</summary>
+      <div class="iv-grid iv-bridge" data-iv="bridge"></div>
+    </details>
     <div class="iv-grid">
-      <details class="iv-card"><summary>Scenario details</summary><div class="iv-scenarios" data-iv="scenarios"></div></details>
+      <details class="iv-card"><summary>Scenario details</summary>
+        <div data-iv="cycle"></div>
+        <div class="iv-scenarios" data-iv="scenarios"></div>
+      </details>
       <div class="iv-card"><h3>Market expectations</h3><strong class="iv-number" data-iv="reverse">—</strong>
         <p data-iv="reverse-note"></p><p data-iv="cost"></p></div>
     </div>

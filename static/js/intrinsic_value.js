@@ -67,6 +67,64 @@
   let state;
   let timer;
   let pending;
+  function renderCashFlowBridge(data, base) {
+    const bridge = get('bridge');
+    const ready = data.method === 'fcff' && available(base.value);
+    get('bridge-card').hidden = !ready;
+    bridge.replaceChildren();
+    if (!ready) return;
+    const steps = [
+      ['Reported inputs', [['Trailing revenue', amount(data.revenue)], ['Operating cash flow', amount(data.cfo)],
+        ['Less capital spending', amount(data.capex)], ['Reported free cash flow', amount(data.fcf)],
+        ['Add after-tax interest', amount(data.after_tax_interest)], ['Starting cash flow before financing', amount(data.fcff)]]],
+      ['Present value', [['Cash flows in years 1–' + base.assumptions.years, amount(base.forecast_pv)],
+        ['Cash flows after year ' + base.assumptions.years, amount(base.terminal_pv)],
+        ['Share of enterprise value beyond forecast', percent(base.terminal_share)], ['Enterprise value', amount(base.enterprise_value)]]],
+      ['Value per share', [['Add cash', amount(data.cash)], ['Less debt', amount(data.debt)],
+        ['Equity value', amount(base.equity_value)], ['Current shares outstanding', amount(data.shares)],
+        ['Base estimate per share', money(base.value)]]],
+    ];
+    steps.forEach(([title, values]) => {
+      const section = elem('section');
+      const list = elem('dl');
+      list.className = 'iv-list';
+      values.forEach(([k, v]) => definition(list, k, v));
+      section.append(elem('h3', title), list);
+      bridge.append(section);
+    });
+    const foot = elem('p', percent(base.assumptions.discount) + ' discount rate · ' +
+      percent(base.assumptions.terminal) + ' terminal growth · Financials through ' + (data.period_end || '—') +
+      ' · Filed ' + (data.filed || '—') +
+      ' · Shares ' + (data.share_source || 'source unavailable') + (data.share_as_of ? ' · ' + data.share_as_of : ''));
+    addFilingLink(foot, data.filing_url, 'SEC filing ↗');
+    bridge.append(foot);
+  }
+
+  function addFilingLink(parent, url, label) {
+    if (!url?.startsWith('https://www.sec.gov/Archives/')) return;
+    const link = elem('a', label);
+    link.href = url;
+    parent.append(' · ', link);
+  }
+
+  function renderCycle(data) {
+    const host = get('cycle');
+    host.replaceChildren();
+    if (data.method !== 'fcff') return;
+    const years = data.cycle?.years;
+    host.append(elem('p', years?.length
+      ? 'Bear, base and bull start from the lower quartile, median and upper quartile of annual revenue growth and free cash flow margins. The model adjusts cash margins for after-tax interest.'
+      : 'The aggregate forecast uses the available fiscal growth and margin inputs. Cycle assumptions require four consecutive SEC fiscal years.'));
+    if (years?.length) host.append(elem('small', 'SEC fiscal years ' + years.at(-1).date + ' through ' + years[0].date));
+    const mix = data.sales_mix;
+    if (!mix) return;
+    const line = elem('small', 'Fiscal ' + mix.period_end + ' sales mix · Products ' + amount(mix.reported.product) +
+      ' · Services ' + amount(mix.reported.services) +
+      '. The forecast applies that mix to trailing revenue and fades the historical growth gap between the two lines.');
+    addFilingLink(line, mix.source, '10-K ↗');
+    host.append(line);
+  }
+
   function renderModel(model) {
     const d = model.inputs;
     const base = model.scenarios.base;
@@ -89,9 +147,12 @@
     }
     root.dispatchEvent(new CustomEvent('primary-valuation', {bubbles: true, detail: {
       label: d.method_label, value: base.value, assumptions: base.assumptions,
+      cashFlowCheck: state.cash_flow_cross_check, method: model.method,
       basis: {fcff: 'Enterprise cash flow, adjusted for cash and debt',
         ddm: 'Common dividends', residual_income: 'Book equity and residual earnings'}[model.method] || 'Model inputs unavailable'
     }}));
+    renderCashFlowBridge(d, base);
+    renderCycle(d);
     write('zone', comparison.class || 'Comparison pending');
     const measures = [];
     if (comparison.margin_of_safety != null) measures.push(percent(comparison.margin_of_safety) + ' margin of safety');
@@ -119,13 +180,20 @@
       card.append(elem('small', labelOf(name)), elem('strong', money(s.value)),
         elem('small', percent(s.market_comparison.upside) + ' implied move'),
         elem('small', s.assumptions.years + ' years · ' + percent(s.assumptions.discount) + ' discount'));
+      if (available(s.revenue_cagr)) {
+        card.append(elem('small', 'Revenue growth · ' + percent(s.forecast[0].growth) + ' in year 1 · ' +
+          percent(s.revenue_cagr) + ' annualized over ' + s.assumptions.years + ' years'));
+      }
       grid.append(card);
     });
     write('reverse', percent(model.reverse_growth));
     const growthBasis = model.method === 'ddm' ? 'distribution' : 'revenue';
     write('reverse-note', model.reverse_growth == null
       ? 'No implied growth estimate within the modeled bounds and available evidence.'
-      : 'Starting ' + growthBasis + ' growth implied by the market price, holding the other assumptions constant.');
+      : 'Starting ' + growthBasis + ' growth implied by the market price, holding the other assumptions constant.' +
+        (available(model.reverse_revenue_cagr) ? ' That averages ' + percent(model.reverse_revenue_cagr) +
+          ' annually over ' + base.assumptions.years + ' years.' : '') +
+        ' Uses the active base case’s ' + percent(base.assumptions.discount) + ' discount rate.');
     const c = model.capital_cost;
     write('cost', (model.method === 'fcff' ? 'Estimated WACC ' + percent(c.wacc) : 'Cost of equity ' + percent(c.cost_of_equity))
       + ' · Risk-free rate ' + percent(c.risk_free) + ' · ' + c.risk_free_source
@@ -140,7 +208,8 @@
     write('sources', (d.sources.map(s => s.name).join(' · ') || 'Source unavailable') +
       ' · Report period ' + (d.period_end || '—') + ' · Filed ' + (d.filed || '—') +
       ' · Model saved ' + (model.model_as_of?.slice(0, 10) || '—') + ' · Quote ' + (model.quote.source || 'unavailable'));
-    if (d.guidance) get('sources').append(elem('small', 'The starting growth model blends historical growth with the next-quarter guidance midpoint when comparable. ' + d.guidance.text));
+    if (d.guidance) get('sources').append(elem('small', (d.cycle ? 'Next-quarter management guidance · ' :
+      'The starting growth model blends historical growth with the next-quarter guidance midpoint when comparable. ') + d.guidance.text));
     const financials = get('financials');
     financials.replaceChildren();
     [['Trailing revenue', amount(d.revenue)], ['Revenue growth YoY', percent(d.revenue_growth)],
@@ -156,10 +225,13 @@
       d.historical.map(r => [r.period_end || '—', amount(r.revenue), percent(r.revenue_growth), amount(r.cfo), amount(r.capex),
         amount(r.fcf), percent(r.fcf_growth), percent(r.fcf_margin), amount(r.shares)]));
     const flowLabel = {fcff: 'Base FCFF', ddm: 'Base dividends', residual_income: 'Base residual income'}[model.method] || 'Base cash flow';
-    table(get('forecast'), ['Year', 'Bear discounted', flowLabel, 'Base discounted', 'Bull discounted'],
-      base.forecast.map((r, i) => [r.year, amount(model.scenarios.bear.forecast[i]?.present_value), amount(r.cash_flow),
+    const splitSales = available(base.forecast[0]?.product_revenue);
+    const salesColumns = splitSales ? ['Base products', 'Base services'] : model.method === 'fcff' ? ['Base revenue'] : [];
+    table(get('forecast'), ['Year', ...salesColumns, 'Bear discounted', flowLabel, 'Base discounted', 'Bull discounted'],
+      base.forecast.map((r, i) => [r.year, ...(splitSales ? [amount(r.product_revenue), amount(r.service_revenue)] :
+        salesColumns.length ? [amount(r.revenue)] : []), amount(model.scenarios.bear.forecast[i]?.present_value), amount(r.cash_flow),
         amount(r.present_value), amount(model.scenarios.bull.forecast[i]?.present_value)]).concat(
-        base.forecast.length ? [['Terminal PV', amount(model.scenarios.bear.terminal_pv), '—',
+        base.forecast.length ? [['Terminal PV', ...salesColumns.map(() => '—'), amount(model.scenarios.bear.terminal_pv), '—',
           amount(base.terminal_pv), amount(model.scenarios.bull.terminal_pv)]] : []));
     write('notes', [...d.missing.map(item => 'Missing: ' + item + '.'), ...model.notes].join(' '));
   }

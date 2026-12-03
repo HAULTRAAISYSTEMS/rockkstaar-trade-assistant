@@ -903,6 +903,9 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
          "capex": long_capex.get(end), "diluted_shares": _shares_map.get(end)}
         for end, revenue in rev_d
     ]
+    if ticker.upper() == "KLAC":
+        from kla_filing_mix import fetch
+        result["sales_mix"] = fetch(facts, dict(rev_d), get=_req_module.get, agent=_EDGAR_HEADERS["User-Agent"])
     if len(_shares_map) < 3:
         _merged_shares = dict(_annual_dated(_share_concepts, merge=True))
         if len(_merged_shares) > len(_shares_map):
@@ -2905,6 +2908,7 @@ def score_fundamentals(raw: dict) -> dict:
         "error":            raw.get("error"),
         "history":          history,
         "business_history": raw.get("business_history") or [],
+        "sales_mix": raw.get("sales_mix") or {},
         "statements":       _build_statements(raw),
         "charts":           charts,
         "filing_signals":   filing_signals,

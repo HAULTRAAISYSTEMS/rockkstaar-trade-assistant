@@ -4,11 +4,46 @@
   if (!panel) return;
   const get = key => panel.querySelector('[data-f="' + key + '"]');
   const dollars = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD'});
+  const compact = new Intl.NumberFormat('en-US', {style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 2});
   const price = value => Number.isFinite(value) ? dollars.format(value) : 'Unavailable';
   const pct = value => Number.isFinite(value) ? (value * 100).toFixed(1) + '%' : null;
+  const multiple = value => value.toFixed(1) + '×';
   let primary, legacy, loading = false;
 
+  function renderCashFlowCheck() {
+    const host = get('cash-flow-check');
+    host.replaceChildren();
+    host.hidden = primary?.method !== 'fcff';
+    if (host.hidden) return;
+    const check = primary.cashFlowCheck;
+    const add = (tag, text, parent = host) => {
+      const node = document.createElement(tag);
+      node.textContent = text;
+      parent.append(node);
+      return node;
+    };
+    add('h3', 'Historical cash-flow cross-check');
+    if (!check) {
+      add('p', 'This check needs at least three comparable fiscal year-end prices and positive reported cash flows on the current share basis.');
+      return;
+    }
+    add('strong', price(check.value) + ' per share');
+    add('p', multiple(check.multiple) + ' median price-to-free-cash-flow × ' + compact.format(check.normalized_fcf) +
+      ' normalized annual free cash flow, divided by current shares. Normalized cash flow applies the ' +
+      pct(check.margin) + ' median annual cash margin to trailing revenue.');
+    const compare = Number.isFinite(primary.value) ? ' · ' + price(Math.abs(check.value - primary.value)) +
+      (check.value >= primary.value ? ' above' : ' below') + ' the primary estimate' : '';
+    add('small', multiple(check.low) + '–' + multiple(check.high) + ' historical range' + compare +
+      (Number.isFinite(check.current_multiple) ? ' · Market at ' + multiple(check.current_multiple) + ' normalized cash flow' : ''));
+    add('p', 'The cross-check uses prices investors historically paid for reported cash flow. The primary DCF reflects the forecast cash flows and discount rate.');
+    const details = add('details', '');
+    add('summary', 'Fiscal year-end observations', details);
+    add('p', check.observations.map(row => row.date + ' · ' + multiple(row.multiple)).join('  |  '), details);
+    add('small', 'Sources · SEC annual filings and Yahoo split-adjusted daily closes. The benchmark pairs year-end prices with the fiscal year’s later reported cash flow.', details);
+  }
+
   function render() {
+    renderCashFlowCheck();
     const rows = get('methods');
     rows.replaceChildren();
     if (primary) {
