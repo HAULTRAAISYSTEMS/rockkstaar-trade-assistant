@@ -6,7 +6,7 @@
 
   window.renderBusinessOverview = (root, {description, history, notes}, mcffLink) => {
     const previousLimit = root.querySelector('select')?.value || '10';
-    const historyOpen = root.querySelector('details')?.open || false;
+    const openSections = new Set([...root.querySelectorAll('details[open]')].map(section => section.dataset.businessSection));
     const headings = ['Fiscal year end', 'Revenue', 'Free cash flow margin', 'Free cash flow per share'];
     const rows = history?.rows || [];
     const fields = [['revenue', compact], ['margin', percent], ['per_share', decimal]];
@@ -26,9 +26,14 @@
     questions.className = 'business-questions';
     const moat = element('article', null, questions);
     element('h3', 'Why do customers choose it?', moat);
-    element('p', notes?.moat?.evidence || 'No confirmed moat evidence is saved. Review switching costs, product advantages and customer retention in M.C.F.F.', moat);
-    if (notes?.moat?.evidence) element('small', 'Your M.C.F.F. moat research', moat);
-    else showObservations('moat', moat);
+    if (notes?.moat?.evidence) {
+      const evidence = disclosure(moat, 'moat', 'Read moat evidence');
+      element('p', notes.moat.evidence, evidence);
+      element('small', 'Your M.C.F.F. moat research', evidence);
+    } else {
+      element('p', 'No confirmed moat evidence is saved. Review switching costs, product advantages and customer retention in M.C.F.F.', moat);
+      showObservations('moat', moat);
+    }
 
     const progress = element('article', null, questions);
     element('h3', 'Is the business getting better?', progress);
@@ -55,12 +60,21 @@
 
     const future = element('article', null, questions);
     element('h3', 'Can it stay strong for 10–20 years?', future);
-    element('p', notes?.future?.evidence || 'No confirmed long-term thesis is saved. Look at whether its customers will still need the product and how the company can keep growing.', future);
-    if (notes?.future?.evidence) element('small', 'Your M.C.F.F. future research', future);
-    else showObservations('future', future);
     const risk = notes?.future?.risks || notes?.moat?.risks;
-    element('p', risk ? 'What would change the thesis? ' + risk :
-      'What would change the thesis? Record which loss of customers, pricing power or cash generation would make you reassess.', future);
+    if (notes?.future?.evidence || risk) {
+      const outlook = disclosure(future, 'future', 'Read outlook and thesis risks');
+      if (notes.future?.evidence) {
+        element('p', notes.future.evidence, outlook);
+        element('small', 'Your M.C.F.F. future research', outlook);
+      }
+      if (risk) {
+        element('h4', 'What would change the thesis?', outlook);
+        element('p', risk, outlook);
+      }
+    } else {
+      element('p', 'No confirmed long-term thesis is saved. Review whether customers will still need the product and how the company can keep growing.', future);
+      showObservations('future', future);
+    }
     const link = element('a', 'Open M.C.F.F. evidence →', future);
     link.href = mcffLink;
 
@@ -72,10 +86,16 @@
       observations.forEach(observation => element('li', observation, list));
     }
 
+    function disclosure(parent, key, label) {
+      const panel = element('details', null, parent);
+      panel.dataset.businessSection = key;
+      panel.open = openSections.has(key);
+      element('summary', label, panel);
+      return panel;
+    }
+
     if (!rows.length) return;
-    const historyPanel = element('details');
-    historyPanel.open = historyOpen;
-    element('summary', 'Fiscal-year track record · ' + rows.length + ' reported', historyPanel);
+    const historyPanel = disclosure(root, 'history', 'Fiscal-year track record · ' + rows.length + ' reported');
     const label = element('label', 'History window', historyPanel);
     const select = element('select', null, label);
     for (const limit of [10, 20]) {

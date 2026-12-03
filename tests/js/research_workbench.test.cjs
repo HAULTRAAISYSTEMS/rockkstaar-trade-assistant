@@ -31,7 +31,7 @@ test('workspace renders independently loaded sources and escapes provider text',
  const vm=require('node:vm'),fs=require('node:fs');
  const elements=new Map();
  const node=tag=>({tag,value:'',innerHTML:'',textContent:'',dataset:{},children:[],classList:{add(){}},
-  addEventListener(){},setAttribute(){},querySelector(){return null;},
+  addEventListener(){},setAttribute(){},querySelector(){return null;},querySelectorAll(){return [];},
   append(...children){this.children.push(...children);},
   prepend(child){this.children.unshift(child);},
   replaceChildren(){this.children=[];}

@@ -1649,7 +1649,7 @@
 
 /* Checks as tiles: two across on wide screens, a coloured edge for the verdict. */
 @media (min-width: 1100px) {
-  .fundamentals-shell .section-card.open .section-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; padding: 12px; }
+  .fundamentals-shell .section-card.open .section-body { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); align-items: start; gap: 10px; padding: 12px; }
   .fundamentals-shell .section-card.open .section-body > :not(.metric-row) { grid-column: 1 / -1; }
 }
 .fundamentals-shell .section-card.open .section-body { padding: 10px; }
@@ -1667,12 +1667,14 @@
 .fundamentals-shell .metric-row.is-partial { --tone: var(--warn-500, #ffb020); }
 .fundamentals-shell .metric-row.is-none::before { opacity: .4; }
 .fundamentals-shell .metric-row:hover { background: linear-gradient(100deg, color-mix(in srgb, var(--tone) 13%, transparent), transparent 55%), rgba(4, 10, 22, .45); }
-.fundamentals-shell .metric-top { align-items: flex-start; }
-.fundamentals-shell .metric-left { align-items: flex-start; }
-.fundamentals-shell .metric-label { font-size: 13px; font-weight: 600; color: rgb(230, 237, 247); line-height: 1.35; }
-.fundamentals-shell .metric-value { font-size: 15px; font-weight: 700; color: rgb(255, 255, 255); }
-.fundamentals-shell .metric-data { align-items: center; gap: 12px; }
-.fundamentals-shell .metric-row .metric-working { font-size: 10.5px; color: rgb(125, 138, 160); margin-top: 5px; }
+.fundamentals-shell .metric-top { align-items: flex-start; flex-wrap: wrap; gap: 6px 12px; }
+.fundamentals-shell .metric-left { align-items: flex-start; flex-basis: 10rem; }
+.fundamentals-shell .metric-label { font-size: 13px; font-weight: 600; color: rgb(230, 237, 247); line-height: 1.35; overflow-wrap: anywhere; }
+.fundamentals-shell .metric-value { min-width: 0; font-size: 15px; font-weight: 700; color: rgb(255, 255, 255); white-space: normal; overflow-wrap: anywhere; }
+.fundamentals-shell .metric-data { flex: 0 1 auto; min-width: 0; max-width: 100%; margin-inline-start: auto; align-items: center; gap: 10px; }
+.fundamentals-shell .metric-data :is(.metric-pts, .edu-toggle) { flex: none; }
+.fundamentals-shell .metric-visual { display: flex; margin: .4rem 0 0 31px; }
+.fundamentals-shell .metric-row .metric-working { font-size: 11px; color: var(--elite-muted); margin: .4rem 0 0 31px; overflow-wrap: anywhere; }
 .fundamentals-shell .metric-bar { height: 3px; margin-top: 10px; border-radius: 3px; background: rgba(255, 255, 255, .05); overflow: hidden; }
 .fundamentals-shell .metric-bar i { display: block; height: 100%; border-radius: inherit; }
 
@@ -1701,9 +1703,7 @@
   .fundamentals-shell .fa-dial-ring { width: 50px; height: 50px; }
   .fundamentals-shell .fa-dial-ring b { font-size: 14px; }
   .fundamentals-shell .fa-dial-name { white-space: normal; }
-  .fundamentals-shell .metric-top { flex-direction: column; gap: 8px; }
-  .fundamentals-shell .metric-data { width: 100%; justify-content: flex-end; }
-  .fundamentals-shell .metric-value { max-width: none; }
+  .fundamentals-shell .metric-value { max-width: none; overflow: visible; }
 }
 
 /* Downgrade check: what fired leads, the clear ones sit in a compact grid. */

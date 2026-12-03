@@ -298,9 +298,7 @@
                   {% else %}
                   <div class="metric-status ms-fail" title="Fail">✗</div>
                   {% endif %}
-                  <span class="metric-label">{{ row.label }}
-                    {% if row.working %}<span class="metric-working">{{ row.working }}</span>{% endif %}
-                  </span>
+                  <span class="metric-label">{{ row.label }}</span>
                 </div>
                 <div class="metric-data">
                   <span class="metric-value"{% if row.not_used %} title="{{ row.not_used }}"{% endif %}>{% if row.suspect %}<span class="metric-suspect" title="{{ row.suspect }}">⚠ check</span> {% endif %}{{ row.value }}</span>
@@ -316,6 +314,7 @@
                 </div>
               </div>
 
+              {% if row.working %}<p class="metric-working">{{ row.working }}</p>{% endif %}
               {% if row.points > 0 and row.passed is not none %}
               <div class="metric-bar" aria-hidden="true">
                 <i class="mb-{{ 'partial' if row.passed == 'partial' else ('pass' if row.passed else 'fail') }}"
