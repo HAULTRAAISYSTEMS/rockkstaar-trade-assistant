@@ -92,7 +92,9 @@
       section.append(elem('h3', title), list);
       bridge.append(section);
     });
-    const foot = elem('p', 'Financials through ' + (data.period_end || '—') + ' · Filed ' + (data.filed || '—') +
+    const foot = elem('p', percent(base.assumptions.discount) + ' discount rate · ' +
+      percent(base.assumptions.terminal) + ' terminal growth · Financials through ' + (data.period_end || '—') +
+      ' · Filed ' + (data.filed || '—') +
       ' · Shares ' + (data.share_source || 'source unavailable') + (data.share_as_of ? ' · ' + data.share_as_of : ''));
     addFilingLink(foot, data.filing_url, 'SEC filing ↗');
     bridge.append(foot);
@@ -190,7 +192,8 @@
       ? 'No implied growth estimate within the modeled bounds and available evidence.'
       : 'Starting ' + growthBasis + ' growth implied by the market price, holding the other assumptions constant.' +
         (available(model.reverse_revenue_cagr) ? ' That averages ' + percent(model.reverse_revenue_cagr) +
-          ' annually over ' + base.assumptions.years + ' years.' : ''));
+          ' annually over ' + base.assumptions.years + ' years.' : '') +
+        ' Uses the active base case’s ' + percent(base.assumptions.discount) + ' discount rate.');
     const c = model.capital_cost;
     write('cost', (model.method === 'fcff' ? 'Estimated WACC ' + percent(c.wacc) : 'Cost of equity ' + percent(c.cost_of_equity))
       + ' · Risk-free rate ' + percent(c.risk_free) + ' · ' + c.risk_free_source
