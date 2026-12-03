@@ -245,8 +245,18 @@ def market(quote, today):
             "current": bool(iv.positive(q.get("price")) and iv.recent(q.get("as_of"), today, PRICE_MAX_AGE))}
 
 
-def result(data, quote, *, assumptions=None, zones=None, costs=None, baseline=None):
-    analysis = iv.calculate(data, quote["price"] if quote["current"] else None, assumptions=assumptions,
+def _quote_time(quote):
+    try:
+        stamp = datetime.fromisoformat(str(quote["as_of"]))
+        return stamp.astimezone(timezone.utc) if stamp.tzinfo else stamp.replace(tzinfo=timezone.utc)
+    except ValueError:
+        date = iv.day(quote["as_of"])
+        return datetime.combine(date, datetime.min.time(), timezone.utc) if date else datetime.min.replace(tzinfo=timezone.utc)
+
+
+def result(data, quote, *, assumptions=None, zones=None, costs=None, baseline=None, release_pending=False):
+    comparison_price = quote["price"] if quote["current"] and not release_pending else None
+    analysis = iv.calculate(data, comparison_price, assumptions=assumptions,
                             zone_settings=zones, baseline=baseline, costs=costs)
     notes = list(data["notes"])
     if not quote["current"]:
@@ -354,9 +364,11 @@ def earnings_update(points, releases, quarters):
     previous = next((p for p in reversed(completed[:-1])
                      if iv.day(p.get("period_end")) and end and iv.day(p["period_end"]) < end), None) if after else None
     matching = bool(after and end and iv.day(after.get("period_end")) == end)
+    covered_end = iv.day(after.get("period_end")) if after else None
     comp = hub.comparisons(hub.with_release(audited, {"data": rel, "url": rel.get("url"), "filed": rel.get("filed")}
                                            if rel else None))
-    return {"release": rel, "comparison": comp, "financials_pending": bool(rel and not matching),
+    return {"release": rel, "comparison": comp,
+            "financials_pending": bool(end and (not covered_end or covered_end < end)),
             "change": change(previous, after) if matching else None}
 
 
@@ -380,15 +392,21 @@ def cached(conn, tickers, quotes=None, *, today=None, zone_settings=None):
     if not tickers:
         return out
     for ticker, point in _latest(conn, sorted(set(tickers))):
-        q = market((quotes or {}).get(ticker, point["quote"]), today)
+        supplied = market((quotes or {}).get(ticker), today)
+        saved = market(point["quote"], today)
+        q = max((saved, supplied), key=lambda quote: (quote["current"], quote["price"] is not None, _quote_time(quote)))
         value = point["values"]["base"]
         data = point["inputs"]
         current = bool(point.get("version") == iv.VERSION and iv.recent(data["period_end"], today, FILING_MAX_AGE)
                        and not data["missing"] and not point["release"].get("pending"))
-        z = iv.classify(q["price"] if q["current"] and current else None, value, zone_settings or iv.ZONE_DEFAULTS)
+        bands = zone_settings or iv.ZONE_DEFAULTS
+        z = iv.classify(q["price"] if q["current"] and current else None, value, bands)
         out[ticker] = {"value": value, "price": q["price"], "price_as_of": q["as_of"], "as_of": data["period_end"],
+                       "price_source": q["source"], "model_as_of": point["created_at"],
+                       "bear": point["values"]["bear"], "bull": point["values"]["bull"], "ranges": z["ranges"],
                        "current": current and q["current"], "class": z["class"], "margin_of_safety": z["margin_of_safety"],
-                       "method": point["method"], "accumulation": z["class"] in ("Deeply undervalued", "Undervalued"),
+                       "method": point["method"], "method_label": data["method_label"],
+                       "accumulation": z["class"] in ("Deeply undervalued", "Undervalued"),
                        "fcf": data["fcf"], "fcf_margin": data["fcf_margin"], "growth": point["assumptions"]["base"]["growth"]}
     return out
 

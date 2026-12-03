@@ -578,7 +578,7 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
                    "Revenues", "SalesRevenueNet", "SalesRevenueGoodsNet",
                    # IFRS equivalents
                    "Revenue", "RevenueFromContractWithCustomer",
-                   "SalesRevenueFromContractsWithCustomers"], merge=True)
+                   "SalesRevenueFromContractsWithCustomers"], n=20, merge=True)
     gp_d  = _annual_dated(["GrossProfit",
                    "GrossProfitLoss"], merge=True)       # IFRS
     oi_d  = _annual_dated(["OperatingIncomeLoss",
@@ -622,7 +622,7 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
     # Align the income statement on one set of fiscal year ends before the
     # scoring engine pairs them by index.
     _dated = {
-        "revenue": rev_d, "gross_profit": gp_d, "operating_income": oi_d,
+        "revenue": rev_d[:5], "gross_profit": gp_d, "operating_income": oi_d,
         "net_income": ni_d, "diluted_eps": eps_d,
     }
     _timeline = sorted(
@@ -801,8 +801,8 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
         missing.append("balance_sheet")
 
     # ── 6. Cash flow ─────────────────────────────────────────────────────────
-    ocf = _on_timeline(["NetCashProvidedByUsedInOperatingActivities",
-                   "CashFlowsFromUsedInOperatingActivities"], _timeline, merge=True)   # IFRS
+    cfo_concepts = ["NetCashProvidedByUsedInOperatingActivities", "CashFlowsFromUsedInOperatingActivities"]
+    ocf = _on_timeline(cfo_concepts, _timeline, merge=True)
     # The IFRS element is PurchaseOf..., not AcquisitionOf.... Getting that one
     # name wrong cost a 20-F filer three rows: with no capex there is no free
     # cash flow, and with no free cash flow the FCF-positive test, the earnings
@@ -818,13 +818,13 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
     # assets") for recent ones. Stopping at the first concept found returned
     # only the old years, so the newest year had no capex and the three
     # FCF rows read N/A. The accrual stays a last resort outside the merge.
-    cap = _on_timeline(["PaymentsToAcquirePropertyPlantAndEquipment",
+    capex_concepts = ["PaymentsToAcquirePropertyPlantAndEquipment",
                    "PaymentsToAcquireProductiveAssets",
                    # IFRS equivalents
                    "PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
                    "PurchaseOfPropertyPlantAndEquipment",
-                   "AcquisitionOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"],
-                  _timeline, merge=True)
+                   "AcquisitionOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"]
+    cap = _on_timeline(capex_concepts, _timeline, merge=True)
     if not any(c is not None for c in cap):
         cap = _on_timeline(["CapitalExpendituresIncurredButNotYetPaid"], _timeline)
     fin = _on_timeline(["NetCashProvidedByUsedInFinancingActivities",
@@ -894,6 +894,15 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
     # merged series when that leaves too little to measure a trend; the split
     # guard in the scoring layer catches a spliced basis either way.
     _shares_map = dict(_annual_dated(_share_concepts, same_filing=True))
+    # Keep the longer business history separate from the five-year scorecard.
+    # Only a single filing's diluted shares are used for per-share comparisons.
+    long_cfo = dict(_annual_dated(cfo_concepts, n=20, merge=True))
+    long_capex = dict(_annual_dated(capex_concepts, n=20, merge=True))
+    result["business_history"] = [
+        {"period_end": end, "revenue": revenue, "cfo": long_cfo.get(end),
+         "capex": long_capex.get(end), "diluted_shares": _shares_map.get(end)}
+        for end, revenue in rev_d
+    ]
     if len(_shares_map) < 3:
         _merged_shares = dict(_annual_dated(_share_concepts, merge=True))
         if len(_merged_shares) > len(_shares_map):
@@ -2895,6 +2904,7 @@ def score_fundamentals(raw: dict) -> dict:
         "missing_fields":   raw.get("missing_fields", []),
         "error":            raw.get("error"),
         "history":          history,
+        "business_history": raw.get("business_history") or [],
         "statements":       _build_statements(raw),
         "charts":           charts,
         "filing_signals":   filing_signals,

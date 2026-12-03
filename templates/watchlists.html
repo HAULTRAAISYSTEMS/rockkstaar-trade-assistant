@@ -291,14 +291,15 @@
   </div>
     {% if intrinsic_points %}
     <details class="te-list-guide" style="display:block">
-      <summary>Intrinsic values for this list</summary>
+      <summary>Primary valuations for this list</summary>
       <div class="tbl-wrap" style="display:block;overflow:auto">
         <table class="tbl">
-          <thead><tr><th>Symbol</th><th>Market price</th><th>Intrinsic value</th><th>Margin of safety</th><th>Valuation</th><th>M.C.F.F.</th></tr></thead>
+          <thead><tr><th>Symbol</th><th>Market price</th><th>Base estimate</th><th>Bear / bull</th><th>Margin of safety</th><th>Valuation</th><th>M.C.F.F.</th></tr></thead>
           <tbody>{% for t, iv in intrinsic_points|dictsort %}<tr>
             <td><a href="{{ url_for('wealth.valuation_page', ticker=t, _anchor='intrinsic-value') }}">{{ t }}</a></td>
-            <td>{{ '$%.2f'|format(iv.price) if iv.price is not none else '—' }}</td>
-            <td>{{ '$%.2f'|format(iv.value) if iv.value is not none else '—' }}</td>
+            <td>{{ '$%.2f'|format(iv.price) if iv.price is not none else '—' }}{% if iv.price_as_of %}<br><small>{{ iv.price_as_of }}</small>{% endif %}</td>
+            <td>{{ '$%.2f'|format(iv.value) if iv.value is not none else '—' }}<br><small>{{ iv.method_label }}</small></td>
+            <td>{% if iv.bear is not none and iv.bull is not none %}{{ '$%.2f / $%.2f'|format(iv.bear, iv.bull) }}{% else %}—{% endif %}</td>
             <td>{{ '%+.1f%%'|format(iv.margin_of_safety * 100) if iv.margin_of_safety is not none else '—' }}</td>
             <td>{{ iv.class or 'Pending current evidence' }}{% if iv.as_of %} · {{ iv.as_of }}{% endif %}</td>
             <td>{{ iv.quality }}</td>
@@ -401,7 +402,7 @@
               <a class="te-ticker-link" href="{{ url_for('terminal', ticker=t) }}"{% if q.name %} title="{{ q.name }}"{% endif %}>{{ t }}</a>
               {% if q.er_days is defined and q.er_days is not none %}<span class="te-er" title="Earnings in {{ q.er_days }} day{{ '' if q.er_days == 1 else 's' }}">ER {{ 'TODAY' if q.er_days == 0 else q.er_days ~ 'D' }}</span>{% endif %}
             </div>
-            <span class="te-sig"><a class="vz-badge" data-zone-badge="{{ t }}" hidden></a>{% if ps %}<a class="te-pp-chip is-{{ ps.lane }}" href="{{ url_for('setup_pipeline') }}#lane-{{ ps.lane }}" title="Scanner has {{ t }} in {{ ps.label }}{{ ' · setup ' ~ q.setup ~ '/10' if q.setup is defined and q.setup is not none }}">{{ {'ready': 'A+', 'forming': 'FORM', 'trend': 'TREND', 'extended': 'EXT', 'avoid': 'AVOID'}[ps.lane] }}{% if q.setup is defined and q.setup is not none %} <b>{{ q.setup }}</b>{% endif %}</a>{% endif %}</span>
+            <span class="te-sig">{% if ps %}<a class="te-pp-chip is-{{ ps.lane }}" href="{{ url_for('setup_pipeline') }}#lane-{{ ps.lane }}" title="Scanner has {{ t }} in {{ ps.label }}{{ ' · setup ' ~ q.setup ~ '/10' if q.setup is defined and q.setup is not none }}">{{ {'ready': 'A+', 'forming': 'FORM', 'trend': 'TREND', 'extended': 'EXT', 'avoid': 'AVOID'}[ps.lane] }}{% if q.setup is defined and q.setup is not none %} <b>{{ q.setup }}</b>{% endif %}</a>{% endif %}</span>
             {% if q.price is defined and q.price is not none %}
             <span class="te-tk-px" title="Last stored price{{ ' · updated ' ~ q.as_of[:16].replace('T', ' ') if q.as_of else '' }}">{{ '%.2f'|format(q.price) }}</span>
             {% else %}<span class="te-tk-px na">—</span>{% endif %}
@@ -455,7 +456,7 @@
               <a class="te-ticker-link" href="{{ url_for('terminal', ticker=t) }}"{% if q.name %} title="{{ q.name }}"{% endif %}>{{ t }}</a>
               {% if q.er_days is defined and q.er_days is not none %}<span class="te-er" title="Earnings in {{ q.er_days }} day{{ '' if q.er_days == 1 else 's' }}">ER {{ 'TODAY' if q.er_days == 0 else q.er_days ~ 'D' }}</span>{% endif %}
             </div>
-            <span class="te-sig"><a class="vz-badge" data-zone-badge="{{ t }}" hidden></a>{% if ps %}<a class="te-pp-chip is-{{ ps.lane }}" href="{{ url_for('setup_pipeline') }}#lane-{{ ps.lane }}" title="Scanner has {{ t }} in {{ ps.label }}{{ ' · setup ' ~ q.setup ~ '/10' if q.setup is defined and q.setup is not none }}">{{ {'ready': 'A+', 'forming': 'FORM', 'trend': 'TREND', 'extended': 'EXT', 'avoid': 'AVOID'}[ps.lane] }}{% if q.setup is defined and q.setup is not none %} <b>{{ q.setup }}</b>{% endif %}</a>{% endif %}</span>
+            <span class="te-sig">{% if ps %}<a class="te-pp-chip is-{{ ps.lane }}" href="{{ url_for('setup_pipeline') }}#lane-{{ ps.lane }}" title="Scanner has {{ t }} in {{ ps.label }}{{ ' · setup ' ~ q.setup ~ '/10' if q.setup is defined and q.setup is not none }}">{{ {'ready': 'A+', 'forming': 'FORM', 'trend': 'TREND', 'extended': 'EXT', 'avoid': 'AVOID'}[ps.lane] }}{% if q.setup is defined and q.setup is not none %} <b>{{ q.setup }}</b>{% endif %}</a>{% endif %}</span>
             {% if q.price is defined and q.price is not none %}
             <span class="te-tk-px" title="Last stored price{{ ' · updated ' ~ q.as_of[:16].replace('T', ' ') if q.as_of else '' }}">{{ '%.2f'|format(q.price) }}</span>
             {% else %}<span class="te-tk-px na">—</span>{% endif %}
@@ -506,7 +507,7 @@
       <div class="te-scan-row" data-ticker="{{ t }}" data-setup="{{ q.setup if q.setup is not none else -1 }}" data-chg="{{ q.chg if q.chg is not none else -999 }}">
         <div class="te-scan-id">
           <div class="te-tk-main">
-            <a class="te-ticker-link" href="{{ url_for('terminal', ticker=t) }}">{{ t }}</a><a class="vz-badge" data-zone-badge="{{ t }}" hidden></a>
+            <a class="te-ticker-link" href="{{ url_for('terminal', ticker=t) }}">{{ t }}</a>
             {% if q.er_days is not none %}<span class="te-er" title="Earnings in {{ q.er_days }} day{{ '' if q.er_days == 1 else 's' }}">ER {{ 'TODAY' if q.er_days == 0 else q.er_days ~ 'D' }}</span>{% endif %}
           </div>
           <div class="te-scan-sub">
@@ -707,8 +708,6 @@
 })();
 </script>
 {{ super() }}
-<script>window.VZ_PRELOAD = {{ (zone_preload or {})|tojson }};</script>
-<script src="{{ url_for('static', filename='js/value_badges.js') }}" defer></script>
 <script>
 (function () {
   // A ticker typed into a section lands back here at #sec-N: bring that

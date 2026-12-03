@@ -86,9 +86,10 @@ def test_list_answers_become_paragraphs():
     assert r["drafts"]["moat"]["evidence"] == "A. B." and r["drafts"]["moat"]["risks"] == "R."
 
 
-def test_fair_price_bar_scale_covers_the_fair_band():
+def test_mcff_links_to_primary_valuation_without_a_second_fair_price():
     panel = open("templates/_mcff_panel.html", encoding="utf-8").read()
-    assert "Math.max(...pts, F.fair * 1.15)" in panel and "Math.min(100, Math.max(0," in panel
+    assert "M.intrinsic" in panel and "Review primary valuation" in panel
+    assert "fairCard" not in panel
     assert "function plain(t)" in panel and "plain(r.evidence)" in panel
 
 

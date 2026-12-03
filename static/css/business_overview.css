@@ -1,0 +1,32 @@
+.business-overview { display: grid; min-width: 0; gap: .55rem; margin-block: .75rem; }
+.business-overview p, .business-overview small { overflow-wrap: anywhere; }
+.business-overview p { margin-block: .2rem .5rem; }
+.business-overview .business-questions {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .65rem;
+  margin-block: .4rem;
+}
+.business-questions article {
+  padding: .9rem;
+  border: 1px solid #2a5068;
+  border-radius: 12px;
+  background: rgba(7, 20, 36, .75);
+}
+.business-questions h3 { margin: 0 0 .5rem; }
+.business-questions ul { margin: .4rem 0; padding-left: 1.15rem; }
+.business-overview small { color: #a6bacf; }
+.business-overview .business-up { color: #6be6b0; }
+.business-overview .business-down { color: #ff9aab; }
+.business-overview a { color: #83dcef; }
+.business-overview details summary { cursor: pointer; padding-block: .55rem; }
+.business-overview details label { display: grid; max-width: 16rem; margin-block: .55rem; gap: .3rem; }
+.business-overview select { color: #e3f0fe; background: #08182a; border: 1px solid #375973; border-radius: 8px; min-height: 44px; font-size: 16px; }
+.business-history-scroll { overflow: auto; }
+.business-history-scroll table { width: 100%; min-width: 530px; border-collapse: collapse; font-size: .9rem; }
+.business-history-scroll th, .business-history-scroll td { padding: .5rem; text-align: right; border-bottom: 1px solid #274154; }
+.business-history-scroll th:first-child { text-align: left; }
+.business-history-scroll small { display: block; }
+@media (max-width: 850px) {
+  .business-overview .business-questions { grid-template-columns: minmax(0, 1fr); }
+}

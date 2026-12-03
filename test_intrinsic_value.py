@@ -32,6 +32,33 @@ def data(rows=None, fund=FUND):
     return research.inputs("FIX", fund, source(rows), None, today=TODAY)
 
 
+def test_one_point_discount_shift_can_move_base_from_premium_to_fair():
+    report = data()
+    baseline = iv.calculate(report, None)["scenarios"]["base"]
+    price = baseline["value"] * 1.12
+    result = iv.calculate(report, price, baseline=iv.calculate(report, None)["defaults"])
+    assert result["scenarios"]["base"]["market_comparison"]["class"] == "Overvalued"
+    alternate = result["discount_zone_changes"][0]
+    assert alternate["discount"] == pytest.approx(baseline["assumptions"]["discount"] - .01)
+    assert alternate["value"] > baseline["value"]
+    assert alternate["zone"] == "Fairly valued"
+    assert iv.calculate(report, None)["discount_zone_changes"] == []
+
+
+def test_business_history_compares_consecutive_years_and_preserves_negative_cash_flow():
+    import business_overview
+
+    out = business_overview.annual({"currency": "USD", "business_history": [
+        {"period_end": "2026-01-30", "revenue": 200, "cfo": 40, "capex": -10, "diluted_shares": 10},
+        {"period_end": "2025-01-30", "revenue": 100, "cfo": 10, "capex": 15, "diluted_shares": 10},
+        {"period_end": "2023-01-30", "revenue": 90, "cfo": None, "capex": 10, "diluted_shares": None},
+    ]})
+    assert out["rows"][1]["per_share"] == -.5
+    assert out["rows"][0]["change"] == pytest.approx({"revenue": 100, "margin": .20, "per_share": 3.5})
+    assert "change" not in out["rows"][1]
+    assert out["rows"][2]["per_share"] is None
+
+
 def test_cash_flow_gordon_and_enterprise_bridge():
     d = data()
     assert not d["missing"]
@@ -139,6 +166,9 @@ def test_earnings_rerating_snapshots_and_assumption_audit(db):
     research.observe(db, "FIX", after, q, release={"event_id": "q3", "pending": False},
                      now=datetime(2026, 12, 1, tzinfo=timezone.utc))
     points = research.history(db, "FIX")
+    cached = research.cached(db, ["FIX"], {"FIX": {"price": 1, "as_of": "2026-11-30"}}, today=TODAY)["FIX"]
+    assert cached["price"] == q["price"]
+    assert [cached[case] for case in ("bear", "value", "bull")] == [points[-1]["values"][case] for case in iv.SCENARIOS]
     output = research.earnings_update(points, [release], quarters(OLD_ENDS) + quarters(cfo=65))
     assert output["change"]["direction"] == "increased"
     assert output["comparison"]["rows"][0]["year_ago"] == 250

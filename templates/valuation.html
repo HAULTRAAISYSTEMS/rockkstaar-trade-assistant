@@ -1,19 +1,17 @@
 {% extends "base.html" %}
-{% from "_elite_navigation.html" import rm_icon with context %}
 {% block title %}{{ ticker ~ ' ' if ticker }}Valuation — Tradestaar Elite{% endblock %}
 {% block workspace_chrome %}{% endblock %}
 {% block body_class %}val-page{% endblock %}
-{% block late_css %}<link rel="stylesheet" href="{{ url_for('static', filename='css/valuation.css') }}">{% endblock %}
+{% block late_css %}<link rel="stylesheet" href="{{ url_for('static', filename='css/business_overview.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/valuation.css') }}">{% endblock %}
 {% block content %}
-<div class="vx" id="valuation" data-api="{{ url_for('wealth.valuation_api', ticker='__T__') }}" data-ticker="{{ ticker }}"
-     data-page="{{ url_for('wealth.valuation_page') }}" data-research="{{ url_for('fundamentals_page') }}">
+<div class="vx" id="valuation" data-api="{{ url_for('wealth.valuation_api', ticker='__T__') }}" data-ticker="{{ ticker }}">
   <header class="vx-head">
     <div>
       <p class="vx-kicker"><span class="vx-dot"></span>Valuation intelligence</p>
       <h1><span data-tk-holder data-f="title">{{ ticker or 'Valuation' }}</span></h1>
-      <p class="vx-sub" data-f="company">What the business is worth, what the price already assumes, and where the zones sit — with every assumption open to change.</p>
+      <p class="vx-sub" data-f="company">Understand the business and see what its cash flows imply.</p>
     </div>
-    <form class="vx-search" data-f="search" role="search">
+    <form class="vx-search" method="get" role="search">
       <label for="vx-ticker">Ticker</label>
       <div><input id="vx-ticker" name="ticker" value="{{ ticker }}" maxlength="10" autocomplete="off" placeholder="e.g. KLAC" spellcheck="false">
         <button class="vx-btn vx-btn--go" type="submit">Value it</button></div>
@@ -24,92 +22,15 @@
   {% if not ticker %}
   <section class="vx-state vx-empty">
     <h2>Pick a company</h2>
-    <p>Type a ticker or tap one of your holdings. The engine prices it three ways (PEG, its own history, discounted cash flow), runs bear / base / bull, and places today's price in one of five zones.</p>
-    <ul class="vx-zone-key">{% for k, label in zones %}<li class="z-{{ k }}"><i></i>{{ label }}</li>{% endfor %}</ul>
+    <p>Type a ticker or tap one of your holdings. Review its business track record, then see one primary valuation with a bear-to-bull range.</p>
   </section>
   {% else %}
   {% include "_intrinsic_workbench.html" %}
-  <details class="vx-panel" data-legacy-valuation><summary>Traditional fair-price comparison</summary>
-  <section class="vx-state" data-state="loading"><div class="vx-skel"></div><p>Pricing {{ ticker }} from its filings and price history…</p></section>
-  <section class="vx-state" data-state="error" hidden><h2>Couldn't value {{ ticker }}</h2><p data-f="error"></p><button type="button" class="vx-btn" data-action="retry">Try again</button></section>
-
-  <div data-state="ready" hidden>
-    <section class="vx-hero">
-      <div class="vx-verdict">
-        <small>Today's zone</small>
-        <b data-f="zone">—</b>
-        <p data-f="headline"></p>
-        <div class="vx-chips">
-          <span data-f="confidence"></span>
-          <span data-f="price-src"></span>
-          <span data-f="edited" hidden>Your assumptions</span>
-        </div>
-      </div>
-      <div class="vx-numbers">
-        <article><small>Price</small><b data-f="price">—</b></article>
-        <article><small>Fair value (base)</small><b data-f="fair">—</b></article>
-        <article><small>Start buying</small><b data-f="start">—</b><span data-f="mos"></span></article>
-        <article><small>5-yr return range</small><b data-f="ret">—</b><span>a year, bear to bull</span></article>
-      </div>
-    </section>
-
-    <section class="vx-panel vx-spectrum-wrap">
-      <header><h2>{{ rm_icon('target') }} Valuation zones</h2><p>The bands move when the fair value or the margin of safety moves. The pin is today's price.</p></header>
-      <div class="vx-spectrum" data-f="spectrum"></div>
-      <p class="vx-change" data-f="change" hidden></p>
-    </section>
-
-    <div class="vx-grid">
-      <section class="vx-panel">
-        <header><h2>{{ rm_icon('route') }} Bear · Base · Bull</h2><p>Growth, the required return and the exit multiple move together. Returns assume the price closes the gap over five years while the value compounds at the required return — an estimate, not a forecast.</p></header>
-        <div class="vx-scen" data-f="scenarios"></div>
-      </section>
-      <section class="vx-panel">
-        <header><h2>{{ rm_icon('flask') }} Reverse DCF</h2><p>Instead of asking what the company is worth, ask what growth today's price already needs.</p></header>
-        <div class="vx-rev" data-f="reverse"></div>
-      </section>
-    </div>
-
-    <section class="vx-panel vx-lab">
-      <header><h2>{{ rm_icon('pen') }} Assumptions lab</h2><p>Change any input. Everything above re-prices. The saved zone history only follows the default assumptions, so experimenting never rewrites it.</p></header>
-      <form class="vx-sliders" data-f="lab">
-        <label><span>Starting growth <b data-out="growth"></b></span><input type="range" name="growth" min="-10" max="40" step="0.5"><small>Fades in a straight line to the terminal rate.</small></label>
-        <label><span>Required return <b data-out="discount"></b></span><input type="range" name="discount" min="6" max="16" step="0.25"><small>What you need to earn a year. Higher = lower value.</small></label>
-        <label><span>Terminal growth <b data-out="terminal"></b></span><input type="range" name="terminal" min="0" max="4" step="0.25"><small>Growth forever after the forecast. Keep it near inflation.</small></label>
-        <label><span>Forecast years <b data-out="years"></b></span><input type="range" name="years" min="5" max="15" step="1"><small>How long the fade takes.</small></label>
-        <div class="vx-lab-actions"><button type="button" class="vx-btn" data-action="reset">Reset to defaults</button><span data-f="lab-note"></span></div>
-      </form>
-    </section>
-
-    <div class="vx-grid">
-      <section class="vx-panel">
-        <header><h2>{{ rm_icon('checks') }} Methods</h2><p>The base fair value is the median of the methods that fit this company.</p></header>
-        <div class="vx-methods" data-f="methods"></div>
-        <p class="vx-note" data-f="profile" hidden></p>
-      </section>
-      <section class="vx-panel">
-        <header><h2>{{ rm_icon('bars') }} Multiples vs its own history</h2><p>The bar is the company's fiscal-year range; the dot is today.</p></header>
-        <div class="vx-mult" data-f="multiples"></div>
-      </section>
-    </div>
-
-    <div class="vx-grid">
-      <section class="vx-panel">
-        <header><h2>{{ rm_icon('shield') }} Quality is not price</h2><p data-f="quality-line"></p></header>
-        <ul class="vx-rules" data-f="principles"></ul>
-      </section>
-      <section class="vx-panel">
-        <header><h2>{{ rm_icon('grid') }} Competitors</h2><p data-f="peers"></p></header>
-        <a class="vx-btn" data-f="research-link" href="#">Open Company Research →</a> <a class="vx-btn" href="{{ url_for('wealth.committee_page', ticker=ticker) }}">Ask the Investment Committee →</a>
-      </section>
-    </div>
-    <p class="vx-foot">Estimates from filed financials and price history. Not investment advice. <span data-f="asof"></span></p>
-  </div>
-  </details>
   {% endif %}
 </div>
 {% endblock %}
 {% block scripts %}
+<script defer src="{{ url_for('static', filename='js/business_overview.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/valuation.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/intrinsic_value.js') }}"></script>
 {% endblock %}

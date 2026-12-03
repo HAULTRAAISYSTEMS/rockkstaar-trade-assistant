@@ -41,7 +41,7 @@
     const d = await WA.api('/api/wealth/mcff/' + encodeURIComponent(T));
     AI = !!d.ai_available;
     if (!d.ok) { root.innerHTML = '<section class="wa-card"><p class="wa-msg err">' + WA.esc(d.error || 'Could not load.') + '</p></section>'; return; }
-    M = d; render(); autoDraft(false, false, true); loadBudget(); if (!FAIR) loadFair();
+    M = d; render(); autoDraft(false, false, true); loadBudget();
   }
   // AI fills every gate you have not scored yet. Shown as a draft; it counts
   // only after you press Confirm.
@@ -210,43 +210,6 @@
       '<p class="wa-note">' + (f.sources || []).map(s => s.url ? '<a href="' + WA.esc(s.url) + '">' + WA.esc(s.label) + '</a>' : WA.esc(s.label)).join(' · ') + '</p>' +
       intrinsicEvidence('financials') + '<p class="wa-note">Score = the Fundamentals Engine scorecard percentage ÷ 10. Any red flag fails the gate.</p></section>';
   }
-  let FAIR = null;
-  async function loadFair() {
-    const d = await WA.api('/api/wealth/mcff/' + encodeURIComponent(T) + '/fair', 'GET');
-    FAIR = d.ok ? (d.fair_price || {available: false, note: 'Not available.'}) : {available: false, note: d.error || 'Fair price unavailable.'};
-    const el = root.querySelector('[data-fair]');
-    if (el) el.outerHTML = fairCard();
-    const gb = root.querySelector('[data-scen-guide-body]');
-    if (gb) gb.innerHTML = scenGuide();
-  }
-  function fairCard() {
-    const F = FAIR;
-    if (!F) return '<section class="wa-card fp fp-na" data-fair><h2>Fair Price <small>preview</small></h2><p class="wa-note"><span class="wa-ai-busy">Calculating — four valuation methods…</span></p></section>';
-    if (!F.available) return '<section class="wa-card fp fp-na" data-fair><h2>Fair Price <small>preview</small></h2><p class="wa-note">' + WA.esc(F.note || 'Not available.') + '</p></section>';
-    const tone = {'TOO EXPENSIVE': 'neg', 'STRETCHED': 'warn', 'FAIR': 'fair', 'BUY ZONE': 'pos', 'DEEP VALUE': 'pos'}[F.verdict] || 'fair';
-    const L = F.ladder, px = F.price;
-    const pts = [L.load, L.add, L.start, F.fair, px].filter(v => v != null);
-    // The scale must include the end of the "fair" band (fair × 1.15), or that band runs off the card.
-    const lo = Math.min(...pts) * 0.9, hi = Math.max(...pts, F.fair * 1.15) * 1.06, at = v => Math.min(100, Math.max(0, (v - lo) / (hi - lo) * 100)).toFixed(1);
-    const bar = '<div class="fp-bar"><span class="fp-seg fp-seg--load" style="left:0;width:' + at(L.load) + '%"></span>' +
-      '<span class="fp-seg fp-seg--buy" style="left:' + at(L.load) + '%;width:' + (at(L.start) - at(L.load)) + '%"></span>' +
-      '<span class="fp-seg fp-seg--fair" style="left:' + at(L.start) + '%;width:' + (at(F.fair * 1.15) - at(L.start)) + '%"></span>' +
-      '<span class="fp-seg fp-seg--rich" style="left:' + at(F.fair * 1.15) + '%;right:0"></span>' +
-      [['Load', L.load], ['Add', L.add], ['Start', L.start], ['Fair', F.fair]].map(([k, v]) => '<i class="fp-tick" style="left:' + at(v) + '%"><em>' + k + '<br>' + WA.money(v) + '</em></i>').join('') +
-      (px ? '<b class="fp-now" style="left:' + at(px) + '%"><em>Now ' + WA.money(px) + '</em></b>' : '') + '</div>';
-    const old = F.old_zone || {};
-    return '<section class="wa-card fp fp-' + tone + '" data-fair><div class="fp-head"><h2>Fair Price <small>preview · four methods</small></h2>' +
-      '<span class="fp-verdict fp-' + tone + '">' + WA.esc(F.verdict || '—') + '</span>' +
-      '<a class="wa-btn fp-open" href="{{ url_for('wealth.valuation_page') }}?ticker=' + encodeURIComponent(T) + '">Open Valuation lab →</a></div>' +
-      '<p class="fp-line">' + WA.esc(F.line || '') + '</p>' + bar +
-      '<div class="fp-ladder"><div><small>Start buying</small><b>' + L.start_fmt + '</b></div><div><small>Add</small><b>' + L.add_fmt + '</b></div><div><small>Load</small><b>' + L.load_fmt + '</b></div><div><small>Fair price</small><b>' + F.fair_fmt + '</b><small>confidence ' + F.confidence + '</small></div></div>' +
-      '<div class="fp-checks">' + (F.checks || []).map(c => '<span class="fp-chip fp-' + c.tone + '"><small>' + WA.esc(c.label) + '</small>' + WA.esc(c.value) + '</span>').join('') + '</div>' +
-      '<details class="fp-how"><summary>How each method priced it</summary><table class="wa-table"><tbody>' +
-      F.methods.map(m => '<tr><td><b>' + WA.esc(m.label) + '</b></td><td>' + m.value_fmt + '</td><td class="' + WA.tone(m.vs_price) + '">' + (m.vs_price != null ? (m.vs_price * 100).toFixed(0) + '% vs price' : '') + '</td><td class="wa-note">' + WA.esc(m.how) + '</td></tr>').join('') +
-      '</tbody></table><p class="wa-note">Fair = the middle of the methods. Margin of safety ' + WA.esc(F.margin_why) + '. ' + (F.basis_note ? WA.esc(F.basis_note) + ' ' : '') +
-      (old.accum_top ? 'Current app zone for comparison: accumulate up to ' + WA.money(old.accum_top) + ', load under ' + WA.money(old.load_top) + '. ' : '') +
-      'Preview only — the buy/hold status above still uses the current zone until you switch.</p></details></section>';
-  }
   // ── M.C.F.F. 2.0: alerts, reassessment, score history, thesis checks ──
   const GL = {moat: 'Moat', ceo: 'CEO', financials: 'Financials', future: 'Future'};
   const STC = {'BUY ZONE': 'buy', 'HOLD': 'hold', 'DO NOT BUY': 'dont', 'INSUFFICIENT EVIDENCE': 'insuf'};
@@ -321,13 +284,12 @@
       (AI ? '<div class="wa-ai-run"><select class="wa-input" data-depth title="Quick uses Claude Haiku; Deep uses Claude Sonnet"><option value="quick">Quick · Haiku</option><option value="deep">Deep · Sonnet</option></select>' +
         '<button type="button" class="wa-btn" data-research>✦ Run AI research</button><span class="wa-note" data-budget></span></div>' : '') +
       (ev.draft_preview ? '<button type="button" class="wa-btn is-gold" data-confirm-all=\'' + JSON.stringify(ev.draft_preview.gates) + '\'>Confirm ' + ev.draft_preview.gates.length + ' draft' + (ev.draft_preview.gates.length > 1 ? 's' : '') + ' → ' + WA.esc(ev.draft_preview.status) + '</button>' : '') + '</div>';
-    h += fairCard();
     h += v2Card();
     const V = M.intrinsic;
     h += '<section class="wa-card"><h2>Intrinsic valuation</h2><p class="wa-note">Company quality comes from the four gates below. '
-      + (V && V.value != null ? 'The DCF base case estimates ' + WA.money(V.value) + ' per share · ' + WA.esc(V.class || 'Price comparison pending') + '. '
+      + (V && V.value != null ? WA.esc(V.method_label) + ' base estimate ' + WA.money(V.value) + ' per share · ' + WA.esc(V.class || 'Price comparison pending') + '. '
         : 'Open the DCF workbench to view the latest valuation inputs. ')
-      + '<a href="' + WA.esc(valuationLink) + '">Review intrinsic value →</a></p></section>';
+      + '<a href="' + WA.esc(valuationLink) + '">Review primary valuation →</a></p></section>';
     h += '<form id="mf"><div class="wa-gates">' + judged('moat', 1) + judged('ceo', 2) + fin() + judged('future', 4) + '</div>';
     h += '<div class="wa-two" style="margin-top:12px"><section class="wa-card"><h2>Buy zone <small>yours overrides the app\'s value zone</small></h2>' +
       '<div class="wa-form" style="grid-template-columns:1fr 1fr"><label>Buy up to<input name="buy_high" inputmode="decimal" value="' + (r.buy_high || '') + '" placeholder="e.g. 130"></label><label>Floor (re-check below)<input name="buy_low" inputmode="decimal" value="' + (r.buy_low || '') + '" placeholder="optional"></label></div>' +
@@ -337,7 +299,7 @@
     h += '<section class="wa-card wa-scen" data-scen><h2>Scenarios <small><span data-scen-years>' + A.years + '</span> years · your assumptions · <span class="wa-scen-msg" data-scen-msg></span></small></h2><div class="wa-scroll"><table class="wa-table wa-scen-t"><thead><tr><th>Case</th><th title="EPS growth per year, %">Growth %/yr</th><th>Exit P/E</th><th>In <span data-scen-years>' + A.years + '</span>y</th><th>Per yr</th></tr></thead><tbody>' +
       M.scenarios.map(s => '<tr data-case="' + s.case + '"><td class="wa-scen-case">' + s.case.charAt(0).toUpperCase() + s.case.slice(1) + '</td><td><input class="wa-input" name="g_' + s.case + '" value="' + fmtPct(A.growth[s.case]) + '" inputmode="decimal"></td><td><input class="wa-input" name="pe_' + s.case + '" value="' + (A.exit_pe[s.case] ?? '') + '" inputmode="decimal"></td><td data-scen-target>' + (s.price_target ? WA.money(s.price_target) : '<span class="muted">needs ' + (s.missing || []).join(', ') + '</span>') + '</td><td data-scen-annual class="' + WA.tone(s.annual_return_pct) + '">' + WA.pct(s.annual_return_pct) + '</td></tr>').join('') +
       '</tbody></table></div><div class="wa-form wa-scen-years" style="margin-top:8px"><label>Years<input name="years" type="number" min="1" max="20" step="1" value="' + A.years + '" inputmode="numeric"></label>' +
-      [3, 5, 10, 15].map(n => '<button type="button" class="wa-chip" data-years="' + n + '">' + n + 'y</button>').join('') +
+      [5, 10, 15, 20].map(n => '<button type="button" class="wa-chip" data-years="' + n + '">' + n + 'y</button>').join('') +
       '<button type="button" class="wa-chip wa-chip--ghost" data-scen-reset title="Replace all six numbers with the starting points for this many years">↺ Starting points</button></div>' +
       '<details class="wa-scen-guide" data-scen-guide' + (localStorage.getItem('mcffGuide') === 'open' ? ' open' : '') + '><summary>How to pick your numbers</summary><div data-scen-guide-body>' + scenGuide() + '</div></details>' +
       '<p class="wa-note">Price in N years = EPS now × (1 + growth)<sup>N</sup> × exit P/E. EPS now = price ÷ trailing P/E (' + (M.pe ? (+M.pe).toFixed(1) + '×' : 'not available') + '). Blank fields use the starting points: ' + WA.esc(M.defaults.derived_from) + ' These are assumptions, not forecasts.</p></section></div>';
@@ -391,7 +353,7 @@
   }
   // Anchors for the six numbers, from this company's own data.
   function scenGuide() {
-    const D = M.defaults || {}, H = D.history || {}, L = D.latest || {}, A = (FAIR && FAIR.anchors) || {};
+    const D = M.defaults || {}, H = D.history || {}, L = D.latest || {};
     const p = v => v == null ? '—' : (v >= 0 ? '+' : '') + (v * 100).toFixed(0) + '%';
     const yrs = n => n ? ' over ' + n + ' yrs' : '';
     const lines = [];
@@ -399,12 +361,9 @@
       '<li><b>Where it is now:</b> revenue ' + p(L.revenue) + ' last year, ' + p((H.revenue || {}).cagr) + '/yr' + yrs((H.revenue || {}).years) +
       '; earnings ' + p(L.net_income) + ' last year, ' + p((H.net_income || {}).cagr) + '/yr' + yrs((H.net_income || {}).years) + '.</li>' +
       (D.pace != null ? '<li><b>Today\'s pace the app starts from:</b> ' + p(D.pace) + '/yr.</li>' : '') +
-      (A.implied_growth != null ? '<li><b>What today\'s price already assumes:</b> about ' + p(A.implied_growth) + '/yr. If your Base is lower than this, the stock is priced for more than you expect.</li>' : '') +
       '<li><b>Rule of thumb:</b> 3–5 years — close to the recent pace. 10+ years — about half of it, because growth slows as a company gets bigger. Whole-market earnings grow about 6–8% a year; few companies beat 15%/yr for a decade.</li></ul>');
-    const ph = A.pe_hist;
     lines.push('<h4>Exit P/E — what the market pays at the end</h4><ul>' +
-      '<li><b>Today:</b> ' + (M.pe ? (+M.pe).toFixed(1) + '×' : 'not available') + '.' +
-      (ph && ph.low != null ? ' Its own ' + (ph.years ? ph.years + '-year ' : '') + 'range: ' + ph.low.toFixed(1) + '×–' + ph.high.toFixed(1) + '× (middle ' + ph.median.toFixed(1) + '×).' : '') + '</li>' +
+      '<li><b>Today:</b> ' + (M.pe ? (+M.pe).toFixed(1) + '×' : 'not available') + '.</li>' +
       '<li><b>Typical:</b> whole market about 20×; great mature companies 25–30×; slow growers 12–18×.</li>' +
       '<li><b>Rule of thumb:</b> at the end of your horizon, pay about 14 + 1.5 × the growth left (6% growth → ~23×). Using today\'s P/E 10 years out assumes it is still a fast grower then.</li></ul>');
     lines.push('<h4>Reading the result</h4><ul><li>Per yr is your yearly return if you buy at today\'s price and that case happens. ' +

@@ -163,6 +163,23 @@ def classify(price, value, z):
             ]}
 
 
+def discount_zone_changes(data, assumptions, price, bands, base_value):
+    """Keep all assumptions fixed except for a one-point discount-rate move."""
+    baseline = classify(price, base_value, bands)["class"]
+    if baseline is None:
+        return []
+    changes = []
+    for offset in (-.01, .01):
+        rate = assumptions["discount"] + offset
+        if not .025 <= rate <= .40 or rate - assumptions["terminal"] < .005 - 1e-10:
+            continue
+        value = project(data, {**assumptions, "discount": rate})["value"]
+        zone = classify(price, value, bands)["class"]
+        if zone and zone != baseline:
+            changes.append({"discount": rate, "value": value, "zone": zone})
+    return changes
+
+
 def project(data, s):
     """Enterprise FCFF, clean-surplus residual income, or common dividend DDM."""
     method = data["method"]
@@ -251,4 +268,5 @@ def calculate(data, price, *, assumptions=None, zone_settings=None, baseline=Non
     return {"available": base["value"] is not None, "method": data["method"],
             "scenarios": estimates, "defaults": baseline, "capital_cost": costs,
             "zones": bands, "sensitivity": {"terminal": terminal_rates, "rows": sensitivity},
+            "discount_zone_changes": discount_zone_changes(data, s, price, bands, base["value"]),
             "reverse_growth": reverse(price, data, s)}
