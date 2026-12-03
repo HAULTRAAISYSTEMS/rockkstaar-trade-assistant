@@ -33,8 +33,20 @@
 }
 
 .business-disclosure > summary { cursor: pointer; font-weight: 700; min-height: 44px; align-content: center; }
-.business-disclosure > summary::marker,
-.business-overview summary::marker { color: #83dcef; }
+:is(.iv-card, .business-disclosure, .business-overview details) > summary { list-style: none; }
+:is(.iv-card, .business-disclosure, .business-overview details) > summary::-webkit-details-marker { display: none; }
+:is(.iv-card, .business-disclosure, .business-overview details) > summary::before {
+  content: "";
+  display: inline-block;
+  width: .42em;
+  height: .42em;
+  margin-inline: .14em .65em;
+  border-block-start: 2px solid #83dcef;
+  border-inline-end: 2px solid #83dcef;
+  vertical-align: .13em;
+  transform: rotate(45deg);
+}
+:is(.iv-card, .business-disclosure, .business-overview details)[open] > summary::before { transform: rotate(135deg); }
 .business-disclosure > summary:focus-visible,
 .business-overview summary:focus-visible { outline: 2px solid #83dcef; outline-offset: 3px; }
 .business-disclosure > .vx-btn { margin-top: .35rem; }

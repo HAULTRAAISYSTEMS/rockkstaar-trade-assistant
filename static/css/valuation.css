@@ -29,7 +29,7 @@
 .iv-card summary{cursor:pointer;font-weight:700;min-height:30px}.iv-card summary:focus-visible,.iv button:focus-visible,.iv select:focus-visible,.iv input:focus-visible{outline:2px solid var(--iv-teal);outline-offset:3px}
 .iv-hero{display:grid;grid-template-columns:1fr 1fr 1fr;gap:1rem;border-top:2px solid var(--iv-teal);background:radial-gradient(ellipse at 15% 0%,rgba(18,111,114,.32),transparent 55%),#0a1a2a}
 .iv-hero>div{min-width:0}.iv-hero span{font-size:.8rem;color:var(--iv-muted)}.iv-hero strong,.iv-number{display:block;font-size:clamp(1.1rem,2.9vw,2.15rem);font-variant-numeric:tabular-nums;color:var(--iv-teal)}
-.iv-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);gap:12px}.iv-scenarios{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.iv-grid{display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr);align-items:start;gap:12px}.iv-scenarios{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .iv-scenarios article{background:rgba(7,20,36,.85);border:1px solid #2a5068;border-top:2px solid var(--iv-gold);border-radius:12px;padding:9px;min-width:0}
 .iv-scenarios article:nth-child(2){border-top-color:var(--iv-blue)}.iv-scenarios article:nth-child(3){border-top-color:var(--iv-teal)}.iv-scenarios strong{display:block;font-size:clamp(.96rem,2vw,1.45rem)}
 .iv details form{margin-top:.65rem}.iv fieldset{border:1px solid #2a5068;border-radius:12px;margin:0 0 .65rem;padding:10px;min-width:0}
