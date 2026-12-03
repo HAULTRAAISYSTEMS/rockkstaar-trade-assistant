@@ -79,8 +79,8 @@
   function enhance(root) {
     Array.prototype.forEach.call((root || document).querySelectorAll('.fundamentals-shell .metric-row'), function (row) {
       if (row.__fa) return; row.__fa = true;
-      var data = row.querySelector('.metric-data'), valEl = row.querySelector('.metric-value'), lab = row.querySelector('.metric-label');
-      if (!data || !valEl || !lab) return;
+      var top = row.querySelector('.metric-top'), valEl = row.querySelector('.metric-value'), lab = row.querySelector('.metric-label');
+      if (!top || !valEl || !lab) return;
       var tone = row.classList.contains('is-pass') ? 'pass' : row.classList.contains('is-fail') ? 'fail' : row.classList.contains('is-partial') ? 'partial' : 'none';
       var work = row.querySelector('.metric-working'), html = '';
       var s = work && series(work.textContent);
@@ -89,7 +89,7 @@
         var labelText = (lab.firstChild && lab.firstChild.nodeType === 3 ? lab.firstChild.textContent : lab.textContent) || '';
         html = gauge(labelText, valEl.textContent, tone);
       }
-      if (html) valEl.insertAdjacentHTML('beforebegin', html);
+      if (html) top.insertAdjacentHTML('afterend', '<div class="metric-visual">' + html + '</div>');
     });
   }
 

@@ -104,8 +104,8 @@
 /* ── Intel row ────────────────────────────────────────────────────── */
 .cmd27 .cmd27-now { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 14px; margin: 0; }
 .cmd27 .cmd27-now .cc-col-main, .cmd27 .cmd27-now .cc-col-side { min-width: 0; margin: 0; padding: 0; }
-.cmd27-intel { display: grid; grid-template-columns: 1.15fr 1fr 1fr 1fr; gap: 14px; }
-.cmd27-card { display: flex; flex-direction: column; gap: 10px; min-height: 300px; }
+.cmd27-intel { display: grid; grid-template-columns: minmax(0, 1.15fr) repeat(3, minmax(0, 1fr)); align-items: start; gap: 14px; }
+.cmd27-card { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
 .cmd27-card__head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .cmd27-card__head h2 { margin: 0; font-size: 17px; font-weight: 800; display: flex; align-items: center; gap: 8px; color: var(--c-txt); }
 .cmd27-card__head h2 > span { color: var(--c-cy); }

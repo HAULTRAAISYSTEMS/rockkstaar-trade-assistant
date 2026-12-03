@@ -5,6 +5,7 @@
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: .65rem;
+  align-items: start;
   margin-block: .4rem;
 }
 .business-questions article {
@@ -30,3 +31,12 @@
 @media (max-width: 850px) {
   .business-overview .business-questions { grid-template-columns: minmax(0, 1fr); }
 }
+
+.business-disclosure > summary { cursor: pointer; font-weight: 700; min-height: 44px; align-content: center; }
+.business-disclosure > summary::marker,
+.business-overview summary::marker { color: #83dcef; }
+.business-disclosure > summary:focus-visible,
+.business-overview summary:focus-visible { outline: 2px solid #83dcef; outline-offset: 3px; }
+.business-disclosure > .vx-btn { margin-top: .35rem; }
+.business-questions details summary { color: #83dcef; min-height: 44px; align-content: center; }
+.business-questions h4 { font-size: 1em; margin: .8rem 0 .25rem; }
