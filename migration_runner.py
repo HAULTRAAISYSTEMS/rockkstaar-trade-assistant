@@ -24,6 +24,7 @@ MIGRATIONS = (
     "migrations.m0013_earnings_scanner",
     "migrations.m0014_intel_hub",
     "migrations.m0015_intrinsic_value",
+    "migrations.m0016_login_failure_lookup",
 )
 
 

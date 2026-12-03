@@ -114,3 +114,38 @@ def test_a_hung_token_refresh_never_blocks_sign_in():
     js = (Path(__file__).parent / "static/js/csrf.js").read_text(encoding="utf-8")
     assert "var SYNC_WAIT_MS = 4000;" in js and "Promise.race([req, giveUp])" in js
     assert "ctl.abort()" in js and "form.__csrfSyncing" in js
+
+
+def test_a_signin_database_timeout_has_a_retry_message(csrf_on, monkeypatch):
+    import database
+
+    form = web_app.app.test_client()
+    token = form.get("/api/csrf-token").get_json()["token"]
+
+    def timed_out():
+        raise TimeoutError("database not responding")
+
+    monkeypatch.setattr(database, "get_db", timed_out)
+    response = form.post("/login", data={"csrf_token": token, "username": "example", "password": "password",
+                                         "next": "/wealth"})
+    assert response.status_code == 503
+    assert "Sign-in is temporarily unavailable" in response.get_data(as_text=True)
+    assert 'value="/wealth"' in response.get_data(as_text=True)
+    with form.session_transaction() as sess:
+        assert "user_id" not in sess
+
+
+def test_empty_signin_returns_validation_before_opening_a_database(csrf_on, monkeypatch):
+    import database
+
+    monkeypatch.setenv("ALLOW_REGISTRATION", "0")
+    form = web_app.app.test_client()
+    token = form.get("/api/csrf-token").get_json()["token"]
+
+    def unexpected_database_call():
+        pytest.fail("Empty credentials should not reach the database")
+
+    monkeypatch.setattr(database, "get_db", unexpected_database_call)
+    response = form.post("/login", data={"csrf_token": token, "next": "/wealth"})
+    assert response.status_code == 400
+    assert "Enter your username and password" in response.get_data(as_text=True)

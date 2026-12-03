@@ -313,6 +313,11 @@ _PG_OPTIONS = os.environ.get(
 )
 
 
+def _is_signin_request() -> bool:
+    from flask import has_request_context, request
+    return has_request_context() and request.method == "POST" and request.path in ("/login", "/login/verify")
+
+
 def _new_conn(shared: bool = False) -> _Conn:
     if _USE_POSTGRES and psycopg2 is not None:
         try:
@@ -321,7 +326,9 @@ def _new_conn(shared: bool = False) -> _Conn:
             # fetch) is closed after 3 min and its locks released; anyone
             # waiting on a lock gives up after 30 s instead of forever; and
             # no single query runs longer than 2 min.
-            conn = psycopg2.connect(_DATABASE_URL, connect_timeout=10, options=_PG_OPTIONS)
+            signin = _is_signin_request()
+            options = _PG_OPTIONS + " -c lock_timeout=1500 -c statement_timeout=4000" if signin else _PG_OPTIONS
+            conn = psycopg2.connect(_DATABASE_URL, connect_timeout=4 if signin else 10, options=options)
             return _Conn(conn, shared=shared)
         except Exception as exc:
             logger.error("DB  PostgreSQL connection failed: %s", exc)
@@ -356,7 +363,10 @@ def ensure_schema(conn, name: str, objects: list, create) -> None:
         return
     if name in _SCHEMA_READY:
         return
-    with _SCHEMA_LOCK:
+    locked = _SCHEMA_LOCK.acquire(timeout=1.5) if _is_signin_request() else _SCHEMA_LOCK.acquire()
+    if not locked:
+        raise TimeoutError("Timed out waiting for database schema check during sign-in")
+    try:
         if name in _SCHEMA_READY:
             return
         own = _new_conn()
@@ -369,6 +379,8 @@ def ensure_schema(conn, name: str, objects: list, create) -> None:
         finally:
             own.close()
         _SCHEMA_READY.add(name)
+    finally:
+        _SCHEMA_LOCK.release()
 
 
 def get_db() -> _Conn:
