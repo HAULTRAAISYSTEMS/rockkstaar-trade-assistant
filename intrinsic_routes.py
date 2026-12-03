@@ -208,6 +208,9 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
             model = {**model, **research.result(model["inputs"], model["quote"], zones=research.zone_settings(user),
                                                 baseline=model["defaults"], costs=model["capital_cost"],
                                                 release_pending=update["financials_pending"])}
+            quote = model["quote"]
+            check = research.cash_flow_cross_check(ticker, model["inputs"], bars,
+                                                   quote["price"] if quote["current"] else None, _today())
             # Use the actual current quote on the default screen. Edits pin the
             # underlying factual snapshot and pass through its associated quote.
             mcff = mcff_for(user, ticker, fair=False)
@@ -229,7 +232,7 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
                         "history": business_overview.annual(fund),
                         "notes": business_overview.notes(mcff.get("research"), mcff.get("drafts"))}
             return jsonify(ok=True, model=model, earnings=update, thesis=thesis, mcff=qualification(qual),
-                           business=business,
+                           business=business, cash_flow_cross_check=check,
                            history=snapshots, chart=_chart(bars, points, rels, model["inputs"]["shares"]),
                            refreshing_financials=bool(q.get("valuation_refresh_pending")),
                            revision=revision, analyst=analyst,

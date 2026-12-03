@@ -5,6 +5,7 @@ from datetime import datetime, timedelta, timezone
 import json
 import logging
 import re
+from statistics import median, quantiles
 
 import business_type
 import intel_hub as hub
@@ -123,6 +124,86 @@ def _cover_share_basis(ticker, row, bars, today):
             "source": "SEC filing cover page" + (" · adjusted for subsequent reported splits" if adjusted else "")}
 
 
+def _fiscal_cycle(fund, as_of):
+    """Use the newest consecutive, comparable SEC annual cash-flow statements."""
+    end = iv.day(as_of)
+    sample = []
+    for row in fund.get("business_history") or []:
+        date = iv.day(row.get("period_end"))
+        rev = iv.positive(row.get("revenue"))
+        cfo, capex = iv.number(row.get("cfo")), iv.number(row.get("capex"))
+        if not date or not end or date > end or not rev or cfo is None or capex is None:
+            continue
+        if sample and not 330 <= (iv.day(sample[-1]["date"]) - date).days <= 400:
+            break
+        fcf = cfo - abs(capex)
+        sample.append({"date": date.isoformat(), "revenue": rev, "fcf": fcf, "margin": fcf / rev,
+                       "shares": iv.positive(row.get("diluted_shares"))})
+        if len(sample) == 7:
+            break
+    if len(sample) < 4 or (end - iv.day(sample[0]["date"])).days > 460:
+        return None
+    growth = [new["revenue"] / old["revenue"] - 1 for new, old in zip(sample, sample[1:])]
+    return {"years": sample, "growth": quantiles(growth, n=4, method="inclusive"),
+            "cash_margin": quantiles([r["margin"] for r in sample], n=4, method="inclusive")}
+
+
+def _sales_mix(fund, today):
+    mix = fund.get("sales_mix") or {}
+    rows = mix.get("history") or []
+    if len(rows) < 3 or not iv.recent(rows[0]["period_end"], today, 460):
+        return None
+    dates = [iv.day(row["period_end"]) for row in rows[:3]]
+    if not all(dates) or not all(330 <= (a - b).days <= 400 for a, b in zip(dates, dates[1:])):
+        return None
+    recent, _, first = rows[:3]
+    rates = {key: (recent[key] / first[key])**.5 - 1 for key in ("product", "services")}
+    return {"period_end": recent["period_end"], "filed": mix["filed"], "source": mix["source"], "reported": recent,
+            "service_share": recent["services"] / (recent["services"] + recent["product"]),
+            "historical_growth": rates, "history": rows[:3]}
+
+
+def cash_flow_cross_check(ticker, data, bars, price, today):
+    """Apply the issuer's median fiscal year-end P/FCF to typical annual FCF."""
+    from data_fetcher import _yahoo_sym
+    from valuation_history import close_on_or_before
+
+    bars = bars or {}
+    cycle = data.get("cycle") or {}
+    sample = cycle.get("years") or []
+    if (data["method"] != "fcff" or data["missing"] or not sample or data["share_source"] is None
+            or bars.get("intrinsic_source") != "Yahoo" or bars.get("data_granularity") != "1d"
+            or bars.get("symbol") != _yahoo_sym(ticker) or bars.get("currency") != "USD"
+            or not isinstance(bars.get("splits"), list)):
+        return None
+    # All annual diluted counts come from one filing. Skip the comparison
+    # if the current quote share basis has moved substantially since then.
+    latest_shares = sample[0]["shares"]
+    if not latest_shares or not .75 <= data["shares"] / latest_shares <= 1.25:
+        return None
+    def split_day(event):
+        stamp = iv.positive(event.get("date"))
+        return datetime.fromtimestamp(stamp, timezone.utc).date() if stamp and stamp < 4_000_000_000 else None
+
+    splits = [split_day(event) for event in bars["splits"]]
+    if None in splits or any(iv.day(sample[0]["date"]) < split <= today for split in splits):
+        return None
+    observations = []
+    for row in sample:
+        close = iv.positive(close_on_or_before(bars, (iv.day(row["date"]) + timedelta(days=1)).isoformat()))
+        if close and row["shares"] and .75 <= row["shares"] / latest_shares <= 1.25 and row["fcf"] > 0:
+            observations.append({"date": row["date"], "multiple": close * row["shares"] / row["fcf"]})
+    normalized = cycle["cash_margin"][1] * data["revenue"]
+    if len(observations) < 3 or normalized <= 0:
+        return None
+    multiples = [r["multiple"] for r in observations]
+    typical = median(multiples)
+    return {"value": typical * normalized / data["shares"], "normalized_fcf": normalized,
+            "margin": cycle["cash_margin"][1], "multiple": typical, "low": min(multiples), "high": max(multiples),
+            "current_multiple": price * data["shares"] / normalized if iv.positive(price) else None,
+            "observations": observations}
+
+
 def inputs(ticker, fund, quarters, release, *, today, bars=None):
     fund, quarters, release = fund or {}, quarters or {}, release or {}
     capital = fund.get("capital") or {}
@@ -217,7 +298,12 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
         growths.insert(0, latest_revenue_growth)
     if (method == "fcff" and not growths) or (method in ("ddm", "residual_income") and equity_growth is None):
         notes.append("No comparable historical growth observations. Starting forecasts use a 3% reference assumption before scenario adjustments.")
+    cycle = _fiscal_cycle(fund, end) if method == "fcff" and currency == "USD" and fund.get("currency") == "USD" else None
+    mix = _sales_mix(fund, today) if cycle else None
     return {"method": method, "method_label": METHOD_NAMES[method], "currency": currency,
+            "cycle": cycle, "sales_mix": mix, "fcff": levered_adjustment,
+            "after_tax_interest": interest * (1 - tax) if interest is not None else None,
+            "filing_url": latest.get("url") if latest.get("source") == "SEC XBRL" else None,
             "period_end": end, "filed": latest.get("filed"), "shares": shares,
             "share_source": cover["source"] if cover else ("Finnhub shares outstanding" if shares else None),
             "share_fetched_at": fund.get("valuation_fetched_at") if shares and not cover else None,
@@ -305,7 +391,8 @@ def record(conn, ticker, model, *, release=None, now=None):
     control = {k: data[k] for k in ("method", "period_end", "filed", "revenue", "fcf", "initial_margin",
                                     "debt", "cash", "shares", "tax_rate", "beta", "earnings", "equity",
                                     "dividends", "guide_growth", "revenue_growths", "equity_growths")}
-    evidence = hub.digest([iv.VERSION, control, data["missing"], release.get("event_id"), release.get("pending")])
+    evidence = hub.digest([iv.VERSION, control, data.get("cycle"), data.get("sales_mix"), data["missing"],
+                           release.get("event_id"), release.get("pending")])
     market_evidence = (bool(model["capital_cost"]["market_equity"]), bool(data.get("risk_free")))
     key = hub.digest([evidence, market_evidence])
     point = {"version": iv.VERSION, "period_end": data["period_end"], "method": model["method"],
@@ -345,8 +432,9 @@ def change(before, after):
     fields = ("revenue", "initial_margin", "fcf", "cash", "debt", "shares", "earnings", "equity", "dividends")
     inputs_changed = [{"field": k, "before": before["inputs"].get(k), "after": after["inputs"].get(k)}
                       for k in fields if before["inputs"].get(k) != after["inputs"].get(k)]
-    assumptions = [{"field": k, "before": v, "after": after["assumptions"]["base"][k]}
-                   for k, v in before["assumptions"]["base"].items() if v != after["assumptions"]["base"][k]]
+    old_model, new_model = before["assumptions"]["base"], after["assumptions"]["base"]
+    assumptions = [{"field": k, "before": old_model.get(k), "after": new_model.get(k)}
+                   for k in sorted(old_model.keys() | new_model.keys()) if old_model.get(k) != new_model.get(k)]
     bridge = iv.project(after["inputs"], before["assumptions"]["base"])["value"]
     return {"previous": a, "current": b, "difference": b - a,
             "direction": "increased" if b - a >= .005 else "decreased" if a - b >= .005 else "unchanged",
@@ -397,7 +485,7 @@ def cached(conn, tickers, quotes=None, *, today=None, zone_settings=None):
         q = max((saved, supplied), key=lambda quote: (quote["current"], quote["price"] is not None, _quote_time(quote)))
         value = point["values"]["base"]
         data = point["inputs"]
-        current = bool(point.get("version") == iv.VERSION and iv.recent(data["period_end"], today, FILING_MAX_AGE)
+        current = bool(point.get("version") in (1, iv.VERSION) and iv.recent(data["period_end"], today, FILING_MAX_AGE)
                        and not data["missing"] and not point["release"].get("pending"))
         bands = zone_settings or iv.ZONE_DEFAULTS
         z = iv.classify(q["price"] if q["current"] and current else None, value, bands)

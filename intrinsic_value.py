@@ -5,7 +5,7 @@ from datetime import date
 from math import isfinite
 from statistics import median
 
-VERSION = 1
+VERSION = 2
 SCENARIOS = ("bear", "base", "bull")
 ZONE_DEFAULTS = {"strong": .35, "accumulate": .20, "fair": .10, "premium": .35}
 
@@ -80,21 +80,30 @@ def defaults(data, costs):
     guide = data.get("guide_growth") if method == "fcff" else None
     starting_growth = clamp((historical + guide) / 2 if guide is not None else historical, -.20, .40)
     margin = data.get("initial_margin")
+    cycle = data.get("cycle") if method == "fcff" else None
+    mix = data.get("sales_mix") if cycle else None
     discount = costs["wacc"] if method == "fcff" else costs["cost_of_equity"]
     # When the market cap is missing, an explicit required return can still value
     # cash flows. The estimated WACC stays unavailable.
     discount = clamp(discount if discount is not None else .10, .045, .30)
     out = {}
-    for name, dg, dm, dr, dt in (("bear", -.05, -.04, .015, .015),
+    for i, (name, dg, dm, dr, dt) in enumerate((("bear", -.05, -.04, .015, .015),
                                   ("base", 0, 0, 0, .025),
-                                  ("bull", .05, .04, -.01, .03)):
+                                  ("bull", .05, .04, -.01, .03))):
         rate = clamp(discount + dr, .035, .35)
-        goal = None if method != "fcff" or margin is None else clamp(margin + dm, .005, .65)
+        growth = cycle["growth"][i] if cycle else starting_growth + dg
+        margin_goal = (cycle["cash_margin"][i] + margin - data["fcf_margin"]
+                       if cycle and margin is not None and data["fcf_margin"] is not None
+                       else margin + dm if margin is not None else None)
+        goal = clamp(margin_goal, .005, .65) if method == "fcff" and margin_goal is not None else None
         terminal_ceiling = data["roe"] if method == "residual_income" and data["roe"] else .30
-        out[name] = {"growth": round(clamp(starting_growth + dg, -.50, .65), 5),
+        out[name] = {"growth": round(clamp(growth, -.50, .65), 5),
                      "margin": round(goal, 5) if goal is not None else None,
                      "discount": round(rate, 5), "terminal": round(min(dt, rate - .01, terminal_ceiling * .95), 5),
                      "years": 10}
+        if mix:
+            growths = mix["historical_growth"]
+            out[name]["service_spread"] = round(clamp(growths["services"] - growths["product"], -.30, .30), 5)
     return out
 
 
@@ -189,18 +198,32 @@ def project(data, s):
         return unavailable
     years, discount, terminal = s["years"], s["discount"], s["terminal"]
     rev, book, earnings, dividends = (data.get(k) for k in ("revenue", "equity", "earnings", "dividends"))
+    sales_mix = data.get("sales_mix") if method == "fcff" and "service_spread" in s else None
+    if sales_mix:
+        service_share = sales_mix["service_share"]
+        services, product = rev * service_share, rev * (1 - service_share)
     # In residual income, project book under clean surplus and converge the
     # retention rate to terminal growth / terminal ROE. Terminal residual income
     # then grows at exactly the Gordon rate, even when ROE is below the hurdle.
     flows = []
     for year in range(1, years + 1):
         maturity = year / years
-        g = s["growth"] + (terminal - s["growth"]) * ((year - 1) / (years - 1))
+        fade = (year - 1) / (years - 1)
+        g = s["growth"] + (terminal - s["growth"]) * fade
         if method == "fcff":
-            rev *= 1 + g
+            if sales_mix:
+                spread = s["service_spread"] * (1 - fade)
+                services *= 1 + g + spread * (1 - service_share)
+                product *= 1 + g - spread * service_share
+                g = (services + product) / rev - 1
+                rev = services + product
+            else:
+                rev *= 1 + g
             margin = data["initial_margin"] + (s["margin"] - data["initial_margin"]) * maturity
             flow = rev * margin
             row = {"revenue": rev, "margin": margin}
+            if sales_mix:
+                row.update(product_revenue=product, service_revenue=services)
         elif method == "residual_income":
             roe = data["roe"] * (1 + (g - terminal) * (1 - maturity))
             income = book * roe
@@ -219,11 +242,14 @@ def project(data, s):
     else:
         next_flow = flow * (1 + terminal)
     pv_terminal = next_flow / (discount - terminal) / (1 + discount)**years
-    pv = sum(row["present_value"] for row in flows) + pv_terminal
+    forecast_pv = sum(row["present_value"] for row in flows)
+    pv = forecast_pv + pv_terminal
     enterprise = pv if method == "fcff" else None
     equity = (pv + data["cash"] - data["debt"] if method == "fcff" else
               pv + data["equity"] if method == "residual_income" else pv)
+    revenue_cagr = (rev / data["revenue"])**(1 / years) - 1 if method == "fcff" else None
     return {"value": max(0, equity) / data["shares"], "enterprise_value": enterprise, "equity_value": equity,
+            "revenue_cagr": revenue_cagr, "forecast_pv": forecast_pv,
             "terminal_share": ratio(pv_terminal, pv), "terminal_pv": pv_terminal, "forecast": flows, "assumptions": s}
 
 
@@ -265,8 +291,10 @@ def calculate(data, price, *, assumptions=None, zone_settings=None, baseline=Non
                       if rate >= .025 and rate - t >= .005 - 1e-10
                       and (data["method"] != "residual_income" or t <= data["roe"]) else None for t in terminal_rates]
             sensitivity.append({"discount": rate, "values": values})
+    implied_growth = reverse(price, data, s)
+    implied = project(data, {**s, "growth": implied_growth}) if implied_growth is not None else None
     return {"available": base["value"] is not None, "method": data["method"],
             "scenarios": estimates, "defaults": baseline, "capital_cost": costs,
             "zones": bands, "sensitivity": {"terminal": terminal_rates, "rows": sensitivity},
             "discount_zone_changes": discount_zone_changes(data, s, price, bands, base["value"]),
-            "reverse_growth": reverse(price, data, s)}
+            "reverse_growth": implied_growth, "reverse_revenue_cagr": implied.get("revenue_cagr") if implied else None}

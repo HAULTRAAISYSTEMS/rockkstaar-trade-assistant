@@ -55,3 +55,12 @@
 
 .iv details.iv-card:not([open]) { padding-block: 0; }
 .iv details.iv-card:not([open]) > summary { min-height: 44px; align-content: center; }
+
+.iv-bridge { grid-template-columns: repeat(3, minmax(0, 1fr)); margin-top: .5rem; }
+.iv-bridge section, .iv-benchmark { padding: .8rem; border: 1px solid #2a5068; border-radius: 12px; background: #081827; min-width: 0; }
+.iv-bridge > p { grid-column: 1 / -1; }
+.iv-benchmark { margin-bottom: .8rem; }
+.iv-benchmark strong { display: block; color: var(--iv-teal); font-size: 1.25rem; }
+.iv-benchmark details { margin-top: .5rem; }
+.iv [data-iv="cycle"]:not(:empty) { display: grid; gap: .35rem; margin-block: .4rem .8rem; }
+@media (max-width: 1000px) { .iv-bridge { grid-template-columns: minmax(0, 1fr); } }
