@@ -1765,10 +1765,13 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             classification = modeled["class"]
             automatic = {"Deeply undervalued": "load", "Undervalued": "accumulate"}
             zone = {"zone": automatic.get(classification, classification), "zone_label": classification,
+                    "source_label": "Intrinsic value model",
                     "accum_top": next((r["to"] for r in modeled["ranges"] if r["label"] == "Accumulation zone"), None)}
         elif zone_lookup is not None:
-            try:
+            try:                    # no current intrinsic model yet: the app's value zone
                 zone = zone_lookup(ticker, price)
+                if zone:
+                    zone = {**zone, "source_label": "App value zone (no current intrinsic model)"}
             except Exception as exc:
                 logger.debug("mcff zone %s: %s", ticker, exc)
         if zone and modeled and modeled["class"] and not research.get("buy_high"):
