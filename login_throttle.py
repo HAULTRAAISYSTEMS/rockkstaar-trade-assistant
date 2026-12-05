@@ -85,20 +85,21 @@ def _create_tables(conn) -> None:
     conn.execute(_INDEX)
 
 
-def recent_failures(conn, scope: str, now: float | None = None) -> list[float]:
+def recent_failures(conn, scope: str, now: float | None = None, *, strict=False) -> list[float]:
     now = time.time() if now is None else now
     try:
         _ensure(conn)
         rows = conn.execute(
             "SELECT failed_at FROM login_failures WHERE scope = ? AND failed_at > ?"
-            " ORDER BY failed_at",
-            (scope, now - WINDOW_SECONDS),
+            " ORDER BY failed_at DESC LIMIT ?",
+            (scope, now - WINDOW_SECONDS, MAX_TRACKED),
         ).fetchall()
         # Postgres rows are dicts (r[0] raised KeyError, so the throttle read
         # nothing and never locked anyone out); SQLite rows may be tuples.
-        return [float(r["failed_at"] if isinstance(r, dict) else r[0]) for r in rows]
+        return [float(r["failed_at"] if isinstance(r, dict) else r[0]) for r in reversed(rows)]
     except Exception:
-        # A throttle that cannot read its own table must not lock everyone out.
+        if strict:
+            raise
         return []
 
 

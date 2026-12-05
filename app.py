@@ -11775,9 +11775,13 @@ def login_page():
     if session.get("user_id"):
         return redirect(url_for("liquidity_page"))
     error = None
+    next_url = _safe_login_next(request.form.get("next") or request.args.get("next") or url_for("liquidity_page"))
     if request.method == "POST":
         username = request.form.get("username", "").strip()
         password = request.form.get("password", "")
+        if not username or not password:
+            return render_template("login.html", next=next_url, error="Enter your username and password.",
+                                   registration_enabled=_registration_enabled()), 400
 
         # Throttle before checking the password. Nothing counted attempts, so
         # a known username could be guessed against as fast as the network
@@ -11789,22 +11793,28 @@ def login_page():
         from database import get_db as _tdb
         _scope = _throttle.scope_key(
             _login_client_address(), username)
-        _conn = None
         try:
             _conn = _tdb()
             _wait = _throttle.lockout_seconds(
-                _throttle.recent_failures(_conn, _scope))
+                _throttle.recent_failures(_conn, _scope, strict=_is_production))
         except Exception:
-            _wait = 0
+            logger.exception("Sign-in temporarily unavailable during rate-limit lookup")
+            return render_template("login.html", next=next_url, registration_enabled=_registration_enabled(),
+                                   error="Sign-in is temporarily unavailable. Please try again shortly."), 503
         if _wait > 0:
             if _conn is not None:
                 _conn.close()
             return render_template(
-                "login.html", next=request.form.get("next", ""),
+                "login.html", next=next_url,
                 error=_throttle.describe(_wait),
                 registration_enabled=_registration_enabled()), 429
 
-        user = check_user_password(username, password)
+        try:
+            user = check_user_password(username, password)
+        except Exception:
+            logger.exception("Sign-in temporarily unavailable during credential check")
+            return render_template("login.html", next=next_url, registration_enabled=_registration_enabled(),
+                                   error="Sign-in is temporarily unavailable. Please try again shortly."), 503
         try:
             if _conn is not None:
                 if user:
@@ -11817,7 +11827,6 @@ def login_page():
 
         if user:
             remember = request.form.get("remember_me") == "1"
-            next_url = _safe_login_next(request.form.get("next") or url_for("liquidity_page"))
             import security_center as _sec
             try:
                 _needs_code = _sec.mfa_enabled(user["id"])
@@ -11846,7 +11855,7 @@ def login_page():
     if error is None and request.args.get("expired"):
         error = "You were signed out, so that action did not go through. Sign in and try it again."
     return render_template("login.html",
-                           next=request.args.get("next", ""),
+                           next=next_url,
                            error=error,
                            registration_enabled=_registration_enabled())
 
@@ -11887,9 +11896,11 @@ def login_verify():
         conn = None
         try:
             conn = _tdb()
-            wait = _throttle.lockout_seconds(_throttle.recent_failures(conn, scope))
+            wait = _throttle.lockout_seconds(_throttle.recent_failures(conn, scope, strict=_is_production))
         except Exception:
-            wait = 0
+            logger.exception("Sign-in temporarily unavailable during two-factor rate-limit lookup")
+            return render_template("login_verify.html",
+                                   error="Verification is temporarily unavailable. Please try again shortly."), 503
         if wait > 0:
             if conn is not None:
                 conn.close()
