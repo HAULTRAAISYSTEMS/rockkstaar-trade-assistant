@@ -63,7 +63,7 @@
     { k: 'fcf', label: 'Free cash flow', fmt: money, kind: 'bar' },
     { k: 'debt', label: 'Debt', fmt: money, kind: 'bar' }
   ];
-  var ROWS = { revenue: ['Revenue', money], gross_margin: ['Gross margin', pct], operating_margin: ['Operating margin', pct],
+  var ROWS = { revenue: ['Revenue', money], gross_margin: ['Gross margin', pct], operating_margin: ['Operating margin', pct], fcf_margin: ['FCF margin', pct], net_margin: ['Net margin', pct],
     net_income: ['Net income', money], eps: ['EPS (diluted)', eps], fcf: ['Free cash flow', money], debt: ['Debt', money] };
 
   function chart(qs, m) {
@@ -98,6 +98,23 @@
     return svg + legend;
   }
 
+  /* Segments, product lines and geography from the latest annual report */
+  function segmentsHTML(sg) {
+    var h = '<section class="ix-sec ix-seg"><h4>Where the revenue comes from</h4>';
+    if (!sg.available) return h + '<p class="ix-note">' + esc(sg.note || 'No breakdown available.') + '</p></section>';
+    sg.axes.forEach(function (ax) {
+      var y = ax.years[0];
+      h += '<div class="ix-seg-axis"><h5>' + esc(ax.axis) + ' <small>fiscal year ended ' + esc(y.period_end) + ' · ' + money(y.total) + '</small></h5>' +
+        '<div class="ix-seg-bar" role="img" aria-label="' + esc(ax.axis) + ' revenue mix">' +
+        y.members.map(function (m, i) { return '<span style="--w:' + (m.share * 100).toFixed(2) + '%" class="is-' + (i % 6) + '" title="' + esc(m.name + ': ' + (m.share * 100).toFixed(1) + '%') + '"></span>'; }).join('') +
+        '</div><ul class="ix-seg-list">' + y.members.map(function (m, i) {
+          return '<li><i class="is-' + (i % 6) + '"></i><b>' + esc(m.name) + '</b><span>' + money(m.value) + '</span><span>' + (m.share * 100).toFixed(1) + '%</span>' +
+            (m.yoy != null ? chg({ kind: 'pct', value: m.yoy * 100 }) : '<span class="ix-muted">—</span>') + '</li>';
+        }).join('') + '</ul></div>';
+    });
+    return h + '<p class="ix-note">' + esc(sg.note) + (sg.source ? ' · <a href="' + esc(sg.source) + '" target="_blank" rel="noopener">Annual report</a>' : '') + '</p></section>';
+  }
+
   function briefHTML(b) {
     var list = function (title, xs, cls) { return xs && xs.length ? '<div class="ix-brief-col ' + (cls || '') + '"><h5>' + title + '</h5><ul>' + xs.map(function (x) { return '<li>' + esc(x) + '</li>'; }).join('') + '</ul></div>' : ''; };
     return '<p class="ix-headline">' + esc(b.headline) + '</p><div class="ix-brief-grid">' +
@@ -124,7 +141,10 @@
 
     if (comp.rows && comp.rows.length) {
       h += '<section class="ix-sec"><h4>' + esc(comp.latest || 'Latest') + ' vs ' + esc(comp.previous || 'prior quarter') + ' and ' + esc(comp.year_ago || 'a year ago') + '</h4><div class="ix-scroll"><table class="ix-table"><thead><tr><th>Metric</th><th>Latest</th><th>vs prior qtr</th><th>vs year ago</th></tr></thead><tbody>';
-      comp.rows.forEach(function (r) { var R = ROWS[r.key]; h += '<tr><td>' + R[0] + '</td><td>' + R[1](r.current) + '</td><td>' + chg(r.qoq) + '</td><td>' + chg(r.yoy) + '</td></tr>'; });
+      comp.rows.forEach(function (r) {
+        // A row the server adds before this file knows it must not break the panel.
+        var R = ROWS[r.key] || [r.key.replace(/_/g, ' ').replace(/^./, function (c) { return c.toUpperCase(); }), /margin/.test(r.key) ? pct : money];
+        h += '<tr><td>' + R[0] + '</td><td>' + R[1](r.current) + '</td><td>' + chg(r.qoq) + '</td><td>' + chg(r.yoy) + '</td></tr>'; });
       h += '</tbody></table></div>' + (qs.length && qs[qs.length - 1].release_only ? '<p class="ix-note">Latest quarter is from the press release, which does not state every line; the rest arrives with the 10-Q.</p>' : '') + '</section>';
     }
 
@@ -158,7 +178,7 @@
     h += '<section class="ix-sec"><h4>Valuation impact</h4><p>' + esc(valuationText) +
       ' <a href="/wealth/valuation?ticker=' + encodeURIComponent(t) + '#intrinsic-value">Review intrinsic value</a></p></section>';
     if ((d.red_flags || []).length) h += '<section class="ix-sec"><h4>Red flags</h4><ul class="ix-flags">' + d.red_flags.map(function (f) { return '<li class="is-' + f.level + '">' + esc(f.text) + '</li>'; }).join('') + '</ul></section>';
-    h += '<p class="ix-note">' + esc((d.segments || {}).note || '') + '</p>';
+    h += segmentsHTML(d.segments || {});
     h += '<footer class="ix-src">Sources: ' + (src || 'none') + (d.result && d.result.url ? ' · <a href="' + esc(d.result.url) + '" target="_blank" rel="noopener">Latest release</a>' : '') + '</footer></div>';
     slot.innerHTML = h;
 
@@ -205,7 +225,7 @@
       if (!d.ok) throw new Error(d.error);
       slot.dataset.loaded = '1';
       renderDossier(slot, d);
-    }).catch(function () { slot.innerHTML = '<p class="ix-note">The dossier could not load. Other earnings data on this page is unaffected.</p>'; });
+    }).catch(function (e) { if (window.console) console.error('dossier', e && e.stack || e); slot.innerHTML = '<p class="ix-note">The dossier could not load. Other earnings data on this page is unaffected.</p>'; });
   }
   document.querySelectorAll('[data-dossier]').forEach(function (b) {
     b.addEventListener('click', function () { openDossier(b); });

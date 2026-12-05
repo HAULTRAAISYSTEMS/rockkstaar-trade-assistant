@@ -293,6 +293,7 @@ def app_client(db, monkeypatch):
     monkeypatch.setattr(hub, "quarters", lambda t, **kw: {"quarters": hub.build_quarters(facts(), "1"), "sources": [{"name": "SEC"}],
                                                           "as_of": "2026-12-01", "confidence": "high",
                                                           "fetched_at": "2026-12-01T00:00:00+00:00", "age_hours": 1})
+    monkeypatch.setattr(hub, "segments", lambda t, **kw: {"available": False, "pending": True, "note": "Reading the latest annual report…"})
     c = web_app.app.test_client()
     with c.session_transaction() as s:
         s["user_id"] = 1
