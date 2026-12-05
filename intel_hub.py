@@ -598,12 +598,51 @@ def _drain() -> None:
                 return
             t = _QUEUE.pop(0)
         try:
-            quarters(t, refresh=True)
+            if t.startswith("seg:"):
+                segments(t[4:], refresh=True)
+            else:
+                quarters(t, refresh=True)
         except Exception as exc:
-            logger.info("intel quarters build %s: %s", t, exc)
+            logger.info("intel build %s: %s", t, exc)
         finally:
             with _BUILD_LOCK:
                 _BUILDING.discard(t)
+
+
+# ── segments (annual report) ──────────────────────────────────────────────
+SEGMENTS_TTL = 7 * 24 * 3600
+SEGMENTS_RETRY = 15 * 60
+
+
+def segments(ticker: str, *, conn=None, refresh: bool = False, background: bool = False,
+             fetch=None, now: datetime | None = None) -> dict:
+    """Segment / product / geography revenue from the latest annual report,
+    cached a week. ``background`` queues a cold build behind the quarter
+    builds (same single worker) and answers "pending" right away."""
+    t = ticker.upper()
+    conn, owns = _conn(conn)
+    try:
+        snap = get_snapshot(conn, t, "segments", "latest")
+        ttl = SEGMENTS_RETRY if snap and snap["data"].get("retry") else SEGMENTS_TTL
+        fresh = bool(snap) and (now or _now()).timestamp() - snap["created_ts"] < ttl
+        if snap and (fresh or (background and not refresh)):
+            if not fresh:
+                _spawn("seg:" + t)
+            return {**snap["data"], "read_at": snap["created_at"]}
+        if background:
+            _spawn("seg:" + t)
+            return {"available": False, "pending": True, "note": "Reading the latest annual report…"}
+        if fetch is None:
+            import filing_segments
+            fetch = filing_segments.fetch
+        data = fetch(t)
+        snap = put_snapshot(conn, t, "segments", "latest", data,
+                            sources=[{"name": f"SEC {data.get('form') or 'annual report'} (inline XBRL)", "url": data.get("source")}],
+                            as_of=data.get("filed"), confidence="high" if data.get("available") else "low", now=now)
+        return {**data, "read_at": snap["created_at"]}
+    finally:
+        if owns:
+            conn.close()
 
 
 # ── comparisons ────────────────────────────────────────────────────────────
@@ -1004,7 +1043,7 @@ def dossier(ticker: str, *, conn=None, user_id: int | None = None, quarters_fn=N
         flags = red_flags(qs)
         return {"ok": True, "ticker": t, "quarters": qs, "comparison": comp, "guidance_track": track,
                 "releases_on_record": len(rels), "red_flags": flags, "result": result,
-                "segments": {"available": False, "note": SEGMENT_NOTE},
+                "segments": segments(t, conn=conn, background=True),
                 "sources": q.get("sources") or [], "as_of": q.get("as_of"), "fetched_at": q.get("fetched_at"),
                 "age_hours": q.get("age_hours"), "confidence": q.get("confidence"),
                 "inputs": brief_inputs(t, qs, comp, track, result, flags)}
