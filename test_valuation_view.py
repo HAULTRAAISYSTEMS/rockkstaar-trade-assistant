@@ -1,0 +1,42 @@
+"""One valuation answer: intrinsic model, then Valuation Intelligence, then the value zone."""
+import valuation_view as vv
+
+
+def test_intrinsic_maps_to_badge_with_levels():
+    m = {"class": "Undervalued", "value": 200.0, "price": 150.0, "margin_of_safety": .25, "as_of": "2026-10-31",
+         "ranges": [{"label": "Strong accumulation zone", "to": 140.0}, {"label": "Accumulation zone", "to": 170.0}]}
+    a = vv.from_intrinsic("MRVL", m)
+    assert a["badge"] == "accumulate" and a["accum_top"] == 170.0 and a["load_top"] == 140.0
+    z = vv.as_badge_zone(a, {"zone": "pricey", "signal": {"key": "load"}, "accum_top": 1, "load_top": 1})
+    assert z["zone"] == "accumulate" and z["signal"] is None and "Intrinsic value model" in z["zone_label"]
+
+
+def test_resolve_order(monkeypatch):
+    import intrinsic_research
+    import wealth_store
+    monkeypatch.setattr(intrinsic_research, "portfolio_view", lambda ts, u, quotes=None: {
+        "AAA": {"class": "Overvalued", "value": 10.0, "price": 13.0, "ranges": []}, "BBB": {"class": None}})
+    monkeypatch.setattr(wealth_store, "valuation_zone", lambda u, t: {
+        "BBB": {"current": {"zone": "attractive", "fair": 50.0, "price": 40.0, "date": "2026-12-01"}}}.get(t, {}))
+    out = vv.resolve(1, ["AAA", "BBB", "CCC"])
+    assert out["AAA"]["source"] == vv.SOURCE_INTRINSIC and out["AAA"]["badge"] == "pricey"
+    assert out["BBB"]["source"] == vv.SOURCE_ENGINE and out["BBB"]["class"] == "Undervalued"
+    assert "CCC" not in out and vv.resolve(None, ["AAA"]) == {}
+
+
+def test_zones_api_uses_the_one_answer(monkeypatch):
+    import app as legacy
+    import web_app
+    monkeypatch.setattr(vv, "resolve", lambda u, ts, quotes=None: {
+        "AAA": vv.from_intrinsic("AAA", {"class": "Deeply undervalued", "value": 10.0, "price": 5.0, "ranges": []})})
+    monkeypatch.setattr(legacy, "_value_zones_cached", lambda t: {"available": True, "zone": "pricey", "zone_label": "Pricey",
+                                                                  "accum_top": 1.0, "load_top": 0.5} if t == "BBB" else None)
+    monkeypatch.setattr(legacy, "_load_value_zones", lambda ts: None)
+    c = web_app.app.test_client()
+    with c.session_transaction() as s:
+        s["user_id"] = 1
+        s["authenticated"] = True
+    d = c.get("/api/thesis/zones?tickers=AAA,BBB,CCC").get_json()
+    assert d["zones"]["AAA"]["zone"] == "load" and d["zones"]["AAA"]["source"] == vv.SOURCE_INTRINSIC
+    assert d["zones"]["BBB"]["zone"] == "pricey" and d["zones"]["BBB"]["source"] == "App value zone"
+    assert d["pending"] == ["CCC"]
