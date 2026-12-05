@@ -1767,6 +1767,11 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             zone = {"zone": automatic.get(classification, classification), "zone_label": classification,
                     "source_label": "Intrinsic value model",
                     "accum_top": next((r["to"] for r in modeled["ranges"] if r["label"] == "Accumulation zone"), None)}
+        elif (engine := __import__("valuation_view").from_engine(ticker, wealth_store.valuation_zone(user_id, ticker))):
+            # Same order as every other page (valuation_view): the saved
+            # Valuation Intelligence zone before the older value zone.
+            zone = {"zone": {"load": "load", "accumulate": "accumulate"}.get(engine["badge"], engine["badge"]),
+                    "zone_label": engine["class"], "source_label": "Valuation Intelligence", "accum_top": None}
         elif zone_lookup is not None:
             try:                    # no current intrinsic model yet: the app's value zone
                 zone = zone_lookup(ticker, price)

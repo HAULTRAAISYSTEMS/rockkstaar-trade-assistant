@@ -234,13 +234,12 @@
 
   /* ── Holding intelligence chips (Holdings, Next Dollar evidence) ── */
   var TONE = { Strengthening: 'gain', Intact: 'cyan', Weakening: 'amber', Broken: 'loss', 'Insufficient Evidence': 'neutral' };
-  var ZONE = { deep: 'Deep value', attractive: 'Attractive', fair: 'Fair value', expensive: 'Expensive', extreme: 'Extremely expensive' };
   function chipsFor(t, x) {
     var th = x.thesis || {}, m = x.mcff || {}, h = '';
     h += '<button type="button" class="ix-pill" data-tone="' + (TONE[th.status] || 'neutral') + '" data-ix-more>Thesis · ' + esc(th.status || '—') + '</button>';
     if (m.now) h += '<span class="ix-pill" title="M.C.F.F. ' + esc(m.now_on || '') + (m.before ? ' · before: ' + esc(m.before) + ' (' + esc(m.before_on || '') + ')' : '') + '">M.C.F.F. ' + (m.before && m.before !== m.now ? esc(m.before) + ' → ' : '') + esc(m.now) + '</span>';
     if (x.growth && x.growth.length) { var g = x.growth[x.growth.length - 1]; h += '<span class="ix-pill" data-tone="' + (g >= 0 ? 'gain' : 'loss') + '" title="Revenue growth y/y, last quarters: ' + x.growth.join('%, ') + '%">Rev ' + (g >= 0 ? '+' : '') + g + '% y/y' + (x.growth.length > 1 ? (g > x.growth[x.growth.length - 2] ? ' ↑' : (g < x.growth[x.growth.length - 2] ? ' ↓' : '')) : '') + '</span>'; }
-    if (x.valuation && x.valuation.zone) h += '<span class="ix-pill" title="Base-case fair value ' + money(x.valuation.fair) + ' on ' + esc(x.valuation.on || '') + '">' + esc(ZONE[x.valuation.zone] || x.valuation.zone) + (x.valuation.fair ? ' · fair ' + money(x.valuation.fair) : '') + '</span>';
+    if (x.valuation && x.valuation.class) { var vc = x.valuation.class; h += '<span class="ix-pill" data-tone="' + (/undervalued/i.test(vc) ? 'gain' : /overvalued/i.test(vc) ? 'loss' : 'cyan') + '" title="' + esc(x.valuation.source) + (x.valuation.on ? ' · ' + esc(x.valuation.on) : '') + '">' + esc(vc) + (x.valuation.value ? ' · ' + money(x.valuation.value) : '') + '</span>'; }
     if (x.earnings && x.earnings.label) h += '<span class="ix-pill" data-tone="' + ({ BEAT: 'gain', MISS: 'loss', MEET: 'amber' }[x.earnings.eps] || 'neutral') + '">' + esc(x.earnings.label) + (x.earnings.eps ? ' · EPS ' + esc(x.earnings.eps) : '') + '</span>';
     if (!x.quarters_ready) h += '<span class="ix-pill is-quiet">reading filings…</span>';
     return h;

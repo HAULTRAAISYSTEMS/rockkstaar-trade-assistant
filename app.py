@@ -12678,8 +12678,21 @@ def api_value_zones():
         except Exception:
             live = {}
     _load_value_zones(tickers)            # one query for the whole batch
+    # One valuation answer: a current intrinsic-value model (or the saved
+    # Valuation Intelligence zone) decides the badge; the P/E-band value zone
+    # is the fallback for companies with neither.
+    try:
+        import valuation_view
+        answers = valuation_view.resolve(current_user_id(), tickers,
+                                         quotes={t: q for t, q in live.items() if q})
+    except Exception as exc:
+        logger.debug("valuation answers: %s", exc)
+        answers = {}
     for t in tickers:
         z = _value_zones_cached(t)
+        if t in answers and answers[t].get("badge"):
+            zones[t] = valuation_view.as_badge_zone(answers[t], z if (z or {}).get("available") else None)
+            continue
         if z is None:
             pending.append(t)
             continue
@@ -12689,6 +12702,8 @@ def api_value_zones():
         if z.get("available") and isinstance(px, (int, float)) and px > 0:
             from thesis import restate_zone
             z = restate_zone(z, float(px))
+        if z.get("available"):
+            z = {**z, "source": "App value zone"}
         zones[t] = z
     return jsonify({"ok": True, "zones": zones, "pending": pending})
 

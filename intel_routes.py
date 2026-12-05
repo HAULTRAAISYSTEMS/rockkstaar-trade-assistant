@@ -201,6 +201,8 @@ def install(bp, *, uid, mcff_for, ledgers_for):
         import wealth_store
         u = uid()
         tickers = [t for t in (_clean(x) for x in (request.args.get("t") or "").split(",")) if t][:40]
+        import valuation_view
+        answers = valuation_view.resolve(u, tickers)
         conn = _db()
         out = {}
         try:
@@ -209,7 +211,7 @@ def install(bp, *, uid, mcff_for, ledgers_for):
                 qs = (q or {}).get("quarters") or []
                 hist = [h for h in wealth_store.mcff_history(u, t) if h.get("status")]
                 th = thesis_for(conn, u, t, qs=qs)
-                zone = (wealth_store.valuation_zone(u, t) or {}).get("current") or {}
+                val = answers.get(t)
                 res = hub.latest_result(conn, t)
                 g = [round(x) for x in hub.growth_trend(qs)[-4:] if x is not None]
                 out[t] = {
@@ -217,7 +219,8 @@ def install(bp, *, uid, mcff_for, ledgers_for):
                              "before": hist[-2].get("status") if len(hist) > 1 else None,
                              "before_on": hist[-2].get("date") if len(hist) > 1 else None},
                     "thesis": th, "growth": g, "red_flags": hub.red_flags(qs)[:3],
-                    "valuation": {"zone": zone.get("zone"), "fair": zone.get("fair"), "on": zone.get("date")} if zone else None,
+                    "valuation": {"class": val["class"], "value": val["value"], "on": val["as_of"],
+                                  "source": val["source"]} if val else None,
                     "earnings": {"label": res.get("fiscal_label"), "eps": res["compare"].get("eps_verdict"),
                                  "rev": res["compare"].get("rev_verdict")} if res else None,
                     "quarters_ready": q is not None, "as_of": (q or {}).get("as_of"),
