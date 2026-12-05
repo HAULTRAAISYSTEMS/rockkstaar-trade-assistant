@@ -25,7 +25,22 @@ app.register_blueprint(create_news_desk_blueprint(current_user=legacy.current_us
 app.register_blueprint(create_notifications_blueprint(current_user=legacy.current_user))
 app.register_blueprint(create_profile_photo_blueprint(current_user=legacy.current_user))
 allow_large_photo_uploads(app)
-app.register_blueprint(create_wealth_blueprint(current_user=legacy.current_user))
+def _wealth_zone(ticker, price):
+    """The app's value zone for a ticker, restated at the given price.
+
+    M.C.F.F. prefers the intrinsic-value model; this is the fallback for a
+    company that has no current model yet, so it never loses its buy zone.
+    """
+    z = legacy._value_zones_cached(ticker)
+    if not z or not z.get("available"):
+        return None
+    if price:
+        from thesis import restate_zone
+        z = restate_zone(z, float(price))
+    return z
+
+
+app.register_blueprint(create_wealth_blueprint(current_user=legacy.current_user, zone_lookup=_wealth_zone))
 install_stock_research(app)
 
 @legacy.sock.route('/ws/live-research')

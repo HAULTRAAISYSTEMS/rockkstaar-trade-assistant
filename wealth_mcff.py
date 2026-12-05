@@ -294,7 +294,8 @@ def evaluate(research: dict | None, fin_gate: dict, *, price: float | None, valu
     elif zone_name:
         in_zone = zone_name in GOOD_ZONES
         top = _f((value_zone or {}).get("accum_top"))
-        zone_text = f"App value zone: {(value_zone or {}).get('zone_label') or zone_name.title()}" + \
+        zone_text = f"{(value_zone or {}).get('source_label') or 'App value zone'}: " \
+                    f"{(value_zone or {}).get('zone_label') or zone_name.title()}" + \
                     (f" (Accumulate up to ${top:,.2f})" if top else "")
         zone_source = "value_zone"
     else:
