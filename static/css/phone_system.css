@@ -14,6 +14,9 @@
      search   44px glass field
      cards    the shared glass pane, 18px radius
 
+   Applied to Research first, then Portfolio, Terminal, Earnings Center and
+   Command Center: same title, chip, label and card language everywhere.
+
    Selectors repeat .has-dock to outrank the desktop bracket rule in
    command_center.css without more !important wars. Loaded after
    phone_dock.css. Desktop and tablet are untouched. */
@@ -154,4 +157,43 @@
     font-family: var(--font-ui, system-ui) !important; font-weight: 700 !important; letter-spacing: .08em !important; }
   html.has-dock.has-dock body .cmd27-live.is-snapshot { border-color: rgba(255, 176, 32, .45) !important; background: rgba(255, 176, 32, .08) !important; }
   html.has-dock.has-dock body .cmd27-actions .cc-refresh { border: 1px solid var(--ui-line) !important; background: var(--ui-chip) !important; box-shadow: none !important; }
+
+  /* ── Portfolio (Wealth Architect) ────────────────────────────────────── */
+  html.has-dock.has-dock body .wa-card h2, html.has-dock.has-dock body .ov-cardhead h2 {
+    font-family: var(--ui-display) !important; font-size: 19px !important; font-weight: 700 !important;
+    letter-spacing: 0 !important; text-transform: none !important; color: var(--ui-ink) !important;
+  }
+  html.has-dock.has-dock body .wa-card h2 small { font-family: var(--font-ui, system-ui) !important; font-size: 11.5px !important; }
+  html.has-dock.has-dock body .ov-k, html.has-dock.has-dock body .wa-kpi span {
+    font-family: var(--font-ui, system-ui) !important; font-size: 9.5px !important; letter-spacing: .1em !important;
+    color: var(--ui-muted) !important;
+  }
+  html.has-dock.has-dock body .wa-pill {
+    min-height: 34px; padding: 0 14px !important; border-color: var(--ui-line) !important; background: var(--ui-chip) !important;
+    color: var(--ui-muted) !important; font: 600 13px var(--font-ui, system-ui) !important; letter-spacing: 0 !important;
+  }
+  html.has-dock.has-dock body .wa-pill.is-on {
+    color: #eafff7 !important; border-color: rgba(93, 242, 192, .55) !important; background: rgba(93, 242, 192, .12) !important;
+  }
+  html.has-dock.has-dock body .wa-card { border-radius: 18px !important; }
+
+  /* ── Terminal ────────────────────────────────────────────────────────── */
+  html.has-dock.has-dock body .tw-title {
+    font-family: var(--ui-display) !important; font-size: 24px !important; letter-spacing: -.01em !important;
+    text-transform: none !important; color: var(--ui-ink) !important;
+  }
+  html.has-dock.has-dock body .tw-status .tw-chip {
+    border-radius: 99px !important; border: 1px solid var(--ui-line) !important; background: var(--ui-chip) !important;
+    font: 600 11.5px var(--font-ui, system-ui) !important; letter-spacing: 0 !important; text-transform: none !important;
+  }
+  html.has-dock.has-dock body .tw-status .tw-chip b { font-family: var(--font-mono, ui-monospace, monospace) !important; }
+  html.has-dock.has-dock body .tw-status .tw-paper-flag {
+    color: #06101e !important; background: var(--ui-mint) !important; border-color: transparent !important; font-weight: 700 !important;
+  }
+
+  /* ── Earnings Center ─────────────────────────────────────────────────── */
+  html.has-dock.has-dock body .earn-scan-status { font: 500 12px var(--font-ui, system-ui) !important; letter-spacing: 0 !important; color: var(--ui-muted) !important; }
+  html.has-dock.has-dock body .earn-result .ix-open { min-height: 34px; font-size: 12.5px !important; }
+  html.has-dock.has-dock body .earn-result a.ix-open { display: inline-flex; align-items: center; margin-left: 6px;
+    border-color: var(--ui-line); background: var(--ui-chip); color: var(--ui-ink); text-decoration: none; }
 }

@@ -18,6 +18,7 @@
 .tw-title .accent { color: var(--orange-500); }
 .tw-chip { display:inline-flex; align-items:center; gap:6px; font-family: var(--font-mono); font-size: var(--fs-xs); padding: 4px 10px; border-radius:8px; background: rgba(255,255,255,.03); border:1px solid rgba(255,255,255,.09); color: var(--text-muted); white-space:nowrap; }
 .tw-chip b { color: var(--text-hi); font-weight: var(--fw-semi); }
+.tw-paper-flag { text-transform: uppercase; }
 .tw-acct-chip { margin-left:auto; }
 .tw-paper-flag { color: #1a1206 !important; border: none !important; background: linear-gradient(180deg, var(--cc-accent-hi, #f3d37a), var(--cc-accent, #d99a2b)) !important; font-weight: 800; letter-spacing: .06em; box-shadow: 0 0 14px rgba(var(--cc-accent-rgb, 229,185,79),.35); }
 
@@ -444,7 +445,7 @@
 
   <!-- ===== Status line ===== -->
   <div class="tw-status">
-    <span class="tw-title"><span class="accent">◧</span> TERMINAL</span>
+    <span class="tw-title"><span class="accent">◧</span> Terminal</span>
     <span class="tw-live" id="tw-live" data-session="{{ market_session }}" title="Quotes refresh every few seconds while the market is open.">
       <i class="tw-live-dot"></i><span id="tw-live-label">{{ market_session_label }}</span>
     </span>
@@ -476,7 +477,7 @@
       {% if acct.daily_pnl is not none %}<b class="{{ 'chg-pos' if acct.daily_pnl >= 0 else 'chg-neg' }}">{{ '{:+,.0f}'.format(acct.daily_pnl + 0) }} today{% if acct.daily_pnl_partial %}*{% endif %}</b>{% endif %}
     </span>
     {% endif %}
-    <span class="tw-chip tw-paper-flag {{ '' if connected }}" style="{{ 'margin-left:0' if connected else 'margin-left:auto' }}" title="Order ticket is paper/preview. Chart, quotes, account and positions are live.">PAPER TICKET</span>
+    <span class="tw-chip tw-paper-flag {{ '' if connected }}" style="{{ 'margin-left:0' if connected else 'margin-left:auto' }}" title="Order ticket is paper/preview. Chart, quotes, account and positions are live.">Paper ticket</span>
   </div>
 
   <!-- ===== 3-column body ===== -->
