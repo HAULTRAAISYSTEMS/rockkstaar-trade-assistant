@@ -918,11 +918,33 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
     except Exception:
         _long_shares = {}
     _long_shares.update({e: v for e, v in _shares_map.items() if v})
+    # Longer lines for the Company Report Card: profit, gross profit,
+    # receivables and debt, each as far back as the filings go.
+    _ni_concepts = ["NetIncomeLoss", "NetIncome", "NetIncomeLossAvailableToCommonStockholdersBasic",
+                    "ProfitLoss", "ProfitLossAttributableToOwnersOfParent"]
+    _ni_long = dict(_annual_dated(_ni_concepts, n=20, merge=True, keep_stale=True))
+    _gp_long = dict(_annual_dated(["GrossProfit", "GrossProfitLoss"], n=20, merge=True, keep_stale=True))
+    _ar_long = dict(_annual_dated(["AccountsReceivableNetCurrent", "ReceivablesNetCurrent",
+                                   "TradeAndOtherCurrentReceivables"], n=20, merge=True, keep_stale=True))
+    # One debt concept, not a blend: LongTermDebt (with current portion) and
+    # LongTermDebtNoncurrent are different numbers and must not mix.
+    _debt_long = dict(_annual_dated(["LongTermDebt", "LongTermDebtAndCapitalLeaseObligation",
+                                     "LongTermDebtAndCapitalLeaseObligations", "LongTermDebtNoncurrent",
+                                     "Borrowings", "LongtermBorrowings"], n=20))
     result["business_history"] = [
         {"period_end": end, "revenue": revenue, "cfo": long_cfo.get(end),
-         "capex": long_capex.get(end), "diluted_shares": _long_shares.get(end)}
+         "capex": long_capex.get(end), "diluted_shares": _long_shares.get(end),
+         "net_income": _ni_long.get(end), "gross_profit": _gp_long.get(end),
+         "receivables": _ar_long.get(end), "debt": _debt_long.get(end)}
         for end, revenue in rev_d
     ]
+    try:
+        result["quarterly"] = {
+            "revenue": _hx.quarterly(_raw(_REV_CONCEPTS_LONG[:3]), dict(rev_d)),
+            "net_income": _hx.quarterly(_raw(_ni_concepts[:1]), _ni_long),
+        }
+    except Exception:
+        logger.debug("quarterly series unavailable for %s", ticker, exc_info=True)
     # The fiscal year in progress has no 10-K yet; show trailing twelve
     # months from the newest 10-Q instead of leaving the year off.
     try:
@@ -2952,6 +2974,7 @@ def score_fundamentals(raw: dict) -> dict:
         "history":          history,
         "business_history": raw.get("business_history") or [],
         "business_ttm": raw.get("business_ttm"),
+        "quarterly": raw.get("quarterly"),
         "sales_mix": raw.get("sales_mix") or {},
         "statements":       _build_statements(raw),
         "charts":           charts,

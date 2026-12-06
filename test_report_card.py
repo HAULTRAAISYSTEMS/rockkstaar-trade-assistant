@@ -1,0 +1,119 @@
+"""Company Report Card: growth streaks, quarterly dots, quality grade, red flags, quadrant, peers."""
+import report_card as rc
+
+
+def _bh(years, rev, ni=None, cfo=None, capex=None, shares=None, gp=None, ar=None, debt=None):
+    out = []
+    for i, y in enumerate(years):
+        out.append({"period_end": f"{y}-12-31", "revenue": rev[i],
+                    "net_income": ni[i] if ni else None, "cfo": cfo[i] if cfo else None,
+                    "capex": capex[i] if capex else None, "diluted_shares": shares[i] if shares else None,
+                    "gross_profit": gp[i] if gp else None, "receivables": ar[i] if ar else None,
+                    "debt": debt[i] if debt else None})
+    return out[::-1]
+
+
+def test_streak_counts_only_back_to_back_years_and_growth_rates():
+    s = rc.streak([("2014-12-31", 100.0), ("2020-12-31", 150.0), ("2021-12-31", 160.0),
+                   ("2022-12-31", 170.0), ("2023-12-31", 165.0), ("2024-12-31", 180.0)])
+    assert (s["ups"], s["of"]) == (3, 4)           # 2014→2020 is a gap, not a step
+    assert abs(s["cagr3"] - ((180 / 160) ** (1 / 3) - 1)) < 1e-9
+    assert abs(s["cagr10"] - ((180 / 100) ** (1 / 10) - 1)) < 1e-9
+    assert s["cagr5"] is None                       # no 2019 filing
+
+
+def test_consistent_grower_label_needs_positive_recent_growth():
+    up = [(f"{y}-12-31", 100 * 1.1 ** i) for i, y in enumerate(range(2014, 2025))]
+    assert rc.streak(up)["label"] == "Consistent grower"
+    fading = up[:-3] + [("2022-12-31", 150.0), ("2023-12-31", 151.0), ("2024-12-31", 152.0)]
+    assert rc.streak(fading)["label"] != "Consistent grower"
+    down = [(f"{y}-12-31", 100 * 0.9 ** i) for i, y in enumerate(range(2014, 2025))]
+    assert rc.streak(down)["label"] == "Shrinking"
+
+
+def test_quarter_dots_compare_same_quarter_a_year_earlier():
+    q = [{"end": e, "val": v} for e, v in [("2026-09-30", 120), ("2026-06-30", 90), ("2025-09-30", 100), ("2025-06-30", 100)]]
+    d = rc.quarter_dots(q)
+    assert [x["end"] for x in d] == ["2026-06-30", "2026-09-30"]
+    assert d[0]["up"] is False and d[1]["up"] is True and abs(d[1]["change"] - 0.2) < 1e-9
+
+
+def _great():
+    yrs = list(range(2015, 2026))
+    rev = [100 * 1.1 ** i for i in range(11)]
+    return {"business_history": _bh(yrs, rev, ni=[r * .3 for r in rev], cfo=[r * .36 for r in rev],
+                                     capex=[r * .04 for r in rev], shares=[100 * .99 ** i for i in range(11)],
+                                     gp=[r * .7 for r in rev], ar=[r * .1 for r in rev], debt=[50.0] * 11),
+            "history": [{"period_end": f"{y}-12-31", "roic_num": 0.25, "gross_margin_num": 0.7} for y in yrs[-5:]],
+            "capital": {"debt": 50.0, "cash": 200.0}}
+
+
+def test_a_great_business_grades_A_with_no_flags():
+    c = rc.build(_great(), zone={"available": True, "zone": "accumulate", "zone_label": "Accumulate"})
+    assert c["grade"]["letter"] == "A" and c["grade"]["used"] == 6
+    assert c["flags"] == []
+    assert c["quadrant"]["title"] == "Great company at a good price"
+    assert c["growth"]["revenue"]["label"] == "Consistent grower"
+
+
+def test_flags_fire_on_the_classic_warning_signs():
+    yrs = list(range(2020, 2026))
+    rev = [100, 110, 120, 130, 140, 150.0]
+    d = {"business_history": _bh(yrs, rev, ni=[10, 11, 12, 12, 12, 12.0], cfo=[5, 5, -1, -2, 1, -3.0], capex=[3] * 6,
+                                  shares=[100, 104, 109, 114, 119, 125.0], gp=[50, 50, 49, 47, 45, 43.0],
+                                  ar=[10, 11, 12, 13, 14, 20.0], debt=[100, 100, 100, 120, 150, 200.0]),
+         "history": [], "capital": {}}
+    keys = {f["key"] for f in rc.red_flags(rc.yearly_series(d))}
+    assert keys == {"receivables", "margins", "debt", "dilution", "cash"}
+
+
+def test_missing_checks_are_left_out_not_counted():
+    d = {"business_history": _bh([2023, 2024, 2025], [1, 2, 3.0]), "history": [], "capital": {}}
+    c = rc.build(d)
+    assert c["available"] and not c["grade"]["available"]
+    assert all(not x["available"] for x in c["checks"])
+    assert not c["quadrant"]["available"]
+
+
+def test_grade_bands():
+    mk = lambda pts: [{"available": True, "points": p} for p in pts]
+    assert rc.grade(mk([2, 2, 2, 2, 2, 1]))["letter"] == "A"
+    assert rc.grade(mk([2, 2, 1, 1, 1, 1]))["letter"] == "C"
+    assert rc.grade(mk([0, 0, 0, 1, 1, 0]))["letter"] == "F"
+    assert not rc.grade(mk([2, 2, 2]))["available"]
+
+
+def test_peers_table_ranks_and_converts_percent():
+    m = {"A": {"roicTTM": 30, "grossMarginTTM": 70, "netProfitMarginTTM": 25, "revenueGrowth5Y": 10, "totalDebt/totalEquityQuarterly": 0.2},
+         "B": {"roicTTM": 10, "grossMarginTTM": 40, "netProfitMarginTTM": 5, "revenueGrowth5Y": 3, "totalDebt/totalEquityQuarterly": 1.0},
+         "C": {"roicTTM": 20, "grossMarginTTM": 50, "netProfitMarginTTM": 15, "revenueGrowth5Y": 20, "totalDebt/totalEquityQuarterly": 0.1}}
+    t = rc.peers_table("A", ["B", "C", "A"], lambda x: m.get(x))
+    assert [r["ticker"] for r in t["rows"]] == ["A", "B", "C"]
+    assert t["rows"][0]["roic"] == 0.30 and t["ranks"]["roic"] == "1 of 3"
+    assert t["ranks"]["growth5"] == "2 of 3" and t["ranks"]["debt"] == "2 of 3"
+    assert not rc.peers_table("A", [], lambda x: m.get(x))["available"]
+
+
+def test_build_never_raises():
+    assert not rc.build({})["available"]
+    assert not rc.build(None)["available"]
+
+
+def test_api_and_page_wiring(monkeypatch):
+    import os
+    os.environ.setdefault("SECRET_KEY", "abcdefabcdefabcdefabcdef123456")
+    import app as legacy, thesis, fundamentals_engine as fe, finnhub_ttm
+    monkeypatch.setattr(fe, "get_fundamentals", lambda t, force_refresh=False: dict(_great(), ticker=t))
+    monkeypatch.setattr(legacy, "_thesis_daily_bars", lambda t: None)
+    monkeypatch.setattr(legacy, "_thesis_live_price", lambda t: None)
+    monkeypatch.setattr(thesis, "fetch_peers", lambda t: [])
+    monkeypatch.setattr(finnhub_ttm, "fetch_finnhub_metrics", lambda t: None)
+    legacy._THESIS_PEERS.pop("ZZTEST", None)
+    c = legacy.app.test_client()
+    with c.session_transaction() as s:
+        s["user_id"] = 1
+    d = c.get("/api/report-card/ZZTEST").get_json()
+    assert d["available"] and d["grade"]["letter"] == "A"
+    assert d["peers"]["available"] is False
+    html = open("templates/research_workbench.html").read()
+    assert 'id="lab-report-card"' in html and "report_card.js" in html and "report_card.css" in html

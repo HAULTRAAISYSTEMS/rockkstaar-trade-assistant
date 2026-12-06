@@ -13412,6 +13412,42 @@ def api_quarter_pe_range(ticker):
     return jsonify(dict(result, ticker=ticker))
 
 
+@app.route("/api/report-card/<ticker>")
+def api_report_card(ticker):
+    """The Company Report Card with the parts that need the network: the
+    price zone (for company-vs-price) and industry peers (Finnhub, cached).
+    The Research page shows the filing-based card first, then swaps this in."""
+    ticker = _valid_ticker(ticker)
+    if not ticker:
+        return jsonify({"available": False, "error": "Invalid ticker"}), 400
+    import report_card
+    from fundamentals_engine import get_fundamentals
+    from thesis import zone_summary, fetch_peers
+    from finnhub_ttm import fetch_finnhub_metrics
+    try:
+        data = get_fundamentals(ticker)
+        zone = None
+        try:
+            bars = _thesis_daily_bars(ticker)
+            zone = zone_summary(_with_live_price(data, _thesis_live_price(ticker)), ticker, bars)
+        except Exception:
+            logger.info("report card: zone unavailable for %s", ticker, exc_info=True)
+        hit = _THESIS_PEERS.get(ticker)
+        if hit and _time.time() - hit[0] < _THESIS_PEERS_TTL:
+            plist = hit[1]
+        else:
+            plist = fetch_peers(ticker) or []
+            if len(_THESIS_PEERS) > 300:
+                _THESIS_PEERS.clear()
+            _THESIS_PEERS[ticker] = (_time.time(), plist)
+        peers = report_card.peers_table(
+            ticker, plist, lambda t: (fetch_finnhub_metrics(t) or {}).get("_raw_metric") or {})
+        return jsonify(report_card.build(data, zone=zone, peers=peers))
+    except Exception as exc:
+        logger.exception("report card failed for %s", ticker)
+        return jsonify({"available": False, "error": str(exc)}), 500
+
+
 @app.route("/api/quarter/forward-growth/<ticker>")
 def api_quarter_forward_growth(ticker):
     """Analysts' expected EPS growth, for a forward PEG when the trailing one
