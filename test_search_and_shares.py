@@ -91,3 +91,27 @@ def test_same_page_jumps_close_search_and_scroll():
 def test_topic_words_cover_how_people_ask():
     js = open("static/js/workspace.js").read()
     assert "'price'" in js and "FILLER" in js and "toolNamed" in js
+
+
+def test_a_company_name_typed_as_a_ticker_redirects_to_the_real_symbol(monkeypatch):
+    import app as legacy
+    rows = {"TESLA": [{"symbol": "TSLA", "name": "Tesla Inc", "type": "Stock"}],
+            "GOOGL": [{"symbol": "GOOGL", "name": "Alphabet Inc", "type": "Stock"}],
+            "ZZZZZ": [{"symbol": "ZZZZZ", "name": "", "type": ""}]}
+    monkeypatch.setattr(legacy, "_symbol_search_results", lambda q: rows.get(q.upper(), []))
+    assert legacy._resolve_name_ticker("TESLA") == "TSLA"
+    assert legacy._resolve_name_ticker("GOOGL") is None       # a real 5-letter ticker stays
+    assert legacy._resolve_name_ticker("ZZZZZ") is None       # nothing found: leave it
+    assert legacy._resolve_name_ticker("NVDA") is None        # under 5 letters: never looked up
+    c = legacy.app.test_client()
+    with c.session_transaction() as s:
+        s["user_id"] = 1
+    for path in ("/research?ticker=TESLA", "/thesis?ticker=tesla&basis=fcf", "/fundamentals?ticker=TESLA&tab=quarter"):
+        r = c.get(path)
+        assert r.status_code == 302 and "ticker=TSLA" in r.headers["Location"], path
+    assert "basis=fcf" in c.get("/thesis?ticker=tesla&basis=fcf").headers["Location"]
+
+
+def test_search_waits_for_the_name_lookup_before_enter():
+    js = open("static/js/workspace.js").read()
+    assert "looksLikeName" in js and "enterWaiting = true" in js and "Looking up" in js

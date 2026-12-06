@@ -24,7 +24,7 @@
     const destinations = Array.from(dialog.querySelectorAll('[data-workspace-destination]'));
     const key = 'tradestaar.workspaceMode.' + dialog.dataset.user;
     const links = () => Array.from(resultList.querySelectorAll('a')).filter(a => !a.hidden);
-    let lastOpener, searchTimer, pendingSearch;
+    let lastOpener, searchTimer, pendingSearch, searching = false, enterWaiting = false;
     try {
       const saved = localStorage.getItem(key);
       if ([...mode.options].some(option => option.value === saved)) mode.value = saved;
@@ -137,6 +137,7 @@
         .then(d => { peeks[symbol] = d; if (title.textContent.startsWith(symbol)) show(d); }).catch(() => {});
     }
     function filter() {
+      enterWaiting = false;
       const raw = query.value.trim();
       // A tool's own name ("Seven Checks") is a tool, not company + topic.
       const toolNamed = raw.length > 2 && destinations.some(a => a.textContent.toLowerCase().includes(raw.toLowerCase()));
@@ -148,7 +149,18 @@
       jumpsBox.hidden = true; jumpsBox.replaceChildren();
       ticker.hidden = !/^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol) || (matchesTool && !value.startsWith('$'));
       const exact = !ticker.hidden;
-      if (exact) { renderJumps(symbol, '', parsed.topic); ticker.hidden = true; }
+      // Five or more letters is usually a company name ("tesla", "apple"),
+      // not a ticker: wait for the name lookup instead of opening TESLA.
+      const looksLikeName = /^[A-Za-z]{5,}$/.test(value);
+      if (exact && !looksLikeName) renderJumps(symbol, '', parsed.topic);
+      if (exact && looksLikeName) {
+        jumpsBox.hidden = false;
+        const wait = document.createElement('p');
+        wait.className = 'workspace-peek';
+        wait.textContent = 'Looking up “' + value + '”…';
+        jumpsBox.replaceChildren(wait);
+      }
+      if (exact) ticker.hidden = true;
       if (!ticker.hidden) {
         ticker.href = companyUrl(symbol);
         ticker.querySelector('strong').textContent = 'Research ' + symbol;
@@ -158,13 +170,15 @@
       pendingSearch?.abort();
       remote.replaceChildren();
       emptyState();
+      searching = false;
       if (value.length < 2 || matchesTool || value.startsWith('$')) return;
+      searching = true;
       searchTimer = setTimeout(async () => {
         const request = new AbortController();
         pendingSearch = request;
         try {
           const response = await fetch('/api/symbols/search?q=' + encodeURIComponent(value), {signal: request.signal});
-          if (!response.ok) return;
+          if (!response.ok) throw new Error('search ' + response.status);
           const data = await response.json();
           if (request.signal.aborted || !dialog.open) return;
           const found = (data.results || []).filter(row => row.name && /^[A-Z][A-Z0-9.\-]{0,9}$/.test(row.symbol));
@@ -172,6 +186,7 @@
           // A company name ("tesla") gets the jump list for the best match.
           const best = found.find(row => row.symbol === symbol) || found[0];
           if (best) renderJumps(best.symbol, best.name, parsed.topic);
+          else if (exact && looksLikeName) renderJumps(symbol, '', parsed.topic);   // no name match: try it as a ticker
           found.slice(0, 6).forEach(row => {
             if (best && row.symbol === best.symbol) return;
             const link = document.createElement('a');
@@ -184,7 +199,15 @@
             remote.append(link);
           });
           emptyState();
-        } catch (_) {}
+        } catch (_) {
+          if (exact && looksLikeName && !request.signal.aborted) renderJumps(symbol, '', parsed.topic);
+        } finally {
+          if (pendingSearch === request) {
+            searching = false;
+            // Enter pressed while the name was still being looked up.
+            if (enterWaiting && dialog.open) { enterWaiting = false; links()[0]?.click(); }
+          }
+        }
       }, 220);
     }
     function open(trigger) {
@@ -219,6 +242,7 @@
     dialog.addEventListener('keydown', event => {
       if (event.target === mode) return;
       const items = links();
+      if (event.key === 'Enter' && event.target === query && searching) { event.preventDefault(); enterWaiting = true; return; }
       if (event.key === 'Enter' && event.target === query && items.length) { event.preventDefault(); items[0].click(); }
       if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && items.length) {
         event.preventDefault();

@@ -12333,6 +12333,9 @@ def research_page():
     ticker = (request.args.get("ticker") or "").strip().upper()[:12]
     if ticker and not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,11}", ticker):
         ticker = ""
+    moved = _redirect_name_ticker("research_page", ticker)
+    if moved:
+        return moved
     return render_template("research_workbench.html", ticker=ticker)
 
 
@@ -12622,10 +12625,39 @@ def api_symbol_search():
     q = re.sub(r"[^A-Za-z0-9 .&'-]", "", request.args.get("q") or "").strip()[:40]
     if not q:
         return jsonify({"ok": True, "query": "", "results": []})
+    return jsonify({"ok": True, "query": q, "results": _symbol_search_results(q)})
+
+
+def _resolve_name_ticker(ticker: str) -> str | None:
+    """'TESLA' typed as a ticker: the real symbol (TSLA) when the lookup finds
+    the company by name and not by that symbol, else None. Only for 5+
+    letters, where a company name is far likelier than a real ticker."""
+    if not ticker or len(ticker) < 5 or not ticker.isalpha():
+        return None
+    try:
+        rows = _symbol_search_results(ticker)
+    except Exception:
+        return None
+    if not rows or any(r.get("symbol") == ticker for r in rows):
+        return None
+    best = rows[0]
+    return best["symbol"] if best.get("name") and best.get("symbol") else None
+
+
+def _redirect_name_ticker(endpoint: str, ticker: str):
+    real = _resolve_name_ticker(ticker)
+    if not real:
+        return None
+    args = request.args.to_dict()
+    args["ticker"] = real
+    return redirect(url_for(endpoint, **args))
+
+
+def _symbol_search_results(q: str) -> list:
     key = q.lower()
     hit = _SYMBOL_SEARCH.get(key)
     if hit and _time.time() - hit[0] < _SYMBOL_SEARCH_TTL:
-        return jsonify({"ok": True, "query": q, "results": hit[1]})
+        return hit[1]
     results = []
     token = os.environ.get("FINNHUB_API_KEY", "").strip()
     if token:
@@ -12661,7 +12693,7 @@ def api_symbol_search():
     if len(_SYMBOL_SEARCH) > 2000:
         _SYMBOL_SEARCH.clear()
     _SYMBOL_SEARCH[key] = (_time.time(), results)
-    return jsonify({"ok": True, "query": q, "results": results})
+    return results
 
 
 @app.route("/api/thesis/zones")
@@ -12720,6 +12752,9 @@ def thesis_view():
     ticker = (request.args.get("ticker") or "").strip().upper()[:12]
     if ticker and not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,11}", ticker):
         ticker = ""
+    moved = _redirect_name_ticker("thesis_view", ticker)
+    if moved:
+        return moved
     thesis, error, bp, basis = None, None, None, "auto"
     if ticker:
         try:
@@ -13032,6 +13067,9 @@ def learn_concept(slug):
 def fundamentals_page():
     """Fundamentals Analyzer + Education Module."""
     ticker = (request.args.get("ticker") or "").strip().upper()
+    moved = _redirect_name_ticker("fundamentals_page", ticker)
+    if moved:
+        return moved
     data   = None
     error  = None
 
