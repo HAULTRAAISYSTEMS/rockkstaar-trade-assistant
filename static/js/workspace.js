@@ -79,6 +79,17 @@
         words.pop();
         if (isTopic(w)) topicWords.unshift(w);
       }
+      // Nothing but tool words ("report card", "buy price", "shares"): a tool
+      // with no company. Treating the leftover word as a company turned
+      // "report card" into MRPT and "buy price" into BBY. Short single words
+      // (PEG, PE) stay tickers; "$PEG" always means the ticker.
+      const last = (words[0] || '').toLowerCase().replace(/[?.,!]+$/, '');
+      if (words.length === 1 && isTopic(last) && !value.trim().startsWith('$') && (topicWords.length || last.length >= 4)) {
+        topicWords.unshift(last);
+        let topic = null, best = 0;
+        JUMPS.forEach(j => { const n = topicWords.filter(w => j.words.includes(w)).length; if (n > best) { best = n; topic = j; } });
+        return {company: '', topic, toolOnly: true};
+      }
       if (!topicWords.length) return {company: value.trim(), topic: null};
       // The destination matching the most words wins; ties go to list order.
       let topic = null, best = 0;
@@ -142,6 +153,28 @@
       // A tool's own name ("Seven Checks") is a tool, not company + topic.
       const toolNamed = raw.length > 2 && destinations.some(a => a.textContent.toLowerCase().includes(raw.toLowerCase()));
       const parsed = toolNamed ? {company: raw, topic: null} : splitTopic(raw);
+      if (parsed.toolOnly) {
+        // A tool with no company: use the company already open, or ask for one.
+        clearTimeout(searchTimer);
+        pendingSearch?.abort();
+        remote.replaceChildren();
+        searching = false;
+        ticker.hidden = true;
+        destinations.forEach(a => { a.hidden = !a.textContent.toLowerCase().includes(raw.toLowerCase()); });
+        const current = (new URLSearchParams(location.search).get('ticker') || dialog.dataset.ticker || '').trim().toUpperCase();
+        if (/^[A-Z][A-Z0-9.-]{0,9}$/.test(current)) {
+          renderJumps(current, '', parsed.topic);
+        } else {
+          jumpsBox.hidden = false;
+          const ask = document.createElement('p');
+          ask.className = 'workspace-peek';
+          ask.textContent = 'Which company? Add a ticker or name — e.g. “NVDA ' + raw.toLowerCase() + '”.'
+            + (/^[A-Za-z]{4,}$/.test(raw) ? ' To open the ticker ' + raw.toUpperCase() + ', type $' + raw.toUpperCase() + '.' : '');
+          jumpsBox.replaceChildren(ask);
+        }
+        emptyState();
+        return;
+      }
       const value = parsed.topic ? parsed.company : raw;
       const lower = raw.toLowerCase();
       const symbol = value.replace(/^\$/, '').toUpperCase();

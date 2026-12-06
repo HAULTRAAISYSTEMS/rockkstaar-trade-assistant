@@ -337,6 +337,16 @@ def quality(data: dict, ys: dict, debt_hint: dict | None = None) -> list[dict]:
     gm = [g for g in gm if g is not None]
     if len(gm) < 3:
         gm = [v for _, v in ys["gross_margin"][-5:] if v is not None]
+    margin_name, margin_note = "Gross margin", ""
+    if len(gm) < 3:
+        # No cost-of-sales line (Visa, banks, insurers, many software firms):
+        # operating margin answers the same question — is pricing power holding?
+        om = [_num(h.get("operating_margin_num")) for h in hist]
+        om = [o / 100 if o is not None and abs(o) > 1.5 else o for o in om]
+        om = [o for o in om if o is not None]
+        if len(om) >= 3:
+            gm, margin_name = om, "Operating margin"
+            margin_note = " No cost-of-sales line in the filings, so operating margin is used."
     if len(gm) >= 3:
         spread = max(gm) - min(gm)
         drift = gm[-1] - gm[0]
@@ -344,10 +354,10 @@ def quality(data: dict, ys: dict, debt_hint: dict | None = None) -> list[dict]:
         # is pricing power, not instability — it used to score like a wobble.
         expanding = drift >= 0.02 and gm[-1] >= max(gm) - 0.01
         pts = 2 if (spread <= 0.04 and drift >= -0.01) or expanding else 0 if drift <= -0.05 else 1
-        checks.append(_check("margins", "Gross margin steady or rising", pts, _pct(gm[-1], signed=False, digits=1),
+        checks.append(_check("margins", f"{margin_name} steady or rising", pts, _pct(gm[-1], signed=False, digits=1),
                              f"Range {_pct(min(gm), signed=False, digits=1)}–{_pct(max(gm), signed=False, digits=1)} over "
                              f"{len(gm)} years; {'+' if drift >= 0 else '−'}{abs(drift) * 100:.1f} pts since the first"
-                             + (" — expanding." if expanding else "."),
+                             + (" — expanding." if expanding else ".") + margin_note,
                              f"{len(gm)} fiscal years"))
     else:
         checks.append(_check("margins", "Gross margin steady", None, "—", "Gross profit isn't tagged in enough years.", ""))
@@ -584,6 +594,17 @@ def peers_table(ticker: str, peers: list[str], fetch_metric) -> dict:
 
 # --- the card ------------------------------------------------------------------------
 
+def _with_market_shares(data: dict, metric: dict | None) -> dict:
+    """Cover-page shares missing (stale or per-class only): use the market-data
+    count so the card still says how many shares exist, labelled as such."""
+    if (data.get("shares_outstanding") or {}).get("value"):
+        return data
+    so = _num((metric or {}).get("shareOutstanding"))
+    if not so:
+        return data
+    return dict(data, shares_outstanding={"value": so * 1e6, "as_of": "latest (Finnhub)", "classes": 1})
+
+
 def _debt_hint(data: dict, peers: dict | None, metric: dict | None = None) -> dict | None:
     """Debt from the company's own market data (debt ÷ equity × book equity)
     when the filings carry no debt figure. Uses the company's own Finnhub
@@ -619,10 +640,23 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
     try:
         ys = yearly_series(data or {})
         growth = {"revenue": streak(ys["revenue"]), "eps": streak(ys["eps"]), "fcf_ps": streak(ys["fcf_ps"])}
+        labels = {"revenue": "Revenue", "eps": "Earnings / share", "fcf_ps": "Free cash flow / share"}
+        # Per-share needs a share count per year. Companies with several share
+        # classes (Visa) or filers whose share tags didn't load show company
+        # totals instead of "not enough years", and say so.
+        for key, total, name in (("eps", "net_income", "Net income"), ("fcf_ps", "fcf", "Free cash flow")):
+            if not growth[key].get("available"):
+                alt = streak(ys[total])
+                if alt.get("available"):
+                    alt["note"] = "Per-share counts aren't in the filings for every year, so this tracks the company total."
+                    growth[key], labels[key] = alt, f"{name} (company total)"
         q = (data or {}).get("quarterly") or {}
         dots = {"revenue": quarter_dots(q.get("revenue")), "net_income": quarter_dots(q.get("net_income"))}
         if growth["eps"].get("available"):
-            growth["eps"]["note"] = _eps_tax_note(ys, growth["eps"])
+            tn = _eps_tax_note(ys, growth["eps"])
+            if tn and labels["eps"] != "Earnings / share":
+                tn = tn.replace("EPS grew", "net income grew")
+            growth["eps"]["note"] = " ".join(x for x in (growth["eps"].get("note"), tn) if x) or None
         checks = quality(data or {}, ys, _debt_hint(data or {}, peers, metric))
         g = grade(checks)
         flags = red_flags(ys)
@@ -634,9 +668,9 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
         return {"available": True, "ticker": (data or {}).get("ticker"), "headline": headline,
                 "partial": ("Showing the last five years only — the 20-year SEC history didn't load this time. "
                             "Press Refresh data to try again.") if short else None,
-                "shares": shares_block(data or {}, ys), "growth": growth, "dots": dots, "checks": checks, "grade": g, "flags": flags,
+                "shares": shares_block(_with_market_shares(data or {}, metric), ys), "growth": growth, "dots": dots, "checks": checks, "grade": g, "flags": flags,
                 "quadrant": quadrant(g, zone), "peers": peers, "learn": LEARN,
-                "labels": {"revenue": "Revenue", "eps": "Earnings / share", "fcf_ps": "Free cash flow / share"}}
+                "labels": labels}
     except Exception as exc:
         logger.exception("report card failed")
         return {"available": False, "reason": f"Report card unavailable ({type(exc).__name__})."}

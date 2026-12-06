@@ -113,3 +113,10 @@ def test_currency_buckets_are_never_mixed():
          patch.object(fe._req_module, "get", return_value=_Resp(facts)):
         raw = fe.fetch_fundamentals_edgar("TSM")
     assert raw["revenue"][0] == pytest.approx(90e9)
+
+
+def test_ifrs_diluted_share_count_is_found():
+    """TSM tags diluted weighted shares as ifrs-full AdjustedWeightedAverageShares;
+    without it every per-share line on the report card read 'not enough years'."""
+    raw = fetched(AdjustedWeightedAverageShares=duration([25.93e9, 25.93e9, 25.93e9, 25.93e9, 25.93e9], unit="shares"))
+    assert raw["diluted_shares"][0] == pytest.approx(25.93e9)
