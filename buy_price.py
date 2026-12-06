@@ -301,7 +301,7 @@ def peers_method(peers: dict | None, price: float, growth: float | None) -> dict
 _GATE: dict = {"at": 0.0, "value": None}
 _GATE_LOCK = threading.Lock()
 _GATE_TTL = 15 * 60
-GATE_SYMBOLS = ("SPY", "QQQ", "^VIX", "DX-Y.NYB")
+GATE_SYMBOLS = ("SPY", "QQQ", "^VIX", "DX-Y.NYB", "^TNX")
 
 
 def _trend_word(closes: list[float]) -> str | None:
@@ -334,8 +334,10 @@ def market_gate(closes: dict) -> dict:
         env = "risk-on"
     else:
         env = "caution"
+    tnx = [x for x in closes.get("^TNX") or [] if x]
     parts = [f"SPY {spy}", f"QQQ {qqq}", f"VIX {vix:.1f}", f"DXY {dxy_word}"]
     return {"available": True, "env": env, "vix": vix, "spy": spy, "qqq": qqq, "dxy": dxy_word,
+            "treasury_10y": tnx[-1] if tnx else None,
             "label": {"risk-on": "Risk-on", "caution": "Caution", "risk-off": "Risk-off"}[env],
             "text": " · ".join(parts)}
 
@@ -623,11 +625,14 @@ def _build(th_out, data, bars, long_bars, estimates, peers, gate):
         text = f"Above the buy zone. The first buy is {s1['range_fmt']} ({s1['pct_fmt']} from here){'' if s1['support'] else ', where no chart support has formed yet'}."
     first = f"Buy now {s1['range_fmt']}" if abs(s1["level"] / price - 1) < 0.001 else f"Buy {s1['range_fmt']}"
     answer = f"{first} · add {steps[1]['range_fmt']} · load the boat {steps[2]['range_fmt']}"
+    import dollar_value
+    dollar = dollar_value.card(price, accum_top, methods, (data or {}).get("valuation"),
+                               (gate or {}).get("treasury_10y"))
     return {"available": True, "ticker": th_out["ticker"], "price": price, "price_fmt": _fmt(price),
             "zone": zone, "method": "history" if v.get("anchor") else "model",
             "tone": tone, "title": title, "text": text, "answer": answer,
             "steps": steps, "checks": items, "met": met,
             "methods": methods, "consensus": consensus, "consensus_fmt": _fmt(consensus) if consensus else "—",
             "spread": spread, "range_fmt": f"{_fmt(fairs[0])} – {_fmt(fairs[-1])}" if len(fairs) >= 2 else "",
-            "voters": len(voters), "supports": sup[:6], "scorecard": card, "gate": gate,
+            "voters": len(voters), "supports": sup[:6], "scorecard": card, "gate": gate, "dollar": dollar,
             "pending": estimates is None or peers is None or gate is None}

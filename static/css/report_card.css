@@ -99,3 +99,4 @@
 .rc-shares dt { color: #6f7a86; font: 700 .56rem var(--font-mono, monospace); letter-spacing: .08em; text-transform: uppercase; }
 .rc-shares dd { margin: .1rem 0 0; color: #f1efe9; font: 800 1rem var(--font-mono, monospace); }
 .rc-shares dl small { color: #66717d; font-size: .64rem; }
+.rc-cents { color: #cfd5db !important; } .rc-cents strong { color: #f3f1ec; font: 800 1.05rem var(--font-mono, monospace); }

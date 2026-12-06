@@ -14,6 +14,41 @@
     <p>{{ bp.text }}</p>
   </div>
 
+  {% set d = bp.dollar %}
+  {% if d and d.available %}
+  <div class="dv" aria-label="What one dollar buys">
+    <div class="dv-head">
+      <span class="vz-kicker">What $1 buys</span>
+      <div class="dv-big tone-{{ d.head.band_tone }}"><strong>{{ d.head.cents_fmt }}</strong><span>paid for each $1 of fair value</span></div>
+      <p class="tone-{{ d.head.band_tone }}"><b class="dv-band">{{ d.head.band_label }}</b> · {{ d.head.discount_fmt }} · fair value {{ d.head.fair_fmt }} ({{ 'own history' if bp.method == 'history' else 'cash-flow model' }}, the value the zones use)</p>
+      <div class="dv-gauge" role="img" aria-label="{{ d.head.cents_fmt }} on a scale from 50 cents to $1.50">
+        <i class="dv-gauge__fill" style="left:0;width:25%"></i><i style="left:25%;width:15%"></i><i style="left:40%;width:20%"></i><i style="left:60%;width:40%"></i>
+        <b style="left:{{ '%.1f'|format(d.head.gauge) }}%"></b>
+        <span style="left:0">50¢</span><span style="left:25%">75¢</span><span style="left:50%">$1</span><span style="left:100%">$1.50</span>
+      </div>
+      <ul class="dv-read">
+        <li><b>Under $1</b> — you pay less than the app's fair value for each $1 of it.</li>
+        <li><b>75¢ or less</b> — a 25%+ margin of safety: room to be wrong about the value and still do fine.</li>
+        <li><b>Over $1</b> — a premium. It only works out if the company grows into it.</li>
+        <li>Cheap only matters for a business worth owning — check the report card grade.</li>
+      </ul>
+    </div>
+    <div class="dv-side">
+      <span class="vz-kicker">Each method</span>
+      <ul class="dv-methods">
+        {% for m in d.methods %}<li class="{{ '' if m.counted else 'is-off' }}"><span>{{ m.label }}</span><b class="{{ 'tone-' ~ m.tone if m.tone }}"{% if m.pending %} data-bp-loading{% endif %}>{{ 'Loading' if m.pending else m.cents_fmt }}</b></li>{% endfor %}
+      </ul>
+      <span class="vz-kicker">Each $1 earns, per year</span>
+      <ul class="dv-methods">
+        <li><span>Earnings</span><b>{{ d.yields.earnings.fmt }}</b></li>
+        <li><span>Free cash flow</span><b>{{ d.yields.fcf.fmt }}</b></li>
+        <li class="is-ref"><span>10-year Treasury</span><b{% if bp.gate is none %} data-bp-loading{% endif %}>{{ d.yields.treasury.fmt if d.yields.treasury.cents else ('Loading' if bp.gate is none else '—') }}</b></li>
+      </ul>
+      {% if d.yields.vs_treasury %}<p class="vz-note">{{ d.yields.vs_treasury }}</p>{% endif %}
+    </div>
+  </div>
+  {% endif %}
+
   <div class="bp-grid">
     <div class="bp-col">
       <span class="vz-kicker">Where to buy · tranches on real support</span>

@@ -1,0 +1,59 @@
+{% extends "hx_base.html" %}
+{% block title %}Discount Scanner — Tradestaar Elite{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/thesis.css') }}">{% endblock %}
+{% block hx_content %}
+<main class="th-shell ds">
+  <header class="elite-hero">
+    <div>
+      <div class="elite-hero-eyebrow"><span class="elite-live-dot"></span>Discount Scanner</div>
+      <h1 class="elite-hero-title">What are you paying <span class="accent">per $1?</span></h1>
+      <p class="elite-hero-sub">Your watchlist ranked by cents paid for each $1 of fair value — the same fair value the price ladder and buy zones use. Cheapest first.</p>
+    </div>
+  </header>
+
+  <section class="th-section wa-card ds-controls">
+    <nav class="ds-tabs" aria-label="Filter">
+      <a href="{{ url_for('discount_scanner', show='quality') }}" class="{{ 'is-on' if show == 'quality' }}">Quality only (A–B) · {{ quality_count }}</a>
+      <a href="{{ url_for('discount_scanner', show='all') }}" class="{{ 'is-on' if show == 'all' }}">All watchlist · {{ total }}</a>
+    </nav>
+    <form method="post" class="ds-alert">
+      <input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="show" value="{{ show }}">
+      <label>Alert me when a grade A–B stock drops to
+        <select name="alert" onchange="this.form.submit()">
+          {% for c in choices %}<option value="{{ c }}" {{ 'selected' if c == alert }}>{{ 'Off' if c == 'off' else c ~ '¢ per $1 or less' }}</option>{% endfor %}
+        </select></label>
+      <noscript><button type="submit">Save</button></noscript>
+      <small>Checked once a day after the close; push + inbox. Each stock alerts once when it crosses.</small>
+    </form>
+  </section>
+
+  {% if building %}<p class="vz-note ds-note">{{ building }} ticker{{ 's' if building != 1 }} still building fair value — refresh in a minute.</p>{% endif %}
+
+  <section class="th-section wa-card">
+    {% if rows %}
+    <div class="ds-wrap" role="region" aria-label="Discount ranking" tabindex="0">
+    <table class="ds-table">
+      <thead><tr><th>#</th><th>Company</th><th>Per $1 of value</th><th>Price</th><th>Fair value</th><th>Quality</th><th>Earns / $1</th><th>Zone</th></tr></thead>
+      <tbody>
+      {% for r in rows %}
+        <tr class="{{ 'is-wait' if not r.ready }}">
+          <td>{{ loop.index }}</td>
+          <td><a href="{{ url_for('thesis_view', ticker=r.ticker) }}#buy-price"><b>{{ r.ticker }}</b></a><small>{{ r.name }}</small></td>
+          <td><strong class="ds-cents tone-{{ r.tone or 'none' }}">{{ r.cents_fmt }}</strong><small>{{ r.band }}{% if r.discount_fmt %} · {{ r.discount_fmt }}{% endif %}</small></td>
+          <td>{{ r.price_fmt }}</td>
+          <td>{{ r.fair_fmt }}<small>{{ r.basis }}</small></td>
+          <td>{% if r.grade %}<a class="ds-grade g-{{ r.grade }}" href="{{ url_for('research_page', ticker=r.ticker) }}#report-card">{{ r.grade }}</a>{% else %}<small>open once</small>{% endif %}</td>
+          <td>{{ r.earn_fmt }}<small>FCF {{ r.fcf_fmt }}</small></td>
+          <td><small>{{ r.zone_label }}</small></td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% else %}
+    <p class="vz-note">{% if total %}None of your {{ total }} watchlist stocks has a grade A–B report card yet — open a few on the Research page, or <a href="{{ url_for('discount_scanner', show='all') }}">show all</a>.{% else %}Add stocks to a watchlist to rank them here.{% endif %}</p>
+    {% endif %}
+    <p class="vz-note">75¢ = a 25% discount to fair value (your margin of safety). Fair value is an estimate — cheap matters only for a business worth owning, which is why the default view shows grade A–B only. Grades and yields use the data the app last loaded for each stock.</p>
+  </section>
+</main>
+{% endblock %}

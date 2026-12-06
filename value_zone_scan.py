@@ -98,7 +98,21 @@ def _line(z: dict, kind: str) -> str:
     return head + tail
 
 
-def run(now: datetime | None = None, *, budget_s: float = 90.0, zone_fn=None, send_fn=None) -> dict:
+def _grade_for_ticker(ticker: str) -> str | None:
+    """Report card grade (A-F) from the fundamentals the zone build just
+    cached (cache only: the scan never waits on a second SEC fetch)."""
+    import report_card
+    from database import get_fundamentals_cache
+    data = get_fundamentals_cache(ticker)
+    if not data:
+        return None
+    c = report_card.build(data)
+    g = c.get("grade") or {}
+    return g.get("letter") if c.get("available") and g.get("available") else None
+
+
+def run(now: datetime | None = None, *, budget_s: float = 90.0, zone_fn=None, send_fn=None,
+        grade_fn=None) -> dict:
     now = now or _now()
     if not due(now):
         return {"skipped": "not due"}
@@ -121,6 +135,18 @@ def run(now: datetime | None = None, *, budget_s: float = 90.0, zone_fn=None, se
         except Exception as exc:
             logger.debug("value zone scan %s: %s", t, exc)
             zones[t] = {"available": False}
+    import dollar_value
+    grade_fn = grade_fn or _grade_for_ticker
+    grades: dict = {}
+
+    def grade_of(t):
+        if t not in grades:
+            try:
+                grades[t] = grade_fn(t)
+            except Exception as exc:
+                logger.debug("value zone scan grade %s: %s", t, exc)
+                grades[t] = None
+        return grades[t]
     finished_users = []
     for u in users:
         if not all(t in zones for t in watch[u]):
@@ -135,11 +161,26 @@ def run(now: datetime | None = None, *, budget_s: float = 90.0, zone_fn=None, se
             set_user_setting(u, key, f"{z['zone']}|{(z.get('signal') or {}).get('key') or ''}")
             if kind:
                 hits.append(_line(z, kind))
+        # Quality at a discount: grade A-B names that just crossed under the
+        # user's cents-per-dollar line (default 80¢).
+        thr = get_user_setting(u, "discount_alert_cents") or dollar_value.ALERT_DEFAULT
+        deals = []
+        if thr != "off":
+            mine = {t: zones[t] for t in watch[u] if zones[t].get("available")}
+            want = {t: grade_of(t) for t, z in mine.items()
+                    if (dollar_value.from_zone(z) or {}).get("cents", 999) <= float(thr)}
+            last = {t: get_user_setting(u, f"discount_last:{t}") for t in mine}
+            deals, state = dollar_value.alert_hits(thr, mine, want, last)
+            for t, v in state.items():
+                if last.get(t) != v:
+                    set_user_setting(u, f"discount_last:{t}", v)
         set_user_setting(u, DAY_KEY, today)
         finished_users.append(u)
-        if hits:
-            title = (f"⚓ {len(hits)} name{'s' if len(hits) != 1 else ''} in a buy zone")
-            body = "\n".join(hits)
+        if hits or deals:
+            title = " · ".join(x for x in (
+                f"⚓ {len(hits)} name{'s' if len(hits) != 1 else ''} in a buy zone" if hits else "",
+                f"💲 {len(deals)} quality stock{'s' if len(deals) != 1 else ''} at a discount" if deals else "") if x)
+            body = "\n".join(deals + hits)
             (send_fn or _send)(u, title, body)
             sent += 1
     return {"users": len(finished_users), "tickers": len(zones), "digests": sent}
