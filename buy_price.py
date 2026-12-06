@@ -265,8 +265,9 @@ def forward_method(est: dict | None, price: float, now: datetime | None = None) 
     load = fair * (1 - th.MARGIN_OF_SAFETY)
     who = f"{fy2['analysts']} analysts" if fy2.get("analysts") else "analysts"
     return _method("forward", fair, load, usable=True,
-                   note=(f"FY{fy2['year']} EPS estimate ${fy2['eps']:.2f} ({who}) × {mult:.0f}x fair multiple "
-                         f"for {g * 100:+.0f}% expected growth, one year back at 10%."),
+                   note=(f"FY{fy2['year']} EPS estimate ${fy2['eps']:.2f} ({who}"
+                         + (f", {est['source']}" if est.get("source") else "")
+                         + f") × {mult:.0f}x fair multiple for {g * 100:+.0f}% expected growth, one year back at 10%."),
                    detail=f"FY{fy2['year']} EPS ${fy2['eps']:.2f}")
 
 
@@ -385,10 +386,74 @@ def fetch_estimates(ticker: str) -> dict:
         value = {"rows": data} if data and not reason else {"reason": reason or "no estimates"}
     except Exception as exc:
         value = {"reason": f"estimates unavailable ({type(exc).__name__})"}
+    if not value.get("rows"):
+        # FMP's free plan has no analyst estimates, so the method never ran.
+        # Yahoo carries the same consensus (this year and next).
+        yahoo = yahoo_estimates(ticker)
+        if yahoo.get("rows"):
+            value = yahoo
+        else:
+            value = {"reason": f"{value.get('reason')}; Yahoo: {yahoo.get('reason')}"}
     if len(_EST) > 500:
         _EST.clear()
     _EST[ticker] = (time.time(), value)
     return value
+
+
+def _yahoo_ticker(symbol):
+    import yfinance as yf
+    return yf.Ticker(symbol)
+
+
+def _cell(df, row, col):
+    try:
+        v = float(df.loc[row, col])
+    except Exception:
+        return None
+    return None if v != v else v
+
+
+def _plus_years(d, n):
+    try:
+        return d.replace(year=d.year + n)
+    except ValueError:            # 29 February
+        return d + timedelta(days=365 * n)
+
+
+def yahoo_estimates(ticker: str, yt=None) -> dict:
+    """Yahoo consensus for this fiscal year ("0y") and next ("+1y"), shaped
+    like FMP's analyst-estimates rows so forward_method reads either."""
+    try:
+        t = yt or _yahoo_ticker(ticker)
+        eps = t.earnings_estimate
+        rev = t.revenue_estimate
+        info = t.info or {}
+    except Exception as exc:
+        return {"reason": f"unavailable ({type(exc).__name__})"}
+    if eps is None or getattr(eps, "empty", True):
+        return {"reason": "no estimates"}
+    # Fiscal year ends: the next one Yahoo reports, else one year after the last.
+    fy_end = None
+    for key, add_years in (("nextFiscalYearEnd", 0), ("lastFiscalYearEnd", 1)):
+        ts = info.get(key)
+        if isinstance(ts, (int, float)) and ts > 0:
+            fy_end = _plus_years(datetime.fromtimestamp(ts, tz=timezone.utc), add_years)
+            break
+    if fy_end is None:
+        return {"reason": "fiscal year end unknown"}
+    rows = []
+    for i, period in enumerate(("0y", "+1y")):
+        e = _cell(eps, period, "avg")
+        if e is None:
+            continue
+        r = _cell(rev, period, "avg") if rev is not None and not getattr(rev, "empty", True) else None
+        n = _cell(eps, period, "numberOfAnalysts")
+        rows.append({"date": _plus_years(fy_end, i).strftime("%Y-%m-%d"),
+                     "epsAvg": e, "revenueAvg": r,
+                     "numAnalystsEps": int(n) if n is not None else None})
+    if len(rows) < 2:
+        return {"reason": "estimates don't reach two fiscal years ahead"}
+    return {"rows": rows, "source": "Yahoo consensus"}
 
 
 # --- 5. Scorecard -------------------------------------------------------------------
