@@ -395,3 +395,29 @@ def test_roic_is_rebuilt_when_the_engine_series_is_missing():
 def test_one_percent_discount_is_fair_not_good_and_not_a_disagreement():
     q = rc.quadrant({"available": True, "tier": "great"}, _zone(345.1, 283.86, 349.59), {})
     assert q["price"] == "fair" and "disagree" not in " ".join(q["confidence"]["reasons"])
+
+
+def _tsla_like(now=3.95e9, as_of="2026-10-15"):
+    yrs = list(range(2016, 2026))
+    rev = [7e9 * 1.3 ** i for i in range(len(yrs))]
+    d = {"business_history": _bh(yrs, rev, ni=[r * .05 for r in rev], cfo=[r * .1 for r in rev], capex=[r * .05 for r in rev],
+                                 shares=[3.0e9 + 0.06e9 * i for i in range(9)] + [3.53e9]),
+         "history": [], "capital": {"debt": 6.6e9, "cash": 44.1e9},
+         "shares_outstanding": {"value": now, "as_of": as_of}}
+    return d
+
+
+def test_new_shares_after_the_annual_report_are_flagged():
+    c = rc.build(_tsla_like())
+    assert any(f["key"] == "new_shares" and "+11.9%" in f["text"] for f in c["flags"])
+    assert c["shares"]["verdict"].startswith("New shares since FY2025") and c["shares"]["tone"] == "bad"
+    dil = {x["key"]: x for x in c["checks"]}["dilution"]
+    assert dil["points"] == 0 and "since the annual report" in dil["text"]
+
+
+def test_normal_cover_count_is_not_flagged():
+    c = rc.build(_tsla_like(now=3.50e9))
+    assert not any(f["key"] == "new_shares" for f in c["flags"])
+    # a cover date before the fiscal year end, or market-data shares, are ignored
+    assert rc.new_shares_since_annual(_tsla_like(as_of="2025-06-30"), rc.yearly_series(_tsla_like())) is None
+    assert rc.new_shares_since_annual(_tsla_like(as_of="latest (Finnhub)"), rc.yearly_series(_tsla_like())) is None

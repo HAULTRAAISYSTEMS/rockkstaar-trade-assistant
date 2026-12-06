@@ -289,6 +289,9 @@ def shares_block(data: dict, ys: dict) -> dict:
         else:
             verdict, tone = "Diluting owners", "bad"
         total = (last[1] / by_year[ly - 10] - 1) if by_year.get(ly - 10) else None
+        jump = new_shares_since_annual(data, ys)
+        if jump:
+            verdict, tone = f"New shares since FY{jump['year']} ({_pct(jump['change'], digits=1)})", "bad" if jump["change"] > 0.06 else "mid"
         out.update(diluted=last[1], diluted_fmt=_count(last[1]), diluted_year=_year(last[0]),
                    chg1_fmt=_pct(c1, digits=1), chg5_fmt=_pct(c5, digits=1) + ("/yr" if c5 is not None else ""),
                    chg10_fmt=_pct(c10, digits=1) + ("/yr" if c10 is not None else ""),
@@ -311,6 +314,32 @@ def _money(n, cur: str | None = None):
     body = (f"{n / 1e12:.1f}T" if a >= 1e12 else f"{n / 1e9:.1f}B" if a >= 1e9
             else f"{n / 1e6:.0f}M" if a >= 1e6 else f"{n:,.0f}")
     return pre + body + suf
+
+
+NEW_SHARES_FLAG = 0.03   # outstanding today vs last year's diluted count
+
+
+def new_shares_since_annual(data: dict, ys: dict) -> dict | None:
+    """Shares outstanding on the newest filing's cover vs the last annual
+    report's diluted count. Diluted already includes options, so today's
+    basic count running well above it means shares were issued since —
+    Tesla 2026: 3.53B diluted in FY2025, 3.95B outstanding by October after the
+    CEO award shares (+12%), which a yearly check can't see until next year."""
+    cover = (data or {}).get("shares_outstanding") or {}
+    now, as_of = _num(cover.get("value")), str(cover.get("as_of") or "")
+    series = [(e, v) for e, v in ys.get("shares") or [] if v]
+    if not now or not series or not as_of[:4].isdigit():
+        return None
+    end, base = series[-1]
+    if as_of[:10] <= str(end)[:10] or base <= 0:
+        return None
+    g = now / base - 1
+    if g <= NEW_SHARES_FLAG:
+        return None
+    return {"change": g, "now": now, "base": base, "as_of": as_of[:10], "year": _year(end),
+            "text": f"{_count(now)} shares outstanding as of {as_of[:10]} vs {_count(base)} diluted in FY{_year(end)} "
+                    f"({_pct(g, digits=1)}). New shares were issued after the annual report — stock awards, "
+                    "option exercises or a share sale — so each share owns less of the company."}
 
 
 def _count(n):
@@ -630,10 +659,15 @@ def _quality_standard(data: dict, ys: dict, hist: list[dict], debt_hint: dict | 
         n = min(5, len(sh) - 1)
         g = _cagr(sh[-1][1], sh[-1 - n][1], n)
         pts = 2 if g <= _FLAT_SHARES else 1 if g <= 0.02 else 0
+        jump = new_shares_since_annual(data, ys)
+        if jump:
+            pts = min(pts, 1 if jump["change"] <= 0.06 else 0)
         checks.append(_check("dilution", "Not diluting owners", pts, _pct(g, digits=1) + "/yr",
                              ("Share count falling — buybacks." if g < -_FLAT_SHARES else
                               f"Share count flat ({g * 100:+.1f}% a year)." if g <= _FLAT_SHARES
-                              else f"Share count rising {g * 100:.1f}% a year."),
+                              else f"Share count rising {g * 100:.1f}% a year.")
+                             + (f" But since the annual report: {_pct(jump['change'], digits=1)} more shares outstanding."
+                                if jump else ""),
                              f"diluted shares, {n} years, split-adjusted"))
     else:
         checks.append(_check("dilution", "Not diluting owners", None, "—", "Fewer than four years of share counts.", ""))
@@ -964,6 +998,11 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
         checks = quality(data or {}, ys, _debt_hint(data or {}, peers, metric), metric)
         g = grade(checks)
         flags = red_flags(ys, (data or {}).get("business_type"), (data or {}).get("capital"), (data or {}).get("currency"))
+        jump = new_shares_since_annual(data or {}, ys)
+        if jump:
+            flags.append({"key": "new_shares", "title": "New shares since the annual report", "text": jump["text"],
+                          "learn": "Annual figures only update once a year. The cover page of every 10-Q shows today's share count, "
+                                   "so a jump there is dilution you'd otherwise not see for months."})
         avail = [k for k, v in growth.items() if v.get("available")]
         if not avail and not g.get("available") and not any(c["available"] for c in checks):
             return {"available": False, "reason": "No annual filings loaded for this company yet — press Refresh data."}
