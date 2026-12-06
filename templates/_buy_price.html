@@ -1,0 +1,93 @@
+{# The buy price: four valuation methods, chart support, the load-the-boat
+   checklist and the scorecard. Rendered with the page, then re-rendered by
+   /api/thesis/buy-price once forward estimates, peers and the market gate load. #}
+{% set tone_of = {'load':'load','accumulate':'accum','fair':'fair','pricey':'pricey'} %}
+<section class="th-section wa-card bp tone-{{ bp.tone }}" id="buy-price" aria-label="The buy price"
+         data-bp-url="{{ url_for('api_thesis_buy_price', ticker=bp.ticker, basis=bp_basis or 'auto') }}"{% if bp.pending %} data-bp-pending{% endif %}>
+  <div class="th-section__head">
+    <div><span>The buy price · four methods, one answer</span><h2>{{ bp.answer }}</h2></div>
+    <em class="bp-met tone-{{ bp.tone }}">{{ bp.met }} of 4 load checks</em>
+  </div>
+
+  <div class="bp-verdict">
+    <b>{{ bp.title }}</b>
+    <p>{{ bp.text }}</p>
+  </div>
+
+  <div class="bp-grid">
+    <div class="bp-col">
+      <span class="vz-kicker">Where to buy · tranches on real support</span>
+      <ol class="bp-steps">
+        {% for s in bp.steps %}
+        <li class="bp-step{% if s.support %} has-support{% endif %}">
+          <div class="bp-step__top"><b>{{ s.label }} <small>{{ s.weight_pct }}</small></b><strong>{{ s.range_fmt }}</strong><em>{{ s.pct_fmt }}</em></div>
+          <p>{% if s.support %}<i class="bp-dots" title="Strength {{ s.strength }}">{% for _ in range([s.strength, 5]|min) %}●{% endfor %}</i>{% endif %}{{ s.why }}</p>
+          <button type="button" class="vz-bell tone-{{ 'load' if loop.last else 'accum' }}" data-alert-price="{{ '%.2f'|format(s.level) }}" data-alert-note="{{ bp.ticker }} buy price · {{ s.label }}" aria-label="Alert me at {{ s.range_fmt }}">🔔<span>Alert</span></button>
+        </li>
+        {% endfor %}
+      </ol>
+      <p class="vz-note">Each tranche sits on the strongest support inside its value band (dots = how many kinds of evidence line up there: moving averages, swing lows, volume shelves, retracements, the 52-week low). Split 25 / 25 / 50, like the buy plan.</p>
+    </div>
+
+    <div class="bp-col">
+      <span class="vz-kicker">Load the boat · all four must pass</span>
+      <ul class="bp-checks">
+        {% for c in bp.checks %}
+        <li class="{{ 'is-ok' if c.ok else ('is-wait' if c.pending else 'is-no') }}">
+          <i aria-hidden="true">{{ '✓' if c.ok else ('…' if c.pending else '✕') }}</i>
+          <div><b>{{ c.label }}</b><small{% if c.pending %} data-bp-loading{% endif %}>{{ c.detail }}</small></div>
+        </li>
+        {% endfor %}
+      </ul>
+    </div>
+  </div>
+
+  <div class="bp-methods">
+    <div class="bp-methods__head">
+      <span class="vz-kicker">Four ways to value it</span>
+      {% if bp.consensus %}<small>Middle of the {{ bp.voters }} counted method{{ 's' if bp.voters != 1 }}: <b>{{ bp.consensus_fmt }}</b>{% if bp.range_fmt %} · range {{ bp.range_fmt }}{% if bp.spread > 1 %} — the methods disagree a lot; lean on the ones with a good scorecard{% endif %}{% endif %}</small>{% endif %}
+    </div>
+    <table class="bp-table">
+      <thead><tr><th>Method</th><th>Fair value</th><th>Load under</th><th>Today</th></tr></thead>
+      <tbody>
+      {% for m in bp.methods %}
+        <tr class="{{ 'is-off' if not m.usable }}">
+          <td><b>{{ m.label }}</b><small{% if m.pending %} data-bp-loading{% endif %}>{{ m.note }}</small></td>
+          <td data-label="Fair">{{ m.fair_fmt }}</td>
+          <td data-label="Load under">{{ m.load_fmt }}</td>
+          <td data-label="Today">{% if m.pending %}<em class="bp-tag">Loading</em>{% elif not m.usable %}<em class="bp-tag">{{ 'Not counted' if m.fair else 'n/a' }}</em>
+              {% elif bp.price <= m.load %}<em class="vz-chip tone-load">Load</em>{% elif bp.price <= m.fair %}<em class="vz-chip tone-accum">Cheap</em>
+              {% else %}<em class="vz-chip tone-pricey">{{ '%+.0f'|format((bp.price / m.fair - 1) * 100) }}% over</em>{% endif %}</td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+  </div>
+
+  {% set sc = bp.scorecard %}
+  <div class="bp-score">
+    <div class="bp-methods__head">
+      <span class="vz-kicker">Scorecard · has it worked for {{ bp.ticker }}?</span>
+      {% if sc.available %}<small>Month by month, {{ sc.first }} – {{ sc.last }} · only filings public at the time</small>{% endif %}
+    </div>
+    {% if sc.available %}
+    <div class="bp-score__grid">
+      <article class="bp-score__cell is-base"><b>Buy every month</b><strong>{{ sc.baseline.avg12_fmt }}</strong><em>avg next 12 months · up {{ sc.baseline.hit12_fmt }} · {{ sc.baseline.months }} months</em></article>
+      {% for m in sc.methods %}
+      <article class="bp-score__cell grade-{{ m.grade if m.available else 'na' }}{% if m.key == bp.method %} is-used{% endif %}">
+        <b>{{ m.label }}{% if m.key == bp.method %} <small>used by the ladder</small>{% endif %}</b>
+        {% if m.available and m.buy.months %}
+        <strong>{{ m.buy.avg12_fmt }}</strong>
+        <em>buy-zone months · up {{ m.buy.hit12_fmt }} · {{ m.buy.months }} months · 6-mo {{ m.buy.avg6_fmt }}</em>
+        {% if m.load.months %}<em>load-zone months: {{ m.load.avg12_fmt }}, up {{ m.load.hit12_fmt }} of {{ m.load.months }}{% if m.load.last_fmt %} · last {{ m.load.last_fmt }}{% endif %}</em>{% endif %}
+        <p>{{ m.text }}</p>
+        {% else %}<strong>—</strong><p>{{ m.text if m.available else m.reason }}</p>{% endif %}
+      </article>
+      {% endfor %}
+    </div>
+    <p class="vz-note">A method whose buy-zone months did worse than buying every month doesn't count toward "cheap on 2+ methods" for this stock. Split-adjusted prices with today's share count; a small sample from one stock — a tendency, not a promise.</p>
+    {% else %}
+    <p class="vz-note">{{ sc.reason }}</p>
+    {% endif %}
+  </div>
+</section>

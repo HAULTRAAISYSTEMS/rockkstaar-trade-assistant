@@ -12720,7 +12720,7 @@ def thesis_view():
     ticker = (request.args.get("ticker") or "").strip().upper()[:12]
     if ticker and not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,11}", ticker):
         ticker = ""
-    thesis, error = None, None
+    thesis, error, bp, basis = None, None, None, "auto"
     if ticker:
         try:
             from fundamentals_engine import get_fundamentals
@@ -12733,7 +12733,13 @@ def thesis_view():
                 basis = "auto"
             bars = _thesis_daily_bars(ticker)
             data = _with_live_price(data, _thesis_live_price(ticker))
-            thesis = build_thesis(data, ticker, basis=basis, bars=bars, ath_bars=_thesis_ath_bars(ticker))
+            ath = _thesis_ath_bars(ticker)
+            thesis = build_thesis(data, ticker, basis=basis, bars=bars, ath_bars=ath)
+            try:
+                import buy_price
+                bp = buy_price.build(thesis, data, bars, ath)
+            except Exception:
+                logger.exception("buy price failed for %s", ticker)
             if basis == "auto" and not data.get("error"):
                 # Opening the page refreshes the chart/watchlist zones too.
                 try:
@@ -12749,7 +12755,71 @@ def thesis_view():
     except Exception:
         suggestions = []
     return render_template("thesis.html", ticker=ticker, thesis=thesis,
-                           error=error, suggestions=suggestions)
+                           error=error, suggestions=suggestions, bp=bp, bp_basis=basis)
+
+
+@app.route("/api/thesis/buy-price/<ticker>")
+def api_thesis_buy_price(ticker):
+    """The buy-price card, complete: forward estimates (FMP, cached 12 h),
+    industry peers (Finnhub, cached) and the SPY/QQQ/VIX/DXY market gate
+    (cached 15 min), fetched in parallel after the Thesis page paints.
+    Returns the rendered card so page and API share one template."""
+    ticker = (ticker or "").strip().upper()[:12]
+    if not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,11}", ticker):
+        return jsonify({"ok": False, "error": "Enter a valid ticker"}), 400
+    basis = request.args.get("basis") or "auto"
+    if basis not in ("auto", "earnings", "fcf"):
+        basis = "auto"
+    try:
+        from concurrent.futures import ThreadPoolExecutor
+        import buy_price
+        from fundamentals_engine import get_fundamentals
+        from thesis import build_thesis, fetch_peers, peer_comparison
+        data = get_fundamentals(ticker)
+        bars = _thesis_daily_bars(ticker)
+        data = _with_live_price(data, _thesis_live_price(ticker))
+        ath = _thesis_ath_bars(ticker)
+        th_out = build_thesis(data, ticker, basis=basis, bars=bars, ath_bars=ath)
+        t = th_out.get("targets") or {}
+        price = th_out.get("price")
+        pe = ((data.get("valuation") or {}).get("pe"))
+
+        def peers_job():
+            hit = _THESIS_PEERS.get(ticker)
+            if hit and _time.time() - hit[0] < _THESIS_PEERS_TTL:
+                plist = hit[1]
+            else:
+                plist = fetch_peers(ticker)
+                if len(_THESIS_PEERS) > 300:
+                    _THESIS_PEERS.clear()
+                _THESIS_PEERS[ticker] = (_time.time(), plist)
+            return peer_comparison(ticker, price, pe if isinstance(pe, (int, float)) else None,
+                                   t.get("growth"), peers=plist)
+
+        with ThreadPoolExecutor(max_workers=3) as ex:
+            f_est = ex.submit(buy_price.fetch_estimates, ticker)
+            f_peer = ex.submit(peers_job)
+            f_gate = ex.submit(buy_price.current_gate)
+            est = _safe_result(f_est, {"reason": "estimates timed out"})
+            peers = _safe_result(f_peer, {"available": False})
+            gate = _safe_result(f_gate, {"available": False, "env": None, "text": "Market data unavailable right now."})
+        bp = buy_price.build(th_out, data, bars, ath, estimates=est, peers=peers, gate=gate)
+        if not bp.get("available"):
+            return jsonify({"ok": False, "error": bp.get("reason") or "unavailable"})
+        html = render_template("_buy_price.html", bp=bp, bp_basis=basis)
+        return jsonify({"ok": True, "ticker": ticker, "html": html,
+                        "answer": bp["answer"], "met": bp["met"]})
+    except Exception as exc:
+        logger.exception("buy price api failed for %s", ticker)
+        return jsonify({"ok": False, "error": str(exc)}), 500
+
+
+def _safe_result(future, default, timeout=20):
+    try:
+        return future.result(timeout=timeout)
+    except Exception as exc:
+        logger.info("buy price input unavailable: %s", exc)
+        return default
 
 
 @app.route("/research/<ticker>/reviewed", methods=["POST"])

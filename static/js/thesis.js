@@ -29,8 +29,11 @@
       body: JSON.stringify({ticker: M.ticker, price: Math.round(price * 100) / 100, current: M.price, note: note})
     }).then(function (r) { return r.json().catch(function () { return {ok: false}; }); });
   }
-  document.querySelectorAll('.vz-bell').forEach(function (b) {
-    b.addEventListener('click', function () {
+  // Delegated, so bells in cards that load after the page (the buy price) work too.
+  document.addEventListener('click', function (ev) {
+    var b = ev.target.closest && ev.target.closest('.vz-bell');
+    if (!b || b.disabled) return;
+    (function () {
       var p = parseFloat(b.getAttribute('data-alert-price'));
       if (!(p > 0)) return;
       b.disabled = true;
@@ -38,8 +41,20 @@
         if (res && res.ok) { b.classList.add('is-set'); b.querySelector('span').textContent = 'Alert set'; toast('🔔 ' + M.ticker + ' alert set at ' + money(p) + ' — you’ll be notified once.'); }
         else { b.disabled = false; toast((res && res.error) || 'Could not set the alert'); }
       }).catch(function () { b.disabled = false; toast('Could not set the alert — check your connection'); });
-    });
+    })();
   });
+
+  /* ---- The buy price: forward estimates, peers and the market gate load after paint ---- */
+  var bp = $('buy-price');
+  if (bp && bp.hasAttribute('data-bp-pending')) {
+    fetch(bp.getAttribute('data-bp-url'), {credentials: 'same-origin'})
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) {
+        if (d && d.ok && d.html) { var box = document.createElement('div'); box.innerHTML = d.html; var nb = box.firstElementChild; if (nb) bp.replaceWith(nb); }
+        else { bp.querySelectorAll('[data-bp-loading]').forEach(function (x) { x.textContent = 'Unavailable right now'; }); }
+      })
+      .catch(function () { bp.querySelectorAll('[data-bp-loading]').forEach(function (x) { x.textContent = 'Unavailable right now'; }); });
+  }
   var planBtn = $('vz-plan-alerts');
   if (planBtn) planBtn.addEventListener('click', function () {
     planBtn.disabled = true;
