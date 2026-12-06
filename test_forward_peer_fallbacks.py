@@ -60,7 +60,7 @@ def test_peers_with_no_finnhub_multiple_are_filled_from_yahoo(monkeypatch):
     import finnhub_ttm
     th._YAHOO_PEER.clear()
     monkeypatch.setattr(finnhub_ttm, "fetch_finnhub_metrics", lambda t: {"_raw_metric": {}})
-    monkeypatch.setattr(th, "yahoo_peer_metrics", lambda s: {"peTTM": {"CRM": 40.0, "INTU": 55.0, "ADBE": 22.0}[s]})
+    monkeypatch.setattr(th, "_fill_peer_metrics", lambda s: {"peTTM": {"CRM": 40.0, "INTU": 55.0, "ADBE": 22.0}[s]})
     out = th.peer_comparison("ADSK", 300.0, 50.0, 0.12, peers=["CRM", "INTU", "ADBE"])
     assert out["available"] and out["median_pe"] == 40.0
 
@@ -128,3 +128,48 @@ def test_peer_list_survives_a_finnhub_rate_limit(monkeypatch):
     monkeypatch.setattr(database, "get_setting", lambda k: store.get(k))
     monkeypatch.setattr(intel_engine, "_fh_is_rate_limited", lambda: True)
     assert th.fetch_peers("AVGO") == ["NVDA", "AMD", "QCOM"]
+
+
+SCREEN = [
+    {"symbol": "AVGO", "industry": "Semiconductors", "marketCap": "1,500,000,000,000", "country": "United States"},
+    {"symbol": "NVDA", "industry": "Semiconductors", "marketCap": "4,000,000,000,000", "country": "United States"},
+    {"symbol": "AMD", "industry": "Semiconductors", "marketCap": "300,000,000,000", "country": "United States"},
+    {"symbol": "TSM", "industry": "Semiconductors", "marketCap": "1,200,000,000,000", "country": "Taiwan"},
+    {"symbol": "QCOM", "industry": "Semiconductors", "marketCap": "180,000,000,000", "country": "United States"},
+    {"symbol": "BRK/B", "industry": "Semiconductors", "marketCap": "9", "country": "United States"},
+    {"symbol": "AAPL", "industry": "Computer Manufacturing", "marketCap": "4,000,000,000,000", "country": "United States"},
+]
+
+
+def test_nasdaq_peers_same_industry_largest_first():
+    assert th.nasdaq_peers("AVGO", rows=SCREEN) == ["NVDA", "AMD", "QCOM"]
+    assert th.nasdaq_peers("ZZZZ", rows=SCREEN) == []
+
+
+def test_nasdaq_pe_from_summary():
+    th._NASDAQ_PE.clear()
+
+    class R:
+        status_code = 200
+
+        def json(self):
+            return {"data": {"summaryData": {"PERatio": {"label": "P/E Ratio", "value": "45.12"}}}}
+    assert th.nasdaq_peer_metrics("NVDA", get=lambda *a, **k: R()) == {"peTTM": 45.12}
+    th._NASDAQ_PE.clear()
+
+
+def test_peer_list_falls_back_to_nasdaq(monkeypatch):
+    import intel_engine
+    import database
+    monkeypatch.setenv("FINNHUB_API_KEY", "k")
+    monkeypatch.setattr(database, "get_setting", lambda k: None)
+    monkeypatch.setattr(intel_engine, "_fh_is_rate_limited", lambda: True)
+    monkeypatch.setattr(th, "nasdaq_peers", lambda t, limit=8: ["NVDA", "AMD", "QCOM"])
+    assert th.fetch_peers("AVGO") == ["NVDA", "AMD", "QCOM"]
+
+
+def test_unavailable_peers_say_why():
+    out = th.peer_comparison("AVGO", 300.0, 40.0, 0.2, peers=["NVDA", "AMD"],
+                             metrics_fn=lambda t: {"peTTM": 40.0})
+    assert not out["available"] and "2 industry peers found, 2 with a usable P/E" in out["reason"]
+    assert "2 industry peers" in bp.peers_method(out, 300.0, 0.2)["note"]

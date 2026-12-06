@@ -1141,6 +1141,99 @@ def _pro_lens(data: dict, ticker: str, targets: dict, price: float) -> dict:
 
 # --- Peers: what similar companies trade at ---------------------------------
 
+_NASDAQ_HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                  "(KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+                   "Accept": "application/json, text/plain, */*",
+                   "Origin": "https://www.nasdaq.com", "Referer": "https://www.nasdaq.com/"}
+_NASDAQ_SCREEN: dict = {}
+_NASDAQ_PE: dict = {}
+
+
+def _nasdaq_num(v) -> float | None:
+    if isinstance(v, dict):
+        v = v.get("value")
+    try:
+        f = float(str(v).replace("$", "").replace(",", "").replace("x", "").strip())
+    except (TypeError, ValueError):
+        return None
+    return f if f == f else None
+
+
+def _nasdaq_get(url: str, get=None):
+    if get is None:
+        import requests
+        get = requests.get
+    resp = get(url, headers=_NASDAQ_HEADERS, timeout=10)
+    if getattr(resp, "status_code", 200) != 200:
+        raise RuntimeError(f"HTTP {resp.status_code}")
+    return resp.json()
+
+
+def nasdaq_screener(get=None) -> list[dict]:
+    """Every US listing with sector, industry and market cap; one call a day."""
+    import time as _t
+    hit = _NASDAQ_SCREEN.get("rows")
+    if hit and _t.time() - hit[0] < 86400:
+        return hit[1]
+    try:
+        payload = _nasdaq_get("https://api.nasdaq.com/api/screener/stocks?tableonly=true&download=true", get)
+        rows = ((payload or {}).get("data") or {}).get("rows") or []
+    except Exception as exc:
+        logger.debug("nasdaq screener unavailable: %s", exc)
+        return hit[1] if hit else []
+    if rows:
+        _NASDAQ_SCREEN["rows"] = (_t.time(), rows)
+    return rows
+
+
+def nasdaq_peers(ticker: str, limit: int = 8, rows=None) -> list[str]:
+    """The largest US companies in the same Nasdaq industry. Used when
+    Finnhub's peer list is unavailable (its rate limit blanked "Vs. peers")."""
+    rows = nasdaq_screener() if rows is None else rows
+    t = ticker.upper()
+    me = next((r for r in rows if str(r.get("symbol", "")).upper() == t), None)
+    if not me or not me.get("industry"):
+        return []
+    same = []
+    for r in rows:
+        sym = str(r.get("symbol", "")).upper().strip()
+        if (not sym or sym == t or r.get("industry") != me.get("industry")
+                or not sym.isalpha() or (r.get("country") or "United States") != "United States"):
+            continue
+        cap = _nasdaq_num(r.get("marketCap"))
+        if cap and cap > 0:
+            same.append((cap, sym))
+    same.sort(reverse=True)
+    return [sym for _cap, sym in same[:limit]]
+
+
+def nasdaq_peer_metrics(symbol: str, get=None) -> dict:
+    """Nasdaq's trailing P/E for one company, in Finnhub's field name."""
+    import time as _t
+    hit = _NASDAQ_PE.get(symbol)
+    if hit and _t.time() - hit[0] < 12 * 3600:
+        return hit[1]
+    out = {}
+    try:
+        payload = _nasdaq_get(f"https://api.nasdaq.com/api/quote/{symbol}/summary?assetclass=stocks", get)
+        summary = ((payload or {}).get("data") or {}).get("summaryData") or {}
+        pe = _nasdaq_num(summary.get("PERatio"))
+        if pe and pe > 0:
+            out["peTTM"] = pe
+    except Exception as exc:
+        logger.debug("nasdaq summary unavailable for %s: %s", symbol, exc)
+    if out:
+        if len(_NASDAQ_PE) > 500:
+            _NASDAQ_PE.clear()
+        _NASDAQ_PE[symbol] = (_t.time(), out)
+    return out
+
+
+def _fill_peer_metrics(symbol: str) -> dict:
+    """Nasdaq first (it answers from Render), then Yahoo."""
+    return nasdaq_peer_metrics(symbol) or yahoo_peer_metrics(symbol)
+
+
 def fetch_peers(ticker: str, limit: int = 8) -> list[str]:
     """Finnhub's peer list (same industry), without the ticker itself."""
     import json
@@ -1163,19 +1256,22 @@ def fetch_peers(ticker: str, limit: int = 8) -> list[str]:
             pass
         return []
 
+    def fallback() -> list[str]:
+        return saved() or nasdaq_peers(ticker, limit)
+
     key = os.environ.get("FINNHUB_API_KEY", "").strip()
     if not key:
-        return saved()
+        return fallback()
     try:
         import intel_engine
         if intel_engine._fh_is_rate_limited():
-            return saved()
+            return fallback()
         url = f"https://finnhub.io/api/v1/stock/peers?symbol={ticker}&grouping=industry&token={key}"
         with intel_engine._fh_urlopen(url, timeout=8) as resp:
             rows = json.loads(resp.read().decode() or "[]") or []
     except Exception as exc:
         logger.debug("peers unavailable for %s: %s", ticker, exc)
-        return saved()
+        return fallback()
     out = []
     for p in rows if isinstance(rows, list) else []:
         p = str(p or "").upper().strip()
@@ -1189,7 +1285,7 @@ def fetch_peers(ticker: str, limit: int = 8) -> list[str]:
         except Exception:
             pass
         return out
-    return saved()
+    return fallback()
 
 
 def _median(vals: list[float]) -> float | None:
@@ -1286,7 +1382,7 @@ def peer_comparison(ticker: str, price: float | None, today_pe: float | None,
         if thin:
             from concurrent.futures import ThreadPoolExecutor
             with ThreadPoolExecutor(max_workers=4) as ex:
-                for p, m in zip(thin, ex.map(yahoo_peer_metrics, thin)):
+                for p, m in zip(thin, ex.map(_fill_peer_metrics, thin)):
                     if m:
                         peer_m[p] = {**peer_m[p], **m}
     own = {}
@@ -1326,7 +1422,12 @@ def peer_comparison(ticker: str, price: float | None, today_pe: float | None,
             break
     if chosen is None:
         rows = build("pe", "P/E", _PEER_METRICS[0][2], today_pe)[0]
-        return {"available": False, "peers": rows}
+        if not peers:
+            why = "No peer list: Finnhub and Nasdaq didn't answer."
+        else:
+            why = (f"{len(peers)} industry peers found, {len(rows)} with a usable P/E "
+                   "(needs 3).")
+        return {"available": False, "peers": rows, "reason": why}
     key, label, rows, today = chosen
     med = _median([r["value"] for r in rows])
     gmed = _median([r["growth"] for r in rows if r["growth"] is not None])
