@@ -13412,6 +13412,45 @@ def api_quarter_pe_range(ticker):
     return jsonify(dict(result, ticker=ticker))
 
 
+@app.route("/discounts", methods=["GET", "POST"])
+def discount_scanner():
+    """Your watchlist ranked by cents paid per $1 of fair value.
+
+    Reads cached value zones and cached fundamentals only, so it opens
+    instantly; a ticker whose zones haven't been built yet shows "Building…"
+    and its build starts in the background.
+    """
+    import dollar_value, report_card
+    from database import get_user_tracked_tickers, get_fundamentals_cache, get_user_setting, set_user_setting
+    uid = current_user_id()
+    if request.method == "POST":
+        choice = (request.form.get("alert") or "").strip()
+        if choice in dollar_value.ALERT_CHOICES:
+            set_user_setting(uid, "discount_alert_cents", choice)
+        return redirect(url_for("discount_scanner", show=request.form.get("show") or "quality"))
+    show = "all" if request.args.get("show") == "all" else "quality"
+    tickers = get_user_tracked_tickers(uid)[:80]
+
+    def fund(t):
+        try:
+            return get_fundamentals_cache(t)
+        except Exception:
+            return None
+
+    def grade(t, data):
+        c = report_card.build(data)
+        g = c.get("grade") or {}
+        return g.get("letter") if c.get("available") and g.get("available") else None
+
+    rows = dollar_value.scan_rows(tickers, lambda t: _value_zones_cached(t, start=True), fund, grade)
+    shown = [r for r in rows if show == "all" or r["quality"]]
+    alert = get_user_setting(uid, "discount_alert_cents") or dollar_value.ALERT_DEFAULT
+    return render_template("discounts.html", rows=shown, total=len(rows), show=show,
+                           quality_count=sum(1 for r in rows if r["quality"]),
+                           building=sum(1 for r in rows if not r["ready"]),
+                           alert=alert, choices=dollar_value.ALERT_CHOICES)
+
+
 @app.route("/api/company-peek/<ticker>")
 def api_company_peek(ticker):
     """A one-line preview for the search bar, from cached data only (never

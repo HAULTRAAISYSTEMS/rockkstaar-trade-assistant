@@ -417,7 +417,10 @@ def quadrant(g: dict, zone: dict | None) -> dict:
         ("weak", "high"): ("Weak company, expensive price", "The market expects a turnaround that the filings don't show yet.", "avoid"),
     }
     title, text, tone = table[(tier, price_tier)]
+    import dollar_value
+    pd = dollar_value.from_zone(zone)
     return {"available": True, "title": title, "text": text, "tone": tone, "quality": tier, "price": price_tier,
+            "cents_fmt": pd["cents_fmt"] if pd else None, "discount_fmt": pd["discount_fmt"] if pd else None,
             "zone_label": zone.get("zone_label"), "basis": zone.get("basis")}
 
 

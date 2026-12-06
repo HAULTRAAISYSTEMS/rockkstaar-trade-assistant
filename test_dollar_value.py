@@ -1,0 +1,137 @@
+"""What $1 buys: cents per $1 of fair value, yields vs Treasury, scanner, alerts."""
+import os
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+os.environ.setdefault("SECRET_KEY", "abcdefabcdefabcdefabcdef123456")
+import pytest
+
+import buy_price
+import dollar_value as dv
+
+
+def test_cents_per_dollar_and_bands():
+    d = dv.per_dollar(75.0, 100.0)
+    assert d["cents_fmt"] == "75¢" and d["band_label"] == "Deep discount" and d["discount_fmt"] == "25% discount"
+    assert dv.per_dollar(405.32, 362.57)["cents_fmt"] == "$1.12"
+    assert dv.per_dollar(405.32, 362.57)["discount_fmt"] == "12% premium"
+    assert dv.per_dollar(88, 100)["band_label"] == "Discount"
+    assert dv.per_dollar(100, 100)["band_label"] == "Near fair value" and dv.per_dollar(100, 100)["gauge"] == 50
+    assert dv.per_dollar(10, 100)["gauge"] == 0 and dv.per_dollar(300, 100)["gauge"] == 100
+    assert dv.per_dollar(None, 100) is None and dv.per_dollar(10, 0) is None
+
+
+def test_yields_flip_pe_and_compare_with_treasury():
+    y = dv.yields({"pe": 20.0, "pfcf": 25.0}, 4.2)
+    assert y["earnings"]["fmt"] == "5.0¢" and y["fcf"]["fmt"] == "4.0¢" and y["treasury"]["fmt"] == "4.2¢"
+    assert "more than a 10-year Treasury" in y["vs_treasury"]
+    tsla = dv.yields({"pe": 445.4, "pfcf": 377.0}, 4.2)
+    assert tsla["earnings"]["fmt"] == "0.2¢" and "less than a 10-year Treasury" in tsla["vs_treasury"]
+    loss = dv.yields({"pe": -12.0}, None)
+    assert loss["earnings"]["cents"] is None and loss["earnings"]["why"] == "losing money" and loss["vs_treasury"] is None
+
+
+def test_card_lists_each_method():
+    c = dv.card(80.0, 100.0, [{"label": "Own history", "fair": 100.0, "usable": True},
+                              {"label": "Forward earnings", "pending": True},
+                              {"label": "Cash-flow value", "fair": 40.0, "usable": False}], {"pe": 20}, 4.0)
+    assert c["available"] and c["head"]["cents_fmt"] == "80¢"
+    assert [m["cents_fmt"] for m in c["methods"]] == ["80¢", "—", "$2.00"]
+    assert c["methods"][1]["pending"] and not c["methods"][2]["counted"]
+
+
+def test_scan_rows_rank_cheapest_first_and_mark_unbuilt():
+    zones = {"AAA": {"available": True, "price": 90.0, "accum_top": 100.0, "zone_label": "Accumulate"},
+             "BBB": {"available": True, "price": 60.0, "accum_top": 100.0, "zone_label": "Load the boat"},
+             "CCC": None}
+    rows = dv.scan_rows(["AAA", "BBB", "CCC"], zones.get, lambda t: {"company_name": t + " Co", "valuation": {"pe": 25}},
+                        lambda t, d: {"AAA": "A", "BBB": "D"}.get(t))
+    assert [r["ticker"] for r in rows] == ["BBB", "AAA", "CCC"]
+    assert rows[0]["cents_fmt"] == "60¢" and not rows[0]["quality"] and rows[1]["quality"]
+    assert rows[2]["band"] == "Building…" and not rows[2]["ready"] and rows[0]["earn_fmt"] == "4.0¢"
+
+
+def test_alerts_fire_once_on_crossing_for_quality_only():
+    z = {"MSFT": {"available": True, "price": 78.0, "accum_top": 100.0},
+         "JUNK": {"available": True, "price": 50.0, "accum_top": 100.0},
+         "PRCY": {"available": True, "price": 130.0, "accum_top": 100.0}}
+    grades = {"MSFT": "A", "JUNK": "F", "PRCY": "A"}
+    lines, state = dv.alert_hits("80", z, grades, {})
+    assert len(lines) == 1 and lines[0].startswith("💲 MSFT at 78¢") and "grade A" in lines[0]
+    assert state == {"MSFT": "in", "JUNK": "out", "PRCY": "out"}
+    assert dv.alert_hits("80", z, grades, state)[0] == []          # still cheap: no repeat
+    assert dv.alert_hits("75", z, grades, {})[0] == []             # stricter line
+    assert dv.alert_hits("off", z, grades, {}) == ([], {})
+
+
+def test_gate_reads_the_ten_year_yield():
+    up = [100 + i for i in range(120)]
+    g = buy_price.market_gate({"SPY": up, "QQQ": up, "^VIX": [15.0], "DX-Y.NYB": [100.0] * 120, "^TNX": [4.1, 4.23]})
+    assert g["treasury_10y"] == 4.23 and "^TNX" in buy_price.GATE_SYMBOLS
+
+
+def test_buy_price_card_carries_what_a_dollar_buys():
+    from test_buy_price import _th_out, _bars, _hist
+    import math
+    closes = [100 + 10 * math.sin(i / 12) for i in range(400)]
+    out = buy_price.build(_th_out(price=100.0, accum=120.0), {"history": _hist(range(2016, 2025), 1e9),
+                          "valuation": {"pe": 25.0, "pfcf": 20.0}}, _bars(closes),
+                          estimates={"reason": "x"}, peers={"available": False},
+                          gate={"available": True, "env": "caution", "label": "Caution", "text": "", "treasury_10y": 4.0})
+    d = out["dollar"]
+    assert d["head"]["cents_fmt"] == "83¢" and d["yields"]["earnings"]["fmt"] == "4.0¢"
+    assert d["yields"]["treasury"]["fmt"] == "4.0¢"
+
+
+def test_daily_scan_adds_quality_discount_alerts(monkeypatch):
+    import value_zone_scan as vzs
+    store = {}
+    monkeypatch.setattr(vzs, "get_user_setting", lambda u, k, d=None: store.get((u, k), d))
+    monkeypatch.setattr(vzs, "set_user_setting", lambda u, k, v: store.__setitem__((u, k), v))
+    monkeypatch.setattr(vzs, "_watch_by_user", lambda conn: {7: {"MSFT", "JUNK"}})
+
+    class _C:
+        def close(self): pass
+    monkeypatch.setattr(vzs, "get_db", lambda: _C())
+    zones = {"MSFT": {"available": True, "ticker": "MSFT", "zone": "fair", "zone_label": "Fair", "price": 78.0,
+                      "accum_top": 100.0, "load_top": 75.0, "signal": {"key": "wait"}},
+             "JUNK": {"available": True, "ticker": "JUNK", "zone": "fair", "zone_label": "Fair", "price": 40.0,
+                      "accum_top": 100.0, "load_top": 75.0, "signal": {"key": "wait"}}}
+    sent = []
+    day = datetime(2026, 11, 13, 16, 30, tzinfo=ZoneInfo("America/New_York"))
+    vzs.run(day, zone_fn=lambda t: zones[t], send_fn=lambda u, t, b: sent.append((t, b)),
+            grade_fn=lambda t: {"MSFT": "A", "JUNK": "F"}[t])
+    assert len(sent) == 1 and "1 quality stock at a discount" in sent[0][0]
+    assert "MSFT at 78¢" in sent[0][1] and "JUNK" not in sent[0][1]
+    assert store[(7, "discount_last:MSFT")] == "in"
+    store[(7, "discount_alert_cents")] = "off"
+    store.pop((7, vzs.DAY_KEY))
+    sent.clear()
+    vzs.run(day, zone_fn=lambda t: zones[t], send_fn=lambda u, t, b: sent.append((t, b)), grade_fn=lambda t: "A")
+    assert sent == []
+
+
+def test_scanner_page_and_alert_setting(monkeypatch):
+    import app as legacy, database, report_card
+    from test_report_card import _great
+    monkeypatch.setattr(database, "get_user_tracked_tickers", lambda u: ["GRT", "NEW"])
+    monkeypatch.setattr(database, "get_fundamentals_cache", lambda t: dict(_great(), company_name="Great Co", valuation={"pe": 20}) if t == "GRT" else None)
+    monkeypatch.setattr(legacy, "_value_zones_cached", lambda t, start=True: {"available": True, "price": 70.0, "accum_top": 100.0,
+                        "zone_label": "Accumulate", "basis": "net income"} if t == "GRT" else None)
+    saved = {}
+    monkeypatch.setattr(database, "set_user_setting", lambda u, k, v: saved.__setitem__(k, v))
+    monkeypatch.setattr(database, "get_user_setting", lambda u, k, d=None: saved.get(k, d))
+    import web_app
+    c = web_app.app.test_client()
+    with c.session_transaction() as s:
+        s["user_id"] = 1
+    html = c.get("/discounts").get_data(as_text=True)
+    assert "GRT" in html and "70¢" in html and "Great Co" in html and "NEW" not in html   # quality only
+    assert "NEW" in c.get("/discounts?show=all").get_data(as_text=True)
+    was = web_app.app.config.get("WTF_CSRF_ENABLED")
+    web_app.app.config["WTF_CSRF_ENABLED"] = False
+    try:
+        c.post("/discounts", data={"alert": "75", "show": "quality"})
+    finally:
+        web_app.app.config["WTF_CSRF_ENABLED"] = was
+    assert saved.get("discount_alert_cents") == "75"
