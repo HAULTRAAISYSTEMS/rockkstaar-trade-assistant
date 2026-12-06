@@ -128,12 +128,40 @@ def model_cautions(history: list[dict], price: float | None, shares: float | Non
     return out
 
 
+SPIKE = 1.25   # an intraday high 25%+ above every close around it is a bad print
+
+
+def clean_extremes(highs: list, lows: list, closes: list, window: int = 3) -> tuple[list, list]:
+    """Highs and lows with bad prints replaced by the bar's close.
+
+    One unadjusted or erroneous tick around a stock split (KLAC, June 2026:
+    an intraday "high" of $307 when the split-adjusted stock never traded above
+    ~$220) set the all-time high, the 52-week high and every "% from the high"
+    on the page. A high is kept only if some close within `window` bars is
+    within SPIKE of it; lows likewise."""
+    n = len(closes)
+    if not n:
+        return highs, lows
+    out_h = list(highs) if len(highs) == n else highs
+    out_l = list(lows) if lows and len(lows) == n else lows
+    for i in range(n):
+        near = [c for c in closes[max(0, i - window):i + window + 1] if c]
+        if not near:
+            continue
+        if out_h is not highs and out_h[i] and out_h[i] > max(near) * SPIKE:
+            out_h[i] = closes[i] or max(near)
+        if out_l is not lows and out_l[i] and out_l[i] < min(near) / SPIKE:
+            out_l[i] = closes[i] or min(near)
+    return out_h, out_l
+
+
 def trading_range(bars: dict | None) -> dict | None:
     """Actual 52-week high and low from the daily candles."""
     if not bars:
         return None
-    highs = [h for h in (bars.get("highs") or [])[-252:] if h]
-    lows = [x for x in (bars.get("lows") or [])[-252:] if x]
+    ch, cl = clean_extremes(bars.get("highs") or [], bars.get("lows") or [], bars.get("closes") or [])
+    highs = [h for h in ch[-252:] if h]
+    lows = [x for x in (cl or [])[-252:] if x]
     if len(highs) < 20 or len(lows) < 20:
         return None
     return {"high": max(highs), "low": min(lows),
@@ -1335,8 +1363,9 @@ def price_map(price: float | None, bars: dict | None, ath_bars: dict | None = No
     if not price or len(closes) < 60:
         return {"available": False}
     ts = (bars or {}).get("timestamps") or []
-    highs = (bars or {}).get("highs") or closes
-    lows = (bars or {}).get("lows") or closes
+    raw_closes = (bars or {}).get("closes") or []
+    highs, lows = clean_extremes((bars or {}).get("highs") or raw_closes,
+                                 (bars or {}).get("lows") or raw_closes, raw_closes)
 
     def when(t):
         try:
@@ -1346,6 +1375,8 @@ def price_map(price: float | None, bars: dict | None, ath_bars: dict | None = No
     # All-time high: monthly "max" history when available, else the daily set.
     src_h = (ath_bars or {}).get("highs") or []
     src_t = (ath_bars or {}).get("timestamps") or []
+    if src_h:
+        src_h, _ = clean_extremes(src_h, [], (ath_bars or {}).get("closes") or [], window=1)
     if not src_h:
         src_h, src_t = highs, ts
     pairs = [(h, t) for h, t in zip(src_h, src_t) if h]

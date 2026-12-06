@@ -472,3 +472,19 @@ def test_investment_gains_are_normalised_out_of_trailing_profit():
     f = thesis.tax_normalized(48.0, 40.0, 32.0)
     assert abs(f - 32.0 * 0.79 / 40.0) < 1e-9
     assert thesis.tax_normalized(33.0, 27.0, 32.0) is None   # ordinary year: nothing to fix
+
+
+def test_a_bad_print_does_not_set_the_high():
+    """KLAC June 2026: one $307 intraday 'high' around the 10-for-1 split set the
+    all-time high, the 52-week high and every '% from the high'."""
+    import thesis
+    closes = [180 + (i % 7) for i in range(300)]
+    highs = [c * 1.01 for c in closes]
+    lows = [c * 0.99 for c in closes]
+    highs[150] = 307.37
+    rng = thesis.trading_range({"highs": highs, "lows": lows, "closes": closes})
+    assert rng["high"] < 200
+    # a genuine breakout (closes follow the high) is kept
+    closes2 = closes[:-5] + [300, 302, 305, 306, 307]
+    highs2 = [c * 1.01 for c in closes2]
+    assert thesis.trading_range({"highs": highs2, "lows": lows, "closes": closes2})["high"] > 300

@@ -56,9 +56,10 @@
 .rc-check p { margin: .1rem 0; color: #8f9aa6; font-size: .76rem; }
 .rc-check > strong { color: #f1efe9; font: 800 .85rem var(--font-mono, monospace); white-space: nowrap; }
 .rc-check.is-na > strong { color: #55606b; }
-.rc-quad-wrap { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: .9rem; align-items: center; margin-bottom: 1rem; }
-.rc-quad { display: grid; grid-template-columns: auto repeat(3, 1.9rem); gap: 3px; align-items: center; }
-.rc-quad .h { color: #66717d; font: 700 .5rem var(--font-mono, monospace); text-transform: uppercase; letter-spacing: .04em; text-align: center; }
+.rc-quad-wrap { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1.1rem; align-items: start; margin-bottom: 1rem; }
+.rc-quad-wrap > div:last-child { min-width: 0; overflow-wrap: anywhere; }
+.rc-quad { display: grid; grid-template-columns: auto repeat(3, 2.6rem); gap: 3px; align-items: end; justify-self: start; }
+.rc-quad .h { color: #66717d; font: 700 .5rem var(--font-mono, monospace); text-transform: uppercase; letter-spacing: .04em; text-align: center; white-space: normal; line-height: 1.15; overflow-wrap: anywhere; min-width: 0; }
 .rc-quad .h.r { text-align: right; padding-right: .3rem; }
 .rc-quad .cell { display: grid; place-items: center; height: 1.9rem; border-radius: 5px; color: #fff; font-size: .8rem; }
 .q-great-good { background: rgba(46,230,166,.35); } .q-great-fair { background: rgba(46,230,166,.2); } .q-great-high { background: rgba(229,185,79,.18); }
