@@ -30,6 +30,9 @@ from datetime import datetime
 
 logger = logging.getLogger(__name__)
 
+# Share count change per year inside ±0.5% reads as flat everywhere on the card.
+_FLAT_SHARES = 0.005
+
 GRADE_BANDS = ((0.85, "A"), (0.70, "B"), (0.55, "C"), (0.40, "D"), (0.0, "F"))
 MIN_CHECKS = 4
 
@@ -159,6 +162,11 @@ def streak(series: list[tuple]) -> dict:
         label, tone = "Growing", "good"
     elif (c3 if c3 is not None else 0) < 0 and ups < len(pairs) / 2:
         label, tone = "Shrinking", "bad"
+    elif c3 is None and c5 is None and last is not None and last > 0 and ups >= 0.75 * len(pairs):
+        # Growth rates need a positive starting year. A company that went from
+        # a loss to a profit and rose every year since has no CAGR, but it is
+        # plainly not "up and down" (GEV FY2022–FY2025: 3 of 3 years up).
+        label, tone = "Improving", "good"
     else:
         label, tone = "Up and down", "mid"
     return {"available": True, "ups": ups, "of": len(pairs), "cagr3": c3, "cagr5": c5, "cagr10": c10, "yoy": yoy,
@@ -220,12 +228,16 @@ def shares_block(data: dict, ys: dict) -> dict:
             old = by_year.get(ly - n)
             return _cagr(last[1], old, n) if old else None
         c1, c5, c10 = chg(1), chg(5), chg(10)
-        ref = c5 if c5 is not None else c1
+        # Judge the trend over the same window the "Not diluting owners" check
+        # uses (up to five years). Reading one year here while the check read
+        # three put "Buying back shares" over "Share count rising" on GEV.
+        span = min(5, max((ly - y for y in by_year), default=0))
+        ref = c5 if c5 is not None else (chg(span) if span >= 2 else c1)
         if ref is None:
             verdict, tone = "Not enough years to tell", "mid"
-        elif ref < -0.005:
+        elif ref < -_FLAT_SHARES:
             verdict, tone = "Buying back shares", "good"
-        elif ref <= 0.005:
+        elif ref <= _FLAT_SHARES:
             verdict, tone = "Share count flat", "good"
         elif ref <= 0.02:
             verdict, tone = "Slow dilution", "mid"
@@ -239,6 +251,13 @@ def shares_block(data: dict, ys: dict) -> dict:
                    verdict=verdict, tone=tone,
                    spark=[{"year": _year(e), "v": v} for e, v in series[-12:]])
     return out
+
+
+def _money(n):
+    if n is None:
+        return "—"
+    a = abs(n)
+    return f"${n / 1e9:.1f}B" if a >= 1e9 else f"${n / 1e6:.0f}M" if a >= 1e6 else f"${n:,.0f}"
 
 
 def _count(n):
@@ -257,7 +276,7 @@ def _check(key, label, points, value_fmt, text, used):
             "learn": LEARN.get(key, ("", ""))[0], "good_looks_like": LEARN.get(key, ("", ""))[1]}
 
 
-def quality(data: dict, ys: dict) -> list[dict]:
+def quality(data: dict, ys: dict, debt_hint: dict | None = None) -> list[dict]:
     hist = sorted([h for h in (data.get("history") or []) if isinstance(h, dict) and h.get("period_end")],
                   key=lambda h: h["period_end"])
     checks = []
@@ -269,10 +288,15 @@ def quality(data: dict, ys: dict) -> list[dict]:
     if len(roic) >= 3:
         hi = sum(1 for r in roic if r >= 0.15)
         avg = sum(roic) / len(roic)
-        pts = 2 if hi >= len(roic) - 1 else 1 if avg >= 0.10 else 0
+        # A business climbing out of a restructuring (GEV: loss years before
+        # its 2024 spin-off) drags the average down for years. Rising every
+        # year to a respectable level earns partial credit instead of a zero.
+        rising = all(b > a for a, b in zip(roic[-3:], roic[-2:])) and roic[-1] >= 0.10
+        pts = 2 if hi >= len(roic) - 1 else 1 if (avg >= 0.10 or rising) else 0
         checks.append(_check("roic", "Return on capital", pts, _pct(roic[-1], signed=False),
-                             f"Above 15% in {hi} of {len(roic)} years; average {_pct(avg, signed=False)}.",
-                             f"{len(roic)} fiscal years, SEC filings"))
+                             f"Above 15% in {hi} of {len(roic)} years; average {_pct(avg, signed=False)}"
+                             + ("; rising each of the last three years." if rising else "."),
+                             f"{len(roic)} fiscal years, SEC filings; cash on hand counted as capital"))
     else:
         checks.append(_check("roic", "Return on capital", None, "—", "Fewer than three years of ROIC.", ""))
 
@@ -285,10 +309,14 @@ def quality(data: dict, ys: dict) -> list[dict]:
     if len(gm) >= 3:
         spread = max(gm) - min(gm)
         drift = gm[-1] - gm[0]
-        pts = 2 if spread <= 0.04 and drift >= -0.01 else 0 if drift <= -0.05 else 1
-        checks.append(_check("margins", "Gross margin steady", pts, _pct(gm[-1], signed=False, digits=1),
+        # Steady OR rising. A margin that widened 8 points and sits at its high
+        # is pricing power, not instability — it used to score like a wobble.
+        expanding = drift >= 0.02 and gm[-1] >= max(gm) - 0.01
+        pts = 2 if (spread <= 0.04 and drift >= -0.01) or expanding else 0 if drift <= -0.05 else 1
+        checks.append(_check("margins", "Gross margin steady or rising", pts, _pct(gm[-1], signed=False, digits=1),
                              f"Range {_pct(min(gm), signed=False, digits=1)}–{_pct(max(gm), signed=False, digits=1)} over "
-                             f"{len(gm)} years; {'+' if drift >= 0 else '−'}{abs(drift) * 100:.1f} pts since the first.",
+                             f"{len(gm)} years; {'+' if drift >= 0 else '−'}{abs(drift) * 100:.1f} pts since the first"
+                             + (" — expanding." if expanding else "."),
                              f"{len(gm)} fiscal years"))
     else:
         checks.append(_check("margins", "Gross margin steady", None, "—", "Gross profit isn't tagged in enough years.", ""))
@@ -313,17 +341,23 @@ def quality(data: dict, ys: dict) -> list[dict]:
     # Debt: net debt over free cash flow.
     cap = data.get("capital") or {}
     debt, cash = _num(cap.get("debt")), _num(cap.get("cash"))
+    debt_src = "latest balance sheet"
+    if debt is None and cash is not None and debt_hint and _num(debt_hint.get("debt")) is not None:
+        # Companies with little or no borrowing (GEV) often file no debt
+        # concept at all, which left this check blank. Use the market-data
+        # debt ÷ equity applied to book equity instead.
+        debt, debt_src = _num(debt_hint["debt"]), debt_hint.get("source") or "market data"
     fcf_last = next((v for _, v in reversed(ys["fcf"]) if v is not None), None)
     if debt is not None and cash is not None:
         net = debt - cash
         if net <= 0:
             checks.append(_check("debt", "Manageable debt", 2, "net cash",
-                                 "More cash than debt.", "latest balance sheet"))
+                                 f"More cash than debt ({_money(cash)} cash vs {_money(debt)} debt).", debt_src))
         elif fcf_last and fcf_last > 0:
             yrs = net / fcf_last
             pts = 2 if yrs <= 3 else 1 if yrs <= 5 else 0
             checks.append(_check("debt", "Manageable debt", pts, f"{yrs:.1f} yrs",
-                                 f"Net debt equals {yrs:.1f} years of free cash flow.", "latest balance sheet + last FCF"))
+                                 f"Net debt equals {yrs:.1f} years of free cash flow.", debt_src + " + last FCF"))
         else:
             checks.append(_check("debt", "Manageable debt", 0, "no FCF",
                                  "Net debt with no free cash flow to pay it down.", "latest balance sheet"))
@@ -335,10 +369,11 @@ def quality(data: dict, ys: dict) -> list[dict]:
     if len(sh) >= 4:
         n = min(5, len(sh) - 1)
         g = _cagr(sh[-1][1], sh[-1 - n][1], n)
-        pts = 2 if g <= 0.0 else 1 if g <= 0.02 else 0
+        pts = 2 if g <= _FLAT_SHARES else 1 if g <= 0.02 else 0
         checks.append(_check("dilution", "Not diluting owners", pts, _pct(g, digits=1) + "/yr",
-                             ("Share count falling — buybacks." if g < -0.002 else
-                              "Share count flat." if g <= 0.002 else f"Share count rising {g * 100:.1f}% a year."),
+                             ("Share count falling — buybacks." if g < -_FLAT_SHARES else
+                              f"Share count flat ({g * 100:+.1f}% a year)." if g <= _FLAT_SHARES
+                              else f"Share count rising {g * 100:.1f}% a year."),
                              f"diluted shares, {n} years, split-adjusted"))
     else:
         checks.append(_check("dilution", "Not diluting owners", None, "—", "Fewer than four years of share counts.", ""))
@@ -448,7 +483,9 @@ def quadrant(g: dict, zone: dict | None) -> dict:
     pd = dollar_value.from_zone(zone)
     return {"available": True, "title": title, "text": text, "tone": tone, "quality": tier, "price": price_tier,
             "cents_fmt": pd["cents_fmt"] if pd else None, "discount_fmt": pd["discount_fmt"] if pd else None,
-            "zone_label": zone.get("zone_label"), "basis": zone.get("basis")}
+            "zone_label": zone.get("zone_label"), "basis": zone.get("basis"),
+            "caveat": (f"Recent free cash flow is {zone['fcf_surge']:.1f}× a normal year (likely customer deposits); "
+                       "the price zone ignores it." if zone.get("fcf_surge") else None)}
 
 
 # --- 6. peers ------------------------------------------------------------------------
@@ -496,10 +533,24 @@ def peers_table(ticker: str, peers: list[str], fetch_metric) -> dict:
             better = sum(1 for v in vals if (v < rows[0][key] if key != "debt" else v > rows[0][key]))
             ranks[key] = f"{len(vals) - better} of {len(vals)}"
     return {"available": True, "rows": rows, "fields": [{"key": k, "label": l} for k, l, *_ in PEER_FIELDS],
-            "ranks": ranks, "source": "Finnhub trailing-twelve-month metrics"}
+            "ranks": ranks, "source": "Finnhub trailing-twelve-month metrics",
+            "note": ("Trailing figures include one-time items (e.g. a tax benefit can inflate net margin), and "
+                     "Finnhub's return on capital uses a different capital base than the check above — "
+                     "compare companies within this table, not against the card's checks.")}
 
 
 # --- the card ------------------------------------------------------------------------
+
+def _debt_hint(data: dict, peers: dict | None) -> dict | None:
+    """Debt from the company's own peer row (debt ÷ equity × book equity)
+    when the filings carry no debt figure."""
+    eq = _num((data.get("capital") or {}).get("equity"))
+    rows = (peers or {}).get("rows") or []
+    de = _num(rows[0].get("debt")) if rows else None          # row 0 is always the company itself
+    if eq is None or eq <= 0 or de is None or de < 0:
+        return None
+    return {"debt": de * eq, "source": "debt ÷ equity (Finnhub) × book equity (SEC)"}
+
 
 def build(data: dict, zone: dict | None = None, peers: dict | None = None) -> dict:
     try:
@@ -507,7 +558,7 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None) -> di
         growth = {"revenue": streak(ys["revenue"]), "eps": streak(ys["eps"]), "fcf_ps": streak(ys["fcf_ps"])}
         q = (data or {}).get("quarterly") or {}
         dots = {"revenue": quarter_dots(q.get("revenue")), "net_income": quarter_dots(q.get("net_income"))}
-        checks = quality(data or {}, ys)
+        checks = quality(data or {}, ys, _debt_hint(data or {}, peers))
         g = grade(checks)
         flags = red_flags(ys)
         avail = [k for k, v in growth.items() if v.get("available")]
