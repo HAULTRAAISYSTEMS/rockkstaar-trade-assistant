@@ -85,7 +85,7 @@
 
   function flagsHtml(card) {
     if (!card.flags.length) return `<p class="rc-ok">✓ No red flags. Checked: receivables vs sales, three-year margin trend, debt vs profit, share-count growth, profit vs cash.</p>`;
-    return `<ul class="rc-flags">${card.flags.map(f => `<li><b>⚑ ${esc(f.title)}</b><p>${esc(f.text)}</p><div class="rc-learn"><p>${esc(f.learn)}</p></div></li>`).join('')}</ul>`;
+    return `<ul class="rc-flags">${card.flags.map(f => `<li class="${f.severity === 'watch' ? 'is-watch' : ''}"><b>${f.severity === 'watch' ? '◔ Watch:' : '⚑'} ${esc(f.title)}</b><p>${esc(f.text)}</p><div class="rc-learn"><p>${esc(f.learn)}</p></div></li>`).join('')}</ul>`;
   }
 
   function peersHtml(card) {

@@ -464,3 +464,11 @@ def test_tax_benefit_is_normalised_out_of_trailing_profit():
     assert abs(f - 9.0 * 0.79 / 18.0) < 1e-9
     assert thesis.tax_normalized(12.0, 9.0) is None  # normal tax year
     assert thesis.tax_normalized(None, 9.0) is None
+
+
+def test_investment_gains_are_normalised_out_of_trailing_profit():
+    import thesis
+    # Alphabet-like: operating 32%, pretax 48% (SpaceX mark-up), net 40%.
+    f = thesis.tax_normalized(48.0, 40.0, 32.0)
+    assert abs(f - 32.0 * 0.79 / 40.0) < 1e-9
+    assert thesis.tax_normalized(33.0, 27.0, 32.0) is None   # ordinary year: nothing to fix

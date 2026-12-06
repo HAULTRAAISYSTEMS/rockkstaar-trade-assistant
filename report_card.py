@@ -63,6 +63,14 @@ LEARN = {
                 "About 8–12% for a large bank; under 6% is thin."),
     "book": ("Book value per share — equity divided by shares. A bank compounding it year after year is building real value.",
              "Up most years; buybacks below book value help it grow."),
+    "efficiency": ("Efficiency ratio — operating costs ÷ revenue. How many cents a bank spends to earn each dollar.",
+                   "Lower is better and should hold or fall over time. Big banks run ~55–60%; card lenders run higher because rewards count as costs."),
+    "credit": ("Credit costs — money set aside for bad loans (provisions) ÷ revenue. The first place trouble in a loan book shows up.",
+               "Close to the bank's own normal. A jump well above it means losses are rising."),
+    "nim": ("Net interest margin — interest earned minus interest paid, as a share of assets. A bank's core spread.",
+            "Steady or rising. A squeeze means deposits are getting expensive or loans are repricing lower."),
+    "deposits": ("Deposits — customers' money, a bank's cheapest funding. Runs on deposits sank SVB in 2023.",
+                 "Stable or growing year to year."),
     "quarters": ("Each dot is a quarter against the same quarter a year earlier — seasonality cancels out.",
                  "Mostly green. A run of red often shows up here before the yearly numbers."),
 }
@@ -337,6 +345,58 @@ def _fh_pct(m: dict, *keys) -> float | None:
     return None
 
 
+def _ratio_series(hist, num_key, den_key):
+    out = []
+    for h in hist:
+        n, d = _num(h.get(num_key)), _num(h.get(den_key))
+        if n is not None and d and d > 0:
+            out.append(abs(n) / d)
+    return out
+
+
+def _bank_extra_checks(hist: list[dict]) -> list[dict]:
+    """Efficiency, credit costs, net interest margin and deposits — each
+    judged against the bank's own recent history, since a card lender's
+    normal levels differ from a money-center bank's. A line the bank doesn't
+    tag is left out, not failed."""
+    out = []
+    eff = _ratio_series(hist, "noninterest_expense_num", "revenue_num")
+    if len(eff) >= 3:
+        drift = eff[-1] - min(eff[:-1])
+        pts = 2 if eff[-1] <= sum(eff[:-1]) / len(eff[:-1]) + 0.02 else 1 if drift <= 0.05 else 0
+        out.append(_check("efficiency", "Efficiency ratio holding", pts, _pct(eff[-1], signed=False, digits=1),
+                          f"Costs are {_pct(eff[-1], signed=False, digits=1)} of revenue; range "
+                          f"{_pct(min(eff), signed=False, digits=1)}–{_pct(max(eff), signed=False, digits=1)} over {len(eff)} years.",
+                          f"{len(eff)} fiscal years, noninterest expense ÷ revenue"))
+    cc = _ratio_series(hist, "credit_provision_num", "revenue_num")
+    if len(cc) >= 3:
+        med = sorted(cc[:-1])[len(cc[:-1]) // 2]
+        pts = 2 if cc[-1] <= max(med * 1.25, med + 0.01) else 1 if cc[-1] <= med * 1.6 else 0
+        nco = _num(hist[-1].get("net_charge_offs_num")) if hist else None
+        out.append(_check("credit", "Credit costs near normal", pts, _pct(cc[-1], signed=False, digits=1),
+                          f"Provisions for bad loans took {_pct(cc[-1], signed=False, digits=1)} of revenue vs "
+                          f"{_pct(med, signed=False, digits=1)} typical."
+                          + (f" Net charge-offs last year: {_money(abs(nco))}." if nco else ""),
+                          f"{len(cc)} fiscal years, provision for credit losses ÷ revenue"))
+    nim = _ratio_series(hist, "net_interest_income_num", "assets_num")
+    if len(nim) >= 3:
+        med = sorted(nim[:-1])[len(nim[:-1]) // 2]
+        pts = 2 if nim[-1] >= med - 0.002 else 1 if nim[-1] >= med - 0.005 else 0
+        out.append(_check("nim", "Net interest margin steady", pts, _pct(nim[-1], signed=False, digits=2),
+                          f"Net interest income is {_pct(nim[-1], signed=False, digits=2)} of assets vs "
+                          f"{_pct(med, signed=False, digits=2)} typical (a simple proxy for the margin the bank reports).",
+                          f"{len(nim)} fiscal years, net interest income ÷ total assets"))
+    dep = [(_num(h.get("deposits_num"))) for h in hist]
+    dep = [d for d in dep if d]
+    if len(dep) >= 2:
+        g = dep[-1] / dep[-2] - 1
+        pts = 2 if g >= -0.03 else 1 if g >= -0.10 else 0
+        out.append(_check("deposits", "Deposits stable", pts, _pct(g, digits=1),
+                          f"Deposits {_money(dep[-1])}, {_pct(g, digits=1)} vs a year earlier.",
+                          "latest two balance sheets"))
+    return out
+
+
 def _financial_checks(data: dict, ys: dict, hist: list[dict], btype: str, metric: dict | None = None) -> list[dict]:
     """Banks and insurers: return on equity, net margin, capital cushion,
     book value per share — the yardsticks used for lenders. Cash conversion
@@ -401,6 +461,9 @@ def _financial_checks(data: dict, ys: dict, hist: list[dict], btype: str, metric
         checks.append(dict(_check("debt", "Manageable debt", None, "not used",
                                   f"Not used for {'a bank' if btype == 'bank' else 'an insurer'}: {_WHY_NOT[btype]}.", ""),
                            not_used=True))
+
+    if btype == "bank":
+        checks.extend(_bank_extra_checks(hist))
 
     bv = [(_num(h.get("equity_num")), _num(h.get("diluted_shares_num"))) for h in hist]
     bv = [eq / sh for eq, sh in bv if eq and sh]
@@ -579,7 +642,7 @@ def grade(checks: list[dict]) -> dict:
 
 # --- 4. red flags -------------------------------------------------------------------
 
-def red_flags(ys: dict, btype: str | None = None) -> list[dict]:
+def red_flags(ys: dict, btype: str | None = None, capital: dict | None = None, cur: str | None = None) -> list[dict]:
     flags = []
 
     def last_n(key, n):
@@ -610,8 +673,13 @@ def red_flags(ys: dict, btype: str | None = None) -> list[dict]:
             dg = debt[b] / debt[a] - 1
             ng = (ni[b] / ni[a] - 1) if ni[a] > 0 and ni[b] > 0 else None
             if ng is None or dg > ng + 0.20:
+                cash_now, debt_now = _num((capital or {}).get("cash")), _num((capital or {}).get("debt"))
+                net_cash = cash_now is not None and debt_now is not None and cash_now > debt_now
                 flags.append({"key": "debt", "title": "Debt growing faster than profit",
-                              "text": f"Debt {_pct(dg)} vs net income {_pct(ng) if ng is not None else 'down or negative'} over three years.",
+                              "severity": "watch" if net_cash else "warn",
+                              "text": f"Debt {_pct(dg)} vs net income {_pct(ng) if ng is not None else 'down or negative'} over three years."
+                                      + (f" Still net cash ({_money(cash_now, cur)} cash vs {_money(debt_now, cur)} debt) — worth watching, not alarming."
+                                         if net_cash else ""),
                               "learn": "Borrowing to grow is fine when profit keeps up. When debt outruns profit, the cushion for a bad year gets thinner."})
     sh = last_n("shares", 4)
     if len(sh) >= 2:
@@ -664,7 +732,8 @@ def quadrant(g: dict, zone: dict | None) -> dict:
             "caveat": " ".join(x for x in (
                 (f"Recent free cash flow is {zone['fcf_surge']:.1f}× a normal year (likely customer deposits); "
                  "the price zone ignores it." if zone.get("fcf_surge") else ""),
-                ("A one-time tax benefit was removed from recent profit before valuing." if zone.get("tax_adjusted") else ""),
+                ("One-time items (a tax benefit or investment gains) were removed from recent profit before valuing."
+                 if zone.get("tax_adjusted") else ""),
             ) if x) or None}
 
 
@@ -797,7 +866,7 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
             growth["eps"]["note"] = " ".join(x for x in (growth["eps"].get("note"), tn) if x) or None
         checks = quality(data or {}, ys, _debt_hint(data or {}, peers, metric), metric)
         g = grade(checks)
-        flags = red_flags(ys, (data or {}).get("business_type"))
+        flags = red_flags(ys, (data or {}).get("business_type"), (data or {}).get("capital"), (data or {}).get("currency"))
         avail = [k for k, v in growth.items() if v.get("available")]
         if not avail and not g.get("available") and not any(c["available"] for c in checks):
             return {"available": False, "reason": "No annual filings loaded for this company yet — press Refresh data."}
@@ -807,8 +876,9 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
         return {"available": True, "ticker": (data or {}).get("ticker"), "headline": headline,
                 "source_note": (data or {}).get("data_source_note") or (
                     f"Figures are in {cur}, the company's reporting currency." if cur != "USD" else None),
-                "business_note": ({"bank": "Graded as a bank: return on equity, net margin, capital cushion and book value replace "
-                                           "return on capital, gross margin, cash conversion and debt.",
+                "business_note": ({"bank": "Graded as a bank: return on equity, net margin, capital cushion, book value, efficiency, "
+                                           "credit costs, net interest margin and deposits replace return on capital, gross margin, "
+                                           "cash conversion and debt.",
                                    "insurer": "Graded as an insurer: return on equity, net margin and book value replace "
                                               "return on capital, gross margin, cash conversion and debt."}
                                   .get(btype)),
