@@ -9,6 +9,7 @@ def test_intrinsic_maps_to_badge_with_levels():
     assert a["badge"] == "accumulate" and a["accum_top"] == 170.0 and a["load_top"] == 140.0
     z = vv.as_badge_zone(a, {"zone": "pricey", "signal": {"key": "load"}, "accum_top": 1, "load_top": 1})
     assert z["zone"] == "accumulate" and z["signal"] is None and "Intrinsic value model" in z["zone_label"]
+    assert z["price"] == 150.0                                # the buy-zone row needs it (was NaN%)
 
 
 def test_resolve_order(monkeypatch):

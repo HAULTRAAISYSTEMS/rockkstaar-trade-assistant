@@ -1207,3 +1207,68 @@ html[data-earn-strip="0"] .es { display: none; }
 .cb-mv:first-child a::before { background: #22e39a; } .cb-mv:last-child a::before { background: #ff5470; }
 /* AI briefing text reads like a callout */
 #ai-brief-card .cc-brief-lead { border-left: 3px solid #9b6bff; padding: 2px 0 2px 12px; background: linear-gradient(90deg, rgba(155, 107, 255, .08), transparent 60%); border-radius: 0; }
+
+/* Briefing · setups · signals · events: a grid row is as tall as its tallest
+   card, so a short card beside a long one left a tall empty gap under it.
+   Columns stack each card straight under the one before instead (masonry),
+   two across on laptops, three on wide screens. Phones keep one column. */
+@media (min-width: 761px) {
+  html.cc27 .liq-page.cmd27 .cmd27-intel { display: block !important; column-count: 2; column-gap: 14px; }
+  html.cc27 .liq-page.cmd27 .cmd27-intel > * { break-inside: avoid; -webkit-column-break-inside: avoid; width: 100%; margin: 0 0 14px !important; }
+  html.cc27 .liq-page.cmd27 .cmd27-intel > [hidden] { display: none !important; }
+}
+@media (min-width: 1700px) {
+  html.cc27 .liq-page.cmd27 .cmd27-intel { column-count: 3; }
+}
+
+/* ── Card polish (desktop and laptop) ────────────────────────────────────
+   Each card gets its own accent: a glowing hairline across the top, the
+   icon in a tinted tile, and a soft lift on hover. Section labels inside
+   the cards become quiet sentence-case dividers instead of shouting
+   uppercase mono, so the numbers carry the card. */
+@media (min-width: 761px) {
+  html.cc27 .liq-page.cmd27 .cmd27-intel > .cmd27-card { --accent: 57, 198, 255; position: relative; overflow: hidden;
+    border-radius: 20px !important; padding: 18px 18px 16px !important;
+    transition: transform .25s ease, box-shadow .25s ease, border-color .25s ease; }
+  html.cc27 .liq-page.cmd27 .cmd27-intel > .ix-mb { --accent: 93, 242, 192; }
+  html.cc27 .liq-page.cmd27 .cmd27-intel > #ai-brief-card { --accent: 183, 156, 255; }
+  html.cc27 .liq-page.cmd27 .cmd27-intel > .cc-picks { --accent: 57, 198, 255; }
+  html.cc27 .liq-page.cmd27 .cmd27-intel > .cmd27-signals { --accent: 255, 196, 92; }
+  html.cc27 .liq-page.cmd27 .cmd27-intel > .cmd27-events { --accent: 120, 160, 255; }
+  html.cc27 .liq-page.cmd27 .cmd27-intel > .cmd27-card::before { content: ""; position: absolute; left: 18px; right: 18px; top: 0; height: 2px;
+    border-radius: 0 0 2px 2px; background: linear-gradient(90deg, transparent, rgba(var(--accent), .95), transparent);
+    box-shadow: 0 0 14px rgba(var(--accent), .55); pointer-events: none; }
+  html.cc27 .liq-page.cmd27 .cmd27-intel > .cmd27-card:hover { transform: translateY(-2px);
+    border-color: rgba(var(--accent), .35) !important; box-shadow: 0 18px 40px rgba(0, 0, 0, .38), 0 0 0 1px rgba(var(--accent), .12), 0 0 34px rgba(var(--accent), .12) !important; }
+
+  /* Header: icon tile + title, badge as a quiet pill */
+  html.cc27 .liq-page.cmd27 .cmd27-intel .cmd27-card__head { padding-bottom: 12px; margin-bottom: 2px; border-bottom: 1px solid rgba(255, 255, 255, .06); }
+  html.cc27 .liq-page.cmd27 .cmd27-intel .cmd27-card__head h2 { font-size: 18px; letter-spacing: -.005em; gap: 10px; }
+  html.cc27 .liq-page.cmd27 .cmd27-intel .cmd27-card__head h2 > span:first-child { display: inline-grid; place-items: center; width: 30px; height: 30px;
+    border-radius: 10px; font-size: 14px; color: rgb(var(--accent)) !important; background: rgba(var(--accent), .12);
+    box-shadow: inset 0 0 0 1px rgba(var(--accent), .28), 0 0 16px rgba(var(--accent), .18); }
+  html.cc27 .liq-page.cmd27 .cmd27-intel .cmd27-badge { border-color: rgba(var(--accent), .35) !important; color: rgb(var(--accent)) !important;
+    background: rgba(var(--accent), .08) !important; font-weight: 700; }
+
+  /* Section labels inside cards */
+  html.cc27 .liq-page.cmd27 .cmd27-intel :is(.cb-lbl, .cmd27-sig > h3, .nx-panel__title) {
+    display: flex; align-items: center; gap: 10px; margin: 16px 0 10px !important;
+    font: 700 12.5px var(--font-ui, "IBM Plex Sans", system-ui, sans-serif) !important; letter-spacing: .01em !important;
+    text-transform: none !important; color: #d7e6f6 !important; }
+  html.cc27 .liq-page.cmd27 .cmd27-intel :is(.cb-lbl, .cmd27-sig > h3)::after { content: ""; flex: 1; height: 1px;
+    background: linear-gradient(90deg, rgba(var(--accent), .35), transparent); order: 1; }
+  html.cc27 .liq-page.cmd27 .cmd27-intel :is(.cb-lbl, .cmd27-sig > h3) > :is(small, a) { order: 2; font-weight: 600; }
+  html.cc27 .liq-page.cmd27 .cmd27-intel :is(.cb-lbl, .cmd27-sig > h3) small { color: var(--c-mute, #8da2c0); font-size: 11.5px; }
+
+  /* An empty message inside a tile grid spans the whole row, not one tile */
+  html.cc27 .liq-page.cmd27 .cmd27-intel :is(.cb-heat, .cb-macro, .cb-movers) > .cc-empty { grid-column: 1 / -1; }
+
+  /* Rows inside cards: softer tiles */
+  html.cc27 .liq-page.cmd27 .cmd27-intel .nx-item { border-radius: 14px; background: rgba(255, 255, 255, .03);
+    border-color: rgba(255, 255, 255, .07); transition: background .2s, border-color .2s; }
+  html.cc27 .liq-page.cmd27 .cmd27-intel .nx-item:hover { background: rgba(var(--accent), .07); border-color: rgba(var(--accent), .3); }
+}
+@media (prefers-reduced-motion: reduce) {
+  html.cc27 .liq-page.cmd27 .cmd27-intel > .cmd27-card { transition: none; }
+  html.cc27 .liq-page.cmd27 .cmd27-intel > .cmd27-card:hover { transform: none; }
+}

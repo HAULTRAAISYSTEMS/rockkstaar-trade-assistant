@@ -87,6 +87,7 @@ def as_badge_zone(a: dict, previous: dict | None = None) -> dict:
     Keeps the old zone's signal (anchor) only when it agrees."""
     z = dict(previous or {})
     z.update({"ticker": a["ticker"], "available": True, "zone": a["badge"],
+              "price": a.get("price") if a.get("price") is not None else z.get("price"),
               "zone_label": f"{a['class']} ({a['source']})", "source": a["source"],
               "accum_top": a.get("accum_top") or z.get("accum_top"),
               "load_top": a.get("load_top") or z.get("load_top")})
