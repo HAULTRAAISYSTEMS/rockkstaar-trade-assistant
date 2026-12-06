@@ -561,14 +561,21 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
         if kw.get("merge"):
             pairs = dict(_annual_dated(concepts, **kw))
             return [pairs.get(end) for end in timeline]
+        # Prefer, in order, a concept that reaches the newest year: AVGO's
+        # LongTermDebt stops at FY2021 and LongTermDebtAndCapitalLeaseObligations
+        # carries FY2021-FY2025; taking the first with any hit left four years
+        # of debt blank and the "latest" debt a 2021 figure.
         if isinstance(concepts, str):
             concepts = [concepts]
+        first_hit = None
         for name in concepts:
             pairs = dict(_annual_dated([name], **kw))
             row = [pairs.get(end) for end in timeline]
-            if any(v is not None for v in row):
+            if row and row[0] is not None:
                 return row
-        return [None for _ in timeline]
+            if first_hit is None and any(v is not None for v in row):
+                first_hit = row
+        return first_hit or [None for _ in timeline]
 
     def _align(dated_series: dict, timeline: list) -> dict:
         """Line every series up on the same fiscal year ends.
@@ -3137,7 +3144,7 @@ def score_fundamentals(raw: dict) -> dict:
         "capital": {
             "cash": next((x for x in (raw.get("cash_and_st_investments") or raw.get("cash") or [])
                           if isinstance(x, (int, float))), None),
-            "debt": next((x for x in (raw.get("total_debt") or []) if isinstance(x, (int, float))), None),
+            "debt": _total_borrowings(raw),
             "equity": next((x for x in (raw.get("total_equity") or []) if isinstance(x, (int, float))), None),
             "diluted_shares": [x if isinstance(x, (int, float)) and x > 0 else None
                                for x in (raw.get("diluted_shares") or [])],
@@ -3186,7 +3193,24 @@ def score_fundamentals(raw: dict) -> dict:
 # streak, the ROE line, split handling - shipped and deployed correctly and then
 # appeared not to work, because the page kept serving a scorecard computed by the
 # previous code. Hours went into re-diagnosing bugs that were already fixed.
-SCORECARD_VERSION = "2026-12-06.6"   # + equity/assets/shares per year, income tax, single receivables concept, IFRS shares, bank revenue
+def _total_borrowings(raw: dict):
+    """Newest long-term debt plus the part due within a year. The long-term
+    lines exclude the current slice (AVGO FY2025: $62.0B + $3.2B due within
+    the year), so reading one alone understated debt."""
+    td = raw.get("total_debt") or []
+    lt = next((x for x in td if isinstance(x, (int, float))), None)
+    std = raw.get("short_term_debt") or []
+    cur = std[0] if std and isinstance(std[0], (int, float)) else None
+    if lt is None:
+        return cur
+    # The newest-year long-term figure only, and never the same number twice
+    # (the long-term lookup falls back to DebtCurrent when nothing else exists).
+    if td and td[0] is not None and cur and cur > 0 and cur != lt:
+        return lt + cur
+    return lt
+
+
+SCORECARD_VERSION = "2026-12-06.7"   # + equity/assets/shares per year, income tax, single receivables concept, IFRS shares, bank revenue
 
 # The unit buckets in EDGAR are keyed by currency. Everything read only "USD",
 # so a filer that reports in its own currency lost every figure with no USD

@@ -306,3 +306,18 @@ def test_quarterly_profit_dots_follow_a_switch_to_profitloss():
         NetIncomeLoss=q([("2024-02-04", 1.3e9), ("2023-10-29", 3.5e9)]),
         ProfitLoss=q([("2026-08-02", 13.1e9), ("2026-05-03", 9.3e9), ("2025-08-03", 4.1e9)]))
     assert raw["quarterly"]["net_income"][0]["end"] == "2026-08-02"
+
+
+def test_debt_uses_the_concept_that_reaches_the_newest_year():
+    """AVGO: LongTermDebt stops at FY2021; the renamed concept runs to FY2025.
+    The card read a 2021 debt figure as today's and ROIC left debt out."""
+    raw = fetched(
+        LongTermDebt=instants([39.7e9], ends=MODERN[4:]),
+        LongTermDebtAndCapitalLeaseObligations=instants([62e9, 66e9, 37.6e9, 39.1e9, 39.4e9]))
+    assert raw["total_debt"][0] == 62e9 and raw["total_debt"][4] == 39.4e9
+
+
+def test_debt_includes_the_part_due_within_a_year():
+    assert fe._total_borrowings({"total_debt": [62e9, 66e9], "short_term_debt": [3.2e9]}) == 65.2e9
+    assert fe._total_borrowings({"total_debt": [5e9], "short_term_debt": [5e9]}) == 5e9
+    assert fe._total_borrowings({"total_debt": [None, 4e9], "short_term_debt": [1e9]}) == 4e9
