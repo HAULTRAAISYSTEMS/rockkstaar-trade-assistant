@@ -98,11 +98,23 @@ def _revenue_cagr(history: list[dict]) -> float:
 _MEGA_CAP = 500e9
 
 
-def model_cautions(history: list[dict], price: float | None, shares: float | None) -> list[dict]:
+def model_cautions(history: list[dict], price: float | None, shares: float | None,
+                   currency: str | None = None, cyclical_note: str | None = None) -> list[dict]:
     """Plain-English warnings about where the simple model is a stretch."""
     out = []
     raw = _revenue_cagr_raw(history)
-    cap = (price * shares) if price and shares else None
+    foreign = bool(currency) and currency.upper() != "USD"
+    # With a foreign reporting currency the share count can come from a
+    # market cap stated in that currency, so price x shares isn't dollars
+    # (SKHY read "$942.8T"). Say so instead of printing a wrong size.
+    cap = (price * shares) if price and shares and not foreign else None
+    if foreign:
+        out.append({"key": "currency", "text": (
+            f"Reported in {currency.upper()}. The model values the company in its own currency and "
+            "compares it with the market's own valuation, so the exchange rate and ADS ratio cancel out — "
+            "but treat the levels as approximate.")})
+    if cyclical_note:
+        out.append({"key": "cyclical", "text": cyclical_note})
     if raw is not None and raw > _GROWTH_MAX:
         out.append({"key": "growth_cap", "text": (
             f"Revenue has grown {raw * 100:.0f}% a year, so the model holds growth at its "
@@ -213,6 +225,23 @@ def _choose_power(history: list[dict], growth: float, basis: str,
         return fcf_power, "free cash flow", "fcf"
     key = "fcf" if ni_basis == "free cash flow" else ("sales" if ni_basis.startswith("sales") else "earnings")
     return ni_power, ni_basis, key
+
+
+_CYCLICAL_GROWTH_CAP = 0.10
+
+
+def cycle_peak(history: list[dict]) -> dict | None:
+    """Latest net margin far above the company's typical one (median of the
+    years on file): {"latest", "median", "factor"} with factor = median/latest,
+    or None. Needs three years, and a positive typical margin to scale to."""
+    m = [h["net_income"] / h["revenue"] for h in history
+         if isinstance(h.get("net_income"), (int, float)) and isinstance(h.get("revenue"), (int, float)) and h["revenue"] > 0]
+    if len(m) < 3:
+        return None
+    latest, med = m[0], sorted(m)[len(m) // 2] if len(m) % 2 else sum(sorted(m)[len(m) // 2 - 1:len(m) // 2 + 1]) / 2
+    if med <= 0 or latest <= 0 or not (latest > med * 1.4 and latest - med > 0.08):
+        return None
+    return {"latest": latest, "median": med, "factor": med / latest}
 
 
 NORMAL_TAX_RATE = 0.21
@@ -388,6 +417,17 @@ def build_targets(data: dict, ticker: str, basis: str = "auto") -> dict:
 
     hist_raw = _revenue_cagr_raw(history)
     growth, growth_src = blended_growth(hist_raw, ttm.get("revenue_growth"))
+    peak = cycle_peak(history)
+    cyclical_note = None
+    if peak and basis_key in ("earnings", "fcf"):
+        # Memory chips, commodities: record margins don't last. Value on the
+        # company's typical margin and cap growth, or the top of the cycle
+        # reads as an 80%+ discount (SKHY).
+        power *= peak["factor"]
+        growth = min(growth, _CYCLICAL_GROWTH_CAP)
+        cyclical_note = (f"Net margin {peak['latest']:.0%} is far above its {peak['median']:.0%} typical level — "
+                         "likely a cyclical peak. Valued on the typical margin, with growth capped at "
+                         f"{_CYCLICAL_GROWTH_CAP:.0%}.")
     capital = data.get("capital") or {}
     drift = share_drift(capital)
     cash = net_cash(capital, data.get("sector") or "")
@@ -468,6 +508,7 @@ def build_targets(data: dict, ticker: str, basis: str = "auto") -> dict:
         "base_multiple": base_mult,
         "scenarios": scenario_rows,
         "fcf_surge": surge,
+        "cyclical_note": cyclical_note,
         "tax_adjusted": bool(tax_adj),
         "note": (f"Forward {basis} capitalized at growth-scaled multiples "
                  f"(base {base_mult:.1f}x). Simple by design — check the "
@@ -958,7 +999,8 @@ def build_thesis(data: dict, ticker: str, basis: str = "auto", bars: dict | None
             value = {
                 "available": True,
                 "range": rng,
-                "cautions": model_cautions(_history_series(data), price, targets.get("shares")),
+                "cautions": model_cautions(_history_series(data), price, targets.get("shares"),
+                                           data.get("currency"), targets.get("cyclical_note")),
                 "anchor": anchor,
                 "blend": blend,
                 "zones": zones,

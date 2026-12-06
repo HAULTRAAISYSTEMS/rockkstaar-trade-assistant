@@ -156,7 +156,7 @@ def tax_benefit_years(ys: dict) -> dict:
     return out
 
 
-def _eps_tax_note(ys: dict, eps: dict) -> str | None:
+def _eps_tax_note(ys: dict, eps: dict, cur: str | None = None) -> str | None:
     """Plain-language caveat when the latest year's EPS jump rides on a tax benefit."""
     if not eps.get("available"):
         return None
@@ -167,7 +167,7 @@ def _eps_tax_note(ys: dict, eps: dict) -> str | None:
     ni = dict((_year(e), v) for e, v in ys["net_income"] if v is not None)
     sh = dict((_year(e), v) for e, v in ys["shares"] if v)
     prev = str(int(last) - 1)
-    note = f"FY{last} includes a {_money(tb[last])} one-time tax benefit"
+    note = f"FY{last} includes a {_money(tb[last], cur)} one-time tax benefit"
     if ni.get(prev) and sh.get(prev) and sh.get(last) and ni[prev] > 0 and prev not in tb:
         adj = (ni[last] - tb[last]) / sh[last]
         note += f"; without it EPS grew about {_pct(adj / (ni[prev] / sh[prev]) - 1)}, not {eps.get('yoy_fmt')}"
@@ -290,11 +290,19 @@ def shares_block(data: dict, ys: dict) -> dict:
     return out
 
 
-def _money(n):
+_CUR = {"USD": "$"}
+
+
+def _money(n, cur: str | None = None):
+    """$1.2B for dollars; 'KRW 20.0T' for anything else, so won never read as dollars."""
     if n is None:
         return "—"
+    cur = (cur or "USD").upper()
+    pre, suf = (_CUR[cur], "") if cur in _CUR else ("", f" {cur}")
     a = abs(n)
-    return f"${n / 1e9:.1f}B" if a >= 1e9 else f"${n / 1e6:.0f}M" if a >= 1e6 else f"${n:,.0f}"
+    body = (f"{n / 1e12:.1f}T" if a >= 1e12 else f"{n / 1e9:.1f}B" if a >= 1e9
+            else f"{n / 1e6:.0f}M" if a >= 1e6 else f"{n:,.0f}")
+    return pre + body + suf
 
 
 def _count(n):
@@ -467,8 +475,14 @@ def _quality_standard(data: dict, ys: dict, hist: list[dict], debt_hint: dict | 
         drift = gm[-1] - gm[0]
         # Steady OR rising. A margin that widened 8 points and sits at its high
         # is pricing power, not instability — it used to score like a wobble.
-        expanding = drift >= 0.02 and gm[-1] >= max(gm) - 0.01
-        pts = 2 if (spread <= 0.04 and drift >= -0.01) or expanding else 0 if drift <= -0.05 else 1
+        # Rising only counts as strength when the line isn't whipsawing: a
+        # margin that went from a loss to a record (memory chips) is a cycle.
+        swinging = spread > 0.20 or min(gm) < 0
+        expanding = drift >= 0.02 and gm[-1] >= max(gm) - 0.01 and not swinging
+        pts = (0 if swinging else
+               2 if (spread <= 0.04 and drift >= -0.01) or expanding else 0 if drift <= -0.05 else 1)
+        if swinging:
+            margin_note = " Swings with the business cycle, so it isn't scored as steady." + margin_note
         checks.append(_check("margins", f"{margin_name} steady or rising", pts, _pct(gm[-1], signed=False, digits=1),
                              f"Range {_pct(min(gm), signed=False, digits=1)}–{_pct(max(gm), signed=False, digits=1)} over "
                              f"{len(gm)} years; {'+' if drift >= 0 else '−'}{abs(drift) * 100:.1f} pts since the first"
@@ -510,7 +524,7 @@ def _quality_standard(data: dict, ys: dict, hist: list[dict], debt_hint: dict | 
         net = debt - cash
         if net <= 0:
             checks.append(_check("debt", "Manageable debt", 2, "net cash",
-                                 f"More cash than debt ({_money(cash)} cash vs {_money(debt)} debt).", debt_src))
+                                 f"More cash than debt ({_money(cash, data.get('currency'))} cash vs {_money(debt, data.get('currency'))} debt).", debt_src))
         elif fcf_last and fcf_last > 0:
             yrs = net / fcf_last
             pts = 2 if yrs <= 3 else 1 if yrs <= 5 else 0
@@ -777,7 +791,7 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
         q = (data or {}).get("quarterly") or {}
         dots = {"revenue": quarter_dots(q.get("revenue")), "net_income": quarter_dots(q.get("net_income"))}
         if growth["eps"].get("available"):
-            tn = _eps_tax_note(ys, growth["eps"])
+            tn = _eps_tax_note(ys, growth["eps"], (data or {}).get("currency"))
             if tn and labels["eps"] != "Earnings / share":
                 tn = tn.replace("EPS grew", "net income grew")
             growth["eps"]["note"] = " ".join(x for x in (growth["eps"].get("note"), tn) if x) or None
@@ -789,14 +803,17 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
             return {"available": False, "reason": "No annual filings loaded for this company yet — press Refresh data."}
         headline = _headline(growth, g, flags)
         short = not any(isinstance(r, dict) and r.get("period_end") for r in ((data or {}).get("business_history") or []))
+        cur = (data or {}).get("currency") or "USD"
         return {"available": True, "ticker": (data or {}).get("ticker"), "headline": headline,
+                "source_note": (data or {}).get("data_source_note") or (
+                    f"Figures are in {cur}, the company's reporting currency." if cur != "USD" else None),
                 "business_note": ({"bank": "Graded as a bank: return on equity, net margin, capital cushion and book value replace "
                                            "return on capital, gross margin, cash conversion and debt.",
                                    "insurer": "Graded as an insurer: return on equity, net margin and book value replace "
                                               "return on capital, gross margin, cash conversion and debt."}
                                   .get(btype)),
                 "partial": ("Showing the last five years only — the 20-year SEC history didn't load this time. "
-                            "Press Refresh data to try again.") if short else None,
+                            "Press Refresh data to try again.") if short and not (data or {}).get("data_source_note") else None,
                 "shares": shares_block(_with_market_shares(data or {}, metric), ys), "growth": growth, "dots": dots, "checks": checks, "grade": g, "flags": flags,
                 "quadrant": quadrant(g, zone), "peers": peers, "learn": LEARN,
                 "labels": labels}
