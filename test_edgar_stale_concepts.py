@@ -274,3 +274,35 @@ def test_the_newest_filing_wins_by_date_not_accession_number():
     dilution = row(c, "share_dilution")
     assert dilution["passed"] is True
     assert dilution["value"] == "-3.1%"
+
+
+# ── Broadcom: equity concept switched, old one not quite "stale" ─────────────
+
+def test_equity_uses_the_concept_that_covers_the_years_shown():
+    """AVGO tagged StockholdersEquity until FY2019 and the NCI-inclusive total
+    after. Six years back is inside the staleness slack, so the old concept
+    used to win and every year of equity read None — ROIC went blank."""
+    old_ends = ["2020-06-30", "2019-06-30", "2018-06-30"]
+    raw = fetched(
+        StockholdersEquity=instants([1.0e9, 0.9e9, 0.8e9], ends=old_ends),
+        StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest=
+            instants([81e9, 67e9, 24e9, 22e9, 25e9]))
+    assert raw["total_equity"][0] == 81e9 and all(v is not None for v in raw["total_equity"])
+    assert raw["roic_series"][0] is not None
+
+
+def test_quarterly_profit_dots_follow_a_switch_to_profitloss():
+    """AVGO moved its profit line to ProfitLoss in FY2024; the dots stopped at
+    Feb '24 because only the first three profit concepts were read."""
+    def q(ends_vals, concept_form="10-Q"):
+        out = []
+        for end, val in ends_vals:
+            from datetime import date, timedelta
+            e = date.fromisoformat(end)
+            out.append({"start": str(e - timedelta(days=90)), "end": end, "val": val,
+                        "form": concept_form, "filed": end, "accn": "x"})
+        return {"units": {"USD": out}}
+    raw = fetched(
+        NetIncomeLoss=q([("2024-02-04", 1.3e9), ("2023-10-29", 3.5e9)]),
+        ProfitLoss=q([("2026-08-02", 13.1e9), ("2026-05-03", 9.3e9), ("2025-08-03", 4.1e9)]))
+    assert raw["quarterly"]["net_income"][0]["end"] == "2026-08-02"
