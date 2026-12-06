@@ -277,3 +277,25 @@ def test_insurer_has_no_capital_check_but_grades():
     c = rc.build(_bank_like("insurer"))
     keys = {x["key"]: x for x in c["checks"]}
     assert keys["debt"].get("not_used") and c["grade"]["available"]
+
+
+def test_bank_grades_from_market_data_when_yearly_equity_missing():
+    d = _bank_like()
+    for h in d["history"]:
+        for k in ("equity_num", "assets_num", "diluted_shares_num"):
+            h.pop(k)
+    m = {"roeTTM": 17.0, "roe5Y": 15.5, "roaTTM": 1.4, "bookValueShareGrowth5Y": 7.8}
+    c = rc.build(d, metric=m)
+    chk = {x["key"]: x for x in c["checks"]}
+    assert chk["roe"]["points"] == 2 and "Finnhub" in chk["roe"]["used"]
+    assert chk["capital"]["value"] == "8.2%"          # 1.4 / 17
+    assert chk["book"]["points"] == 2
+    assert c["grade"]["available"]
+    assert not rc.build(d)["grade"]["available"]       # no data at all: still no guess
+
+
+def test_one_unusual_year_does_not_sink_bank_net_margin():
+    d = _bank_like()
+    for h, m in zip(d["history"], (0.397, 0.293, 0.31, 0.33, 0.313)):   # JPM-like 2021 spike
+        h["net_margin_num"] = m
+    assert {x["key"]: x for x in rc.build(d)["checks"]}["margins"]["points"] == 1
