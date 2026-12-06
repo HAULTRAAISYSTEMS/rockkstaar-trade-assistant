@@ -1,12 +1,41 @@
 """Flask Blueprint for Tradestaar Live Research Feed Phase 2/3/4."""
 from __future__ import annotations
-from flask import Blueprint, jsonify, render_template, request, session
+from flask import Blueprint, jsonify, redirect, render_template, request, session, url_for
 from database import get_user_setting, set_user_setting
 import research_feed as rf
 import research_feed_phase2 as svc
 import live_research_realtime as realtime
 import live_research_search as research_search
 import live_research_ondemand as ondemand
+import live_research_snapshot as snapshot
+
+# Words people search for that also happen to be tickers or the start of a
+# company name ("news" -> News Corp, "now" -> ServiceNow). They stay word
+# searches unless typed as $NOW.
+_WORDS={'news','earnings','guidance','upgrade','downgrade','dividend','buyback','ipo','merger','acquisition',
+        'layoffs','ai','cloud','chips','chip','bank','banks','energy','oil','fed','rates','inflation','now','all',
+        'it','on','a','for','are','be','so','go','see','big','cash','sec','filing','filings','insider','analyst',
+        'beat','miss','sale','sales','deal','tech','growth','value','price','target','report','results','data'}
+
+def ticker_from_text(text):
+    """A ticker for what was typed, or None. "$x" or an exact ticker wins;
+    otherwise a company name the typed words start (at least 4 letters)."""
+    raw=str(text or '').strip()
+    if not raw or len(raw)>40: return None
+    forced=raw.startswith('$');word=raw.lstrip('$').strip()
+    if not word or (not forced and word.casefold() in _WORDS): return None
+    token=word.upper()
+    try:
+        if len(word.split())==1 and token.replace('.','').replace('-','').isalnum() and len(token)<=6:
+            t,_n=research_search.resolve_company(token)
+            if t==token: return t
+            if forced: return None
+        if forced or len(word)<4: return None
+        t,name=research_search.resolve_company(word)
+        if t and name and str(name).casefold().startswith(word.casefold()): return t
+    except Exception:
+        return None
+    return None
 
 def create_live_research_blueprint(*, require_admin, current_user, tracked_tickers):
     bp=Blueprint('live_research',__name__)
@@ -20,12 +49,9 @@ def create_live_research_blueprint(*, require_admin, current_user, tracked_ticke
         if not isinstance(value,list): raise rf.ResearchValidationError('metrics must be a list')
         return value
     def focus_ticker():
-        """The one company the feed is filtered to: the Ticker box, or a
-        ticker typed in Search."""
-        t=(request.args.get('ticker') or '').strip().upper()
-        if t: return t
-        q=(request.args.get('q') or '').strip().upper()
-        return q if q and q.replace('.','').replace('-','').isalpha() and len(q)<=6 else ''
+        """The one company the feed is filtered to (the search box turns a
+        ticker or company name into this; see ticker_from_text)."""
+        return (request.args.get('ticker') or '').strip().upper()[:10]
     def headlines_for(focus,**kw):
         """(rows, window hours, note). One company: a week, fetched now if
         nothing is stored; then without a search word that matched nothing;
@@ -49,19 +75,36 @@ def create_live_research_blueprint(*, require_admin, current_user, tracked_ticke
     def denied(e): return jsonify({'ok':False,'error':str(e)}),403
     @bp.get('/live-research')
     def feed():
+        # One search box: a ticker ("adsk", "$adsk") or a company name
+        # ("autodesk") becomes the company filter; anything else stays a word
+        # search. The page offers "search the word instead" when it guessed.
+        q=(request.args.get('q') or '').strip()
+        if q and not request.args.get('ticker') and request.args.get('literal')!='1':
+            t=ticker_from_text(q)
+            if t:
+                args=request.args.to_dict();args.pop('q',None);args.update(ticker=t,typed=q)
+                return redirect(url_for('live_research.feed',**args))
         user=uid();sort=request.args.get('sort') or 'newest';need_watch=request.args.get('watchlist')=='1' or sort=='watchlist';watched=tracked_tickers(user) if need_watch else []
         query=dict(ticker=request.args.get('ticker') or None,category=request.args.get('category') or None,sentiment=request.args.get('sentiment') or None,search=request.args.get('q') or None,watchlist_tickers=watched if request.args.get('watchlist')=='1' else None,watchlist_rank_tickers=watched,saved_by_user=user if request.args.get('saved')=='1' else None,user_id=user)
         headline_query={key:query[key] for key in ('ticker','category','sentiment','search','watchlist_tickers','watchlist_rank_tickers')}
         focus=focus_ticker()
         posts=svc.list_published(sort=sort,**query);headlines,window,headline_note=headlines_for(focus,limit=12,**headline_query)
         tickers=sorted({p['ticker'] for p in posts})
-        return render_template('live_research.html',posts=posts,live_headlines=headlines,headline_window=window,headline_note=headline_note,focus_ticker=focus,sec_url=ondemand.sec_filings_url(focus) if focus else '',categories=rf.CATEGORIES,sentiments=rf.SENTIMENTS,catalyst_types=rf.CATALYST_TYPES,priorities=rf.PRIORITIES,sorts=svc.PUBLIC_SORTS,alert_prefs=svc.get_alert_preferences(user,tickers),filters=request.args,watchlist_tickers=watched)
+        args=request.args.to_dict();typed=args.pop('typed',None)
+        clear_ticker_url=url_for('live_research.feed',**{k:v for k,v in args.items() if k not in ('ticker','literal')})
+        literal_url=url_for('live_research.feed',**{**{k:v for k,v in args.items() if k!='ticker'},'q':typed,'literal':'1'}) if typed else ''
+        return render_template('live_research.html',typed_word=typed,clear_ticker_url=clear_ticker_url,literal_url=literal_url,posts=posts,live_headlines=headlines,headline_window=window,headline_note=headline_note,focus_ticker=focus,sec_url=ondemand.sec_filings_url(focus) if focus else '',categories=rf.CATEGORIES,sentiments=rf.SENTIMENTS,catalyst_types=rf.CATALYST_TYPES,priorities=rf.PRIORITIES,sorts=svc.PUBLIC_SORTS,alert_prefs=svc.get_alert_preferences(user,tickers),filters=request.args,watchlist_tickers=watched)
     @bp.get('/api/live-research/headlines')
     def headlines_api():
         user=uid();watched=tracked_tickers(user) if request.args.get('watchlist')=='1' else []
         focus=focus_ticker()
         headlines,window,note=headlines_for(focus,ticker=request.args.get('ticker') or None,category=request.args.get('category') or None,sentiment=request.args.get('sentiment') or None,search=request.args.get('q') or None,watchlist_tickers=watched if request.args.get('watchlist')=='1' else None,watchlist_rank_tickers=watched,limit=request.args.get('limit',12))
         return jsonify({'ok':True,'headlines':headlines,'window_hours':window,'note':note,'refresh':ondemand.last_result(focus) if focus else None,'ticker':focus,'sec_url':ondemand.sec_filings_url(focus) if focus else ''})
+    @bp.get('/api/live-research/snapshot/<ticker>')
+    def snapshot_api(ticker):
+        uid();t=(ticker or '').strip().upper()[:10]
+        if not t or not t.replace('.','').replace('-','').isalnum(): return jsonify({'ok':False,'error':'Enter a valid ticker'}),400
+        return jsonify({'ok':True,**snapshot.snapshot(t)})
     @bp.get('/api/live-research/posts')
     def posts_api():
         user=uid();sort=request.args.get('sort') or 'newest';need_watch=request.args.get('watchlist')=='1' or sort=='watchlist';watched=tracked_tickers(user) if need_watch else []

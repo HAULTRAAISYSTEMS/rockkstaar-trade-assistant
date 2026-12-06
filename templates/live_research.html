@@ -41,22 +41,40 @@
 <section class="lr-shell lr-public-shell" data-view="{{ filters.get('view','detailed') if filters.get('view') in ['compact','detailed'] else 'detailed' }}" data-sort="{{ filters.get('sort','newest') }}">
   <header class="elite-hero"><div><div class="elite-hero-eyebrow"><span class="elite-live-dot"></span>Tradestaar Elite · Live sources + published research</div><h1 class="elite-hero-title">Live Research <span class="accent">Terminal</span></h1><p class="elite-hero-sub">Current market headlines first; reviewed earnings, guidance, filings and research below.</p></div>{% if session.get('is_admin') %}<div class="elite-hero-actions"><a class="lr-admin-link" href="{{ url_for('live_research.admin_page') }}">Research Triage</a></div>{% endif %}</header>
 
+  <form class="lr-cmd" method="get" id="lr-cmd" role="search">
+    <div class="lr-cmd-main">
+      <label class="lr-cmd-search"><span class="lr-cmd-icon" aria-hidden="true">⌕</span>
+        {% if focus_ticker %}<a class="lr-chip is-active" href="{{ clear_ticker_url }}" title="Show all companies">{{ focus_ticker }}<i aria-hidden="true">×</i><span class="sr-only">Remove {{ focus_ticker }}</span></a><input type="hidden" name="ticker" value="{{ focus_ticker }}">{% endif %}
+        <input name="q" id="lr-q" value="{{ filters.get('q','') }}" placeholder="{{ 'Search within ' ~ focus_ticker ~ ' — guidance, buyback, CEO…' if focus_ticker else 'Ticker, company or topic — ADSK, Autodesk, guidance…' }}" autocomplete="off" aria-label="Search">
+        {% if filters.get('literal') == '1' %}<input type="hidden" name="literal" value="1">{% endif %}
+      </label>
+      <button type="submit" class="lr-cmd-go">Search</button>
+    </div>
+    <div class="lr-cmd-row">
+      <div class="lr-cmd-chips" id="lr-quick" aria-label="Quick picks"></div>
+      <div class="lr-cmd-filters">
+        <select name="category" aria-label="Category"><option value="">Any category</option>{% for c in categories %}<option value="{{ c }}" {{ 'selected' if filters.get('category') == c }}>{{ c }}</option>{% endfor %}</select>
+        <select name="sentiment" aria-label="Sentiment"><option value="">Any sentiment</option>{% for s in sentiments %}<option value="{{ s }}" {{ 'selected' if filters.get('sentiment') == s }}>{{ s }}</option>{% endfor %}</select>
+        <select name="sort" aria-label="Sort"><option value="newest" {{ 'selected' if filters.get('sort','newest') == 'newest' }}>Newest</option><option value="priority" {{ 'selected' if filters.get('sort') == 'priority' }}>Highest Priority</option><option value="watchlist" {{ 'selected' if filters.get('sort') == 'watchlist' }}>Watchlist first</option></select>
+        <label class="lr-toggle"><input type="checkbox" name="watchlist" value="1" {{ 'checked' if filters.get('watchlist') == '1' }}><span>Watchlist</span></label>
+        <label class="lr-toggle"><input type="checkbox" name="saved" value="1" {{ 'checked' if filters.get('saved') == '1' }}><span>Saved</span></label>
+        <a class="lr-cmd-clear" href="{{ url_for('live_research.feed') }}">Reset</a>
+      </div>
+    </div>
+    {% if typed_word %}<p class="lr-cmd-hint">Showing <b>{{ focus_ticker }}</b> for “{{ typed_word }}”. <a href="{{ literal_url }}">Search the word “{{ typed_word }}” instead</a></p>{% endif %}
+    <input type="hidden" name="view" id="feed-view-input" value="{{ filters.get('view','detailed') }}">
+  </form>
+
+  {% if focus_ticker %}<section class="lr-snap" id="lr-snapshot" data-ticker="{{ focus_ticker }}" aria-label="Everything about {{ focus_ticker }}">
+    <div class="lr-snap-head"><b>{{ focus_ticker }} — everything in one place</b><a href="/thesis?ticker={{ focus_ticker }}">Full company page →</a></div>
+    <div class="lr-snap-grid" id="lr-snapshot-body"><div class="lr-public-state">Loading filings, insiders, earnings and ratings…</div></div>
+  </section>{% endif %}
+
   <section class="lr-public-breaking" aria-labelledby="breaking-title">
     <div class="lr-public-section-head"><div><span class="lr-pulse"></span><b id="breaking-title">Breaking Sources</b><small>Latest attributed headlines from the last {{ ((headline_window // 24) ~ ' days') if (headline_window or 24) > 24 else '24 hours' }}{% if focus_ticker %} for {{ focus_ticker }}{% endif %} — open the original source before acting</small></div><span id="featured-count">{{ live_headlines|length }} live</span></div>
     <div class="lr-public-featured-list" id="featured-feed">{% if headline_note %}<p class="lr-public-state lr-featured-note">{{ headline_note }}</p>{% endif %}{% for post in live_headlines %}{{ source_headline(post) }}{% else %}<div class="lr-public-state lr-featured-empty">{% if focus_ticker %}No headlines or SEC filings for {{ focus_ticker }} in the last 30 days. <a href="{{ sec_url }}" target="_blank" rel="noopener">See all of {{ focus_ticker }}'s SEC filings →</a>{% else %}No fresh source headlines in the last 24 hours.{% endif %}</div>{% endfor %}</div>
   </section>
 
-  <form class="lr-public-filters" method="get">
-    <label class="lr-filter-search">Search<input name="q" value="{{ filters.get('q','') }}" placeholder="Ticker, company, headline…"></label>
-    <label>Ticker<input name="ticker" value="{{ filters.get('ticker','') }}" placeholder="NVDA"></label>
-    <label>Category<select name="category"><option value="">All</option>{% for c in categories %}<option value="{{ c }}" {{ 'selected' if filters.get('category') == c }}>{{ c }}</option>{% endfor %}</select></label>
-    <label>Sentiment<select name="sentiment"><option value="">All</option>{% for s in sentiments %}<option value="{{ s }}" {{ 'selected' if filters.get('sentiment') == s }}>{{ s }}</option>{% endfor %}</select></label>
-    <label>Sort<select name="sort"><option value="newest" {{ 'selected' if filters.get('sort','newest') == 'newest' }}>Newest</option><option value="priority" {{ 'selected' if filters.get('sort') == 'priority' }}>Highest Priority</option><option value="watchlist" {{ 'selected' if filters.get('sort') == 'watchlist' }}>Watchlist</option></select></label>
-    <label class="lr-check"><input type="checkbox" name="watchlist" value="1" {{ 'checked' if filters.get('watchlist') == '1' }}> Watchlist only</label>
-    <label class="lr-check"><input type="checkbox" name="saved" value="1" {{ 'checked' if filters.get('saved') == '1' }}> Saved only</label>
-    <input type="hidden" name="view" id="feed-view-input" value="{{ filters.get('view','detailed') }}">
-    <button type="submit" class="lr-filter-apply">Apply</button><a class="lr-clear" href="{{ url_for('live_research.feed') }}">Clear</a>
-  </form>
 
   <div class="lr-public-toolbar"><div><b>Published Research</b><span id="feed-count">{{ posts|length }} results</span><span class="lr-live-state" id="live-state">● Connecting</span></div><div class="lr-view-toggle" role="group" aria-label="Feed view"><button type="button" data-view="compact" aria-pressed="false">Compact</button><button type="button" data-view="detailed" aria-pressed="true">Detailed</button></div></div>
   <div class="lr-public-message" id="feed-message" role="status" hidden></div>

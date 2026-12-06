@@ -63,12 +63,29 @@ class OnDemandTests(unittest.TestCase):
         fresh.assert_not_called()
         self.assertEqual(24, listed.call_args.kwargs["max_age_hours"]); self.assertEqual(24, d["window_hours"])
 
-    def test_typed_search_ticker_counts_as_the_focus(self):
-        with patch("live_research_routes.svc.list_live_headlines", return_value=[]), \
-             patch.object(od, "ensure_fresh", return_value=False) as fresh:
-            self.client.get("/api/live-research/headlines?q=adsk")
-            self.client.get("/api/live-research/headlines?q=cloud%20software")
-        fresh.assert_called_once_with("ADSK")
+    def test_search_box_turns_a_ticker_or_name_into_the_company_filter(self):
+        import live_research_routes as routes
+        names = {"ADSK": ("ADSK", "Autodesk, Inc."), "AUTODESK": ("ADSK", "Autodesk, Inc."),
+                 "NWSA": ("NWSA", "News Corp")}
+        with patch.object(routes.research_search, "resolve_company",
+                          side_effect=lambda q: names.get(q.upper(), (None, None))):
+            self.assertEqual("ADSK", routes.ticker_from_text("adsk"))
+            self.assertEqual("ADSK", routes.ticker_from_text("$adsk"))
+            self.assertEqual("ADSK", routes.ticker_from_text("Autodesk"))
+            self.assertIsNone(routes.ticker_from_text("news"))       # a word, not News Corp
+            self.assertIsNone(routes.ticker_from_text("guidance"))
+            self.assertIsNone(routes.ticker_from_text("aut"))        # too short for a name match
+            r = self.client.get("/live-research?q=adsk&category=Earnings")
+        self.assertEqual(302, r.status_code)
+        self.assertIn("ticker=ADSK", r.headers["Location"]); self.assertIn("typed=adsk", r.headers["Location"])
+        self.assertNotIn("q=", r.headers["Location"].split("?")[1].replace("typed=", ""))
+        with patch.object(routes.research_search, "resolve_company", side_effect=AssertionError("not called")):
+            # Asked for the word: no guessing.
+            with patch("live_research_routes.svc.list_published", return_value=[]), \
+                 patch("live_research_routes.svc.list_live_headlines", return_value=[]), \
+                 patch("live_research_routes.svc.get_alert_preferences", return_value={}), \
+                 patch("live_research_routes.render_template", return_value="ok"):
+                self.assertEqual(200, self.client.get("/live-research?q=adsk&literal=1").status_code)
 
     def test_refresh_runs_once_per_15_minutes(self):
         n = []
