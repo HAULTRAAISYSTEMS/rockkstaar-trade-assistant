@@ -35,7 +35,11 @@
     var tag = url ? "a" : "div";
     return "<li class=\"nx-item sev-" + esc(n.severity) + (n.unread ? " is-unread" : "") + "\">" +
       "<" + tag + (url ? " href=\"" + esc(url) + "\"" + (/^https:/i.test(url) ? " target=\"_blank\" rel=\"noopener noreferrer\"" : "") : "") + " class=\"nx-item__link\">" +
-      "<span class=\"nx-item__icon\" aria-hidden=\"true\">" + esc(n.icon) + "</span>" +
+      // A company's alert carries its logo (ticker_logos.js), with the ticker
+      // as the fallback; the emoji only for alerts that have no company.
+      (n.ticker && /^[A-Z][A-Z0-9.\-]{0,9}$/.test(n.ticker)
+        ? "<span class=\"nx-item__icon nx-item__icon--tk\" aria-hidden=\"true\" data-tk-logo=\"" + esc(n.ticker) + "\"><i>" + esc(n.ticker.slice(0, 4)) + "</i></span>"
+        : "<span class=\"nx-item__icon\" aria-hidden=\"true\">" + esc(n.icon) + "</span>") +
       "<span class=\"nx-item__main\">" +
         "<span class=\"nx-item__top\"><b class=\"nx-item__title\">" + esc(n.title) + "</b>" +
         "<time datetime=\"" + esc(n.created_at) + "\" title=\"" + esc(fullTime(n.created_at)) + "\">" + esc(ago(n.created_at)) + "</time></span>" +

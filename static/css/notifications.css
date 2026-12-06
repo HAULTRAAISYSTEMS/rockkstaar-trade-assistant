@@ -106,3 +106,10 @@ a.nx-item__link:hover { background: rgba(255, 255, 255, .03); }
 @media (prefers-reduced-motion: reduce) {
   .nx-drawer[open], .nx-bell.nx-ring .workspace-alerts-icon { animation: none; }
 }
+
+/* Company alerts: the logo in a small tile, the ticker when no logo loads. */
+.nx-item__icon--tk { flex: 0 0 34px; height: 34px; display: inline-grid; place-items: center; border-radius: 10px;
+  background: rgba(255, 255, 255, .06); border: 1px solid rgba(255, 255, 255, .08); font-size: 0; }
+.nx-item__icon--tk i { font: 800 9.5px/1 var(--font-ui, system-ui); font-style: normal; letter-spacing: .02em; color: #cfe0f3; }
+.nx-item__icon--tk .tk-logo { width: 22px; height: 22px; margin: 0; vertical-align: 0; }
+.nx-item__icon--tk.has-tk-logo i { display: none; }

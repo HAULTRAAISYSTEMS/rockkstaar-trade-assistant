@@ -282,7 +282,9 @@ def performance_balance(ledgers, broker_accounts, prices, today):
         open_options = any(ledger.option_positions for ledger in ledgers.values())
         balances.append(dict(value=None if missing else summary["total_value"], cash=summary["cash"],
                              available_cash=summary["cash"], basis=None if open_options else summary["cost_basis"],
-                             unrealized=None if missing else summary["unrealized"]))
+                             unrealized=None if missing else summary["unrealized"], label="Manual Wealth accounts",
+                             partial=summary["cash"] + sum(h.get("market_value") or 0 for h in summary["holdings"]),
+                             reason=("No price right now for " + ", ".join(summary["unpriced"])) if missing else None))
     for account in broker_accounts:
         positions = account.get("holdings", [])
         unsupported = account.get("unsupported_positions")
@@ -305,10 +307,22 @@ def performance_balance(ledgers, broker_accounts, prices, today):
             unrealized = unrealized + pnl if unrealized is not None and pnl is not None else None
             holdings.append(dict(ticker=h["ticker"], shares=h["shares"], market_value=mv, cost_basis=cost,
                                  unrealized=pnl, source="schwab", price_source="Schwab", price_as_of=account.get("as_of")))
-        if value is None and not account.get("live") and cash is not None and market_value is not None:
+        # Schwab sometimes answers with positions but no account total. Cash
+        # plus fully valued positions is the same number, for a live answer
+        # as much as for a stored one.
+        if value is None and cash is not None and market_value is not None:
             value = cash + market_value
+        last4 = account.get("account_last_four") or str(account.get("account_number") or "")[-4:]
+        label = f"Schwab ••{last4}" if last4 else "Schwab account"
+        reason = None
+        if value is None:
+            reason = (f"{label}: no data saved for this account" if not account else
+                      f"{label}: Schwab sent no cash balance" if cash is None else
+                      f"{label}: Schwab could not value every position")
+        partial = (cash or 0) + sum(p for p in (wealth_calc._f(h.get("verified_market_value", h.get("market_value") or None))
+                                                for h in positions) if p and p > 0)
         balances.append(dict(value=value, cash=cash, available_cash=wealth_calc._f(account.get("available_funds")),
-                             basis=basis, unrealized=unrealized))
+                             basis=basis, unrealized=unrealized, label=label, reason=reason, partial=partial))
 
     def total(key):
         entries = [b[key] for b in balances]
@@ -343,7 +357,15 @@ def performance_balance(ledgers, broker_accounts, prices, today):
         concentration = dict(largest_pct=max(invested) / position_total * 100,
                              top5_pct=sum(invested[:5]) / position_total * 100,
                              effective_holdings=1 / sum((v / position_total) ** 2 for v in invested))
-    return dict(value=value, cash=total("cash"), available_cash=total("available_cash"),
+    # When one account cannot be valued the total is unknown, but what IS
+    # known should still be shown, labelled, rather than a bare dash.
+    missing = [b["reason"] for b in balances if b["value"] is None and b.get("reason")]
+    known_value = (sum(b["value"] if b["value"] is not None else (b.get("partial") or 0) for b in balances)
+                   if value is None and balances else None)
+    known_cash = sum(b["cash"] for b in balances if b["cash"] is not None) if balances else None
+    return dict(value=value, value_partial=known_value or None, value_missing=missing,
+                cash_partial=known_cash if total("cash") is None and any(b["cash"] is not None for b in balances) else None,
+                cash=total("cash"), available_cash=total("available_cash"),
                 basis=basis, unrealized=unrealized, unrealized_pct=unrealized / basis * 100
                 if basis and unrealized is not None else None, holdings=rows, concentration=concentration,
                 quote_sources=[dict(source=source, as_of=timestamp or None) for source, timestamp in sorted(sources)],
