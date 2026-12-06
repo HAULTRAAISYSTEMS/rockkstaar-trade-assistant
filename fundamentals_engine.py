@@ -893,8 +893,11 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
     # tripped the split detector or reported several thousand percent dilution.
     _share_concepts = ["WeightedAverageNumberOfDilutedSharesOutstanding",
                        "WeightedAverageNumberOfSharesOutstandingDiluted",
-                       # IFRS
-                       "WeightedAverageNumberOfOrdinarySharesOutstanding"]
+                       # IFRS: the diluted element is AdjustedWeightedAverageShares
+                       # (TSM's 20-F); basic WeightedAverageShares is the fallback.
+                       "AdjustedWeightedAverageShares",
+                       "WeightedAverageNumberOfOrdinarySharesOutstanding",
+                       "WeightedAverageShares"]
     # One filing's comparative columns first, since they are guaranteed to sit
     # on one split basis. A 10-K carries about three years, so fall back to the
     # merged series when that leaves too little to measure a trend; the split
@@ -955,6 +958,12 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
     try:
         _cover = ((all_facts.get("dei") or {}).get("EntityCommonStockSharesOutstanding") or {}).get("units", {}).get("shares") or []
         _cover = [f for f in _cover if f.get("end") and isinstance(f.get("val"), (int, float)) and f["val"] > 0]
+        # A cover page that stopped being tagged undimensioned years ago
+        # (Visa: per share class since 2010) leaves one ancient fact behind.
+        # Showing "469M shares as of 2010" is worse than showing nothing.
+        _latest_fy = rev_d[0][0] if rev_d else None
+        if _cover and _latest_fy:
+            _cover = [f for f in _cover if str(f["end"]) >= str(int(str(_latest_fy)[:4]) - 1) + str(_latest_fy)[4:]]
         if _cover:
             _newest = max(_cover, key=lambda f: (str(f.get("filed", "")), f["end"]))
             _same = [f for f in _cover if f.get("accn") == _newest.get("accn") and f["end"] == _newest["end"]]

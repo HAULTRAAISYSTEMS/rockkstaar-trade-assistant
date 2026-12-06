@@ -221,3 +221,25 @@ def test_peer_net_margin_distorted_by_one_off_is_marked():
     r = rc.peer_row("LITE", {"netProfitMarginTTM": -176, "operatingMarginTTM": 28, "roicTTM": -116})
     assert r["net_fmt"].endswith("⚠") and "one-time" in r["oneoff"]
     assert "oneoff" not in rc.peer_row("ANET", {"netProfitMarginTTM": 40, "operatingMarginTTM": 45})
+
+
+def _visa_like():
+    """Several share classes: no per-year share counts, no gross profit line."""
+    yrs = list(range(2016, 2027))
+    rev = [15e9 * 1.11 ** i for i in range(len(yrs))]
+    d = {"ticker": "V",
+         "business_history": _bh(yrs, rev, ni=[r * .5 for r in rev], cfo=[r * .55 for r in rev], capex=[r * .03 for r in rev]),
+         "history": [{"period_end": f"{y}-09-30", "roic_num": 0.35, "operating_margin_num": m}
+                     for y, m in zip(yrs[-5:], (0.66, 0.67, 0.67, 0.68, 0.68))],
+         "capital": {"debt": 20e9, "cash": 17e9}}
+    return d
+
+
+def test_multi_class_company_shows_totals_and_operating_margin():
+    c = rc.build(_visa_like(), metric={"shareOutstanding": 1930})
+    assert c["growth"]["eps"]["available"] and c["labels"]["eps"] == "Net income (company total)"
+    assert "company total" in c["growth"]["eps"]["note"]
+    m = {x["key"]: x for x in c["checks"]}["margins"]
+    assert m["available"] and m["label"].startswith("Operating margin") and "cost-of-sales" in m["text"]
+    assert c["shares"]["now_fmt"] == "1.93B" and "Finnhub" in c["shares"]["as_of"]
+    assert c["grade"]["available"]
