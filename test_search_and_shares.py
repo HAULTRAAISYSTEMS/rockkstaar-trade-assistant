@@ -76,3 +76,18 @@ def test_search_palette_has_company_jumps():
         assert bit in js
     lab = open("static/js/research_workbench.js").read()
     assert "'report-card':'lab-report-card'" in lab and "'shares':'rc-shares'" in lab
+
+
+def test_same_page_jumps_close_search_and_scroll():
+    """On the page already open, a jump only changes the #hash — the browser
+    doesn't navigate, so search must close itself and run the scroll."""
+    js = open("static/js/workspace.js").read()
+    assert "url.pathname !== location.pathname || url.search !== location.search" in js
+    assert "dialog.close();" in js and "window.labJump(hash)" in js
+    lab = open("static/js/research_workbench.js").read()
+    assert "root.labJump=labJump" in lab and "addEventListener('hashchange'" in lab
+
+
+def test_topic_words_cover_how_people_ask():
+    js = open("static/js/workspace.js").read()
+    assert "'price'" in js and "FILLER" in js and "toolNamed" in js
