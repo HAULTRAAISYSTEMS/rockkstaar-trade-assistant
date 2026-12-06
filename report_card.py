@@ -1,0 +1,449 @@
+"""The Company Report Card: is it growing, is it a good company, at what price.
+
+Two questions every stock page should answer at a glance, from the SEC
+filings the app already reads:
+
+  1. Growth streaks  — revenue, earnings per share and free cash flow per
+     share: years up out of the last ten, 3/5/10-year growth rates, and the
+     last eight quarters against the same quarter a year earlier.
+  2. Quality grade   — A to F from six checks that separate durable
+     businesses from ordinary ones: return on invested capital, gross-margin
+     stability, cash conversion, debt, dilution and growth consistency.
+  3. Company vs price — the grade crossed with the price zone, because a
+     great company can still be a bad buy.
+  4. Red flags       — receivables outrunning sales, margins shrinking three
+     years running, debt outrunning profit, share count rising >3% a year,
+     profit that never turns into cash.
+  5. Study mode      — every number carries what it means and what good
+     looks like (LEARN), for reading the card while learning.
+  6. Peers           — the same quality yardsticks for up to five industry
+     peers (Finnhub metrics, cached), so "good" has something to compare to.
+
+Every check states what it used. A check without the data says so and is
+left out of the grade rather than counted as a pass or a fail.
+"""
+from __future__ import annotations
+
+import logging
+import math
+from datetime import datetime
+
+logger = logging.getLogger(__name__)
+
+GRADE_BANDS = ((0.85, "A"), (0.70, "B"), (0.55, "C"), (0.40, "D"), (0.0, "F"))
+MIN_CHECKS = 4
+
+LEARN = {
+    "revenue": ("Sales — the top line. A business that can't grow sales can only grow profit by cutting.",
+                "Up most years; 10%+ a year is strong for a large company."),
+    "eps": ("Earnings per share — profit divided by shares. What each share actually earned.",
+            "Rising with sales, not faster only because of buybacks or one-offs."),
+    "fcf_ps": ("Free cash flow per share — cash from operations minus capital spending, per share. The cash owners could take out.",
+               "Positive and rising; close to or above earnings per share."),
+    "roic": ("Return on invested capital — profit after tax for every $1 of debt and equity the business uses.",
+             "Above 15% for years = a business with an edge (Visa ~30%, an average company ~8–10%)."),
+    "margins": ("Gross margin — the share of each sales dollar left after making the product. Stable or rising means pricing power.",
+                "Steady within a few points for five years; a slide means competition is biting."),
+    "cash": ("Cash conversion — free cash flow ÷ net income over five years. Profit is an opinion; cash is a fact.",
+             "Near 1× or higher. Persistently under ~0.6× deserves a look at receivables and capital spending."),
+    "debt": ("Net debt ÷ free cash flow — years of cash flow to pay off debt after cash on hand.",
+             "Net cash, or under 3 years. Over 5 is a heavy load when sales slow."),
+    "dilution": ("Share count change per year. New shares split the company into more slices.",
+                 "Flat or falling (buybacks). Rising over 2–3% a year quietly cuts your share."),
+    "consistency": ("How many of the last ten years sales grew.",
+                    "8+ of 10 = a steady grower; under 5 = cyclical or struggling."),
+    "quarters": ("Each dot is a quarter against the same quarter a year earlier — seasonality cancels out.",
+                 "Mostly green. A run of red often shows up here before the yearly numbers."),
+}
+
+
+# --- helpers -------------------------------------------------------------------
+
+def _num(x):
+    return float(x) if isinstance(x, (int, float)) and math.isfinite(x) else None
+
+
+def _cagr(new, old, years):
+    if new is None or old is None or old <= 0 or new <= 0 or years <= 0:
+        return None
+    return (new / old) ** (1 / years) - 1
+
+
+def _pct(x, signed=True, digits=0):
+    if x is None:
+        return "—"
+    return f"{x * 100:+.{digits}f}%" if signed else f"{x * 100:.{digits}f}%"
+
+
+def _year(end):
+    return str(end)[:4]
+
+
+# --- 1. growth -------------------------------------------------------------------
+
+def yearly_series(data: dict) -> dict:
+    """{metric: [(end, value)] oldest→newest} from the 20-year SEC history."""
+    rows = sorted([r for r in (data.get("business_history") or []) if isinstance(r, dict) and r.get("period_end")],
+                  key=lambda r: r["period_end"])
+    out = {"revenue": [], "eps": [], "fcf_ps": [], "net_income": [], "fcf": [], "shares": [],
+           "gross_margin": [], "receivables": [], "debt": []}
+    for r in rows:
+        end = r["period_end"]
+        rev, ni = _num(r.get("revenue")), _num(r.get("net_income"))
+        cfo, capex, sh = _num(r.get("cfo")), _num(r.get("capex")), _num(r.get("diluted_shares"))
+        fcf = cfo - abs(capex) if cfo is not None and capex is not None else None
+        out["revenue"].append((end, rev))
+        out["net_income"].append((end, ni))
+        out["fcf"].append((end, fcf))
+        out["shares"].append((end, sh))
+        out["eps"].append((end, ni / sh if ni is not None and sh else None))
+        out["fcf_ps"].append((end, fcf / sh if fcf is not None and sh else None))
+        gp = _num(r.get("gross_profit"))
+        out["gross_margin"].append((end, gp / rev if gp is not None and rev else None))
+        out["receivables"].append((end, _num(r.get("receivables"))))
+        out["debt"].append((end, _num(r.get("debt"))))
+    return out
+
+
+def streak(series: list[tuple]) -> dict:
+    """Years up of the last ten comparisons, growth rates, latest change."""
+    vals = [(e, v) for e, v in series if v is not None]
+    if len(vals) < 2:
+        return {"available": False}
+    by_year = {int(_year(e)): v for e, v in vals}
+    ly = int(_year(vals[-1][0]))
+    # Only back-to-back fiscal years count; a gap in the filings is not a step.
+    pairs = [(by_year[y - 1], by_year[y]) for y in range(ly - 9, ly + 1) if y in by_year and y - 1 in by_year]
+    if not pairs:
+        return {"available": False}
+    ups = sum(1 for a, b in pairs if b > a)
+    last = vals[-1][1]
+
+    def back(n):
+        return _cagr(last, by_year.get(ly - n), n)
+    prev = by_year.get(ly - 1)
+    yoy = (last / prev - 1) if prev and prev > 0 and last is not None else None
+    c3, c5, c10 = back(3), back(5), back(10)
+    if len(pairs) >= 5 and ups >= 0.8 * len(pairs) and (c5 if c5 is not None else c3 or 0) > 0.05 and (c3 is None or c3 > 0):
+        label, tone = "Consistent grower", "good"
+    elif (c5 if c5 is not None else c3 if c3 is not None else -1) > 0 and ups >= len(pairs) / 2:
+        label, tone = "Growing", "good"
+    elif (c3 if c3 is not None else 0) < 0 and ups < len(pairs) / 2:
+        label, tone = "Shrinking", "bad"
+    else:
+        label, tone = "Up and down", "mid"
+    return {"available": True, "ups": ups, "of": len(pairs), "cagr3": c3, "cagr5": c5, "cagr10": c10, "yoy": yoy,
+            "cagr3_fmt": _pct(c3, digits=1), "cagr5_fmt": _pct(c5, digits=1), "cagr10_fmt": _pct(c10, digits=1),
+            "yoy_fmt": _pct(yoy, digits=1), "label": label, "tone": tone,
+            "first": _year(vals[0][0]), "last": _year(vals[-1][0]),
+            "spark": [{"year": _year(e), "v": v} for e, v in vals[-10:]],
+            "negative_now": last is not None and last <= 0}
+
+
+def quarter_dots(q: list[dict] | None, n: int = 8) -> list[dict]:
+    """Each of the last n quarters against the same quarter a year earlier."""
+    by_end = {x["end"]: x for x in q or [] if x.get("end")}
+    out = []
+    for x in sorted(by_end.values(), key=lambda v: v["end"], reverse=True):
+        try:
+            d = datetime.strptime(x["end"][:10], "%Y-%m-%d").date()
+        except ValueError:
+            continue
+        prior = next((p for e, p in by_end.items()
+                      if abs((d - datetime.strptime(e[:10], "%Y-%m-%d").date()).days - 365) <= 20), None)
+        if not prior:
+            continue
+        a, b = x["val"], prior["val"]
+        chg = (a / b - 1) if b and b > 0 else None
+        up = a > b
+        out.append({"end": x["end"], "label": _qlabel(d), "up": up, "change": chg,
+                    "change_fmt": _pct(chg, digits=0) if chg is not None else ("turned positive" if up else "lower"),
+                    "derived": bool(x.get("derived") or prior.get("derived"))})
+        if len(out) >= n:
+            break
+    return list(reversed(out))
+
+
+def _qlabel(d):
+    return f"{d.strftime('%b')} '{d.strftime('%y')}"
+
+
+# --- 2. quality ------------------------------------------------------------------
+
+def _check(key, label, points, value_fmt, text, used):
+    return {"key": key, "label": label, "points": points, "available": points is not None,
+            "value": value_fmt, "text": text, "used": used,
+            "tone": None if points is None else ("good" if points == 2 else "mid" if points == 1 else "bad"),
+            "learn": LEARN.get(key, ("", ""))[0], "good_looks_like": LEARN.get(key, ("", ""))[1]}
+
+
+def quality(data: dict, ys: dict) -> list[dict]:
+    hist = sorted([h for h in (data.get("history") or []) if isinstance(h, dict) and h.get("period_end")],
+                  key=lambda h: h["period_end"])
+    checks = []
+
+    # ROIC: five years from the scorecard.
+    roic = [_num(h.get("roic_num")) for h in hist]
+    roic = [r / 100 if r is not None and abs(r) > 1.5 else r for r in roic]   # stored as % on some caches
+    roic = [r for r in roic if r is not None]
+    if len(roic) >= 3:
+        hi = sum(1 for r in roic if r >= 0.15)
+        avg = sum(roic) / len(roic)
+        pts = 2 if hi >= len(roic) - 1 else 1 if avg >= 0.10 else 0
+        checks.append(_check("roic", "Return on capital", pts, _pct(roic[-1], signed=False),
+                             f"Above 15% in {hi} of {len(roic)} years; average {_pct(avg, signed=False)}.",
+                             f"{len(roic)} fiscal years, SEC filings"))
+    else:
+        checks.append(_check("roic", "Return on capital", None, "—", "Fewer than three years of ROIC.", ""))
+
+    # Gross-margin stability.
+    gm = [_num(h.get("gross_margin_num")) for h in hist]
+    gm = [g / 100 if g is not None and abs(g) > 1.5 else g for g in gm]
+    gm = [g for g in gm if g is not None]
+    if len(gm) < 3:
+        gm = [v for _, v in ys["gross_margin"][-5:] if v is not None]
+    if len(gm) >= 3:
+        spread = max(gm) - min(gm)
+        drift = gm[-1] - gm[0]
+        pts = 2 if spread <= 0.04 and drift >= -0.01 else 0 if drift <= -0.05 else 1
+        checks.append(_check("margins", "Gross margin steady", pts, _pct(gm[-1], signed=False, digits=1),
+                             f"Range {_pct(min(gm), signed=False, digits=1)}–{_pct(max(gm), signed=False, digits=1)} over "
+                             f"{len(gm)} years; {'+' if drift >= 0 else '−'}{abs(drift) * 100:.1f} pts since the first.",
+                             f"{len(gm)} fiscal years"))
+    else:
+        checks.append(_check("margins", "Gross margin steady", None, "—", "Gross profit isn't tagged in enough years.", ""))
+
+    # Cash conversion: five years of FCF ÷ net income.
+    pairs = [(f, n) for (_, f), (_, n) in zip(ys["fcf"][-5:], ys["net_income"][-5:]) if f is not None and n is not None]
+    if len(pairs) >= 3:
+        sf, sn = sum(f for f, _ in pairs), sum(n for _, n in pairs)
+        if sn > 0:
+            conv = sf / sn
+            pts = 2 if conv >= 0.9 else 1 if conv >= 0.6 else 0
+            checks.append(_check("cash", "Profit turns into cash", pts, f"{conv:.2f}×",
+                                 f"Free cash flow was {conv:.2f}× net income over {len(pairs)} years.", f"{len(pairs)} fiscal years"))
+        else:
+            pts = 1 if sf > 0 else 0
+            checks.append(_check("cash", "Profit turns into cash", pts, "n/m",
+                                 "Net losses over the period; " + ("free cash flow still positive." if sf > 0 else "free cash flow negative too."),
+                                 f"{len(pairs)} fiscal years"))
+    else:
+        checks.append(_check("cash", "Profit turns into cash", None, "—", "Fewer than three years of cash flow and profit.", ""))
+
+    # Debt: net debt over free cash flow.
+    cap = data.get("capital") or {}
+    debt, cash = _num(cap.get("debt")), _num(cap.get("cash"))
+    fcf_last = next((v for _, v in reversed(ys["fcf"]) if v is not None), None)
+    if debt is not None and cash is not None:
+        net = debt - cash
+        if net <= 0:
+            checks.append(_check("debt", "Manageable debt", 2, "net cash",
+                                 "More cash than debt.", "latest balance sheet"))
+        elif fcf_last and fcf_last > 0:
+            yrs = net / fcf_last
+            pts = 2 if yrs <= 3 else 1 if yrs <= 5 else 0
+            checks.append(_check("debt", "Manageable debt", pts, f"{yrs:.1f} yrs",
+                                 f"Net debt equals {yrs:.1f} years of free cash flow.", "latest balance sheet + last FCF"))
+        else:
+            checks.append(_check("debt", "Manageable debt", 0, "no FCF",
+                                 "Net debt with no free cash flow to pay it down.", "latest balance sheet"))
+    else:
+        checks.append(_check("debt", "Manageable debt", None, "—", "Debt or cash isn't reported.", ""))
+
+    # Dilution: share count change per year, five years (split-adjusted).
+    sh = [(e, v) for e, v in ys["shares"] if v]
+    if len(sh) >= 4:
+        n = min(5, len(sh) - 1)
+        g = _cagr(sh[-1][1], sh[-1 - n][1], n)
+        pts = 2 if g <= 0.0 else 1 if g <= 0.02 else 0
+        checks.append(_check("dilution", "Not diluting owners", pts, _pct(g, digits=1) + "/yr",
+                             ("Share count falling — buybacks." if g < -0.002 else
+                              "Share count flat." if g <= 0.002 else f"Share count rising {g * 100:.1f}% a year."),
+                             f"diluted shares, {n} years, split-adjusted"))
+    else:
+        checks.append(_check("dilution", "Not diluting owners", None, "—", "Fewer than four years of share counts.", ""))
+
+    # Consistency: years of sales growth.
+    st = streak(ys["revenue"])
+    if st.get("available") and st["of"] >= 5:
+        r = st["ups"] / st["of"]
+        pts = 2 if r >= 0.75 else 1 if r >= 0.5 else 0
+        checks.append(_check("consistency", "Steady sales growth", pts, f"{st['ups']} of {st['of']}",
+                             f"Sales grew in {st['ups']} of the last {st['of']} years.", f"{st['of'] + 1} fiscal years"))
+    else:
+        checks.append(_check("consistency", "Steady sales growth", None, "—", "Fewer than six years of sales.", ""))
+    return checks
+
+
+def grade(checks: list[dict]) -> dict:
+    used = [c for c in checks if c["available"]]
+    if len(used) < MIN_CHECKS:
+        return {"available": False, "letter": "—", "text": f"Only {len(used)} of {len(checks)} checks have data; no grade.",
+                "used": len(used), "of": len(checks)}
+    score = sum(c["points"] for c in used) / (2 * len(used))
+    letter = next(l for cut, l in GRADE_BANDS if score >= cut - 1e-9)
+    words = {"A": "High-quality business", "B": "Good business", "C": "Average business",
+             "D": "Below-average business", "F": "Weak business"}[letter]
+    return {"available": True, "letter": letter, "score": score, "score_fmt": f"{score * 100:.0f}",
+            "text": words, "used": len(used), "of": len(checks),
+            "tier": "great" if letter in "AB" else "okay" if letter == "C" else "weak"}
+
+
+# --- 4. red flags -------------------------------------------------------------------
+
+def red_flags(ys: dict) -> list[dict]:
+    flags = []
+
+    def last_n(key, n):
+        return [(e, v) for e, v in ys[key] if v is not None][-n:]
+
+    rev, ar = dict(last_n("revenue", 4)), dict(last_n("receivables", 4))
+    common = sorted(set(rev) & set(ar))
+    if len(common) >= 2:
+        a, b = common[-2], common[-1]
+        if rev[a] > 0 and ar[a] > 0:
+            g_ar, g_rev = ar[b] / ar[a] - 1, rev[b] / rev[a] - 1
+            if g_ar - g_rev > 0.10 and g_ar > 0.10:
+                flags.append({"key": "receivables", "title": "Unpaid bills piling up",
+                              "text": f"Receivables grew {_pct(g_ar)} vs sales {_pct(g_rev)} in FY{_year(b)}. "
+                                      "Customers may be paying slower, or sales were pulled forward.",
+                              "learn": "Receivables are sales booked but not yet collected. When they grow much faster than sales, reported revenue is running ahead of cash."})
+    gm = last_n("gross_margin", 4)
+    if len(gm) == 4 and all(b[1] < a[1] - 0.002 for a, b in zip(gm, gm[1:])):
+        flags.append({"key": "margins", "title": "Margins shrinking three years running",
+                      "text": f"Gross margin {_pct(gm[0][1], signed=False, digits=1)} → {_pct(gm[-1][1], signed=False, digits=1)} "
+                              f"(FY{_year(gm[0][0])}–FY{_year(gm[-1][0])}).",
+                      "learn": "Falling margins year after year usually mean competition or rising costs the company can't pass on."})
+    debt, ni = dict(last_n("debt", 4)), dict(last_n("net_income", 4))
+    common = sorted(set(debt) & set(ni))
+    if len(common) >= 4:
+        a, b = common[0], common[-1]
+        if debt[a] > 0 and debt[b] > debt[a] * 1.25:
+            dg = debt[b] / debt[a] - 1
+            ng = (ni[b] / ni[a] - 1) if ni[a] > 0 and ni[b] > 0 else None
+            if ng is None or dg > ng + 0.20:
+                flags.append({"key": "debt", "title": "Debt growing faster than profit",
+                              "text": f"Debt {_pct(dg)} vs net income {_pct(ng) if ng is not None else 'down or negative'} over three years.",
+                              "learn": "Borrowing to grow is fine when profit keeps up. When debt outruns profit, the cushion for a bad year gets thinner."})
+    sh = last_n("shares", 4)
+    if len(sh) >= 2:
+        n = len(sh) - 1
+        g = _cagr(sh[-1][1], sh[0][1], n)
+        if g is not None and g > 0.03:
+            flags.append({"key": "dilution", "title": "Share count rising fast",
+                          "text": f"Diluted shares up {g * 100:.1f}% a year over {n} years.",
+                          "learn": "New shares (stock pay, acquisitions, raising money) divide the company into more slices; your slice shrinks."})
+    pairs = [(f, n_) for (_, f), (_, n_) in zip(ys["fcf"][-3:], ys["net_income"][-3:]) if f is not None and n_ is not None]
+    bad = sum(1 for f, n_ in pairs if n_ > 0 and f < 0)
+    if bad >= 2:
+        flags.append({"key": "cash", "title": "Profit that doesn't become cash",
+                      "text": f"Net income positive but free cash flow negative in {bad} of the last {len(pairs)} years.",
+                      "learn": "Accounting profit without cash can mean heavy spending, slow collections, or aggressive accounting. Worth reading the cash-flow statement."})
+    return flags
+
+
+# --- 3. company vs price -------------------------------------------------------------
+
+def quadrant(g: dict, zone: dict | None) -> dict:
+    if not g.get("available"):
+        return {"available": False, "text": "Needs a quality grade first."}
+    if not zone or not zone.get("available"):
+        return {"available": False, "text": "Price zone unavailable right now."}
+    z = zone.get("zone")
+    price_tier = "good" if z in ("load", "accumulate") else "fair" if z == "fair" else "high"
+    tier = g["tier"]
+    table = {
+        ("great", "good"): ("Great company at a good price", "The combination long-term investors wait for. Check the buy price card for levels.", "best"),
+        ("great", "fair"): ("Great company at a fair price", "Quality you'd want to own; not a bargain. Starter position or wait for the buy zone.", "good"),
+        ("great", "high"): ("Great company, expensive price", "Worth owning, not at any price. Wait for the buy zone.", "wait"),
+        ("okay", "good"): ("Average company at a good price", "Cheap for a reason? Check the red flags before buying.", "mid"),
+        ("okay", "fair"): ("Average company at a fair price", "Nothing special either way.", "mid"),
+        ("okay", "high"): ("Average company, expensive price", "Paying up for an average business rarely ends well.", "avoid"),
+        ("weak", "good"): ("Weak company at a low price", "Possibly a value trap. Needs a clear reason it will improve.", "avoid"),
+        ("weak", "fair"): ("Weak company at a fair price", "Little margin for error.", "avoid"),
+        ("weak", "high"): ("Weak company, expensive price", "The market expects a turnaround that the filings don't show yet.", "avoid"),
+    }
+    title, text, tone = table[(tier, price_tier)]
+    return {"available": True, "title": title, "text": text, "tone": tone, "quality": tier, "price": price_tier,
+            "zone_label": zone.get("zone_label"), "basis": zone.get("basis")}
+
+
+# --- 6. peers ------------------------------------------------------------------------
+
+PEER_FIELDS = (
+    ("roic", "Return on capital", ("roicTTM", "roiTTM"), "pct"),
+    ("gross", "Gross margin", ("grossMarginTTM",), "pct"),
+    ("net", "Net margin", ("netProfitMarginTTM",), "pct"),
+    ("growth5", "Sales growth 5 yr/yr", ("revenueGrowth5Y",), "pct"),
+    ("debt", "Debt ÷ equity", ("totalDebt/totalEquityQuarterly", "totalDebt/totalEquityAnnual"), "x"),
+)
+
+
+def peer_row(ticker: str, metric: dict) -> dict:
+    row = {"ticker": ticker}
+    for key, _, names, kind in PEER_FIELDS:
+        v = next((metric.get(n) for n in names if isinstance(metric.get(n), (int, float))), None)
+        if v is not None and kind == "pct":
+            v = v / 100.0
+        row[key] = v
+        row[key + "_fmt"] = ("—" if v is None else _pct(v, signed=False, digits=0) if kind == "pct" else f"{v:.2f}")
+    return row
+
+
+def peers_table(ticker: str, peers: list[str], fetch_metric) -> dict:
+    """The company and up to five peers on the same five yardsticks.
+    fetch_metric(t) → Finnhub metric dict (cached by finnhub_ttm)."""
+    rows = []
+    for t in [ticker] + [p for p in peers if p and p != ticker][:5]:
+        try:
+            m = fetch_metric(t) or {}
+        except Exception:
+            m = {}
+        if m:
+            rows.append(peer_row(t, m))
+    if len(rows) < 2:
+        return {"available": False, "text": "No industry peers with comparable data."}
+    ranks = {}
+    for key, *_ in PEER_FIELDS:
+        vals = [r[key] for r in rows if r[key] is not None]
+        if len(vals) >= 3 and rows[0][key] is not None:
+            better = sum(1 for v in vals if (v < rows[0][key] if key != "debt" else v > rows[0][key]))
+            ranks[key] = f"{len(vals) - better} of {len(vals)}"
+    return {"available": True, "rows": rows, "fields": [{"key": k, "label": l} for k, l, *_ in PEER_FIELDS],
+            "ranks": ranks, "source": "Finnhub trailing-twelve-month metrics"}
+
+
+# --- the card ------------------------------------------------------------------------
+
+def build(data: dict, zone: dict | None = None, peers: dict | None = None) -> dict:
+    try:
+        ys = yearly_series(data or {})
+        growth = {"revenue": streak(ys["revenue"]), "eps": streak(ys["eps"]), "fcf_ps": streak(ys["fcf_ps"])}
+        q = (data or {}).get("quarterly") or {}
+        dots = {"revenue": quarter_dots(q.get("revenue")), "net_income": quarter_dots(q.get("net_income"))}
+        checks = quality(data or {}, ys)
+        g = grade(checks)
+        flags = red_flags(ys)
+        avail = [k for k, v in growth.items() if v.get("available")]
+        if not avail and not g.get("available"):
+            return {"available": False, "reason": "Not enough SEC filing history for a report card."}
+        headline = _headline(growth, g, flags)
+        return {"available": True, "ticker": (data or {}).get("ticker"), "headline": headline,
+                "growth": growth, "dots": dots, "checks": checks, "grade": g, "flags": flags,
+                "quadrant": quadrant(g, zone), "peers": peers, "learn": LEARN,
+                "labels": {"revenue": "Revenue", "eps": "Earnings / share", "fcf_ps": "Free cash flow / share"}}
+    except Exception as exc:
+        logger.exception("report card failed")
+        return {"available": False, "reason": f"Report card unavailable ({type(exc).__name__})."}
+
+
+def _headline(growth, g, flags):
+    rev = growth.get("revenue") or {}
+    parts = []
+    if rev.get("available"):
+        parts.append(f"Sales up {rev['ups']} of the last {rev['of']} years"
+                     + (f", {rev['cagr5_fmt']}/yr over 5" if rev.get("cagr5") is not None else ""))
+    if g.get("available"):
+        parts.append(f"quality {g['letter']} ({g['text'].lower()})")
+    parts.append(f"{len(flags)} red flag{'s' if len(flags) != 1 else ''}" if flags else "no red flags")
+    return " · ".join(parts)

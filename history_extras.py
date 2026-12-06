@@ -120,3 +120,30 @@ def latest_quarter_shares(facts: list[dict], fy_end: str | None) -> float | None
     if not qs:
         return None
     return float(max(qs, key=lambda f: (f["end"], _days(f), str(f.get("filed", ""))))["val"])
+
+
+def quarterly(facts: list[dict], annual: dict | None = None, n: int = 12) -> list[dict]:
+    """Single-quarter values, newest first, for year-over-year dots.
+
+    Three-month facts from 10-Qs and 10-Ks (newest filing wins). A fourth
+    quarter is rarely tagged on its own, so when a fiscal year's three other
+    quarters are known it is derived as the year less those three, and marked.
+    """
+    q: dict[str, dict] = {}
+    for f in facts or []:
+        if f.get("form") not in _QUARTER_FORMS + _ANNUAL_FORMS or not isinstance(f.get("val"), (int, float)):
+            continue
+        if not 80 <= _days(f) <= 100:
+            continue
+        cur = q.get(f["end"])
+        if cur is None or str(f.get("filed", "")) > str(cur.get("filed", "")):
+            q[f["end"]] = {"end": f["end"], "val": float(f["val"]), "filed": str(f.get("filed", "")), "derived": False}
+    for fy_end, total in (annual or {}).items():
+        fy = _d(fy_end)
+        if not fy or not isinstance(total, (int, float)) or fy_end in q:
+            continue
+        inside = [v for e, v in q.items() if _d(e) and 0 < (fy - _d(e)).days < 300]
+        if len(inside) == 3:
+            q[fy_end] = {"end": fy_end, "val": float(total) - sum(v["val"] for v in inside), "filed": "", "derived": True}
+    out = sorted(q.values(), key=lambda v: v["end"], reverse=True)[:n]
+    return [{"end": v["end"], "val": v["val"], "derived": v["derived"]} for v in out]

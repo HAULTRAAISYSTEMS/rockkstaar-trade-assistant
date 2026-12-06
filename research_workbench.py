@@ -248,6 +248,8 @@ def create_blueprint(current_user):
                 from mcff_drafts import drafts
                 data = result['data']
                 data['business_history'] = business_overview.annual(data)
+                import report_card
+                data['report_card'] = report_card.build(data)
                 data['business_notes'] = business_overview.notes(None, drafts(data))
             return jsonify(result), 200 if result['status'] == 'ready' else 202
         except ValueError as exc:

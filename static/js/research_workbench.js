@@ -93,6 +93,7 @@ function brief(){
    ...business.notes?.[key], observations:f.business_notes?.[key]?.observations
  }]));
  window.renderBusinessOverview?.(businessNode,{...business,history:f.business_history,notes},lab.dataset.mcffUrl);
+ window.renderReportCard?.($('lab-report-card'),f.report_card,ticker);
  businessNode.prepend(quality);
  let html='';
  if(f.sections?.length){html=f.sections.map(x=>card(x.name,`<div class="lab-big">${num(x.earned)} <small>/ ${num(x.possible)}</small></div><p>Filing-based tests passed in this category.</p><div class="lab-bar"><i style="width:${x.possible?Math.max(0,Math.min(100,x.earned/x.possible*100)):0}%"></i></div>`)).join('');}
