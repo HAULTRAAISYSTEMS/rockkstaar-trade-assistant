@@ -18,6 +18,7 @@ logger = logging.getLogger(__name__)
 
 TICKER_WINDOW_HOURS = 168      # one ticker: a week, so a quiet weekend isn't "nothing"
 FEED_WINDOW_HOURS = 24
+TICKER_LONG_WINDOW_HOURS = 720  # fallback: the newest filing is often 2-4 weeks old
 REFRESH_EVERY_S = 15 * 60      # per ticker
 WAIT_S = 8.0                   # the page answers within this; the rest lands for the next poll
 
@@ -25,6 +26,11 @@ _POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix="lr-ondemand")
 _LOCK = threading.Lock()
 _LAST: dict[str, float] = {}
 _RUNNING: dict[str, object] = {}
+_RESULT: dict[str, dict] = {}   # last refresh per ticker, for the API's diagnostics
+
+
+def last_result(ticker: str):
+    return _RESULT.get(str(ticker or '').upper())
 
 
 def sec_filings_url(ticker: str) -> str:
@@ -53,8 +59,10 @@ def refresh_ticker(ticker: str, conn=None) -> dict:
                 logger.info("on-demand %s for %s failed: %s", fetch.__name__, ticker, exc)
         summary = ingest(items, _admin_actor(conn), conn)
         conn.commit()
+        _RESULT[ticker] = {"at": time.time(), "fetched": len(items), **summary}
         return summary
-    except Exception:
+    except Exception as exc:
+        _RESULT[ticker] = {"at": time.time(), "error": f"{type(exc).__name__}: {exc}"[:200]}
         try:
             conn.rollback()
         except Exception:

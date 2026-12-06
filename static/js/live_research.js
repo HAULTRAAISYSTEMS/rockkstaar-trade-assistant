@@ -106,10 +106,11 @@
   function renderHeadlines(headlines, meta) {
     meta = meta || {};
     featuredFeed.replaceChildren();
+    if (meta.note) featuredFeed.appendChild(node("p", "lr-public-state lr-featured-note", meta.note));
     (headlines || []).forEach(function (post) { featuredFeed.appendChild(sourceHeadlineItem(post)); });
     if (!headlines || !headlines.length) {
       if (meta.ticker) {
-        var empty = node("div", "lr-public-state lr-featured-empty", "No headlines or SEC filings for " + meta.ticker + " in the last 7 days. ");
+        var empty = node("div", "lr-public-state lr-featured-empty", "No headlines or SEC filings for " + meta.ticker + " in the last 30 days. ");
         if (meta.sec_url) { var a = node("a", "", "See all of " + meta.ticker + "’s SEC filings →"); a.href = meta.sec_url; a.target = "_blank"; a.rel = "noopener"; empty.appendChild(a); }
         featuredFeed.appendChild(empty);
       } else featuredFeed.appendChild(node("div", "lr-public-state lr-featured-empty", "No fresh source headlines in the last 24 hours."));
