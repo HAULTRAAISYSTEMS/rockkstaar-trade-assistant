@@ -1369,11 +1369,18 @@ def peer_comparison(ticker: str, price: float | None, today_pe: float | None,
         metrics_fn = lambda t: (fetch_finnhub_metrics(t) or {}).get("_raw_metric") or {}
     peers = fetch_peers(ticker) if peers is None else peers
     peer_m = {}
-    for p in peers:
+
+    def _one(p):
         try:
-            peer_m[p] = metrics_fn(p) or {}
+            return p, (metrics_fn(p) or {})
         except Exception:
-            continue
+            return p, None
+    # In parallel: eight peers one after another was most of the wait.
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(peers)))) as ex:
+        for p, m in ex.map(_one, peers):
+            if m is not None:
+                peer_m[p] = m
     if yahoo_fill:
         # A rate-limited or thin Finnhub answer left peers with no multiple
         # (ADSK: "not enough comparable peers"). Fill those from Yahoo.

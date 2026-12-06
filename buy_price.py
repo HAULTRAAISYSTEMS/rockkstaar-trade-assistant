@@ -401,7 +401,8 @@ def _store_put(key: str, value) -> None:
         logger.debug("could not save %s", key, exc_info=True)
 
 
-_EST_STORE_AGE = 7 * 86400          # consensus moves slowly; a week-old copy beats none
+_EST_STORE_AGE = 7 * 86400
+_SKIP = {"fmp": 0.0, "yahoo": 0.0}   # providers known to refuse, until this time          # consensus moves slowly; a week-old copy beats none
 
 
 def fetch_estimates(ticker: str, fy_end: str | None = None) -> dict:
@@ -413,20 +414,32 @@ def fetch_estimates(ticker: str, fy_end: str | None = None) -> dict:
         return hit[1]
     reasons = []
     value = None
-    try:
-        from quarter_fmp import _get_detail
-        data, reason = _get_detail("analyst-estimates", {"period": "annual", "limit": 10}, ticker)
-        if data and not reason:
-            value = {"rows": data}
-        else:
-            reasons.append(f"FMP: {reason or 'no estimates'}")
-    except Exception as exc:
-        reasons.append(f"FMP: unavailable ({type(exc).__name__})")
-    for name, fn in (("Yahoo", lambda: yahoo_estimates(ticker, fy_end=fy_end)),
-                     ("Nasdaq", lambda: nasdaq_estimates(ticker))):
+    if time.time() < _SKIP["fmp"]:
+        reasons.append("FMP: your plan does not include this data")
+    else:
+        try:
+            from quarter_fmp import _get_detail
+            data, reason = _get_detail("analyst-estimates", {"period": "annual", "limit": 10}, ticker)
+            if data and not reason:
+                value = {"rows": data}
+            else:
+                reasons.append(f"FMP: {reason or 'no estimates'}")
+                if reason and "plan" in reason:
+                    _SKIP["fmp"] = time.time() + 86400    # a plan limit won't change by the next stock
+        except Exception as exc:
+            reasons.append(f"FMP: unavailable ({type(exc).__name__})")
+    # Nasdaq before Yahoo: it answers from the server; Yahoo rate-limits
+    # shared cloud addresses and each refusal cost a retry.
+    for name, fn in (("Nasdaq", lambda: nasdaq_estimates(ticker)),
+                     ("Yahoo", lambda: yahoo_estimates(ticker, fy_end=fy_end))):
         if value:
             break
+        if name == "Yahoo" and time.time() < _SKIP["yahoo"]:
+            reasons.append("Yahoo: rate-limited")
+            continue
         got = fn()
+        if name == "Yahoo" and got.get("reason") == "rate-limited":
+            _SKIP["yahoo"] = time.time() + 900
         if got.get("rows"):
             value = got
         else:

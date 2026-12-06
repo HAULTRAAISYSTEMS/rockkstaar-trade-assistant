@@ -45,23 +45,32 @@
   });
 
   /* ---- The buy price: forward estimates, peers and the market gate load after paint ---- */
-  var bp = $('buy-price');
-  if (bp && bp.hasAttribute('data-bp-pending')) {
+  // The server answers within a few seconds with whatever is ready; slower
+  // inputs (analyst estimates, peers) keep loading there, so ask again until
+  // the card is complete or the tries run out.
+  function loadBuyPrice(bp, tries) {
     fetch(bp.getAttribute('data-bp-url'), {credentials: 'same-origin'})
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
         if (d && d.ok && d.html) {
           var box = document.createElement('div'); box.innerHTML = d.html; var nb = box.firstElementChild;
           if (nb) {
+            var first = tries === 0;
             bp.replaceWith(nb);
             // Arrived from search (#buy-price): the swap can move the card, so land on it again.
-            if (location.hash === '#buy-price') nb.scrollIntoView({block: 'start'});
+            if (first && location.hash === '#buy-price') nb.scrollIntoView({block: 'start'});
+            if (d.partial && nb.hasAttribute('data-bp-pending')) {
+              if (tries < 8) setTimeout(function () { loadBuyPrice(nb, tries + 1); }, 3000);
+              else nb.querySelectorAll('[data-bp-loading]').forEach(function (x) { x.textContent = 'Unavailable right now'; });
+            }
           }
         }
         else { bp.querySelectorAll('[data-bp-loading]').forEach(function (x) { x.textContent = 'Unavailable right now'; }); }
       })
       .catch(function () { bp.querySelectorAll('[data-bp-loading]').forEach(function (x) { x.textContent = 'Unavailable right now'; }); });
   }
+  var bp = $('buy-price');
+  if (bp && bp.hasAttribute('data-bp-pending')) loadBuyPrice(bp, 0);
   var planBtn = $('vz-plan-alerts');
   if (planBtn) planBtn.addEventListener('click', function () {
     planBtn.disabled = true;

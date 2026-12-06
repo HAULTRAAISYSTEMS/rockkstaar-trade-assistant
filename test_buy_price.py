@@ -241,3 +241,36 @@ def test_api_returns_rendered_card(monkeypatch):
     assert d and d.get("ok"), d
     assert 'id="buy-price"' in d["html"] and "data-bp-pending" not in d["html"]
     assert "FMP plan" in d["html"]
+
+
+def test_api_answers_fast_with_what_is_ready(monkeypatch):
+    import os
+    os.environ.setdefault("SECRET_KEY", "abcdefabcdefabcdefabcdef123456")
+    import app as legacy
+    closes = [100 + 10 * math.sin(i / 12) for i in range(400)]
+    monkeypatch.setattr(legacy, "_thesis_daily_bars", lambda t: _bars(closes))
+    monkeypatch.setattr(legacy, "_thesis_ath_bars", lambda t: None)
+    monkeypatch.setattr(legacy, "_thesis_live_price", lambda t: None)
+    monkeypatch.setattr(legacy, "build_thesis", lambda *a, **k: _th_out(), raising=False)
+    import thesis as th
+    monkeypatch.setattr(th, "build_thesis", lambda *a, **k: _th_out())
+    monkeypatch.setattr(th, "fetch_peers", lambda t: [])
+    import fundamentals_engine as fe
+    monkeypatch.setattr(fe, "get_fundamentals", lambda t, force_refresh=False: {"history": []})
+    import time as _tm
+    monkeypatch.setattr(legacy, "_BP_WAIT_S", 0.3)
+    legacy._BP_INFLIGHT.clear()
+    monkeypatch.setattr(bp, "fetch_estimates", lambda t, *a: (_tm.sleep(1.5), {"reason": "slow"})[1])
+    monkeypatch.setattr(bp, "current_gate", lambda: {"available": False, "env": None, "text": "Market data unavailable right now."})
+    client = legacy.app.test_client()
+    with client.session_transaction() as s:
+        s["user_id"] = 1
+    monkeypatch.setattr(legacy, "_auth_required", lambda: False, raising=False)
+    r = client.get("/api/thesis/buy-price/TEST")
+    d = r.get_json()
+    assert d and d.get("ok") and d["partial"] is True, d
+    assert "data-bp-pending" in d["html"]
+    _tm.sleep(1.5)
+    d = client.get("/api/thesis/buy-price/TEST").get_json()
+    assert d["partial"] is False and "data-bp-pending" not in d["html"]
+    legacy._BP_INFLIGHT.clear()
