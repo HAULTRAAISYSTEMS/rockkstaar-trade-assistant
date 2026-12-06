@@ -103,10 +103,17 @@
     removeEmpty(feed); feed.appendChild(researchItem(post, false)); sortContainer(feed);
     updateCounts(); refreshTimes(); return true;
   }
-  function renderHeadlines(headlines) {
+  function renderHeadlines(headlines, meta) {
+    meta = meta || {};
     featuredFeed.replaceChildren();
     (headlines || []).forEach(function (post) { featuredFeed.appendChild(sourceHeadlineItem(post)); });
-    if (!headlines || !headlines.length) featuredFeed.appendChild(node("div", "lr-public-state lr-featured-empty", "No fresh source headlines in the last 24 hours."));
+    if (!headlines || !headlines.length) {
+      if (meta.ticker) {
+        var empty = node("div", "lr-public-state lr-featured-empty", "No headlines or SEC filings for " + meta.ticker + " in the last 7 days. ");
+        if (meta.sec_url) { var a = node("a", "", "See all of " + meta.ticker + "’s SEC filings →"); a.href = meta.sec_url; a.target = "_blank"; a.rel = "noopener"; empty.appendChild(a); }
+        featuredFeed.appendChild(empty);
+      } else featuredFeed.appendChild(node("div", "lr-public-state lr-featured-empty", "No fresh source headlines in the last 24 hours."));
+    }
     updateCounts(); refreshTimes();
   }
   function newestCursor() { var value = ""; document.querySelectorAll(".lr-public-feed .lr-public-item[data-published-at]").forEach(function (item) { if ((item.dataset.publishedAt || "") > value) value = item.dataset.publishedAt; }); return value; }
@@ -122,7 +129,7 @@
   }
   function refreshHeadlines() {
     var query = new URLSearchParams(location.search); query.delete("saved"); query.delete("sort"); query.delete("view"); query.set("limit", "12");
-    fetch("/api/live-research/headlines?" + query.toString(), {headers: {Accept: "application/json"}}).then(function (response) { return response.json().then(function (payload) { if (!response.ok) throw new Error(payload.error || "Headline update failed"); return payload; }); }).then(function (payload) { renderHeadlines(payload.headlines || []); }).catch(function () { /* Keep the last known headline set until the next poll. */ });
+    fetch("/api/live-research/headlines?" + query.toString(), {headers: {Accept: "application/json"}}).then(function (response) { return response.json().then(function (payload) { if (!response.ok) throw new Error(payload.error || "Headline update failed"); return payload; }); }).then(function (payload) { renderHeadlines(payload.headlines || [], payload); }).catch(function () { /* Keep the last known headline set until the next poll. */ });
   }
   function refreshAll() { refreshIncremental(); refreshHeadlines(); }
   function startPolling() { if (!pollTimer) pollTimer = setInterval(refreshAll, 15000); }
