@@ -12835,7 +12835,8 @@ def api_thesis_buy_price(ticker):
                                    t.get("growth"), peers=plist)
 
         with ThreadPoolExecutor(max_workers=3) as ex:
-            f_est = ex.submit(buy_price.fetch_estimates, ticker)
+            _fy_end = next((h.get("period_end") for h in (data.get("history") or []) if h.get("period_end")), None)
+            f_est = ex.submit(buy_price.fetch_estimates, ticker, _fy_end)
             f_peer = ex.submit(peers_job)
             f_gate = ex.submit(buy_price.current_gate)
             est = _safe_result(f_est, {"reason": "estimates timed out"})

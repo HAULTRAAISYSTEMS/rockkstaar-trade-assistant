@@ -248,7 +248,10 @@ def forward_method(est: dict | None, price: float, now: datetime | None = None) 
     if est.get("reason"):
         return _method("forward", note=f"Unavailable: {est['reason']}.")
     now = now or datetime.now(timezone.utc)
-    rows = [r for r in parse_estimates(est.get("rows")) if r["date"] > now]
+    # A fiscal year that just ended is usually unreported for up to ~3 months
+    # (AVGO's FY ends early November and reports mid-December); its estimate
+    # is still the consensus, so it stays in as the first year.
+    rows = [r for r in parse_estimates(est.get("rows")) if r["date"] > now - timedelta(days=100)]
     if len(rows) < 2:
         return _method("forward", note="Analysts' estimates don't reach two fiscal years ahead.")
     fy1, fy2 = rows[0], rows[1]
@@ -371,29 +374,69 @@ def current_gate(fetch=None) -> dict:
 # --- 4. Forward estimates (FMP) ----------------------------------------------------
 
 _EST: dict = {}
-_EST_TTL, _EST_FAIL_TTL = 12 * 3600, 3600
+_EST_TTL, _EST_FAIL_TTL = 12 * 3600, 600
 
 
-def fetch_estimates(ticker: str) -> dict:
-    """{"rows": [...]} or {"reason": "..."}; cached 12 h (failures 1 h).
-    Uses the app's existing FMP key — no new data source."""
+def _store_get(key: str, max_age: float):
+    """A value saved in the settings table, if younger than max_age seconds."""
+    import json
+    try:
+        from database import get_setting
+        raw = get_setting(key)
+        if raw:
+            saved = json.loads(raw)
+            if time.time() - float(saved.get("t", 0)) < max_age:
+                return saved.get("v")
+    except Exception:
+        pass
+    return None
+
+
+def _store_put(key: str, value) -> None:
+    import json
+    try:
+        from database import set_setting
+        set_setting(key, json.dumps({"t": time.time(), "v": value}))
+    except Exception:
+        logger.debug("could not save %s", key, exc_info=True)
+
+
+_EST_STORE_AGE = 7 * 86400          # consensus moves slowly; a week-old copy beats none
+
+
+def fetch_estimates(ticker: str, fy_end: str | None = None) -> dict:
+    """{"rows": [...]} or {"reason": "..."}; cached 12 h (failures 10 min).
+    FMP first, then Yahoo, then Nasdaq; the last good answer is kept in the
+    database for a week so a rate-limited provider doesn't blank the row."""
     hit = _EST.get(ticker)
     if hit and time.time() - hit[0] < (_EST_TTL if hit[1].get("rows") else _EST_FAIL_TTL):
         return hit[1]
+    reasons = []
+    value = None
     try:
         from quarter_fmp import _get_detail
         data, reason = _get_detail("analyst-estimates", {"period": "annual", "limit": 10}, ticker)
-        value = {"rows": data} if data and not reason else {"reason": reason or "no estimates"}
-    except Exception as exc:
-        value = {"reason": f"estimates unavailable ({type(exc).__name__})"}
-    if not value.get("rows"):
-        # FMP's free plan has no analyst estimates, so the method never ran.
-        # Yahoo carries the same consensus (this year and next).
-        yahoo = yahoo_estimates(ticker)
-        if yahoo.get("rows"):
-            value = yahoo
+        if data and not reason:
+            value = {"rows": data}
         else:
-            value = {"reason": f"{value.get('reason')}; Yahoo: {yahoo.get('reason')}"}
+            reasons.append(f"FMP: {reason or 'no estimates'}")
+    except Exception as exc:
+        reasons.append(f"FMP: unavailable ({type(exc).__name__})")
+    for name, fn in (("Yahoo", lambda: yahoo_estimates(ticker, fy_end=fy_end)),
+                     ("Nasdaq", lambda: nasdaq_estimates(ticker))):
+        if value:
+            break
+        got = fn()
+        if got.get("rows"):
+            value = got
+        else:
+            reasons.append(f"{name}: {got.get('reason')}")
+    key = f"estimates:{ticker}"
+    if value:
+        _store_put(key, value)
+    else:
+        saved = _store_get(key, _EST_STORE_AGE)
+        value = saved if saved and saved.get("rows") else {"reason": "; ".join(reasons)}
     if len(_EST) > 500:
         _EST.clear()
     _EST[ticker] = (time.time(), value)
@@ -420,26 +463,46 @@ def _plus_years(d, n):
         return d + timedelta(days=365 * n)
 
 
-def yahoo_estimates(ticker: str, yt=None) -> dict:
+def yahoo_estimates(ticker: str, yt=None, fy_end: str | None = None, sleep=time.sleep) -> dict:
     """Yahoo consensus for this fiscal year ("0y") and next ("+1y"), shaped
-    like FMP's analyst-estimates rows so forward_method reads either."""
-    try:
-        t = yt or _yahoo_ticker(ticker)
-        eps = t.earnings_estimate
-        rev = t.revenue_estimate
-        info = t.info or {}
-    except Exception as exc:
-        return {"reason": f"unavailable ({type(exc).__name__})"}
+    like FMP's analyst-estimates rows so forward_method reads either.
+    fy_end: the last reported fiscal year end (from the filings), which
+    saves the extra Yahoo call that tripped its rate limit."""
+    eps = rev = None
+    for attempt in range(2):
+        try:
+            t = yt or _yahoo_ticker(ticker)
+            eps = t.earnings_estimate
+            break
+        except Exception as exc:
+            if "RateLimit" in type(exc).__name__ and attempt == 0:
+                sleep(2.0)
+                continue
+            return {"reason": "rate-limited" if "RateLimit" in type(exc).__name__
+                    else f"unavailable ({type(exc).__name__})"}
     if eps is None or getattr(eps, "empty", True):
         return {"reason": "no estimates"}
-    # Fiscal year ends: the next one Yahoo reports, else one year after the last.
-    fy_end = None
-    for key, add_years in (("nextFiscalYearEnd", 0), ("lastFiscalYearEnd", 1)):
-        ts = info.get(key)
-        if isinstance(ts, (int, float)) and ts > 0:
-            fy_end = _plus_years(datetime.fromtimestamp(ts, tz=timezone.utc), add_years)
-            break
-    if fy_end is None:
+    try:
+        rev = t.revenue_estimate
+    except Exception:
+        rev = None
+    base = None
+    if fy_end:
+        try:
+            base = _plus_years(datetime.strptime(str(fy_end)[:10], "%Y-%m-%d").replace(tzinfo=timezone.utc), 1)
+        except ValueError:
+            base = None
+    if base is None:
+        try:
+            info = t.info or {}
+        except Exception:
+            info = {}
+        for key, add_years in (("nextFiscalYearEnd", 0), ("lastFiscalYearEnd", 1)):
+            ts = info.get(key)
+            if isinstance(ts, (int, float)) and ts > 0:
+                base = _plus_years(datetime.fromtimestamp(ts, tz=timezone.utc), add_years)
+                break
+    if base is None:
         return {"reason": "fiscal year end unknown"}
     rows = []
     for i, period in enumerate(("0y", "+1y")):
@@ -448,12 +511,57 @@ def yahoo_estimates(ticker: str, yt=None) -> dict:
             continue
         r = _cell(rev, period, "avg") if rev is not None and not getattr(rev, "empty", True) else None
         n = _cell(eps, period, "numberOfAnalysts")
-        rows.append({"date": _plus_years(fy_end, i).strftime("%Y-%m-%d"),
+        rows.append({"date": _plus_years(base, i).strftime("%Y-%m-%d"),
                      "epsAvg": e, "revenueAvg": r,
                      "numAnalystsEps": int(n) if n is not None else None})
     if len(rows) < 2:
         return {"reason": "estimates don't reach two fiscal years ahead"}
     return {"rows": rows, "source": "Yahoo consensus"}
+
+
+def parse_nasdaq_forecast(payload) -> list[dict]:
+    """Nasdaq's earnings-forecast JSON → FMP-shaped rows. Fiscal ends come as
+    "Oct 2026"; the row is dated the last day of that month."""
+    import calendar
+    rows = (((payload or {}).get("data") or {}).get("yearlyForecast") or {}).get("rows") or []
+    out = []
+    for r in rows:
+        try:
+            when = datetime.strptime(str(r.get("fiscalEnd", "")).strip(), "%b %Y")
+            eps = float(str(r.get("consensusEPSForecast")).replace("$", "").replace(",", ""))
+        except (TypeError, ValueError):
+            continue
+        last = calendar.monthrange(when.year, when.month)[1]
+        n = r.get("noOfEstimates")
+        try:
+            n = int(n)
+        except (TypeError, ValueError):
+            n = None
+        out.append({"date": f"{when.year:04d}-{when.month:02d}-{last:02d}", "epsAvg": eps,
+                    "revenueAvg": None, "numAnalystsEps": n})
+    return out
+
+
+def nasdaq_estimates(ticker: str, get=None) -> dict:
+    """Nasdaq's public analyst forecast (no key)."""
+    try:
+        if get is None:
+            import requests
+            get = requests.get
+        resp = get(f"https://api.nasdaq.com/api/analyst/{ticker}/earnings-forecast",
+                   headers={"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                          "(KHTML, like Gecko) Chrome/124.0 Safari/537.36",
+                            "Accept": "application/json, text/plain, */*",
+                            "Origin": "https://www.nasdaq.com", "Referer": "https://www.nasdaq.com/"},
+                   timeout=8)
+        if getattr(resp, "status_code", 200) != 200:
+            return {"reason": f"HTTP {resp.status_code}"}
+        rows = parse_nasdaq_forecast(resp.json())
+    except Exception as exc:
+        return {"reason": f"unavailable ({type(exc).__name__})"}
+    if len(rows) < 2:
+        return {"reason": "no estimates"}
+    return {"rows": rows, "source": "Nasdaq consensus"}
 
 
 # --- 5. Scorecard -------------------------------------------------------------------
