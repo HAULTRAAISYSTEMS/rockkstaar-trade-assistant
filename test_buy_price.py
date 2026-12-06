@@ -85,14 +85,19 @@ def test_forward_method_is_honest_when_it_cannot_answer():
 
 
 def test_peers_method_adjusts_for_growth_and_uses_cheapest_quarter_for_load():
-    peers = {"available": True, "metric_label": "P/E", "median_pe": 20.0, "premium": 0.5, "median_growth": 0.05,
-             "peers": [{"value": v} for v in (12.0, 16.0, 20.0, 24.0, 28.0)]}
+    peers = {"available": True, "metric_label": "P/E", "median_pe": 20.0, "premium": 0.5, "median_growth5": 0.05,
+             "median_growth": 0.40, "peers": [{"value": v} for v in (12.0, 16.0, 20.0, 24.0, 28.0)]}
     m = bp.peers_method(peers, 150.0, growth=0.15)
     adj = 1 + bp.PEER_GROWTH_SLOPE * 0.10
     assert abs(m["fair"] - 150.0 * 20.0 * adj / 30.0) < 1e-6
     assert abs(m["load"] - 150.0 * 16.0 * adj / 30.0) < 1e-6
     capped = bp.peers_method(peers, 150.0, growth=2.0)
     assert abs(capped["fair"] - 150.0 * 20.0 * bp.PEER_ADJ_BOUNDS[1] / 30.0) < 1e-6
+    # Only last-12-months growth for peers: no like-for-like rate, so no adjustment
+    # (KLAC: peers' +33% TTM vs its +13%/yr trend had cut its peer value 30%).
+    ttm_only = dict(peers, median_growth5=None)
+    m2 = bp.peers_method(ttm_only, 150.0, growth=0.13)
+    assert abs(m2["fair"] - 150.0 * 20.0 / 30.0) < 1e-6 and "No growth adjustment" in m2["note"]
     assert bp.peers_method(None, 150, 0.1)["pending"]
     assert not bp.peers_method({"available": False}, 150, 0.1)["usable"]
 

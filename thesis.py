@@ -546,6 +546,50 @@ def _rsi(closes: list[float], n: int = 14) -> list[float | None]:
     return out
 
 
+def _extend_per_share(points: list, data: dict, key: str) -> list:
+    """Fill fiscal years the valuation history doesn't reach.
+
+    The valuation history can carry only the last few fiscal years (KLAC had
+    three after its 2026 split), which cut the "own history" to its most
+    recent, most expensive stretch. Earlier years come from the 20-year SEC
+    history: net income (or free cash flow) over split-adjusted diluted
+    shares. Where both sources cover a year they must agree: their ratio is
+    measured on the overlap and applied (snapped to a split ratio when it is
+    one), and with no agreement the older years are left out, not guessed.
+    """
+    rows = [r for r in (data.get("business_history") or []) if isinstance(r, dict) and r.get("period_end")]
+    derived = {}
+    for r in rows:
+        sh = r.get("diluted_shares")
+        if not isinstance(sh, (int, float)) or sh <= 0:
+            continue
+        if key == "pfcf":
+            cfo, capex = r.get("cfo"), r.get("capex")
+            v = (cfo - abs(capex)) if isinstance(cfo, (int, float)) and isinstance(capex, (int, float)) else None
+        else:
+            v = r.get("net_income")
+        if isinstance(v, (int, float)) and v > 0:
+            derived[str(r["period_end"])[:10]] = v / sh
+    if not derived:
+        return points
+    have = dict(points)
+    first = min(have) if have else None
+    overlap = [have[e] / derived[e] for e in have if e in derived and derived[e] > 0]
+    factor = 1.0
+    if overlap:
+        import history_extras
+        factor = history_extras._snap(sorted(overlap)[len(overlap) // 2])
+        if not (0.8 <= factor <= 1.25) and factor not in (2, 3, 4, 5, 10, 15, 20, 0.5, 0.1):
+            return points            # the two sources disagree: don't splice
+    elif have:
+        return points                # nothing to calibrate against
+    out = list(points)
+    for end, v in derived.items():
+        if end not in have and (first is None or end < first):
+            out.append((end, v * factor))
+    return out
+
+
 def multiple_history(data: dict, bars: dict | None, basis_key: str = "earnings") -> dict:
     """Daily P/E (or P/FCF) over the last five years and where today ranks.
 
@@ -567,6 +611,7 @@ def multiple_history(data: dict, bars: dict | None, basis_key: str = "earnings")
         m, px = r.get(key), r.get("price")
         if isinstance(m, (int, float)) and m > 0 and isinstance(px, (int, float)) and px > 0:
             per_share.append((str(r["period_end"])[:10], px / m))
+    per_share = _extend_per_share(per_share, data, key)
     if not per_share:
         return out
     per_share.sort()
@@ -672,6 +717,60 @@ def history_anchor(targets: dict, hist: dict | None, rng: dict | None, price: fl
                      f"over {hist['years']} years: cheap or dear by its own standards, not by the model's.")}
 
 
+def ladder_levels(targets: dict, hist: dict | None, rng: dict | None, price: float | None,
+                  data: dict | None = None, bars: dict | None = None) -> dict | None:
+    """The levels the ladder, badges, scans and alerts use.
+
+    • The cash-flow model far below every recent price → own history only
+      (history_anchor, unchanged: the TSLA case).
+    • Both the model and 2+ years of its own multiple available → the
+      middle of the two, level by level (load, accumulate top, bull). One
+      strict model alone put a quality compounder's buy zone where it almost
+      never trades (KLAC: buy under ~$88 while its own usual P/E said ~$158).
+    • A method whose buy-zone months did worse than buying every month for
+      this stock (buy_price.scorecard) sits out, as on the buy-price card.
+    • Otherwise None: the model alone, as before.
+    """
+    anchor = history_anchor(targets, hist, rng, price)
+    if anchor:
+        return anchor
+    if not (targets.get("available") and hist and hist.get("available") and price):
+        return None
+    series, today = hist.get("series") or [], hist.get("today")
+    if (hist.get("years") or 0) < 2 or len(series) < 250 or not today:
+        return None
+    at = lambda m: price * m / today
+    h = {"load_top": at(_quantile(series, HISTORY_PCT["load"])), "accum_top": at(_quantile(series, HISTORY_PCT["accum"])),
+         "bull": at(_quantile(series, HISTORY_PCT["bull"]))}
+    mdl = {"load_top": targets["base"] * (1 - MARGIN_OF_SAFETY), "accum_top": targets["base"], "bull": targets["bull"]}
+    if not (0 < h["load_top"] < h["accum_top"] < h["bull"]) or not (0 < mdl["load_top"] < mdl["accum_top"] <= mdl["bull"]):
+        return None
+    parts = {"model": mdl, "history": h}
+    failed = set()
+    try:
+        import buy_price
+        card = buy_price.scorecard(data or {}, bars, targets.get("shares"), targets.get("basis_key") or "earnings")
+        failed = {m["key"] for m in card.get("methods") or [] if m.get("available") and m.get("grade") == "failed"}
+    except Exception:
+        card = None
+    use = [k for k in ("model", "history") if k not in failed] or ["model", "history"]
+    lv = {k: sum(parts[u][k] for u in use) / len(use) for k in ("load_top", "accum_top", "bull")}
+    if not (0 < lv["load_top"] < lv["accum_top"] < lv["bull"]):
+        return None
+    names = {"model": "cash-flow model", "history": f"own {hist['label']} history ({hist['years']} yrs)"}
+    dropped = [names[k] for k in ("model", "history") if k not in use]
+    return {"method": "blend", **lv, "label": hist["label"], "years": hist["years"], "used": use,
+            "model_base": mdl["accum_top"], "model_base_fmt": _fmt_price(mdl["accum_top"]),
+            "history_base": h["accum_top"], "history_base_fmt": _fmt_price(h["accum_top"]),
+            "basis_text": " + ".join(names[k] for k in use),
+            "note": (f"Fair value is the middle of the cash-flow model ({_fmt_price(mdl['accum_top'])}) and "
+                     f"{(targets.get('ticker') + chr(39) + 's') if targets.get('ticker') else 'its'} own usual {hist['label']} over {hist['years']} years "
+                     f"({_fmt_price(h['accum_top'])}); the bull and load-the-boat lines are averaged the same way."
+                     if len(use) == 2 else
+                     f"Uses the {names[use[0]]} only: the {dropped[0]}'s buy zones did worse than buying every "
+                     f"month for this stock, so it sits out.")}
+
+
 # --- Timing: is the daily chart turning up? ---------------------------------
 
 def trend_check(bars: dict | None) -> dict:
@@ -727,9 +826,10 @@ def zone_summary(data: dict, ticker: str, bars: dict | None = None) -> dict:
     t = build_targets(data, ticker)
     if not t.get("available") or not t.get("price"):
         return {"available": False, "ticker": ticker}
-    anchor = history_anchor(t, multiple_history(data, bars, t["basis_key"]) if bars else None,
-                            trading_range(bars), t["price"])
-    base, bull, load_top = ((anchor["accum_top"], anchor["bull"], anchor["load_top"]) if anchor
+    lv = ladder_levels(t, multiple_history(data, bars, t["basis_key"]) if bars else None,
+                       trading_range(bars), t["price"], data, bars)
+    anchor = lv if lv and lv["method"] == "history" else None
+    base, bull, load_top = ((lv["accum_top"], lv["bull"], lv["load_top"]) if lv
                             else (t["base"], t["bull"], None))
     z = build_zones(t["price"], base, bull, load_top)
     trend = trend_check(bars) if bars else {"available": False}
@@ -738,8 +838,9 @@ def zone_summary(data: dict, ticker: str, bars: dict | None = None) -> dict:
             "zone": z["current"], "zone_label": ZONE_META[z["current"]]["label"],
             "load_top": round(z["load_top"], 2), "accum_top": round(base, 2),
             "bull": round(bull, 2), "bear": round(t["bear"], 2),
-            "method": "history" if anchor else "model",
-            "basis": (f"own {anchor['label']} history ({anchor['years']} yrs)" if anchor else t["basis"]),
+            "method": lv["method"] if lv else "model",
+            "basis": (f"own {anchor['label']} history ({anchor['years']} yrs)" if anchor
+                      else lv["basis_text"] if lv else t["basis"]),
             "signal": sig, "trend": trend if bars else None}
 
 
@@ -784,8 +885,10 @@ def build_thesis(data: dict, ticker: str, basis: str = "auto", bars: dict | None
         if targets.get("available") and price:
             rng = trading_range(bars)
             hist = multiple_history(data, bars, targets["basis_key"])
-            anchor = history_anchor(targets, hist, rng, price)
-            z_base, z_bull, z_load = ((anchor["accum_top"], anchor["bull"], anchor["load_top"]) if anchor
+            lv = ladder_levels(dict(targets, ticker=ticker), hist, rng, price, data, ath_bars or bars)
+            anchor = lv if lv and lv["method"] == "history" else None
+            blend = lv if lv and lv["method"] == "blend" else None
+            z_base, z_bull, z_load = ((lv["accum_top"], lv["bull"], lv["load_top"]) if lv
                                       else (targets["base"], targets["bull"], None))
             zones = build_zones(price, z_base, z_bull, z_load, HISTORY_ZONE_META if anchor else None)
             ig = implied_growth(price, targets["power"], targets.get("shares"), targets["sales_based"],
@@ -804,6 +907,7 @@ def build_thesis(data: dict, ticker: str, basis: str = "auto", bars: dict | None
                 "range": rng,
                 "cautions": model_cautions(_history_series(data), price, targets.get("shares")),
                 "anchor": anchor,
+                "blend": blend,
                 "zones": zones,
                 "implied_growth": ig,
                 "implied_growth_fmt": (f"{ig * 100:+.0f}%" if ig is not None else "—"),
@@ -822,7 +926,7 @@ def build_thesis(data: dict, ticker: str, basis: str = "auto", bars: dict | None
                 "model": {"power": targets["power"], "shares": targets.get("shares"),
                           "zone": zones["current"], "accum_top": z_base,
                           "load_top": zones["load_top"], "bull": z_bull,
-                          "method": "history" if anchor else "model",
+                          "method": lv["method"] if lv else "model",
                           "growth": targets["growth"], "sales_based": targets["sales_based"],
                           "drift": targets.get("share_drift") or 0.0, "cash_ps": targets.get("net_cash_ps") or 0.0,
                           "pe": valuation.get("pe"),
@@ -972,9 +1076,13 @@ def peer_comparison(ticker: str, price: float | None, today_pe: float | None,
             if v is None:
                 continue
             g = m.get("revenueGrowthTTMYoy")
+            g5 = m.get("revenueGrowth5Y")
             rows.append({"ticker": p, key: v, "value": v, "pe": v, "pe_fmt": f"{v:.1f}x",
                          "value_fmt": f"{v:.1f}x",
-                         "growth": (g / 100.0) if isinstance(g, (int, float)) else None})
+                         "growth": (g / 100.0) if isinstance(g, (int, float)) else None,
+                         # Multi-year rate: the like-for-like comparison for this
+                         # company's own multi-year revenue trend.
+                         "growth5": (g5 / 100.0) if isinstance(g5, (int, float)) else None})
         return rows, today
 
     chosen = None
@@ -995,9 +1103,11 @@ def peer_comparison(ticker: str, price: float | None, today_pe: float | None,
     key, label, rows, today = chosen
     med = _median([r["value"] for r in rows])
     gmed = _median([r["growth"] for r in rows if r["growth"] is not None])
+    g5med = _median([r["growth5"] for r in rows if r.get("growth5") is not None])
     prem = today / med - 1
     at_peer = price * med / today if price else None
-    faster = growth is not None and gmed is not None and growth > gmed + 0.05
+    ref = g5med if g5med is not None else gmed
+    faster = growth is not None and ref is not None and growth > ref + 0.05
     if prem > 0.15:
         read = (f"Trades at a {prem:.0%} premium to its peers on {label}" +
                 (", but it is also growing faster than them." if faster else
@@ -1015,7 +1125,7 @@ def peer_comparison(ticker: str, price: float | None, today_pe: float | None,
             "median_pe": med, "median_pe_fmt": f"{med:.1f}x", "today_pe_fmt": f"{today:.1f}x",
             "median_fmt": f"{med:.1f}x", "today_fmt": f"{today:.1f}x",
             "premium": prem, "premium_fmt": f"{prem * 100:+.0f}%",
-            "median_growth": gmed, "price_at_peer": at_peer, "price_at_peer_fmt": _fmt_price(at_peer),
+            "median_growth": gmed, "median_growth5": g5med, "price_at_peer": at_peer, "price_at_peer_fmt": _fmt_price(at_peer),
             "read": read}
 
 
