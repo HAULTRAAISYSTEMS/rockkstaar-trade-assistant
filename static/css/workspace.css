@@ -203,3 +203,6 @@ body::before { opacity: .05; }
 .workspace-results .workspace-jumps-grid a small { color: #8b96a2; font-size: .72rem; }
 .workspace-results .workspace-jumps-grid a.is-topic { border-color: #2ee6a6; background: rgba(46,230,166,.08); }
 .workspace-results .workspace-jumps-grid a:focus-visible, .workspace-results .workspace-jumps-grid a:hover { border-color: #e5b94f; outline: none; }
+.workspace-recent-head { display: flex; justify-content: space-between; align-items: center; padding: .35rem .2rem .15rem; color: #8b97a3; font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; }
+.workspace-recent-clear { background: none; border: 0; color: #8b97a3; font: inherit; cursor: pointer; text-decoration: underline; padding: 0; }
+.workspace-recent-clear:hover, .workspace-recent-clear:focus-visible { color: #e6edf3; }

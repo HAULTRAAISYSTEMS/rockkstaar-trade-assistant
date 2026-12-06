@@ -14,6 +14,38 @@
       contents.open = false;
     });
   }
+  // Recently opened companies: remembered per user in this browser, newest
+  // first, so a stock you looked at is one click away from the search box.
+  const RECENT_MAX = 8;
+  const dlg0 = document.getElementById('workspace-search');
+  const recentKey = 'tradestaar.recent.' + ((dlg0 && dlg0.dataset.user) || 'local');
+  function recentList() {
+    try { const v = JSON.parse(localStorage.getItem(recentKey) || '[]'); return Array.isArray(v) ? v.filter(x => x && x.s) : []; }
+    catch (_) { return []; }
+  }
+  function rememberTicker(symbol, name) {
+    symbol = String(symbol || '').trim().toUpperCase();
+    if (!/^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol)) return;
+    const prev = recentList().find(x => x.s === symbol);
+    const list = [{s: symbol, n: name || (prev && prev.n) || ''}].concat(recentList().filter(x => x.s !== symbol)).slice(0, RECENT_MAX);
+    try { localStorage.setItem(recentKey, JSON.stringify(list)); } catch (_) {}
+  }
+  function clearRecent() { try { localStorage.removeItem(recentKey); } catch (_) {} }
+  window.__wsRecent = {list: recentList, remember: rememberTicker, clear: clearRecent};   // exposed for tests
+  try {
+    const t = new URLSearchParams(location.search).get('ticker');
+    if (t) rememberTicker(t, (document.querySelector('[data-company-name]') || {}).dataset?.companyName);
+  } catch (_) {}
+  // The research page's own ticker box gets the same list as a dropdown.
+  const labTicker = document.getElementById('lab-ticker');
+  if (labTicker && recentList().length) {
+    const dl = document.createElement('datalist');
+    dl.id = 'lab-ticker-recent';
+    recentList().forEach(x => { const o = document.createElement('option'); o.value = x.s; if (x.n) o.label = x.n; dl.append(o); });
+    labTicker.after(dl);
+    labTicker.setAttribute('list', dl.id);
+  }
+
   const dialog = document.getElementById('workspace-search');
   if (dialog) {
     const query = document.getElementById('workspace-query');
@@ -204,6 +236,7 @@
       remote.replaceChildren();
       emptyState();
       searching = false;
+      if (!raw) { renderRecent(); return; }
       if (value.length < 2 || matchesTool || value.startsWith('$')) return;
       searching = true;
       searchTimer = setTimeout(async () => {
@@ -243,6 +276,42 @@
         }
       }, 220);
     }
+    function renderRecent() {
+      const items = recentList();
+      if (!items.length) return;
+      const head = document.createElement('div');
+      head.className = 'workspace-recent-head';
+      const label = document.createElement('strong');
+      label.textContent = 'Recent';
+      const clear = document.createElement('button');
+      clear.type = 'button';
+      clear.className = 'workspace-recent-clear';
+      clear.textContent = 'Clear';
+      clear.addEventListener('click', e => { e.preventDefault(); clearRecent(); remote.replaceChildren(); query.focus(); });
+      head.append(label, clear);
+      remote.append(head);
+      items.forEach(x => {
+        const link = document.createElement('a');
+        link.href = companyUrl(x.s);
+        link.className = 'workspace-recent';
+        const name = document.createElement('strong');
+        name.textContent = x.s;
+        const company = document.createElement('small');
+        company.textContent = x.n || 'Recently viewed';
+        link.append(name, company);
+        remote.append(link);
+      });
+      emptyState();
+    }
+    // Opening a company from search remembers it too (name included).
+    resultList.addEventListener('click', event => {
+      const a = event.target.closest && event.target.closest('a[href]');
+      if (!a) return;
+      try {
+        const t = new URL(a.href, location.href).searchParams.get('ticker');
+        if (t) rememberTicker(t, a.querySelector('small')?.textContent && !/^Open |Recently viewed/.test(a.querySelector('small').textContent) ? a.querySelector('small').textContent : '');
+      } catch (_) {}
+    });
     function open(trigger) {
       if (dialog.open) return;
       lastOpener = trigger?.closest('details')?.querySelector('summary') || trigger;

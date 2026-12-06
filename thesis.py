@@ -249,7 +249,15 @@ def _choose_power(history: list[dict], growth: float, basis: str,
         return fcf_power, "free cash flow", "fcf"
     if basis == "earnings" and ni_basis == "net income":
         return ni_power, ni_basis, "earnings"
-    if basis == "auto" and ni_basis == "net income" and fcf_power and fcf_power > ni_power * _FCF_OVER_NI_SWITCH:
+    # Cash flow replaces profit only when it has run above profit for years
+    # (non-cash charges); one year's surge is usually working capital — Dell's
+    # AI-server customer deposits made a $917 "fair value" at 13x earnings.
+    pairs = [(h["fcf"], h["net_income"]) for h in history[:5]
+             if isinstance(h.get("fcf"), (int, float)) and isinstance(h.get("net_income"), (int, float))]
+    long_run = (sum(f for f, _ in pairs) / sum(n for _, n in pairs)
+                if len(pairs) >= 3 and sum(n for _, n in pairs) > 0 else None)
+    if (basis == "auto" and ni_basis == "net income" and fcf_power and fcf_power > ni_power * _FCF_OVER_NI_SWITCH
+            and (long_run is None or long_run >= _FCF_OVER_NI_SWITCH)):
         return fcf_power, "free cash flow", "fcf"
     key = "fcf" if ni_basis == "free cash flow" else ("sales" if ni_basis.startswith("sales") else "earnings")
     return ni_power, ni_basis, key

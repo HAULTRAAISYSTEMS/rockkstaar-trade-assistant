@@ -382,6 +382,21 @@ def test_audit_endpoint(monkeypatch):
     assert c.get("/api/report-card-audit").status_code == 400
 
 
+def test_roic_is_rebuilt_when_the_engine_series_is_missing():
+    d = _great()
+    for i, h in enumerate(d["history"]):
+        h.pop("roic_num")
+        h.update(operating_margin_num=0.40, revenue_num=50e9 + 5e9 * i, net_income_num=17e9 + 2e9 * i,
+                 equity_num=70e9)
+    chk = {x["key"]: x for x in rc.build(d)["checks"]}["roic"]
+    assert chk["available"] and "rebuilt" in chk["used"]
+
+
+def test_one_percent_discount_is_fair_not_good_and_not_a_disagreement():
+    q = rc.quadrant({"available": True, "tier": "great"}, _zone(345.1, 283.86, 349.59), {})
+    assert q["price"] == "fair" and "disagree" not in " ".join(q["confidence"]["reasons"])
+
+
 def _tsla_like(now=3.95e9, as_of="2026-10-15"):
     yrs = list(range(2016, 2026))
     rev = [7e9 * 1.3 ** i for i in range(len(yrs))]

@@ -488,3 +488,13 @@ def test_a_bad_print_does_not_set_the_high():
     closes2 = closes[:-5] + [300, 302, 305, 306, 307]
     highs2 = [c * 1.01 for c in closes2]
     assert thesis.trading_range({"highs": highs2, "lows": lows, "closes": closes2})["high"] > 300
+
+
+def test_one_year_cash_surge_does_not_switch_the_basis_to_cash():
+    import thesis
+    hist = [{"fcf": 8.6e9, "net_income": 5.9e9}, {"fcf": 1.9e9, "net_income": 4.6e9},
+            {"fcf": 2.0e9, "net_income": 3.2e9}, {"fcf": 5.0e9, "net_income": 2.4e9}]
+    power, label, key = thesis._choose_power(hist, 0.2, "auto", {"net_income": 7.5e9, "fcf": 16e9})
+    assert key == "earnings" and power == 7.5e9
+    steady = [{"fcf": 15e9, "net_income": 10e9}] * 4      # cash above profit for years: switch is fine
+    assert thesis._choose_power(steady, 0.1, "auto", {"net_income": 10e9, "fcf": 15e9})[2] == "fcf"

@@ -531,6 +531,31 @@ def _quality_standard(data: dict, ys: dict, hist: list[dict], debt_hint: dict | 
     roic = [_num(h.get("roic_num")) for h in hist]
     roic = [r / 100 if r is not None and abs(r) > 1.5 else r for r in roic]   # stored as % on some caches
     roic = [r for r in roic if r is not None]
+    roic_src = "SEC filings; cash on hand counted as capital"
+    if len(roic) < 3:
+        # The engine's per-year ROIC needs one operating-income concept on
+        # every year end; when that misses (AVGO), rebuild it from the same
+        # rows: operating margin × revenue, taxed, over equity + debt.
+        debt_by_year = {_year(e): v for e, v in ys["debt"] if v is not None}
+        alt = []
+        for h in hist:
+            om, rev, ni, eq = (_num(h.get("operating_margin_num")), _num(h.get("revenue_num")),
+                               _num(h.get("net_income_num")), _num(h.get("equity_num")))
+            if om is not None and abs(om) > 1.5:
+                om /= 100
+            if om is None or not rev or eq is None:
+                continue
+            oi = om * rev
+            if oi <= 0:
+                alt.append(0.0)
+                continue
+            tax = 1 - ni / oi if ni is not None else 0.21
+            tax = 0.21 if tax <= 0 else min(0.40, tax)
+            capital = eq + (debt_by_year.get(_year(h["period_end"])) or _num((data.get("capital") or {}).get("debt")) or 0)
+            if capital > 0:
+                alt.append(oi * (1 - tax) / capital)
+        if len(alt) >= 3:
+            roic, roic_src = alt, "rebuilt from operating margin, equity and debt"
     if len(roic) >= 3:
         hi = sum(1 for r in roic if r >= 0.15)
         avg = sum(roic) / len(roic)
@@ -542,7 +567,7 @@ def _quality_standard(data: dict, ys: dict, hist: list[dict], debt_hint: dict | 
         checks.append(_check("roic", "Return on capital", pts, _pct(roic[-1], signed=False),
                              f"Above 15% in {hi} of {len(roic)} years; average {_pct(avg, signed=False)}"
                              + ("; rising each of the last three years." if rising else "."),
-                             f"{len(roic)} fiscal years, SEC filings; cash on hand counted as capital"))
+                             f"{len(roic)} fiscal years, {roic_src}"))
     else:
         checks.append(_check("roic", "Return on capital", None, "—", "Fewer than three years of ROIC.", ""))
 
@@ -757,7 +782,9 @@ def price_confidence(zone: dict, data: dict | None = None, g: dict | None = None
     reasons = []
     disagree = False
     if price and len(votes) >= 2:
-        sides = {b > price for _, b in votes}
+        # Within 3% of a method's value is "about fair", not a vote either way:
+        # AVGO at $345 vs its own-history $350 isn't "cheap".
+        sides = {(b > price * 1.03) - (b < price * 0.97) for _, b in votes} - {0}
         spread = max(b for _, b in votes) / min(b for _, b in votes) - 1
         if len(sides) > 1:
             disagree = True
@@ -803,6 +830,9 @@ def quadrant(g: dict, zone: dict | None, data: dict | None = None) -> dict:
         return {"available": False, "text": "Price zone unavailable right now."}
     z = zone.get("zone")
     price_tier = "good" if z in ("load", "accumulate") else "fair" if z == "fair" else "high"
+    p_, f_ = _num(zone.get("price")), _num(zone.get("accum_top"))
+    if price_tier == "good" and p_ and f_ and p_ / f_ > 0.95:
+        price_tier = "fair"          # a 1-5% discount is fair value, not a bargain
     tier = g["tier"]
     table = {
         ("great", "good"): ("Great company at a good price", "The combination long-term investors wait for. Check the buy price card for levels.", "best"),

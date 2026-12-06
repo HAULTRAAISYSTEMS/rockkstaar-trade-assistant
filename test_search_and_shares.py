@@ -124,3 +124,10 @@ def test_every_jump_has_a_landing_spot():
     assert 'id="rc-shares"' in rc_js and 'id="rc-peers"' in rc_js
     css = open("static/css/report_card.css").read()
     assert "scroll-margin-top" in css and "#buy-price{scroll-margin-top" in open("static/css/thesis.css").read()
+
+
+def test_search_remembers_recent_companies():
+    js = open("static/js/workspace.js").read()
+    for bit in ("tradestaar.recent.", "rememberTicker", "renderRecent", "lab-ticker-recent", "workspace-recent-clear", "RECENT_MAX = 8"):
+        assert bit in js, bit
+    assert ".workspace-recent-head" in open("static/css/workspace.css").read()
