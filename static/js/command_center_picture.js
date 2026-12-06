@@ -948,7 +948,11 @@
         .sort(function (a, b) { return (a.zone === 'load' ? 0 : 1) - (b.zone === 'load' ? 0 : 1) || (a.price / a.accum_top) - (b.price / b.accum_top); });
       var near = zs.filter(function (z) { return z.zone === 'fair'; }).sort(function (a, b) { return a.price / a.accum_top - b.price / b.accum_top; });
       var rows = buy.slice(0, 4).map(function (z) {
-        var under = (1 - z.price / z.accum_top) * 100;
+        var under = (num(z.price) && num(z.accum_top) && z.accum_top > 0) ? (1 - z.price / z.accum_top) * 100 : null;
+        if (under == null) {
+          return '<li class="is-' + z.zone + '"><a href="' + thesis + '?ticker=' + encodeURIComponent(z.ticker) + '"><b>' + esc(z.ticker) + '</b><i class="zc z-' + z.zone + '">' + ZSHORT[z.zone] + '</i><span>' +
+            esc(z.zone_label || 'In buy zone') + '</span></a></li>';
+        }
         // Meter: how far under base value (full bar at 60%+).
         return '<li class="is-' + z.zone + '"><a href="' + thesis + '?ticker=' + encodeURIComponent(z.ticker) + '"><b>' + esc(z.ticker) + '</b><i class="zc z-' + z.zone + '">' + ZSHORT[z.zone] + '</i><span>' +
           under.toFixed(1) + '% under base value</span><em class="zmeter" aria-hidden="true"><i style="width:' + Math.max(6, Math.min(100, under / 60 * 100)).toFixed(0) + '%"></i></em></a></li>';
