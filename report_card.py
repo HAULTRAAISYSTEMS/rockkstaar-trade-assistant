@@ -57,6 +57,12 @@ LEARN = {
                     "8+ of 10 = a steady grower; under 5 = cyclical or struggling."),
     "shares": ("Shares outstanding — how many slices the company is cut into. Diluted shares also count options and convertibles that could become shares.",
                "Flat or falling over the years (buybacks). Rising 2%+ a year means each share owns less of the company."),
+    "roe": ("Return on equity — profit for every $1 of shareholders' money. For banks and insurers this replaces return on capital, because borrowed money (deposits, reserves) is their raw material.",
+            "12%+ for years is a strong bank (JPM ~17%); under 8% barely covers its cost of capital."),
+    "capital": ("Capital cushion — shareholders' equity ÷ total assets. How much loss a lender can absorb before depositors and lenders are at risk.",
+                "About 8–12% for a large bank; under 6% is thin."),
+    "book": ("Book value per share — equity divided by shares. A bank compounding it year after year is building real value.",
+             "Up most years; buybacks below book value help it grow."),
     "quarters": ("Each dot is a quarter against the same quarter a year earlier — seasonality cancels out.",
                  "Mostly green. A run of red often shows up here before the yearly numbers."),
 }
@@ -307,9 +313,83 @@ def _check(key, label, points, value_fmt, text, used):
             "learn": LEARN.get(key, ("", ""))[0], "good_looks_like": LEARN.get(key, ("", ""))[1]}
 
 
+FINANCIAL = ("bank", "insurer")
+_WHY_NOT = {
+    "bank": "a bank's cash flow swings with loans and deposits, and deposits aren't debt in the usual sense",
+    "insurer": "an insurer's cash flow swings with premiums and claims, and reserves aren't debt",
+}
+
+
+def _financial_checks(data: dict, ys: dict, hist: list[dict], btype: str) -> list[dict]:
+    """Banks and insurers: return on equity, net margin, capital cushion,
+    book value per share — the yardsticks used for lenders. Cash conversion
+    and net-debt checks are left out (not failed): they don't describe them."""
+    checks = []
+    roe = [(_num(h.get("net_income_num")), _num(h.get("equity_num"))) for h in hist]
+    roe = [ni / eq for ni, eq in roe if ni is not None and eq and eq > 0]
+    if len(roe) >= 3:
+        hi = sum(1 for r in roe if r >= 0.12)
+        avg = sum(roe) / len(roe)
+        pts = 2 if hi >= len(roe) - 1 else 1 if avg >= 0.09 else 0
+        checks.append(_check("roe", "Return on equity", pts, _pct(roe[-1], signed=False),
+                             f"Above 12% in {hi} of {len(roe)} years; average {_pct(avg, signed=False)}.",
+                             f"{len(roe)} fiscal years, net income ÷ shareholders' equity"))
+    else:
+        checks.append(_check("roe", "Return on equity", None, "—", "Fewer than three years of profit and equity.", ""))
+
+    nm = [_num(h.get("net_margin_num")) for h in hist]
+    nm = [x / 100 if x is not None and abs(x) > 1.5 else x for x in nm]
+    nm = [x for x in nm if x is not None]
+    if len(nm) >= 3:
+        spread, drift = max(nm) - min(nm), nm[-1] - nm[0]
+        pts = 2 if (spread <= 0.06 and drift >= -0.02) or drift >= 0.03 else 0 if drift <= -0.06 else 1
+        checks.append(_check("margins", "Net margin steady or rising", pts, _pct(nm[-1], signed=False, digits=1),
+                             f"Range {_pct(min(nm), signed=False, digits=1)}–{_pct(max(nm), signed=False, digits=1)} over "
+                             f"{len(nm)} years. Lenders have no gross margin, so net margin is used.", f"{len(nm)} fiscal years"))
+    else:
+        checks.append(_check("margins", "Net margin steady or rising", None, "—", "Fewer than three years of margins.", ""))
+
+    checks.append(dict(_check("cash", "Profit turns into cash", None, "not used",
+                              f"Not used for {'a bank' if btype == 'bank' else 'an insurer'}: its cash flow swings with "
+                              f"{'loans and deposits' if btype == 'bank' else 'premiums and claims'}, not with how well it earns.", ""),
+                       not_used=True))
+
+    last = next((h for h in reversed(hist) if _num(h.get("equity_num")) and _num(h.get("assets_num"))), None)
+    if btype == "bank" and last:
+        cushion = _num(last["equity_num"]) / _num(last["assets_num"])
+        pts = 2 if cushion >= 0.08 else 1 if cushion >= 0.06 else 0
+        checks.append(_check("capital", "Capital cushion", pts, _pct(cushion, signed=False, digits=1),
+                             f"Equity is {_pct(cushion, signed=False, digits=1)} of total assets.", "latest balance sheet"))
+    else:
+        checks.append(dict(_check("debt", "Manageable debt", None, "not used",
+                                  f"Not used for {'a bank' if btype == 'bank' else 'an insurer'}: {_WHY_NOT[btype]}.", ""),
+                           not_used=True))
+
+    bv = [(_num(h.get("equity_num")), _num(h.get("diluted_shares_num"))) for h in hist]
+    bv = [eq / sh for eq, sh in bv if eq and sh]
+    if len(bv) >= 3:
+        ups = sum(1 for a, b in zip(bv, bv[1:]) if b > a)
+        n = len(bv) - 1
+        g = _cagr(bv[-1], bv[0], n)
+        pts = 2 if ups == n else 1 if ups >= n / 2 else 0
+        checks.append(_check("book", "Book value per share growing", pts, _pct(g, digits=1) + "/yr" if g is not None else "—",
+                             f"Up in {ups} of the last {n} years.", f"{len(bv)} fiscal years, equity ÷ diluted shares"))
+    else:
+        checks.append(_check("book", "Book value per share growing", None, "—", "Fewer than three years of equity and shares.", ""))
+    return checks
+
+
 def quality(data: dict, ys: dict, debt_hint: dict | None = None) -> list[dict]:
     hist = sorted([h for h in (data.get("history") or []) if isinstance(h, dict) and h.get("period_end")],
                   key=lambda h: h["period_end"])
+    btype = data.get("business_type")
+    if btype in FINANCIAL:
+        return _financial_checks(data, ys, hist, btype) + [c for c in _quality_standard(data, ys, hist, debt_hint)
+                                                         if c["key"] in ("dilution", "consistency")]
+    return _quality_standard(data, ys, hist, debt_hint)
+
+
+def _quality_standard(data: dict, ys: dict, hist: list[dict], debt_hint: dict | None = None) -> list[dict]:
     checks = []
 
     # ROIC: five years from the scorecard.
@@ -435,6 +515,7 @@ def quality(data: dict, ys: dict, debt_hint: dict | None = None) -> list[dict]:
 
 def grade(checks: list[dict]) -> dict:
     used = [c for c in checks if c["available"]]
+    checks = [c for c in checks if not c.get("not_used")]       # "not used" checks aren't missing data
     if len(used) < MIN_CHECKS:
         return {"available": False, "letter": "—", "text": f"Only {len(used)} of {len(checks)} checks have data; no grade.",
                 "used": len(used), "of": len(checks)}
@@ -449,7 +530,7 @@ def grade(checks: list[dict]) -> dict:
 
 # --- 4. red flags -------------------------------------------------------------------
 
-def red_flags(ys: dict) -> list[dict]:
+def red_flags(ys: dict, btype: str | None = None) -> list[dict]:
     flags = []
 
     def last_n(key, n):
@@ -497,6 +578,10 @@ def red_flags(ys: dict) -> list[dict]:
         flags.append({"key": "cash", "title": "Profit that doesn't become cash",
                       "text": f"Net income positive but free cash flow negative in {bad} of the last {len(pairs)} years.",
                       "learn": "Accounting profit without cash can mean heavy spending, slow collections, or aggressive accounting. Worth reading the cash-flow statement."})
+    if btype in FINANCIAL:
+        # Lenders' debt grows with their loan book and their cash flow swings
+        # with deposits: neither is a warning sign for them.
+        flags = [f for f in flags if f["key"] not in ("debt", "cash", "receivables")]
     return flags
 
 
@@ -650,6 +735,10 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
                 if alt.get("available"):
                     alt["note"] = "Per-share counts aren't in the filings for every year, so this tracks the company total."
                     growth[key], labels[key] = alt, f"{name} (company total)"
+        btype = (data or {}).get("business_type")
+        if btype in FINANCIAL:
+            growth["fcf_ps"] = {"available": False, "reason": "Not used for " + ("banks" if btype == "bank" else "insurers")
+                                + ": their cash flow swings with loans, deposits and claims, not with how well they earn."}
         q = (data or {}).get("quarterly") or {}
         dots = {"revenue": quarter_dots(q.get("revenue")), "net_income": quarter_dots(q.get("net_income"))}
         if growth["eps"].get("available"):
@@ -659,13 +748,18 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
             growth["eps"]["note"] = " ".join(x for x in (growth["eps"].get("note"), tn) if x) or None
         checks = quality(data or {}, ys, _debt_hint(data or {}, peers, metric))
         g = grade(checks)
-        flags = red_flags(ys)
+        flags = red_flags(ys, (data or {}).get("business_type"))
         avail = [k for k, v in growth.items() if v.get("available")]
         if not avail and not g.get("available") and not any(c["available"] for c in checks):
             return {"available": False, "reason": "No annual filings loaded for this company yet — press Refresh data."}
         headline = _headline(growth, g, flags)
         short = not any(isinstance(r, dict) and r.get("period_end") for r in ((data or {}).get("business_history") or []))
         return {"available": True, "ticker": (data or {}).get("ticker"), "headline": headline,
+                "business_note": ({"bank": "Graded as a bank: return on equity, net margin, capital cushion and book value replace "
+                                           "return on capital, gross margin, cash conversion and debt.",
+                                   "insurer": "Graded as an insurer: return on equity, net margin and book value replace "
+                                              "return on capital, gross margin, cash conversion and debt."}
+                                  .get(btype)),
                 "partial": ("Showing the last five years only — the 20-year SEC history didn't load this time. "
                             "Press Refresh data to try again.") if short else None,
                 "shares": shares_block(_with_market_shares(data or {}, metric), ys), "growth": growth, "dots": dots, "checks": checks, "grade": g, "flags": flags,

@@ -578,6 +578,8 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
     _REV_CONCEPTS_LONG = ["RevenueFromContractWithCustomerExcludingAssessedTax",
                    "RevenueFromContractWithCustomerIncludingAssessedTax",
                    "Revenues", "SalesRevenueNet", "SalesRevenueGoodsNet",
+                   # Banks and card lenders (JPM, AXP): revenue after interest expense
+                   "RevenuesNetOfInterestExpense",
                    # IFRS equivalents
                    "Revenue", "RevenueFromContractWithCustomer",
                    "SalesRevenueFromContractsWithCustomers"]
@@ -971,9 +973,19 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
                                             "form": _newest.get("form"), "classes": len(_same)}
     except Exception:
         logger.debug("cover shares unavailable for %s", ticker, exc_info=True)
+    def _freshest_quarters(concepts):
+        # One concept at a time, newest wins. Pooling the first three gave JPM
+        # dots from 2013-14: it stopped tagging "Revenues" each quarter then.
+        best = []
+        for name in concepts:
+            qs = _hx.quarterly(_raw([name]), dict(rev_d))
+            if qs and (not best or qs[0]["end"] > best[0]["end"]):
+                best = qs
+        return best
+
     try:
         result["quarterly"] = {
-            "revenue": _hx.quarterly(_raw(_REV_CONCEPTS_LONG[:3]), dict(rev_d)),
+            "revenue": _freshest_quarters(_REV_CONCEPTS_LONG),
             "net_income": _hx.quarterly(_raw(_ni_concepts[:1]), _ni_long),
         }
     except Exception:
@@ -2944,6 +2956,9 @@ def score_fundamentals(raw: dict) -> dict:
                 "margin_period": (_ttm_period_label if _margins_are_ttm
                                   else None),
                 "roic_num": rc,
+                "equity_num": v(raw_data.get("total_equity"), i),
+                "assets_num": v(raw_data.get("total_assets"), i),
+                "diluted_shares_num": v(raw_data.get("diluted_shares"), i),
             })
         return rows
 

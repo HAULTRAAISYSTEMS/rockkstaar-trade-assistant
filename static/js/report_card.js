@@ -31,7 +31,7 @@
   function growthTile(key, card) {
     const g = card.growth[key] || {};
     const label = card.labels[key];
-    if (!g.available) return `<article class="rc-tile is-na"><h4>${esc(label)}</h4><p>Not enough years in the filings.</p>${learn(key, card)}</article>`;
+    if (!g.available) return `<article class="rc-tile is-na"><h4>${esc(label)}</h4><p>${esc(g.reason || 'Not enough years in the filings.')}</p>${learn(key, card)}</article>`;
     return `<article class="rc-tile tone-${esc(g.tone)}">
       <h4>${esc(label)} <em>${esc(g.label)}</em></h4>
       <div class="rc-ups"><strong>${g.ups}</strong><span>of ${g.of} years up</span></div>
@@ -105,7 +105,8 @@
       <header class="rc-head">
         <div class="rc-grade grade-${esc(g.letter || 'na')}" title="${esc(g.available ? g.score_fmt + ' / 100 from ' + g.used + ' of ' + g.of + ' checks' : g.text)}"><span>${esc(g.letter || '—')}</span><small>Quality</small></div>
         <div class="rc-title"><span class="rc-kicker">Company report card</span><h3>${esc(card.headline)}</h3>
-          <p>${esc(g.available ? g.text + ' — ' + g.score_fmt + '/100 from ' + g.used + ' checks' : g.text || '')}</p></div>
+          <p>${esc(g.available ? g.text + ' — ' + g.score_fmt + '/100 from ' + g.used + ' checks' : g.text || '')}</p>
+          ${card.business_note ? `<p class="rc-note">${esc(card.business_note)}</p>` : ''}</div>
         <button type="button" class="rc-study-btn" aria-pressed="${study}">📖 Study mode</button>
       </header>
       ${card.partial ? `<p class="rc-partial">${esc(card.partial)}</p>` : ''}
