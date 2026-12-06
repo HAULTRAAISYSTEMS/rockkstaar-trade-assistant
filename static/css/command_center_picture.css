@@ -1207,3 +1207,16 @@ html[data-earn-strip="0"] .es { display: none; }
 .cb-mv:first-child a::before { background: #22e39a; } .cb-mv:last-child a::before { background: #ff5470; }
 /* AI briefing text reads like a callout */
 #ai-brief-card .cc-brief-lead { border-left: 3px solid #9b6bff; padding: 2px 0 2px 12px; background: linear-gradient(90deg, rgba(155, 107, 255, .08), transparent 60%); border-radius: 0; }
+
+/* Briefing · setups · signals · events: a grid row is as tall as its tallest
+   card, so a short card beside a long one left a tall empty gap under it.
+   Columns stack each card straight under the one before instead (masonry),
+   two across on laptops, three on wide screens. Phones keep one column. */
+@media (min-width: 761px) {
+  html.cc27 .liq-page.cmd27 .cmd27-intel { display: block !important; column-count: 2; column-gap: 14px; }
+  html.cc27 .liq-page.cmd27 .cmd27-intel > * { break-inside: avoid; -webkit-column-break-inside: avoid; width: 100%; margin: 0 0 14px !important; }
+  html.cc27 .liq-page.cmd27 .cmd27-intel > [hidden] { display: none !important; }
+}
+@media (min-width: 1700px) {
+  html.cc27 .liq-page.cmd27 .cmd27-intel { column-count: 3; }
+}
