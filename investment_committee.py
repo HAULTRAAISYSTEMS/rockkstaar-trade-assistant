@@ -35,8 +35,9 @@ POSITIVE, NEUTRAL, NEGATIVE = {"buy", "accumulate"}, {"hold", "insufficient"}, {
 BLOCKING = ("DO NOT BUY", "INSUFFICIENT EVIDENCE")
 
 # One call, no web search. Input ~6k tokens, output ~3k.
-DEPTHS = {"quick": {"model": "claude-haiku-5-5", "label": "Quick (Haiku)", "max_tokens": 4000},
-          "deep": {"model": "claude-sonnet-5-5", "label": "Deep (Sonnet)", "max_tokens": 5000}}
+# Room for seven full views: a cut-off answer is an unreadable one.
+DEPTHS = {"quick": {"model": "claude-haiku-5-5", "label": "Quick (Haiku)", "max_tokens": 8000},
+          "deep": {"model": "claude-sonnet-5-5", "label": "Deep (Sonnet)", "max_tokens": 12000}}
 ESTIMATE = {"quick": 0.01, "deep": 0.08}
 KEEP = 6
 
@@ -185,24 +186,78 @@ TOOL = {"name": "submit_committee", "description": "Record each analyst's view."
 
 
 # ── reading the answer ─────────────────────────────────────────────────────
+STANCE_ALIASES = {"strong buy": "buy", "buy now": "buy", "accumulate slowly": "accumulate", "add": "accumulate",
+                  "hold / wait": "hold", "hold/wait": "hold", "wait": "hold", "neutral": "hold", "sell": "avoid",
+                  "pass": "avoid", "not enough evidence": "insufficient", "insufficient evidence": "insufficient",
+                  "insufficient_evidence": "insufficient"}
+_ROLE_BY_NAME = {**{k: k for k in ROLE_KEYS}, **{v.lower(): k for k, v in ROLE_LABEL.items()},
+                 "skeptic": "bear", "bear case": "bear", "risk": "risk", "planner": "planner", "quality": "quality",
+                 "financial": "financials", "valuation": "valuation", "growth": "growth"}
+
+
+def _as_dict(x):
+    """A view may arrive as an object or, from newer models, as that object
+    serialised into a string."""
+    if isinstance(x, str):
+        try:
+            x = json.loads(x)
+        except ValueError:
+            return None
+    return x if isinstance(x, dict) else None
+
+
+def normalise(raw) -> dict:
+    """Accept the shapes models actually send: roles at the top level, under
+    a wrapper ("views", "analysts", "committee"), as a list of objects with a
+    role field, as JSON strings, or with display names for keys."""
+    raw = _as_dict(raw) or {}
+    for wrap in ("views", "analysts", "committee", "submit_committee"):
+        inner = raw.get(wrap)
+        if isinstance(inner, str):
+            inner = _as_dict(inner) or inner
+        if isinstance(inner, list):
+            inner = {str((_as_dict(v) or {}).get("role") or (_as_dict(v) or {}).get("analyst") or ""): v for v in inner}
+        if isinstance(inner, dict) and not any(k in raw for k in ROLE_KEYS):
+            raw = {**inner, "open_questions": raw.get("open_questions") or inner.get("open_questions")}
+            break
+    out = {}
+    for key, val in raw.items():
+        k = _ROLE_BY_NAME.get(str(key).strip().lower().replace("_", " ")) or _ROLE_BY_NAME.get(str(key).strip().lower())
+        if k and k not in out:
+            v = _as_dict(val)
+            if v is not None:
+                st = str(v.get("stance") or "").strip().lower()
+                v = {**v, "stance": st if st in STANCES else STANCE_ALIASES.get(st, st)}
+            out[k] = v
+    oq = raw.get("open_questions")
+    if isinstance(oq, str):
+        oq = _as_dict(oq) or [oq]
+    out["open_questions"] = oq if isinstance(oq, list) else []
+    return out
+
+
 def clean(raw: dict | None, d: dict) -> dict:
     """Validate the model's views against the dossier; never trust the shape."""
     ids = {f["id"] for f in d["facts"]}
     views, dropped = {}, 0
-    raw = raw if isinstance(raw, dict) else {}
+    raw = normalise(raw)
     for k in ROLE_KEYS:
         x = raw.get(k)
         if not isinstance(x, dict) or x.get("stance") not in STANCES:
             views[k] = None
             continue
-        cites = [str(c).strip("[] ") for c in (x.get("cites") or []) if isinstance(c, (str, int))]
+        raw_cites = x.get("cites") or []
+        raw_cites = raw_cites.replace(",", " ").split() if isinstance(raw_cites, str) else raw_cites
+        cites = [str(c).strip("[], ") for c in raw_cites if isinstance(c, (str, int))]
         good = [c for c in dict.fromkeys(cites) if c in ids]
         dropped += len(set(cites)) - len(good)
         try:
             conv = max(1, min(5, int(x.get("conviction"))))
         except (TypeError, ValueError):
             conv = 1
-        pts = [str(p)[:400] for p in (x.get("points") or []) if str(p).strip()][:5]
+        pts = x.get("points") or []
+        pts = [pts] if isinstance(pts, str) else pts
+        pts = [str(p)[:400] for p in pts if str(p).strip()][:5]
         views[k] = {"role": k, "label": ROLE_LABEL[k], "stance": x["stance"], "stance_label": STANCE_LABEL[x["stance"]],
                     "conviction": conv, "headline": str(x.get("headline") or "")[:300], "points": pts,
                     "would_change_mind": str(x.get("would_change_mind") or "")[:300], "cites": good,
@@ -266,12 +321,20 @@ def session(raw: dict | None, d: dict, mcff_status: str | None, *, model: str, c
             "facts": d["facts"], "missing": d["missing"]}
 
 
-def call(client, model: str, d: dict, max_tokens: int = 4000):
+COMPACT = ("\n\nKeep it tight: each analyst gives a headline and exactly two points of under 25 words, "
+           "and each value in submit_committee is a JSON object, not a string.")
+
+
+def call(client, model: str, d: dict, max_tokens: int = 4000, *, compact: bool = False):
     """One request: the views come back as a forced tool call's JSON."""
     import mcff_research
     return mcff_research.tool_call(
         client, model, "You run a disciplined investment committee. You never invent data, and you let analysts disagree.",
-        prompt(d), TOOL, max_tokens=max_tokens)
+        prompt(d) + (COMPACT if compact else ""), TOOL, max_tokens=max_tokens)
+
+
+def readable(raw, d) -> bool:
+    return any(clean(raw, d)["views"].values())
 
 
 def to_json(x) -> str:

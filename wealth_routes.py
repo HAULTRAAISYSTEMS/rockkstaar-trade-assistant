@@ -2635,7 +2635,20 @@ def _anthropic_committee(d: dict, depth: str = "quick"):
         from quarter_brief import MODEL
         model = MODEL
         raw, resp = ic.call(client, model, d, max_tokens=spec["max_tokens"])
-    return raw, model, mcff_research.cost(model, getattr(resp, "usage", None))
+    spent = mcff_research.cost(model, getattr(resp, "usage", None))
+    if not ic.readable(raw, d):
+        # One retry asking for a shorter answer: the usual cause is a reply
+        # cut off at the token limit or views sent in an unexpected shape.
+        logger.warning("committee %s: unreadable answer (stop=%s, keys=%s); retrying compact",
+                       d.get("ticker"), getattr(resp, "stop_reason", None),
+                       sorted(raw)[:10] if isinstance(raw, dict) else type(raw).__name__)
+        raw2, resp2 = ic.call(client, model, d, max_tokens=spec["max_tokens"], compact=True)
+        spent += mcff_research.cost(model, getattr(resp2, "usage", None))
+        if ic.readable(raw2, d):
+            raw = raw2
+        elif getattr(resp2, "stop_reason", None) == "max_tokens":
+            raise RuntimeError("The committee's answer was cut off before it finished. Try Quick, or try again.")
+    return raw, model, spent
 
 
 def _ai_error(exc) -> str:
