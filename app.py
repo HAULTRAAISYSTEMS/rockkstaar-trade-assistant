@@ -13541,10 +13541,17 @@ def api_report_card(ticker):
             plist = fetch_peers(ticker) or []
             if len(_THESIS_PEERS) > 300:
                 _THESIS_PEERS.clear()
-            _THESIS_PEERS[ticker] = (_time.time(), plist)
+            # An empty list usually means Finnhub was rate-limited, not that the
+            # company has no peers. Caching it hid the peer table for 24 hours.
+            if plist:
+                _THESIS_PEERS[ticker] = (_time.time(), plist)
         peers = report_card.peers_table(
             ticker, plist, lambda t: (fetch_finnhub_metrics(t) or {}).get("_raw_metric") or {})
-        return jsonify(report_card.build(data, zone=zone, peers=peers))
+        try:
+            own_metric = (fetch_finnhub_metrics(ticker) or {}).get("_raw_metric") or {}
+        except Exception:
+            own_metric = {}
+        return jsonify(report_card.build(data, zone=zone, peers=peers, metric=own_metric))
     except Exception as exc:
         logger.exception("report card failed for %s", ticker)
         return jsonify({"available": False, "error": str(exc)}), 500

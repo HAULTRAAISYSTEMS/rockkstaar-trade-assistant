@@ -39,6 +39,7 @@
       <dl><div><dt>Last year</dt><dd>${esc(g.yoy_fmt)}</dd></div><div><dt>3 yr/yr</dt><dd>${esc(g.cagr3_fmt)}</dd></div>
           <div><dt>5 yr/yr</dt><dd>${esc(g.cagr5_fmt)}</dd></div><div><dt>10 yr/yr</dt><dd>${esc(g.cagr10_fmt)}</dd></div></dl>
       ${g.negative_now ? '<p class="rc-note">Negative in the latest year — growth rates can\'t be measured from a loss.</p>' : ''}
+      ${g.note ? `<p class="rc-note">⚠ ${esc(g.note)}</p>` : ''}
       <small>FY${esc(g.first)}–FY${esc(g.last)} · SEC filings</small>
       ${learn(key, card)}
     </article>`;

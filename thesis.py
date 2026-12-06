@@ -215,6 +215,20 @@ def _choose_power(history: list[dict], growth: float, basis: str,
     return ni_power, ni_basis, key
 
 
+NORMAL_TAX_RATE = 0.21
+
+
+def tax_normalized(pretax_margin, net_margin) -> float | None:
+    """Factor that turns reported net income into pretax income taxed at a
+    normal rate, when net margin runs well above pretax margin (a tax
+    benefit). None when there is nothing to correct."""
+    if not all(isinstance(x, (int, float)) for x in (pretax_margin, net_margin)):
+        return None
+    if pretax_margin <= 0 or net_margin <= 0 or net_margin <= pretax_margin * 1.05:
+        return None
+    return pretax_margin * (1 - NORMAL_TAX_RATE) / net_margin
+
+
 def _ttm_values(ticker: str) -> dict:
     """Trailing-12-month net income and free cash flow (USD) from Finnhub.
 
@@ -242,6 +256,13 @@ def _ttm_values(ticker: str) -> dict:
         out["revenue_growth"] = rg / 100.0          # Finnhub: percent
     if cap_m and pe:
         out["net_income"] = cap_m * 1e6 / pe
+        adj = tax_normalized(raw.get("pretaxMarginTTM"), raw.get("netProfitMarginTTM"))
+        if adj:
+            # A one-time tax benefit (GEV: $2.9B valuation-allowance release in
+            # Q4 2025) roughly doubled trailing profit. Value the stock on
+            # pretax profit taxed at a normal rate instead.
+            out["tax_benefit"] = {"reported": out["net_income"], "factor": adj}
+            out["net_income"] *= adj
     fcf_m = pos(raw.get("freeCashFlowTTM"))
     if fcf_m:
         out["fcf"] = fcf_m * 1e6
@@ -343,6 +364,7 @@ def build_targets(data: dict, ticker: str, basis: str = "auto") -> dict:
     price = float(price) if isinstance(price, (int, float)) and price > 0 else None
 
     ttm = _ttm_values(ticker)
+    tax_adj = ttm.get("tax_benefit")
     surge = fcf_surge(history, ttm)
     if surge:
         ttm = {k: v for k, v in ttm.items() if k != "fcf"}
@@ -351,6 +373,8 @@ def build_targets(data: dict, ticker: str, basis: str = "auto") -> dict:
     uses_ttm = g0 >= 0 and ((basis_key == "earnings" and bool(ttm.get("net_income")))
                             or (basis_key == "fcf" and bool(ttm.get("fcf"))))
     basis = basis_label + (", last 12 months" if uses_ttm else "")
+    if tax_adj and basis_key == "earnings" and uses_ttm:
+        basis += " (one-time tax benefit removed)"
     ni_check = _earnings_power(history, g0)
     fcf_check = _fcf_power(history, g0) or (ttm.get("fcf") if g0 >= 0 else None)
     basis_options = [k for k, ok in (("earnings", ni_check[1] == "net income" or bool(g0 >= 0 and ttm.get("net_income"))),
@@ -444,12 +468,15 @@ def build_targets(data: dict, ticker: str, basis: str = "auto") -> dict:
         "base_multiple": base_mult,
         "scenarios": scenario_rows,
         "fcf_surge": surge,
+        "tax_adjusted": bool(tax_adj),
         "note": (f"Forward {basis} capitalized at growth-scaled multiples "
                  f"(base {base_mult:.1f}x). Simple by design — check the "
                  "assumptions, not just the numbers."
                  + (f" Last-12-month free cash flow is {surge:.1f}× the last fiscal year — likely customer "
                     "deposits or other working-capital swings — so it was not used as earning power."
-                    if surge else "")),
+                    if surge else "")
+                 + (" Last-12-month profit includes a one-time tax benefit; it was valued on pretax profit "
+                    f"taxed at {NORMAL_TAX_RATE:.0%}." if tax_adj else "")),
     }
 
 
@@ -866,7 +893,8 @@ def zone_summary(data: dict, ticker: str, bars: dict | None = None) -> dict:
             "method": lv["method"] if lv else "model",
             "basis": (f"own {anchor['label']} history ({anchor['years']} yrs)" if anchor
                       else lv["basis_text"] if lv else t["basis"]),
-            "signal": sig, "trend": trend if bars else None, "fcf_surge": t.get("fcf_surge")}
+            "signal": sig, "trend": trend if bars else None, "fcf_surge": t.get("fcf_surge"),
+            "tax_adjusted": t.get("tax_adjusted")}
 
 
 def restate_zone(summary: dict, price: float) -> dict:

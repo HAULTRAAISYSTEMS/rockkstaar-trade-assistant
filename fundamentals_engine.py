@@ -876,7 +876,10 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
         capital = _eq + (_td or 0)
         if capital <= 0:
             return None
-        tax_rate = max(0.0, min(0.40, 1.0 - (_ni / _oi)))
+        tax_rate = 1.0 - (_ni / _oi)
+        # Net income above operating income means a tax benefit (or a one-off
+        # gain) — a 0% rate would overstate the return. Use a normal 21%.
+        tax_rate = 0.21 if tax_rate <= 0 else min(0.40, tax_rate)
         return (_oi * (1.0 - tax_rate) / capital) * 100
 
     # ── 8. Share count ───────────────────────────────────────────────────────
@@ -924,8 +927,15 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
                     "ProfitLoss", "ProfitLossAttributableToOwnersOfParent"]
     _ni_long = dict(_annual_dated(_ni_concepts, n=20, merge=True, keep_stale=True))
     _gp_long = dict(_annual_dated(["GrossProfit", "GrossProfitLoss"], n=20, merge=True, keep_stale=True))
+    # One receivables concept, not a blend. Trade receivables and all current
+    # receivables are different lines; merging let one year come from each, so
+    # the "unpaid bills piling up" flag compared two different numbers.
     _ar_long = dict(_annual_dated(["AccountsReceivableNetCurrent", "ReceivablesNetCurrent",
-                                   "TradeAndOtherCurrentReceivables"], n=20, merge=True, keep_stale=True))
+                                   "TradeAndOtherCurrentReceivables"], n=20, keep_stale=True))
+    # Income tax expense (negative = benefit). A large benefit, such as a
+    # valuation-allowance release, inflates one year's profit and EPS.
+    _tax_long = dict(_annual_dated(["IncomeTaxExpenseBenefit", "IncomeTaxExpenseContinuingOperations"],
+                                   n=20, keep_stale=True))
     # One debt concept, not a blend: LongTermDebt (with current portion) and
     # LongTermDebtNoncurrent are different numbers and must not mix.
     _debt_long = dict(_annual_dated(["LongTermDebt", "LongTermDebtAndCapitalLeaseObligation",
@@ -935,7 +945,8 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
         {"period_end": end, "revenue": revenue, "cfo": long_cfo.get(end),
          "capex": long_capex.get(end), "diluted_shares": _long_shares.get(end),
          "net_income": _ni_long.get(end), "gross_profit": _gp_long.get(end),
-         "receivables": _ar_long.get(end), "debt": _debt_long.get(end)}
+         "receivables": _ar_long.get(end), "debt": _debt_long.get(end),
+         "income_tax": _tax_long.get(end)}
         for end, revenue in rev_d
     ]
     # Shares outstanding from the cover page of the newest filing (dei).

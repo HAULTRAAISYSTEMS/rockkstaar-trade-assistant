@@ -456,3 +456,11 @@ def test_fcf_surge_from_deposits_is_not_used_as_earning_power():
     assert thesis.fcf_surge(hist, {"fcf": 13.0e9}) > 3
     assert thesis.fcf_surge(hist, {"fcf": 5.0e9}) is None
     assert thesis.fcf_surge([{"fcf": -1.0}], {"fcf": 5.0e9}) is None
+
+
+def test_tax_benefit_is_normalised_out_of_trailing_profit():
+    import thesis
+    f = thesis.tax_normalized(9.0, 18.0)            # net margin double pretax: tax benefit
+    assert abs(f - 9.0 * 0.79 / 18.0) < 1e-9
+    assert thesis.tax_normalized(12.0, 9.0) is None  # normal tax year
+    assert thesis.tax_normalized(None, 9.0) is None
