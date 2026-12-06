@@ -9,13 +9,15 @@
   const full = {};          // ticker -> card with quadrant + peers
   const asked = {};
 
-  function spark(points) {
+  function spark(points, relative) {
     const v = points.map(p => p.v).filter(x => Number.isFinite(x));
     if (v.length < 2) return '';
     const max = Math.max(...v.map(Math.abs)) || 1, w = 100 / points.length;
+    const lo = Math.min(...v), span = (Math.max(...v) - lo) || 1;
     const bars = points.map((p, i) => {
       if (!Number.isFinite(p.v)) return '';
-      const h = Math.max(2, Math.abs(p.v) / max * 26), neg = p.v < 0;
+      // relative: the change is the story (share counts), so scale min→max.
+      const h = relative ? 6 + (p.v - lo) / span * 20 : Math.max(2, Math.abs(p.v) / max * 26), neg = !relative && p.v < 0;
       return `<rect x="${(i * w + w * 0.15).toFixed(2)}" y="${neg ? 28 : 28 - h}" width="${(w * 0.7).toFixed(2)}" height="${h.toFixed(1)}" class="${neg ? 'neg' : ''}"><title>${esc(p.year)}</title></rect>`;
     }).join('');
     return `<svg class="rc-spark" viewBox="0 0 100 56" preserveAspectRatio="none" aria-hidden="true"><line x1="0" x2="100" y1="28" y2="28"/>${bars}</svg>`;
@@ -47,6 +49,19 @@
     return `<div class="rc-dots"><b>${esc(label)}</b><ol>${row.map(d =>
       `<li class="${d.up ? 'up' : 'down'}" title="${esc(d.label + ': ' + d.change_fmt + ' vs a year earlier' + (d.derived ? ' (Q4 derived: full year less three quarters)' : ''))}"><i></i><span>${esc(d.label)}</span></li>`).join('')}</ol>
       <small>${row.filter(d => d.up).length} of ${row.length} up</small></div>`;
+  }
+
+  function sharesHtml(card) {
+    const s = card.shares || {};
+    if (!s.available) return `<p class="rc-muted">${esc(s.text || 'Share counts unavailable.')}</p>`;
+    const cell = (label, value, sub) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`;
+    return `<div class="rc-shares tone-${esc(s.tone || 'mid')}">
+      <div class="rc-shares-top"><b>${esc(s.verdict || '')}</b>${s.spark ? spark(s.spark, true) : ''}</div>
+      <dl>${s.now_fmt ? cell('Shares outstanding', s.now_fmt, 'as of ' + s.as_of + (s.classes > 1 ? ' · ' + s.classes + ' share classes' : '')) : ''}
+        ${s.diluted_fmt ? cell('Diluted (FY' + s.diluted_year + ')', s.diluted_fmt, 'incl. options & convertibles') : ''}
+        ${s.chg1_fmt ? cell('Last year', s.chg1_fmt) : ''}${s.chg5_fmt ? cell('5 yrs', s.chg5_fmt) : ''}${s.total10_fmt ? cell('10 yrs total', s.total10_fmt) : ''}</dl>
+      <small>Split-adjusted diluted shares from SEC annual reports; shares outstanding from the latest filing's cover page.</small>
+      ${learn('shares', card)}</div>`;
   }
 
   function checksHtml(card) {
@@ -94,6 +109,7 @@
       </header>
       <section><h4 class="rc-h">Is it growing year over year?</h4><div class="rc-tiles">${['revenue', 'eps', 'fcf_ps'].map(k => growthTile(k, card)).join('')}</div>
         <div class="rc-qtr">${dots(card.dots.revenue, 'Sales · last 8 quarters vs a year earlier')}${dots(card.dots.net_income, 'Profit · last 8 quarters vs a year earlier')}${learn('quarters', card)}</div></section>
+      <section id="rc-shares"><h4 class="rc-h">How many shares? Buybacks or dilution?</h4>${sharesHtml(card)}</section>
       <div class="rc-split">
         <section><h4 class="rc-h">Is it a good company? <em>Grade ${esc(g.letter || '—')}</em></h4><ul class="rc-checks">${checksHtml(card)}</ul></section>
         <section><h4 class="rc-h">Good company vs good price</h4>${quadrantHtml(card)}

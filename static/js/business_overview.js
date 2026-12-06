@@ -7,9 +7,9 @@
   window.renderBusinessOverview = (root, {description, history, notes}, mcffLink) => {
     const previousLimit = root.querySelector('select')?.value || '10';
     const openSections = new Set([...root.querySelectorAll('details[open]')].map(section => section.dataset.businessSection));
-    const headings = ['Fiscal year end', 'Revenue', 'Free cash flow margin', 'Free cash flow per share'];
+    const headings = ['Fiscal year end', 'Revenue', 'Free cash flow margin', 'Free cash flow per share', 'Diluted shares'];
     const rows = history?.rows || [];
-    const fields = [['revenue', compact], ['margin', percent], ['per_share', decimal]];
+    const fields = [['revenue', compact], ['margin', percent], ['per_share', decimal], ['shares', compact]];
     root.replaceChildren();
     root.classList.add('business-overview');
     const element = (name, text, parent = root) => {
@@ -142,7 +142,8 @@
           const cell = element('td', value, tr);
           if (Number.isFinite(change) && change !== 0) {
             const direction = element('small', change > 0 ? '↑ vs prior year' : '↓ vs prior year', cell);
-            direction.className = change > 0 ? 'business-up' : 'business-down';
+            // More shares is worse for owners, so the colours flip for that column.
+            direction.className = (key === 'shares' ? change < 0 : change > 0) ? 'business-up' : 'business-down';
           }
         }
       }

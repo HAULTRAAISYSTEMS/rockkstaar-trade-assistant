@@ -13412,6 +13412,31 @@ def api_quarter_pe_range(ticker):
     return jsonify(dict(result, ticker=ticker))
 
 
+@app.route("/api/company-peek/<ticker>")
+def api_company_peek(ticker):
+    """A one-line preview for the search bar, from cached data only (never
+    waits on the SEC or a price feed): name, quality grade, shares."""
+    ticker = _valid_ticker(ticker)
+    if not ticker:
+        return jsonify({"cached": False}), 400
+    try:
+        from database import get_fundamentals_cache
+        import report_card
+        data = get_fundamentals_cache(ticker)
+    except Exception:
+        data = None
+    if not data:
+        return jsonify({"ticker": ticker, "cached": False})
+    card = report_card.build(data)
+    g = (card.get("grade") or {}) if card.get("available") else {}
+    sh = (card.get("shares") or {}) if card.get("available") else {}
+    rev = ((card.get("growth") or {}).get("revenue") or {}) if card.get("available") else {}
+    return jsonify({"ticker": ticker, "cached": True, "name": data.get("company_name"),
+                    "grade": g.get("letter") if g.get("available") else None, "grade_text": g.get("text"),
+                    "shares": sh.get("now_fmt") or sh.get("diluted_fmt"), "share_trend": sh.get("verdict"),
+                    "sales": (f"sales up {rev['ups']} of {rev['of']} yrs" if rev.get("available") else None)})
+
+
 @app.route("/api/report-card/<ticker>")
 def api_report_card(ticker):
     """The Company Report Card with the parts that need the network: the

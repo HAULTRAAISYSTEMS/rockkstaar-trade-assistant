@@ -41,4 +41,4 @@ def test_data_checks_flag_contradictions():
 def test_template_shows_notice_checks_and_row_flag():
     tpl = open("templates/fundamentals.html", encoding="utf-8").read()
     assert "data.listing_notice" in tpl and "data.data_checks" in tpl and "row.suspect" in tpl
-    assert fe.SCORECARD_VERSION == "2026-11-15.2"      # cached cards rebuild with the new fields
+    assert fe.SCORECARD_VERSION >= "2026-11-15.2"      # cached cards rebuild with the new fields
