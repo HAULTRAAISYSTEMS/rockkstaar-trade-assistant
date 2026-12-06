@@ -1494,7 +1494,7 @@
     if (data.summary) html += '<div class="qd-summary">' + qdEsc(data.summary) + '</div>';
     document.getElementById('q-results').innerHTML = html;
     if (ticker) qdThesisCheck(ticker);
-    if (ticker) qdLoadPeRange(ticker);
+    if (ticker) { qdLoadPeRange(ticker); qdLoadForward(ticker); }
   }
 
   // ── P/E: price ÷ trailing-twelve-month diluted EPS ────────────────────────
@@ -1545,6 +1545,28 @@
   // 18–42× over five years" does. Each point is the close on a quarter end
   // over the trailing EPS reported for the four quarters ending then.
   var qdTTMHist = null, qdPeRange = null, qdPeRangeFor = '';
+  // Forward PEG: analysts' expected EPS growth (FMP, cached server-side).
+  var qdFwd = null, qdFwdFor = '';
+  async function qdLoadForward(ticker) {
+    if (qdFwdFor === ticker && qdFwd) return;
+    qdFwdFor = ticker; qdFwd = {loading: true};
+    try {
+      const d = await (await fetch('/api/quarter/forward-growth/' + encodeURIComponent(ticker))).json();
+      if (qdFwdFor !== ticker) return;
+      qdFwd = d;
+    } catch (e) { qdFwd = {available: false, reason: 'unavailable'}; }
+    if (document.querySelector('#q-results .qd-glance')) qdRefreshPe(ticker, true);
+  }
+  // Three-year EPS growth from the trailing-EPS history the walkthrough
+  // already read: TTM EPS now against TTM EPS twelve quarters earlier.
+  function qdEps3y(ticker) {
+    if (!qdTTMHist || qdTTMFor !== ticker) return null;
+    const pts = qdTTMHist.filter(p => p && isFinite(+p.eps) && p.end).slice().sort((a, b) => a.end < b.end ? 1 : -1);
+    if (pts.length < 13) return null;
+    const now = +pts[0].eps, then = +pts[12].eps;
+    if (!(now > 0) || !(then > 0)) return null;
+    return {growth: Math.pow(now / then, 1 / 3) - 1, from: pts[12].end, to: pts[0].end};
+  }
   async function qdLoadPeRange(ticker) {
     if (!qdTTMHist || qdTTMHist.length < 6 || qdTTMFor !== ticker) return;
     if (qdPeRangeFor === ticker && qdPeRange) return;
@@ -1645,17 +1667,54 @@
   }
   // PEG on every ticker. When it cannot be computed, say why rather than
   // leaving a gap that reads like the feature is missing for this stock.
-  function qdPegText(P, peg, ttmGrowth, ttmP) {
-    // PEG assumes steady growth. Off a one-year spike (Dell's +150%) it reads
-    // absurdly cheap, so say the number cannot be leaned on.
-    if (peg != null) return peg.toFixed(2) + (ttmGrowth > 0.5 ? ' ⚠ growth >50% — unreliable' : '');
-    if (!P.ttm) return P.typedEps != null && isFinite(P.typedEps)
-      ? 'needs “Walk me through it”' : 'needs EPS';
+  // PEG on every ticker. Trailing (1-year) PEG first; when it can't be
+  // computed — EPS fell, losing money, under two years of quarters — fall
+  // back to a 3-year PEG, then a forward PEG from analysts' estimates, and
+  // always say why the trailing one is missing.
+  function qdTrailingWhy(P, ttmGrowth, ttmP) {
+    if (!P.ttm) return P.typedEps != null && isFinite(P.typedEps) ? 'needs “Walk me through it”' : 'needs EPS';
     if (P.nm) return 'n/m (losing money)';
     if (!ttmP) return 'n/a (under 2 yrs of EPS)';
     if (ttmGrowth != null && ttmGrowth <= 0) return 'n/m (EPS falling)';
     if (!P.price) return 'needs price';
     return '—';
+  }
+  function qdPegParts(ticker, P, peg, ttmGrowth, ttmP) {
+    const parts = [];
+    if (peg != null) parts.push({k: '1-yr', v: peg, warn: ttmGrowth > 0.5 ? 'growth >50% — unreliable' : ''});
+    const g3 = qdEps3y(ticker);
+    if (P.value && g3 && g3.growth > 0) parts.push({k: '3-yr', v: P.value / (g3.growth * 100), warn: g3.growth > 0.5 ? 'growth >50%/yr' : ''});
+    const F = (qdFwdFor === ticker) ? qdFwd : null;
+    if (F && F.available && P.price && F.growth > 0) {
+      const fpe = P.price / F.fy1.eps;
+      parts.push({k: 'fwd', v: fpe / (F.growth * 100), warn: F.growth > 0.5 ? 'growth >50%/yr' : '',
+                  title: 'Forward P/E ' + fpe.toFixed(1) + '× (FY' + F.fy1.year + ' EPS $' + F.fy1.eps.toFixed(2) + ') ÷ analysts’ expected EPS growth ' +
+                         (F.growth * 100).toFixed(0) + '%/yr to FY' + F.to.year + (F.to.analysts ? ' (' + F.to.analysts + ' analysts)' : '')});
+    }
+    return parts;
+  }
+  function qdPegText(ticker, P, peg, ttmGrowth, ttmP) {
+    const parts = qdPegParts(ticker, P, peg, ttmGrowth, ttmP);
+    const shown = parts.map(x => (parts.length > 1 || x.k !== '1-yr' ? x.k + ' ' : '') + x.v.toFixed(2) + (x.warn ? ' ⚠' : ''));
+    if (peg == null) {
+      const why = qdTrailingWhy(P, ttmGrowth, ttmP);
+      if (!parts.length) {
+        const F = (qdFwdFor === ticker) ? qdFwd : null;
+        if (F && F.loading) return why + ' · loading forward…';
+        return why;
+      }
+      shown.push('1-yr ' + why.replace(/^n\/m |^n\/a /, ''));
+    }
+    return shown.join(' · ');
+  }
+  function qdPegNote(ticker, P, peg, ttmGrowth, ttmP) {
+    const parts = qdPegParts(ticker, P, peg, ttmGrowth, ttmP);
+    const lines = parts.map(x => x.k === '1-yr' ? '1-yr: P/E ÷ last year’s EPS growth' + (x.warn ? ' (' + x.warn + ')' : '') + '.'
+      : x.k === '3-yr' ? '3-yr: P/E ÷ EPS growth per year over three years — smooths one bad or great year' + (x.warn ? ' (' + x.warn + ')' : '') + '.'
+      : '' + (x.title || 'fwd: forward P/E ÷ analysts’ expected growth') + (x.warn ? ' (' + x.warn + ')' : '') + '.');
+    const F = (qdFwdFor === ticker) ? qdFwd : null;
+    if (F && F.available === false && F.reason) lines.push('Forward PEG unavailable: ' + F.reason + '.');
+    return lines.join(' ');
   }
   function qdGlance(ticker, data) {
     const n = qdN, rev = n('rev');
@@ -1682,7 +1741,7 @@
              ['FCF margin', qdPctTxt(div(fcf, n('revYtd')))]],
       price: [['P/E', P.value ? P.text : (P.nm ? 'n/m' : null)],
               ['Ex one-offs', (() => { const x = qxOneOffs(ticker); return x && x.peBig && x.peAdj ? x.peAdj.toFixed(1) + '×' : null; })()],
-              ['PEG', qdPegText(P, peg, ttmGrowth, ttmP)]],
+              ['PEG', qdPegText(ticker, P, peg, ttmGrowth, ttmP)]],
       safe: [['Current ratio', div(n('ca'), n('cl')) != null ? div(n('ca'), n('cl')).toFixed(2) : null],
              ['Debt ÷ equity', de != null ? de.toFixed(2) : null]],
     };
@@ -1692,7 +1751,7 @@
       grow: 'This quarter against the same quarter a year ago.',
       profit: 'Share of each sales dollar kept after costs.',
       cash: 'Year to date. Cash ÷ NI near or above 1 means the profit is real cash.',
-      price: 'PEG = P/E ÷ trailing EPS growth. Near 1 is fair for the growth; a single quarter’s jump is not used.',
+      price: 'PEG = P/E ÷ EPS growth. Near 1 is fair for the growth; under 1 is cheap for it, over 2 is paying up. ' + qdPegNote(ticker, P, peg, ttmGrowth, ttmP),
       safe: 'Liquidity and leverage. Rarely the story for a profitable company; it matters when profits stop.',
     };
     const byKey = {};
