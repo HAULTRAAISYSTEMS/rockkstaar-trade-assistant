@@ -45,7 +45,7 @@
     <div class="lr-cmd-main">
       <label class="lr-cmd-search"><span class="lr-cmd-icon" aria-hidden="true">⌕</span>
         {% if focus_ticker %}<a class="lr-chip is-active" href="{{ clear_ticker_url }}" title="Show all companies">{{ focus_ticker }}<i aria-hidden="true">×</i><span class="sr-only">Remove {{ focus_ticker }}</span></a><input type="hidden" name="ticker" value="{{ focus_ticker }}">{% endif %}
-        <input name="q" id="lr-q" value="{{ filters.get('q','') }}" placeholder="{{ 'Search within ' ~ focus_ticker ~ ' — guidance, buyback, CEO…' if focus_ticker else 'Ticker, company or topic — ADSK, Autodesk, guidance…' }}" autocomplete="off" aria-label="Search">
+        <input name="q" id="lr-q" value="{{ '' if focus_ticker and (filters.get('q','')|upper) == focus_ticker else filters.get('q','') }}" placeholder="{{ 'Search within ' ~ focus_ticker ~ ' — guidance, buyback, CEO…' if focus_ticker else 'Ticker, company or topic — ADSK, Autodesk, guidance…' }}" autocomplete="off" aria-label="Search">
         {% if filters.get('literal') == '1' %}<input type="hidden" name="literal" value="1">{% endif %}
       </label>
       <button type="submit" class="lr-cmd-go">Search</button>
@@ -66,8 +66,7 @@
   </form>
 
   {% if focus_ticker %}<section class="lr-snap" id="lr-snapshot" data-ticker="{{ focus_ticker }}" aria-label="Everything about {{ focus_ticker }}">
-    <div class="lr-snap-head"><b>{{ focus_ticker }} — everything in one place</b><a href="/thesis?ticker={{ focus_ticker }}">Full company page →</a></div>
-    <div class="lr-snap-grid" id="lr-snapshot-body"><div class="lr-public-state">Loading filings, insiders, earnings and ratings…</div></div>
+    <div id="lr-snapshot-body"><div class="lr-snap-loading"><span></span><span></span><span></span><p>Pulling {{ focus_ticker }}'s filings, insiders, earnings and ratings…</p></div></div>
   </section>{% endif %}
 
   <section class="lr-public-breaking" aria-labelledby="breaking-title">
