@@ -103,6 +103,113 @@
     removeEmpty(feed); feed.appendChild(researchItem(post, false)); sortContainer(feed);
     updateCounts(); refreshTimes(); return true;
   }
+  /* ---- The search strip: one box, quick picks, filters apply on change ---- */
+  (function searchStrip() {
+    var form = document.getElementById("lr-cmd"); if (!form) return;
+    var q = document.getElementById("lr-q"), hidden = form.querySelector('input[name="ticker"]'), chip = form.querySelector(".lr-chip.is-active");
+    var WORDS = /^(news|earnings|guidance|upgrade|downgrade|dividend|buyback|ipo|merger|acquisition|layoffs|ai|cloud|chips?|banks?|energy|oil|fed|rates|inflation|now|all|it|on|a|for|are|be|so|go|see|big|cash|sec|filings?|insider|analyst|beat|miss|sales?|deal|tech|growth|value|price|target|report|results|data|ceo|cfo)$/i;
+    // Typing another company while one is selected switches company instead of searching inside it.
+    form.addEventListener("submit", function () {
+      var v = (q.value || "").trim();
+      if (hidden && v && (/^\$/.test(v) || (/^[A-Za-z][A-Za-z.\-]{0,5}$/.test(v) && !WORDS.test(v)) || /^[A-Za-z][A-Za-z&.' -]{3,}$/.test(v) && v.split(/\s+/).length <= 3 && !WORDS.test(v.split(/\s+/)[0]))) {
+        if (v.toUpperCase().replace(/^\$/, "") !== hidden.value) hidden.disabled = true;
+      }
+      var lit = form.querySelector('input[name="literal"]'); if (lit && !v) lit.disabled = true;
+    });
+    form.querySelectorAll("select, .lr-toggle input").forEach(function (el) { el.addEventListener("change", function () { form.requestSubmit ? form.requestSubmit() : form.submit(); }); });
+    if (chip) q.addEventListener("keydown", function (ev) { if (ev.key === "Backspace" && !q.value) { location.href = chip.getAttribute("href"); } });
+    // Quick picks: recent companies from the app-wide search, then watchlist names.
+    var box = document.getElementById("lr-quick"), seen = {}, picks = [];
+    var current = hidden ? hidden.value : "";
+    var recents = [];
+    try { recents = (window.__wsRecent && window.__wsRecent.list()) || []; } catch (_e) { recents = []; }
+    if (current && window.__wsRecent) { try { window.__wsRecent.remember(current); } catch (_e) {} }
+    recents.map(function (r) { return r.s; }).concat(config.watchlistTickers || []).forEach(function (t) {
+      t = String(t || "").toUpperCase(); if (t && t !== current && !seen[t] && picks.length < 8) { seen[t] = 1; picks.push(t); }
+    });
+    if (!box) return;
+    if (!picks.length) { box.appendChild(node("span", "lr-cmd-tip", "Tip: type a ticker or company to see everything about it.")); return; }
+    box.appendChild(node("span", "lr-cmd-label", current ? "Switch to" : "Recent"));
+    picks.forEach(function (t) {
+      var u = new URL(location.href); ["q", "typed", "literal", "ticker"].forEach(function (k) { u.searchParams.delete(k); }); u.searchParams.set("ticker", t);
+      var a = node("a", "lr-chip", t); a.href = u.pathname + u.search; box.appendChild(a);
+    });
+  }());
+
+  /* ---- One company: filings, insiders, earnings, analysts, report card ---- */
+  function money(v) { var a = Math.abs(v || 0); return (v < 0 ? "-$" : "$") + (a >= 1e9 ? (a / 1e9).toFixed(1) + "B" : a >= 1e6 ? (a / 1e6).toFixed(1) + "M" : a >= 1e3 ? (a / 1e3).toFixed(0) + "K" : a.toFixed(0)); }
+  function shortDate(s) { if (!s) return ""; var d = new Date(String(s).slice(0, 10) + "T12:00:00"); return isNaN(d) ? String(s) : d.toLocaleDateString(undefined, {month: "short", day: "numeric", year: "numeric"}); }
+  function card(title, note) { var c = node("div", "lr-snap-card"); c.appendChild(node("h3", "", title)); if (note) c.appendChild(node("small", "lr-snap-note", note)); return c; }
+  function unavailable(c, part) { c.appendChild(node("p", "lr-snap-empty", "Not available right now" + (part && part.reason ? " (" + part.reason + ")." : "."))); return c; }
+  function link(text, href) { var a = node("a", "", text); a.href = href; a.target = "_blank"; a.rel = "noopener"; return a; }
+  function renderSnapshot(box, d) {
+    box.replaceChildren();
+    var rc = d.report_card || {}, c = card("App's report card");
+    if (rc.available) {
+      c.appendChild(node("p", "lr-snap-big", "Grade " + rc.grade)); if (rc.headline) c.appendChild(node("p", "", rc.headline));
+      (rc.red_flags || []).forEach(function (f) { c.appendChild(node("p", "lr-snap-flag", "⚑ " + f)); });
+    } else c.appendChild(node("p", "lr-snap-empty", rc.reason || "Not graded yet."));
+    var a2 = node("a", "", "Open the company page →"); a2.href = d.thesis_url; c.appendChild(a2); box.appendChild(c);
+
+    var e = d.earnings || {}; c = card("Earnings");
+    if (e.available) {
+      if (e.next) c.appendChild(node("p", "lr-snap-big", "Next: " + shortDate(e.next.event_date) + (e.next.session ? " (" + e.next.session + ")" : "")));
+      else c.appendChild(node("p", "", "Next date not announced yet."));
+      if (e.next && e.next.eps_est != null) c.appendChild(node("p", "", "Expected EPS $" + Number(e.next.eps_est).toFixed(2) + (e.next.rev_est ? " · revenue " + money(e.next.rev_est) : "")));
+      if (e.last) { var lp = node("p", "", "Last: " + (e.last.fiscal_label || "") + " reported " + shortDate(e.last.event_date) + " "); if (e.last.url) lp.appendChild(link("filing ↗", e.last.url)); c.appendChild(lp); }
+    } else unavailable(c, e);
+    box.appendChild(c);
+
+    var an = d.analysts || {}; c = card("Analyst ratings", an.period ? "as of " + shortDate(an.period) : "");
+    if (an.available && an.total) {
+      var bull = an.strongBuy + an.buy, bear = an.sell + an.strongSell;
+      c.appendChild(node("p", "lr-snap-big", bull + " buy · " + an.hold + " hold · " + bear + " sell"));
+      var bar = node("div", "lr-snap-bar"); [["buy", bull], ["hold", an.hold], ["sell", bear]].forEach(function (p) { var s = node("span", "is-" + p[0]); s.style.flex = String(p[1] || 0); bar.appendChild(s); }); c.appendChild(bar);
+      if (an.prev) { var pb = an.prev.strongBuy + an.prev.buy; if (pb !== bull) c.appendChild(node("p", "", (bull > pb ? "Up " : "Down ") + Math.abs(bull - pb) + " buy rating" + (Math.abs(bull - pb) === 1 ? "" : "s") + " from the month before.")); }
+    } else unavailable(c, an);
+    box.appendChild(c);
+
+    var ins = d.insiders || {}; c = card("Insider trades", "last " + (ins.days || 90) + " days · SEC Form 4");
+    if (ins.available && (ins.rows || []).length) {
+      c.appendChild(node("p", "lr-snap-big", (ins.buy_value ? "Bought " + money(ins.buy_value) : "No buys") + " · " + (ins.sell_value ? "sold " + money(ins.sell_value) : "no sales")));
+      var ul = node("ul", "lr-snap-list");
+      ins.rows.slice(0, 6).forEach(function (r) {
+        var li = node("li", String(r.side || "").toLowerCase().charAt(0) === "b" ? "is-buy" : "is-sell");
+        li.appendChild(node("span", "", shortDate(r.trade_date)));
+        li.appendChild(node("b", "", (String(r.side || "").toLowerCase().charAt(0) === "b" ? "Buy " : "Sell ") + money(r.value)));
+        li.appendChild(node("span", "", (r.owner || "") + (r.role ? " · " + r.role : "") + (r.planned_10b5_1 ? " · planned sale" : "")));
+        ul.appendChild(li);
+      });
+      c.appendChild(ul);
+    } else if (ins.available) c.appendChild(node("p", "lr-snap-empty", "No insider buys or sells on file in the last " + (ins.days || 90) + " days."));
+    else unavailable(c, ins);
+    box.appendChild(c);
+
+    var f = d.filings || {}; c = card("SEC filings", "last " + (f.days || 90) + " days, newest first");
+    c.classList.add("is-wide");
+    if (f.available && (f.rows || []).length) {
+      var fl = node("ul", "lr-snap-list");
+      f.rows.forEach(function (r) {
+        var li = node("li", r.earnings ? "is-earnings" : "");
+        li.appendChild(node("span", "", shortDate(r.filed)));
+        li.appendChild(node("b", "", r.form));
+        var t = node("span", "", r.label + " "); if (r.url) t.appendChild(link("open ↗", r.url)); li.appendChild(t);
+        fl.appendChild(li);
+      });
+      c.appendChild(fl);
+    } else if (f.available) c.appendChild(node("p", "lr-snap-empty", "No filings in the last " + (f.days || 90) + " days."));
+    else unavailable(c, f);
+    box.appendChild(c);
+  }
+  (function loadSnapshot() {
+    var sec = document.getElementById("lr-snapshot"), box = document.getElementById("lr-snapshot-body");
+    if (!sec || !box) return;
+    fetch("/api/live-research/snapshot/" + encodeURIComponent(sec.dataset.ticker), {headers: {Accept: "application/json"}})
+      .then(function (r) { return r.json(); })
+      .then(function (d) { if (d && d.ok) renderSnapshot(box, d); else box.replaceChildren(node("div", "lr-public-state", (d && d.error) || "Company details unavailable right now.")); })
+      .catch(function () { box.replaceChildren(node("div", "lr-public-state", "Company details unavailable right now.")); });
+  }());
+
   function renderHeadlines(headlines, meta) {
     meta = meta || {};
     featuredFeed.replaceChildren();
