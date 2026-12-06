@@ -173,6 +173,10 @@
     <p class="vz-explain">These zones are <b>{{ thesis.ticker }} against its own history</b>: where its {{ v.anchor.label }} has been cheap, usual and rich over the last {{ v.anchor.years }} years, at today's {{ t.basis }}.{% if v.range %} It has traded between <b>{{ v.range.low_fmt }}</b> and <b>{{ v.range.high_fmt }}</b> over the last 52 weeks.{% endif %}</p>
     <div class="vz-anchor"><p><b>Why not the value model?</b> {{ v.anchor.note }}</p>
       <p class="vz-anchor__model">Value model on {{ t.basis }}: base <b>{{ v.anchor.model_base_fmt }}</b>, bull {{ t.bull_fmt }}. Today's price needs {{ v.implied_growth_fmt }} growth a year under that model — see "What today's price assumes".</p></div>
+    {% elif v.blend %}
+    <p class="vz-explain">These are <b>estimated values</b>, not prices {{ thesis.ticker }} has traded at: fair value is the <b>middle of two methods</b> — the cash-flow model and {{ thesis.ticker }}'s own usual {{ v.blend.label }} — split into buy and wait zones.{% if v.range %} It has actually traded between <b>{{ v.range.low_fmt }}</b> and <b>{{ v.range.high_fmt }}</b> over the last 52 weeks.{% endif %}</p>
+    <div class="vz-anchor"><p><b>How fair value is set.</b> {{ v.blend.note }}</p>
+      <p class="vz-anchor__model">Cash-flow model alone: base <b>{{ v.blend.model_base_fmt }}</b>, bull {{ t.bull_fmt }}. Own {{ v.blend.label }} history alone ({{ v.blend.years }} yrs): usual price <b>{{ v.blend.history_base_fmt }}</b>.</p></div>
     {% else %}
     <p class="vz-explain">These are <b>estimated values</b>, not prices {{ thesis.ticker }} has traded at: what the model thinks it's worth, split into buy and wait zones.{% if v.range %} It has actually traded between <b>{{ v.range.low_fmt }}</b> and <b>{{ v.range.high_fmt }}</b> over the last 52 weeks.{% endif %}</p>
     {% endif %}

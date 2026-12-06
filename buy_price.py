@@ -282,11 +282,17 @@ def peers_method(peers: dict | None, price: float, growth: float | None) -> dict
     if len(vals) < 3 or not med or prem is None:
         return _method("peers", note="Not enough comparable peers with usable multiples.")
     today = med * (1 + prem)
-    gmed = peers.get("median_growth")
+    # Like for like: this company's growth is a multi-year revenue trend, so it
+    # is compared with peers' 5-year revenue growth. Their last-12-months rate
+    # (+33% for KLAC's peers in an AI-boom year) against a 5-year trend (+13%)
+    # cut KLAC's peer value by 30% for a difference that wasn't real.
+    gmed = peers.get("median_growth5")
     adj, adj_note = 1.0, ""
     if growth is not None and gmed is not None:
         adj = max(PEER_ADJ_BOUNDS[0], min(PEER_ADJ_BOUNDS[1], 1 + PEER_GROWTH_SLOPE * (growth - gmed)))
-        adj_note = (f" Adjusted ×{adj:.2f} for growth ({growth * 100:+.0f}% vs peers' {gmed * 100:+.0f}%).")
+        adj_note = (f" Adjusted ×{adj:.2f} for growth ({growth * 100:+.0f}%/yr vs peers' {gmed * 100:+.0f}%/yr, both multi-year).")
+    elif growth is not None:
+        adj_note = " No growth adjustment: peers' multi-year growth isn't available to compare like for like."
     label = peers.get("metric_label") or "P/E"
     fair = price * med * adj / today
     load = price * _q(vals, 0.25) * adj / today
@@ -629,7 +635,7 @@ def _build(th_out, data, bars, long_bars, estimates, peers, gate):
     dollar = dollar_value.card(price, accum_top, methods, (data or {}).get("valuation"),
                                (gate or {}).get("treasury_10y"))
     return {"available": True, "ticker": th_out["ticker"], "price": price, "price_fmt": _fmt(price),
-            "zone": zone, "method": "history" if v.get("anchor") else "model",
+            "zone": zone, "method": ((v.get("model") or {}).get("method") or ("history" if v.get("anchor") else "model")),
             "tone": tone, "title": title, "text": text, "answer": answer,
             "steps": steps, "checks": items, "met": met,
             "methods": methods, "consensus": consensus, "consensus_fmt": _fmt(consensus) if consensus else "—",
