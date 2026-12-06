@@ -320,7 +320,16 @@ _WHY_NOT = {
 }
 
 
-def _financial_checks(data: dict, ys: dict, hist: list[dict], btype: str) -> list[dict]:
+def _fh_pct(m: dict, *keys) -> float | None:
+    """First Finnhub percent field present, as a ratio."""
+    for k in keys:
+        v = _num((m or {}).get(k))
+        if v is not None:
+            return v / 100.0
+    return None
+
+
+def _financial_checks(data: dict, ys: dict, hist: list[dict], btype: str, metric: dict | None = None) -> list[dict]:
     """Banks and insurers: return on equity, net margin, capital cushion,
     book value per share — the yardsticks used for lenders. Cash conversion
     and net-debt checks are left out (not failed): they don't describe them."""
@@ -334,6 +343,16 @@ def _financial_checks(data: dict, ys: dict, hist: list[dict], btype: str) -> lis
         checks.append(_check("roe", "Return on equity", pts, _pct(roe[-1], signed=False),
                              f"Above 12% in {hi} of {len(roe)} years; average {_pct(avg, signed=False)}.",
                              f"{len(roe)} fiscal years, net income ÷ shareholders' equity"))
+    elif _fh_pct(metric, "roeTTM") is not None:
+        # Yearly equity didn't load from the filings: Finnhub's trailing and
+        # five-year ROE answer the same question.
+        now, avg5 = _fh_pct(metric, "roeTTM"), _fh_pct(metric, "roe5Y")
+        pts = (2 if now >= 0.12 and (avg5 is None or avg5 >= 0.12) else
+               1 if (avg5 if avg5 is not None else now) >= 0.09 else 0)
+        checks.append(_check("roe", "Return on equity", pts, _pct(now, signed=False),
+                             f"Last 12 months {_pct(now, signed=False)}"
+                             + (f"; five-year average {_pct(avg5, signed=False)}." if avg5 is not None else "."),
+                             "Finnhub trailing and 5-year ROE"))
     else:
         checks.append(_check("roe", "Return on equity", None, "—", "Fewer than three years of profit and equity.", ""))
 
@@ -341,7 +360,10 @@ def _financial_checks(data: dict, ys: dict, hist: list[dict], btype: str) -> lis
     nm = [x / 100 if x is not None and abs(x) > 1.5 else x for x in nm]
     nm = [x for x in nm if x is not None]
     if len(nm) >= 3:
-        spread, drift = max(nm) - min(nm), nm[-1] - nm[0]
+        # Two-year averages at each end: one unusual year (JPM 2021, inflated by
+        # pandemic reserve releases) shouldn't decide the trend on its own.
+        spread = max(nm) - min(nm)
+        drift = (sum(nm[-2:]) / 2) - (sum(nm[:2]) / 2) if len(nm) >= 4 else nm[-1] - nm[0]
         pts = 2 if (spread <= 0.06 and drift >= -0.02) or drift >= 0.03 else 0 if drift <= -0.06 else 1
         checks.append(_check("margins", "Net margin steady or rising", pts, _pct(nm[-1], signed=False, digits=1),
                              f"Range {_pct(min(nm), signed=False, digits=1)}–{_pct(max(nm), signed=False, digits=1)} over "
@@ -355,11 +377,18 @@ def _financial_checks(data: dict, ys: dict, hist: list[dict], btype: str) -> lis
                        not_used=True))
 
     last = next((h for h in reversed(hist) if _num(h.get("equity_num")) and _num(h.get("assets_num"))), None)
-    if btype == "bank" and last:
+    cushion, cushion_src = None, "latest balance sheet"
+    if last:
         cushion = _num(last["equity_num"]) / _num(last["assets_num"])
+    else:
+        roa, roe_now = _fh_pct(metric, "roaTTM", "roaRfy"), _fh_pct(metric, "roeTTM", "roeRfy")
+        if roa and roe_now and roe_now > 0 and 0 < roa / roe_now < 0.5:
+            # ROA ÷ ROE = equity ÷ assets (same profit on top of both).
+            cushion, cushion_src = roa / roe_now, "Finnhub ROA ÷ ROE (= equity ÷ assets)"
+    if btype == "bank" and cushion is not None:
         pts = 2 if cushion >= 0.08 else 1 if cushion >= 0.06 else 0
         checks.append(_check("capital", "Capital cushion", pts, _pct(cushion, signed=False, digits=1),
-                             f"Equity is {_pct(cushion, signed=False, digits=1)} of total assets.", "latest balance sheet"))
+                             f"Equity is {_pct(cushion, signed=False, digits=1)} of total assets.", cushion_src))
     else:
         checks.append(dict(_check("debt", "Manageable debt", None, "not used",
                                   f"Not used for {'a bank' if btype == 'bank' else 'an insurer'}: {_WHY_NOT[btype]}.", ""),
@@ -374,17 +403,23 @@ def _financial_checks(data: dict, ys: dict, hist: list[dict], btype: str) -> lis
         pts = 2 if ups == n else 1 if ups >= n / 2 else 0
         checks.append(_check("book", "Book value per share growing", pts, _pct(g, digits=1) + "/yr" if g is not None else "—",
                              f"Up in {ups} of the last {n} years.", f"{len(bv)} fiscal years, equity ÷ diluted shares"))
+    elif _fh_pct(metric, "bookValueShareGrowth5Y") is not None:
+        g = _fh_pct(metric, "bookValueShareGrowth5Y")
+        pts = 2 if g >= 0.05 else 1 if g > 0 else 0
+        checks.append(_check("book", "Book value per share growing", pts, _pct(g, digits=1) + "/yr",
+                             f"Book value per share grew {_pct(g, digits=1)} a year over five years.",
+                             "Finnhub 5-year book value per share growth"))
     else:
         checks.append(_check("book", "Book value per share growing", None, "—", "Fewer than three years of equity and shares.", ""))
     return checks
 
 
-def quality(data: dict, ys: dict, debt_hint: dict | None = None) -> list[dict]:
+def quality(data: dict, ys: dict, debt_hint: dict | None = None, metric: dict | None = None) -> list[dict]:
     hist = sorted([h for h in (data.get("history") or []) if isinstance(h, dict) and h.get("period_end")],
                   key=lambda h: h["period_end"])
     btype = data.get("business_type")
     if btype in FINANCIAL:
-        return _financial_checks(data, ys, hist, btype) + [c for c in _quality_standard(data, ys, hist, debt_hint)
+        return _financial_checks(data, ys, hist, btype, metric) + [c for c in _quality_standard(data, ys, hist, debt_hint)
                                                          if c["key"] in ("dilution", "consistency")]
     return _quality_standard(data, ys, hist, debt_hint)
 
@@ -746,7 +781,7 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
             if tn and labels["eps"] != "Earnings / share":
                 tn = tn.replace("EPS grew", "net income grew")
             growth["eps"]["note"] = " ".join(x for x in (growth["eps"].get("note"), tn) if x) or None
-        checks = quality(data or {}, ys, _debt_hint(data or {}, peers, metric))
+        checks = quality(data or {}, ys, _debt_hint(data or {}, peers, metric), metric)
         g = grade(checks)
         flags = red_flags(ys, (data or {}).get("business_type"))
         avail = [k for k, v in growth.items() if v.get("available")]
