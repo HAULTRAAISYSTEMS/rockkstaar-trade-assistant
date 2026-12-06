@@ -551,10 +551,24 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
         years. Missing slots stay None rather than pulling the next value
         forward.
         """
-        pairs = dict(_annual_dated(concepts, **kw))
         if not timeline:
             return [val for _end, val in _annual_dated(concepts, **kw)]
-        return [pairs.get(end) for end in timeline]
+        # First concept that lands on this timeline at all. Broadcom tagged
+        # StockholdersEquity until FY2019 and the NCI-inclusive total after;
+        # the old line was not old enough to count as stale, so it won the
+        # lookup and every year of equity on a 2021-2025 timeline read None
+        # (ROIC blank, debt ÷ equity blank).
+        if kw.get("merge"):
+            pairs = dict(_annual_dated(concepts, **kw))
+            return [pairs.get(end) for end in timeline]
+        if isinstance(concepts, str):
+            concepts = [concepts]
+        for name in concepts:
+            pairs = dict(_annual_dated([name], **kw))
+            row = [pairs.get(end) for end in timeline]
+            if any(v is not None for v in row):
+                return row
+        return [None for _ in timeline]
 
     def _align(dated_series: dict, timeline: list) -> dict:
         """Line every series up on the same fiscal year ends.
@@ -1001,7 +1015,9 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
             "revenue": _freshest_quarters(_REV_CONCEPTS_LONG),
             # Same for profit: AVGO's dots ran 2018-19 because only the first
             # profit concept was read and it stopped being tagged quarterly.
-            "net_income": _freshest_quarters(_ni_concepts[:3], _ni_long),
+            # ProfitLoss too: Broadcom switched its profit line to it in FY2024,
+            # so the dots stopped at Feb '24. Freshest concept still wins.
+            "net_income": _freshest_quarters(_ni_concepts, _ni_long),
         }
     except Exception:
         logger.debug("quarterly series unavailable for %s", ticker, exc_info=True)
@@ -3170,7 +3186,7 @@ def score_fundamentals(raw: dict) -> dict:
 # streak, the ROE line, split handling - shipped and deployed correctly and then
 # appeared not to work, because the page kept serving a scorecard computed by the
 # previous code. Hours went into re-diagnosing bugs that were already fixed.
-SCORECARD_VERSION = "2026-12-06.5"   # + equity/assets/shares per year, income tax, single receivables concept, IFRS shares, bank revenue
+SCORECARD_VERSION = "2026-12-06.6"   # + equity/assets/shares per year, income tax, single receivables concept, IFRS shares, bank revenue
 
 # The unit buckets in EDGAR are keyed by currency. Everything read only "USD",
 # so a filer that reports in its own currency lost every figure with no USD
