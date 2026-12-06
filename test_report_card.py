@@ -179,3 +179,26 @@ def test_falling_margin_still_penalised():
     for h, g in zip(d["history"], (0.30, 0.26, 0.22)):
         h["gross_margin_num"] = g
     assert {x["key"]: x for x in rc.build(d)["checks"]}["margins"]["points"] == 0
+
+
+def test_tax_benefit_year_is_flagged_on_eps():
+    d = _gev_like()
+    for r in d["business_history"]:
+        r["income_tax"] = -2.9e9 if r["period_end"].startswith("2025") else 0.3e9
+    c = rc.build(d)
+    note = c["growth"]["eps"]["note"]
+    assert note and "FY2025" in note and "$2.9B" in note and "+" in note
+    assert "2025" in rc.tax_benefit_years(rc.yearly_series(d))
+
+
+def test_debt_uses_companys_own_metric_without_peers():
+    c = rc.build(_gev_like(), metric={"totalDebt/totalEquityQuarterly": 0.25})
+    chk = {x["key"]: x for x in c["checks"]}["debt"]
+    assert chk["available"] and chk["value"] == "net cash"
+
+
+def test_tax_benefit_caveat_on_price():
+    z = {"available": True, "zone": "accumulate", "zone_label": "Accumulate", "price": 100, "accum_top": 110,
+         "tax_adjusted": True}
+    c = rc.build(dict(_gev_like(), capital={"debt": 0.0, "cash": 1e9, "equity": 9e9}), zone=z)
+    assert "tax benefit" in (c["quadrant"]["caveat"] or "")

@@ -118,7 +118,7 @@ def yearly_series(data: dict) -> dict:
     long_rows = [r for r in (data.get("business_history") or []) if isinstance(r, dict) and r.get("period_end")]
     rows = sorted(long_rows or _history_as_long(data), key=lambda r: r["period_end"])
     out = {"revenue": [], "eps": [], "fcf_ps": [], "net_income": [], "fcf": [], "shares": [],
-           "gross_margin": [], "receivables": [], "debt": []}
+           "gross_margin": [], "receivables": [], "debt": [], "income_tax": []}
     for r in rows:
         end = r["period_end"]
         rev, ni = _num(r.get("revenue")), _num(r.get("net_income"))
@@ -134,7 +134,38 @@ def yearly_series(data: dict) -> dict:
         out["gross_margin"].append((end, gp / rev if gp is not None and rev else None))
         out["receivables"].append((end, _num(r.get("receivables"))))
         out["debt"].append((end, _num(r.get("debt"))))
+        out["income_tax"].append((end, _num(r.get("income_tax"))))
     return out
+
+
+def tax_benefit_years(ys: dict) -> dict:
+    """{year: benefit} for years where a tax benefit made up more than a
+    fifth of net income — profit and EPS that year aren't from operations."""
+    ni = {_year(e): v for e, v in ys["net_income"] if v is not None}
+    out = {}
+    for e, t in ys.get("income_tax") or []:
+        y = _year(e)
+        if t is not None and t < 0 and ni.get(y) and ni[y] > 0 and -t > 0.2 * ni[y]:
+            out[y] = -t
+    return out
+
+
+def _eps_tax_note(ys: dict, eps: dict) -> str | None:
+    """Plain-language caveat when the latest year's EPS jump rides on a tax benefit."""
+    if not eps.get("available"):
+        return None
+    tb = tax_benefit_years(ys)
+    last = eps.get("last")
+    if last not in tb:
+        return None
+    ni = dict((_year(e), v) for e, v in ys["net_income"] if v is not None)
+    sh = dict((_year(e), v) for e, v in ys["shares"] if v)
+    prev = str(int(last) - 1)
+    note = f"FY{last} includes a {_money(tb[last])} one-time tax benefit"
+    if ni.get(prev) and sh.get(prev) and sh.get(last) and ni[prev] > 0 and prev not in tb:
+        adj = (ni[last] - tb[last]) / sh[last]
+        note += f"; without it EPS grew about {_pct(adj / (ni[prev] / sh[prev]) - 1)}, not {eps.get('yoy_fmt')}"
+    return note + "."
 
 
 def streak(series: list[tuple]) -> dict:
@@ -484,8 +515,11 @@ def quadrant(g: dict, zone: dict | None) -> dict:
     return {"available": True, "title": title, "text": text, "tone": tone, "quality": tier, "price": price_tier,
             "cents_fmt": pd["cents_fmt"] if pd else None, "discount_fmt": pd["discount_fmt"] if pd else None,
             "zone_label": zone.get("zone_label"), "basis": zone.get("basis"),
-            "caveat": (f"Recent free cash flow is {zone['fcf_surge']:.1f}× a normal year (likely customer deposits); "
-                       "the price zone ignores it." if zone.get("fcf_surge") else None)}
+            "caveat": " ".join(x for x in (
+                (f"Recent free cash flow is {zone['fcf_surge']:.1f}× a normal year (likely customer deposits); "
+                 "the price zone ignores it." if zone.get("fcf_surge") else ""),
+                ("A one-time tax benefit was removed from recent profit before valuing." if zone.get("tax_adjusted") else ""),
+            ) if x) or None}
 
 
 # --- 6. peers ------------------------------------------------------------------------
@@ -541,24 +575,31 @@ def peers_table(ticker: str, peers: list[str], fetch_metric) -> dict:
 
 # --- the card ------------------------------------------------------------------------
 
-def _debt_hint(data: dict, peers: dict | None) -> dict | None:
-    """Debt from the company's own peer row (debt ÷ equity × book equity)
-    when the filings carry no debt figure."""
+def _debt_hint(data: dict, peers: dict | None, metric: dict | None = None) -> dict | None:
+    """Debt from the company's own market data (debt ÷ equity × book equity)
+    when the filings carry no debt figure. Uses the company's own Finnhub
+    metrics first, so it no longer depends on the peer table loading."""
     eq = _num((data.get("capital") or {}).get("equity"))
-    rows = (peers or {}).get("rows") or []
-    de = _num(rows[0].get("debt")) if rows else None          # row 0 is always the company itself
+    m = metric or {}
+    de = next((_num(m.get(k)) for k in ("totalDebt/totalEquityQuarterly", "totalDebt/totalEquityAnnual")
+               if _num(m.get(k)) is not None), None)
+    if de is None:
+        rows = (peers or {}).get("rows") or []
+        de = _num(rows[0].get("debt")) if rows else None      # row 0 is always the company itself
     if eq is None or eq <= 0 or de is None or de < 0:
         return None
     return {"debt": de * eq, "source": "debt ÷ equity (Finnhub) × book equity (SEC)"}
 
 
-def build(data: dict, zone: dict | None = None, peers: dict | None = None) -> dict:
+def build(data: dict, zone: dict | None = None, peers: dict | None = None, metric: dict | None = None) -> dict:
     try:
         ys = yearly_series(data or {})
         growth = {"revenue": streak(ys["revenue"]), "eps": streak(ys["eps"]), "fcf_ps": streak(ys["fcf_ps"])}
         q = (data or {}).get("quarterly") or {}
         dots = {"revenue": quarter_dots(q.get("revenue")), "net_income": quarter_dots(q.get("net_income"))}
-        checks = quality(data or {}, ys, _debt_hint(data or {}, peers))
+        if growth["eps"].get("available"):
+            growth["eps"]["note"] = _eps_tax_note(ys, growth["eps"])
+        checks = quality(data or {}, ys, _debt_hint(data or {}, peers, metric))
         g = grade(checks)
         flags = red_flags(ys)
         avail = [k for k, v in growth.items() if v.get("available")]
