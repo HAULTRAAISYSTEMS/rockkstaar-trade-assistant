@@ -64,7 +64,8 @@ class LiveResearchRouteContractTests(unittest.TestCase):
         response = self.client.get("/api/live-research/headlines?ticker=NVDA&watchlist=1")
         self.assertEqual(200, response.status_code)
         self.assertEqual("h1", response.get_json()["headlines"][0]["id"])
-        self.assertEqual(24, response.get_json()["window_hours"])
+        # One ticker looks back a week (a quiet weekend isn't "nothing").
+        self.assertEqual(168, response.get_json()["window_hours"])
         self.assertEqual("NVDA", headlines.call_args.kwargs["ticker"])
         self.assertEqual([], headlines.call_args.kwargs["watchlist_tickers"])
 

@@ -195,7 +195,7 @@ def list_live_headlines(*,ticker=None,category=None,sentiment=None,search=None,
         rows=[dict(r) for r in conn.execute(
             f"SELECT p.* FROM research_posts p WHERE {' AND '.join(clauses)} ORDER BY p.created_at DESC LIMIT 1000",
             tuple(params)).fetchall()]
-        fresh=[];window=timedelta(hours=max(1,min(int(max_age_hours),72)))
+        fresh=[];window=timedelta(hours=max(1,min(int(max_age_hours),168)))
         for row in rows:
             stamp=_source_timestamp(row.get('source_published_at'))
             if stamp is None or stamp>current+timedelta(minutes=5) or current-stamp>window:continue

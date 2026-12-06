@@ -40,6 +40,15 @@ def _checkpoint(conn):
 
 def run(tickers: Iterable[str]|None=None, *, discovery_fetchers=None):
     priority=[str(t).strip().upper() for t in (tickers or _tickers_from_env()) if str(t).strip()]
+    if tickers is None:
+        # Plus the tickers people follow, ten different ones each run, so a
+        # watchlist name isn't missing from the feed just because it isn't
+        # on the fixed list.
+        try:
+            import live_research_ondemand as ondemand
+            for t in ondemand.rotating_slice(ondemand.watchlist_sweep_tickers()):
+                if t not in priority: priority.append(t)
+        except Exception: pass
     conn=get_db()
     total={"priority_tickers":len(priority),"events_discovered":0,"tickers_resolved":0,"drafts_created":0,"duplicates":0,"low_importance_skipped":0,"stale_skipped":0,"malformed_skipped":0,"no_ticker_skipped":0,"provider_failures":[],"errors":[],"auto_published":0,"auto_publish_enabled":False,"insider_alerts_added":0,"earnings_alerts_added":0,"alert_sync_errors":[],"queue_incoming":None,"queue_newest":""}
     try:

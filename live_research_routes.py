@@ -6,6 +6,7 @@ import research_feed as rf
 import research_feed_phase2 as svc
 import live_research_realtime as realtime
 import live_research_search as research_search
+import live_research_ondemand as ondemand
 
 def create_live_research_blueprint(*, require_admin, current_user, tracked_tickers):
     bp=Blueprint('live_research',__name__)
@@ -18,6 +19,22 @@ def create_live_research_blueprint(*, require_admin, current_user, tracked_ticke
         value=data.get('metrics') or []
         if not isinstance(value,list): raise rf.ResearchValidationError('metrics must be a list')
         return value
+    def focus_ticker():
+        """The one company the feed is filtered to: the Ticker box, or a
+        ticker typed in Search."""
+        t=(request.args.get('ticker') or '').strip().upper()
+        if t: return t
+        q=(request.args.get('q') or '').strip().upper()
+        return q if q and q.replace('.','').replace('-','').isalpha() and len(q)<=6 else ''
+    def headlines_for(focus,**kw):
+        # One company: a week, not a day, and fetch it now if nothing is stored.
+        hours=ondemand.TICKER_WINDOW_HOURS if focus else ondemand.FEED_WINDOW_HOURS
+        rows=svc.list_live_headlines(max_age_hours=hours,**kw)
+        if focus and not rows:
+            try:
+                if ondemand.ensure_fresh(focus): rows=svc.list_live_headlines(max_age_hours=hours,**kw)
+            except Exception: pass
+        return rows,hours
     @bp.errorhandler(rf.ResearchValidationError)
     def bad(e): return jsonify({'ok':False,'error':str(e)}),400
     @bp.errorhandler(rf.ResearchPermissionError)
@@ -27,14 +44,16 @@ def create_live_research_blueprint(*, require_admin, current_user, tracked_ticke
         user=uid();sort=request.args.get('sort') or 'newest';need_watch=request.args.get('watchlist')=='1' or sort=='watchlist';watched=tracked_tickers(user) if need_watch else []
         query=dict(ticker=request.args.get('ticker') or None,category=request.args.get('category') or None,sentiment=request.args.get('sentiment') or None,search=request.args.get('q') or None,watchlist_tickers=watched if request.args.get('watchlist')=='1' else None,watchlist_rank_tickers=watched,saved_by_user=user if request.args.get('saved')=='1' else None,user_id=user)
         headline_query={key:query[key] for key in ('ticker','category','sentiment','search','watchlist_tickers','watchlist_rank_tickers')}
-        posts=svc.list_published(sort=sort,**query);headlines=svc.list_live_headlines(limit=12,**headline_query)
+        focus=focus_ticker()
+        posts=svc.list_published(sort=sort,**query);headlines,window=headlines_for(focus,limit=12,**headline_query)
         tickers=sorted({p['ticker'] for p in posts})
-        return render_template('live_research.html',posts=posts,live_headlines=headlines,categories=rf.CATEGORIES,sentiments=rf.SENTIMENTS,catalyst_types=rf.CATALYST_TYPES,priorities=rf.PRIORITIES,sorts=svc.PUBLIC_SORTS,alert_prefs=svc.get_alert_preferences(user,tickers),filters=request.args,watchlist_tickers=watched)
+        return render_template('live_research.html',posts=posts,live_headlines=headlines,headline_window=window,focus_ticker=focus,sec_url=ondemand.sec_filings_url(focus) if focus else '',categories=rf.CATEGORIES,sentiments=rf.SENTIMENTS,catalyst_types=rf.CATALYST_TYPES,priorities=rf.PRIORITIES,sorts=svc.PUBLIC_SORTS,alert_prefs=svc.get_alert_preferences(user,tickers),filters=request.args,watchlist_tickers=watched)
     @bp.get('/api/live-research/headlines')
     def headlines_api():
         user=uid();watched=tracked_tickers(user) if request.args.get('watchlist')=='1' else []
-        headlines=svc.list_live_headlines(ticker=request.args.get('ticker') or None,category=request.args.get('category') or None,sentiment=request.args.get('sentiment') or None,search=request.args.get('q') or None,watchlist_tickers=watched if request.args.get('watchlist')=='1' else None,watchlist_rank_tickers=watched,limit=request.args.get('limit',12))
-        return jsonify({'ok':True,'headlines':headlines,'window_hours':24})
+        focus=focus_ticker()
+        headlines,window=headlines_for(focus,ticker=request.args.get('ticker') or None,category=request.args.get('category') or None,sentiment=request.args.get('sentiment') or None,search=request.args.get('q') or None,watchlist_tickers=watched if request.args.get('watchlist')=='1' else None,watchlist_rank_tickers=watched,limit=request.args.get('limit',12))
+        return jsonify({'ok':True,'headlines':headlines,'window_hours':window,'ticker':focus,'sec_url':ondemand.sec_filings_url(focus) if focus else ''})
     @bp.get('/api/live-research/posts')
     def posts_api():
         user=uid();sort=request.args.get('sort') or 'newest';need_watch=request.args.get('watchlist')=='1' or sort=='watchlist';watched=tracked_tickers(user) if need_watch else []
