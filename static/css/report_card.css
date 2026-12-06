@@ -71,6 +71,7 @@
 .rc-ok { margin: 0; color: #8fd9b8; font-size: .8rem; }
 .rc-flags { display: grid; gap: .45rem; margin: 0; padding: 0; list-style: none; }
 .rc-flags li { padding: .6rem .7rem; border-left: 3px solid var(--rc-bad); border-radius: 4px 10px 10px 4px; background: rgba(255,107,107,.06); }
+.rc-flags li.is-watch { border-left-color: var(--rc-mid, #e3b341); background: rgba(227,179,65,.06); }
 .rc-flags b { color: #ffb0b0; font: 700 .82rem var(--font-ui, system-ui); }
 .rc-flags p { margin: .15rem 0 0; color: #b9c2cc; font-size: .78rem; }
 .rc-peers { overflow-x: auto; }

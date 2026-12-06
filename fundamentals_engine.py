@@ -802,6 +802,19 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
                   cash_and_st_investments=liquid, short_term_debt=std,
                   total_debt=td, goodwill=gw, intangible_assets=ia,
                   retained_earnings=re)
+    # Bank lines, for the lender report card: net interest income, operating
+    # costs, credit-loss provisions, net charge-offs and deposits. Absent for
+    # everyone else, which leaves those checks out rather than failed.
+    result.update(
+        net_interest_income=_on_timeline(["InterestIncomeExpenseNet", "InterestIncomeExpenseOperatingNet"], _timeline),
+        noninterest_expense=_on_timeline(["NoninterestExpense"], _timeline),
+        credit_provision=_on_timeline(["ProvisionForLoanLeaseAndOtherLosses", "ProvisionForLoanAndLeaseLosses",
+                                       "ProvisionForCreditLossesNet", "FinancingReceivableCreditLossExpenseReversal",
+                                       "ProvisionForLoanLossesExpensed"], _timeline),
+        net_charge_offs=_on_timeline(["FinancingReceivableAllowanceForCreditLossesWriteOffsNetOfRecoveries",
+                                      "AllowanceForLoanAndLeaseLossesWriteOffsNet"], _timeline),
+        deposits=_on_timeline(["Deposits"], _timeline),
+    )
     if not _has_values(ta) and not _has_values(eq):
         missing.append("balance_sheet")
 
@@ -3021,6 +3034,11 @@ def score_fundamentals(raw: dict) -> dict:
                                   else None),
                 "roic_num": rc,
                 "equity_num": v(raw_data.get("total_equity"), i),
+                "net_interest_income_num": v(raw_data.get("net_interest_income"), i),
+                "noninterest_expense_num": v(raw_data.get("noninterest_expense"), i),
+                "credit_provision_num": v(raw_data.get("credit_provision"), i),
+                "net_charge_offs_num": v(raw_data.get("net_charge_offs"), i),
+                "deposits_num": v(raw_data.get("deposits"), i),
                 "assets_num": v(raw_data.get("total_assets"), i),
                 "diluted_shares_num": v(raw_data.get("diluted_shares"), i),
             })
@@ -3150,7 +3168,7 @@ def score_fundamentals(raw: dict) -> dict:
 # streak, the ROE line, split handling - shipped and deployed correctly and then
 # appeared not to work, because the page kept serving a scorecard computed by the
 # previous code. Hours went into re-diagnosing bugs that were already fixed.
-SCORECARD_VERSION = "2026-12-06.3"   # + equity/assets/shares per year, income tax, single receivables concept, IFRS shares, bank revenue
+SCORECARD_VERSION = "2026-12-06.4"   # + equity/assets/shares per year, income tax, single receivables concept, IFRS shares, bank revenue
 
 # The unit buckets in EDGAR are keyed by currency. Everything read only "USD",
 # so a filer that reports in its own currency lost every figure with no USD

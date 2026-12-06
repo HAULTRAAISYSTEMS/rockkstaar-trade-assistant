@@ -299,3 +299,36 @@ def test_one_unusual_year_does_not_sink_bank_net_margin():
     for h, m in zip(d["history"], (0.397, 0.293, 0.31, 0.33, 0.313)):   # JPM-like 2021 spike
         h["net_margin_num"] = m
     assert {x["key"]: x for x in rc.build(d)["checks"]}["margins"]["points"] == 1
+
+
+def _bank_with_lines(provision=(0.06, 0.05, 0.06, 0.055, 0.06), deposits_last=2.5e12):
+    d = _bank_like()
+    for i, h in enumerate(d["history"]):
+        rev = h["net_income_num"] / 0.33
+        h.update(revenue_num=rev, noninterest_expense_num=rev * (0.56 - 0.005 * i),
+                 credit_provision_num=rev * provision[i], net_interest_income_num=h["assets_num"] * 0.026,
+                 deposits_num=2.4e12 if i < 4 else deposits_last, net_charge_offs_num=-8e9)
+    return d
+
+
+def test_bank_gets_efficiency_credit_nim_and_deposit_checks():
+    c = rc.build(_bank_with_lines())
+    chk = {x["key"]: x for x in c["checks"]}
+    for k in ("efficiency", "credit", "nim", "deposits"):
+        assert chk[k]["available"] and chk[k]["points"] == 2, k
+    assert "charge-offs" in chk["credit"]["text"]
+    assert c["grade"]["of"] == 10
+
+
+def test_jumping_credit_costs_and_deposit_flight_are_caught():
+    c = rc.build(_bank_with_lines(provision=(0.06, 0.05, 0.06, 0.055, 0.12), deposits_last=2.0e12))
+    chk = {x["key"]: x for x in c["checks"]}
+    assert chk["credit"]["points"] == 0 and chk["deposits"]["points"] == 0
+
+
+def test_net_cash_debt_flag_is_softened():
+    d = {"business_history": _bh([2022, 2023, 2024, 2025], [280e9, 307e9, 350e9, 403e9], ni=[60e9, 74e9, 100e9, 132e9],
+                                  debt=[15e9, 14e9, 20e9, 49e9]),
+         "history": [], "capital": {"debt": 49.1e9, "cash": 126.8e9}}
+    f = [x for x in rc.build(d)["flags"] if x["key"] == "debt"][0]
+    assert f["severity"] == "watch" and "net cash" in f["text"]

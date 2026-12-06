@@ -247,15 +247,25 @@ def cycle_peak(history: list[dict]) -> dict | None:
 NORMAL_TAX_RATE = 0.21
 
 
-def tax_normalized(pretax_margin, net_margin) -> float | None:
-    """Factor that turns reported net income into pretax income taxed at a
-    normal rate, when net margin runs well above pretax margin (a tax
-    benefit). None when there is nothing to correct."""
+def tax_normalized(pretax_margin, net_margin, operating_margin=None) -> float | None:
+    """Factor that turns reported net income into core profit, or None.
+
+    Two one-offs sit below the operating line and get capitalized as if
+    they'll repeat:
+      • a tax benefit — net margin above pretax margin (GEV, Q4 2025);
+      • investment gains — pretax margin well above operating margin
+        (Alphabet 2026: a $112B quarter from marking up SpaceX).
+    Core profit = the smaller of pretax and operating profit, taxed at 21%."""
     if not all(isinstance(x, (int, float)) for x in (pretax_margin, net_margin)):
         return None
-    if pretax_margin <= 0 or net_margin <= 0 or net_margin <= pretax_margin * 1.05:
+    gains = (isinstance(operating_margin, (int, float)) and operating_margin > 0
+             and pretax_margin > operating_margin * 1.15 and pretax_margin - operating_margin > 3)
+    base = operating_margin if gains else pretax_margin
+    if base <= 0 or net_margin <= 0:
         return None
-    return pretax_margin * (1 - NORMAL_TAX_RATE) / net_margin
+    if not gains and net_margin <= pretax_margin * 1.05:
+        return None
+    return base * (1 - NORMAL_TAX_RATE) / net_margin
 
 
 def _ttm_values(ticker: str) -> dict:
@@ -285,7 +295,8 @@ def _ttm_values(ticker: str) -> dict:
         out["revenue_growth"] = rg / 100.0          # Finnhub: percent
     if cap_m and pe:
         out["net_income"] = cap_m * 1e6 / pe
-        adj = tax_normalized(raw.get("pretaxMarginTTM"), raw.get("netProfitMarginTTM"))
+        adj = tax_normalized(raw.get("pretaxMarginTTM"), raw.get("netProfitMarginTTM"),
+                             raw.get("operatingMarginTTM"))
         if adj:
             # A one-time tax benefit (GEV: $2.9B valuation-allowance release in
             # Q4 2025) roughly doubled trailing profit. Value the stock on
@@ -403,7 +414,7 @@ def build_targets(data: dict, ticker: str, basis: str = "auto") -> dict:
                             or (basis_key == "fcf" and bool(ttm.get("fcf"))))
     basis = basis_label + (", last 12 months" if uses_ttm else "")
     if tax_adj and basis_key == "earnings" and uses_ttm:
-        basis += " (one-time tax benefit removed)"
+        basis += " (one-time items removed)"
     ni_check = _earnings_power(history, g0)
     fcf_check = _fcf_power(history, g0) or (ttm.get("fcf") if g0 >= 0 else None)
     basis_options = [k for k, ok in (("earnings", ni_check[1] == "net income" or bool(g0 >= 0 and ttm.get("net_income"))),
@@ -516,8 +527,8 @@ def build_targets(data: dict, ticker: str, basis: str = "auto") -> dict:
                  + (f" Last-12-month free cash flow is {surge:.1f}× the last fiscal year — likely customer "
                     "deposits or other working-capital swings — so it was not used as earning power."
                     if surge else "")
-                 + (" Last-12-month profit includes a one-time tax benefit; it was valued on pretax profit "
-                    f"taxed at {NORMAL_TAX_RATE:.0%}." if tax_adj else "")),
+                 + (" Last-12-month profit includes one-time items (a tax benefit or investment gains); "
+                    f"it was valued on core profit taxed at {NORMAL_TAX_RATE:.0%}." if tax_adj else "")),
     }
 
 
