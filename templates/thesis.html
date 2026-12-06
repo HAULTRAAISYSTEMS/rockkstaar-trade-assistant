@@ -167,7 +167,13 @@
         <a class="{{ 'is-on' if t.basis_key == key else '' }}" href="{{ url_for('thesis_view', ticker=thesis.ticker, basis=key) }}">{{ label }}</a>{% endif %}{% endfor %}
       </div>
     </div>
+    {% if v.anchor %}
+    <p class="vz-explain">These zones are <b>{{ thesis.ticker }} against its own history</b>: where its {{ v.anchor.label }} has been cheap, usual and rich over the last {{ v.anchor.years }} years, at today's {{ t.basis }}.{% if v.range %} It has traded between <b>{{ v.range.low_fmt }}</b> and <b>{{ v.range.high_fmt }}</b> over the last 52 weeks.{% endif %}</p>
+    <div class="vz-anchor"><p><b>Why not the value model?</b> {{ v.anchor.note }}</p>
+      <p class="vz-anchor__model">Value model on {{ t.basis }}: base <b>{{ v.anchor.model_base_fmt }}</b>, bull {{ t.bull_fmt }}. Today's price needs {{ v.implied_growth_fmt }} growth a year under that model — see "What today's price assumes".</p></div>
+    {% else %}
     <p class="vz-explain">These are <b>estimated values</b>, not prices {{ thesis.ticker }} has traded at: what the model thinks it's worth, split into buy and wait zones.{% if v.range %} It has actually traded between <b>{{ v.range.low_fmt }}</b> and <b>{{ v.range.high_fmt }}</b> over the last 52 weeks.{% endif %}</p>
+    {% endif %}
     {% if v.cautions %}<div class="vz-cautions">{% for c in v.cautions %}<p><b>⚠ Model caution</b> {{ c.text }}</p>{% endfor %}</div>{% endif %}
     <div class="vz-grid">
       <ol class="vz-ladder">

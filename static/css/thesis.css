@@ -245,6 +245,8 @@
 .vz-cautions{display:grid;gap:6px;margin:0 0 14px}
 .vz-cautions p{margin:0;padding:10px 14px;border-left:3px solid #f3c95a;border-radius:0;background:rgba(243,201,90,.07);color:#e6dcc0;font:500 12.5px/1.55 var(--font-ui)}
 .vz-cautions b{color:#f3c95a;margin-right:4px}
+.vz-anchor{display:grid;gap:6px;margin:0 0 14px;padding:12px 14px;border-left:3px solid #39c6ff;background:rgba(57,198,255,.07);color:#d6e6f5;font:500 12.5px/1.55 var(--font-ui)}
+.vz-anchor p{margin:0}.vz-anchor b{color:#8fdcff}.vz-anchor__model{color:#a9bdd3}
 .vz-marks{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .vz-marks .vz-here{margin-top:0}
 .vz-mark{display:inline-block;padding:3px 9px;border-radius:99px;border:1px dashed rgba(255,255,255,.28);color:#cfd5db;font:700 10px var(--font-mono);letter-spacing:.03em}
