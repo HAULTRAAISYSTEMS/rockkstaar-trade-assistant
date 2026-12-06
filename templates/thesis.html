@@ -67,6 +67,8 @@
     </div>
   </section>
 
+  {% if bp and bp.available %}{% include "_buy_price.html" %}{% endif %}
+
   {% set pm = v.map %}
   {% if pm.available %}
   <section class="th-section vz-entry wa-card">
