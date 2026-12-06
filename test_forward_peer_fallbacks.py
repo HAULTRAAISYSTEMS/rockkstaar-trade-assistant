@@ -37,6 +37,10 @@ def test_fmp_failure_falls_back_to_yahoo(monkeypatch):
     import quarter_fmp
     bp._EST.clear()
     monkeypatch.setattr(quarter_fmp, "_get_detail", lambda *a: (None, "your FMP plan does not include this data"))
+    # Never the network in a test: CI can reach Nasdaq, the sandbox can't.
+    monkeypatch.setattr(bp, "nasdaq_estimates", lambda t: {"reason": "HTTP 403"})
+    monkeypatch.setattr(bp, "_store_put", lambda k, v: None)
+    monkeypatch.setitem(bp._SKIP, "yahoo", 0.0)
     monkeypatch.setattr(bp, "yahoo_estimates", lambda t, fy_end=None: {"rows": [{"date": "2027-01-31", "epsAvg": 1.0}], "source": "Yahoo consensus"})
     assert bp.fetch_estimates("ADSK")["source"] == "Yahoo consensus"
     bp._EST.clear()

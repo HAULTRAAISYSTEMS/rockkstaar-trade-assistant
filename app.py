@@ -12581,6 +12581,12 @@ def _value_zones_cached(ticker: str, start: bool = True) -> dict | None:
 
 _THESIS_PEERS: dict = {}
 _THESIS_PEERS_TTL = 24 * 3600
+_BP_PEERS: dict = {}            # finished peer comparisons, so a late answer serves the next visit
+_BP_PEERS_TTL = 6 * 3600
+_BP_WAIT_S = 6.0                # the card answers within this; the rest fills in on the next poll
+from concurrent.futures import ThreadPoolExecutor as _BPExecutor
+_BP_POOL = _BPExecutor(max_workers=8, thread_name_prefix="buy-price")
+_BP_INFLIGHT: dict = {}
 
 
 @app.route("/api/thesis/peers/<ticker>")
@@ -12806,7 +12812,6 @@ def api_thesis_buy_price(ticker):
     if basis not in ("auto", "earnings", "fcf"):
         basis = "auto"
     try:
-        from concurrent.futures import ThreadPoolExecutor
         import buy_price
         from fundamentals_engine import get_fundamentals
         from thesis import build_thesis, fetch_peers, peer_comparison
@@ -12820,6 +12825,9 @@ def api_thesis_buy_price(ticker):
         pe = ((data.get("valuation") or {}).get("pe"))
 
         def peers_job():
+            done = _BP_PEERS.get(ticker)
+            if done and _time.time() - done[0] < (_BP_PEERS_TTL if done[1].get("available") else 300):
+                return done[1]
             hit = _THESIS_PEERS.get(ticker)
             if hit and _time.time() - hit[0] < _THESIS_PEERS_TTL:
                 plist = hit[1]
@@ -12831,23 +12839,56 @@ def api_thesis_buy_price(ticker):
                 # "Vs. peers" for the whole TTL.
                 if plist:
                     _THESIS_PEERS[ticker] = (_time.time(), plist)
-            return peer_comparison(ticker, price, pe if isinstance(pe, (int, float)) else None,
-                                   t.get("growth"), peers=plist)
+            out = peer_comparison(ticker, price, pe if isinstance(pe, (int, float)) else None,
+                                  t.get("growth"), peers=plist)
+            if len(_BP_PEERS) > 300:
+                _BP_PEERS.clear()
+            _BP_PEERS[ticker] = (_time.time(), out)
+            return out
 
-        with ThreadPoolExecutor(max_workers=3) as ex:
-            _fy_end = next((h.get("period_end") for h in (data.get("history") or []) if h.get("period_end")), None)
-            f_est = ex.submit(buy_price.fetch_estimates, ticker, _fy_end)
-            f_peer = ex.submit(peers_job)
-            f_gate = ex.submit(buy_price.current_gate)
-            est = _safe_result(f_est, {"reason": "estimates timed out"})
-            peers = _safe_result(f_peer, {"available": False})
-            gate = _safe_result(f_gate, {"available": False, "env": None, "text": "Market data unavailable right now."})
+        _fy_end = next((h.get("period_end") for h in (data.get("history") or []) if h.get("period_end")), None)
+        # Answer with whatever is ready inside a few seconds. The slower inputs
+        # keep running and land in their caches; the page asks again and
+        # fills in. Waiting on every provider left the card on "Loading" for
+        # as long as the slowest one took (and the pool's exit waited too).
+        def job(key, fn, *args):
+            # One fetch per input at a time: the page's follow-up polls join
+            # the run already under way instead of starting another.
+            # A run that finished in the last minute is the answer itself.
+            k = (key, ticker)
+            hit = _BP_INFLIGHT.get(k)
+            if hit and (not hit[1].done() or _time.time() - hit[0] < 60):
+                return hit[1]
+            f = _BP_POOL.submit(fn, *args)
+            _BP_INFLIGHT[k] = (_time.time(), f)
+            if len(_BP_INFLIGHT) > 500:
+                for kk in [kk for kk, v in _BP_INFLIGHT.items() if v[1].done()]:
+                    _BP_INFLIGHT.pop(kk, None)
+            return f
+        jobs = {"est": job("est", buy_price.fetch_estimates, ticker, _fy_end),
+                "peers": job("peers", peers_job), "gate": job("gate", buy_price.current_gate)}
+        from concurrent.futures import wait as _wait
+        _wait(list(jobs.values()), timeout=_BP_WAIT_S)
+
+        def ready(key, default):
+            f = jobs[key]
+            if not f.done():
+                return None
+            try:
+                return f.result()
+            except Exception as exc:
+                logger.info("buy price input %s unavailable: %s", key, exc)
+                return default
+        est = ready("est", {"reason": "estimates unavailable"})
+        peers = ready("peers", {"available": False})
+        gate = ready("gate", {"available": False, "env": None, "text": "Market data unavailable right now."})
         bp = buy_price.build(th_out, data, bars, ath, estimates=est, peers=peers, gate=gate)
         if not bp.get("available"):
             return jsonify({"ok": False, "error": bp.get("reason") or "unavailable"})
         html = render_template("_buy_price.html", bp=bp, bp_basis=basis)
         return jsonify({"ok": True, "ticker": ticker, "html": html,
-                        "answer": bp["answer"], "met": bp["met"]})
+                        "answer": bp["answer"], "met": bp["met"],
+                        "partial": any(x is None for x in (est, peers, gate))})
     except Exception as exc:
         logger.exception("buy price api failed for %s", ticker)
         return jsonify({"ok": False, "error": str(exc)}), 500
