@@ -13412,6 +13412,43 @@ def api_quarter_pe_range(ticker):
     return jsonify(dict(result, ticker=ticker))
 
 
+@app.route("/api/quarter/forward-growth/<ticker>")
+def api_quarter_forward_growth(ticker):
+    """Analysts' expected EPS growth, for a forward PEG when the trailing one
+    can't be computed (EPS fell, or under two years of quarters). Uses the
+    app's existing FMP key via buy_price.fetch_estimates (cached 12 h)."""
+    ticker = _valid_ticker(ticker)
+    if not ticker:
+        return jsonify({"available": False, "error": "Invalid ticker"}), 400
+    import buy_price
+    return jsonify(dict(forward_growth(buy_price.fetch_estimates(ticker)), ticker=ticker))
+
+
+def forward_growth(est: dict, now=None) -> dict:
+    """{available, fy1, fy2, growth, years} from FMP analyst estimates.
+
+    Growth is next fiscal year's EPS over this one's; when a third year is
+    estimated, the two-year rate is used instead so one lumpy year counts less.
+    """
+    import buy_price
+    if not est or est.get("reason"):
+        return {"available": False, "reason": (est or {}).get("reason") or "no estimates"}
+    now = now or datetime.now(timezone.utc)
+    rows = [r for r in buy_price.parse_estimates(est.get("rows")) if r["date"] > now]
+    if len(rows) < 2:
+        return {"available": False, "reason": "estimates don't reach two fiscal years ahead"}
+    fy1, fy2 = rows[0], rows[1]
+    if fy1["eps"] <= 0 or fy2["eps"] <= 0:
+        return {"available": False, "reason": "analysts expect a loss"}
+    years, end = 1, fy2
+    if len(rows) >= 3 and rows[2]["eps"] > 0:
+        years, end = 2, rows[2]
+    growth = (end["eps"] / fy1["eps"]) ** (1 / years) - 1
+    pick = lambda r: {"year": r["year"], "eps": r["eps"], "analysts": r.get("analysts")}
+    return {"available": True, "fy1": pick(fy1), "fy2": pick(fy2), "to": pick(end),
+            "growth": growth, "years": years}
+
+
 @app.route("/api/quarter/brief", methods=["POST"])
 def api_quarter_brief():
     """Why one check flagged, from the filing and nothing else.
