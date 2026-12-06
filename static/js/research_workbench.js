@@ -146,6 +146,7 @@ function labJump(wanted){
  const run=++jumpRun;
  const selected=document.querySelector(`[data-tab="${TABS.includes(wanted)?wanted:'brief'}"]`);if(selected)selected.click();
  if(!JUMP[wanted])return;
+ history.replaceState(null,'','#'+wanted);   // the tab click wrote #brief; keep the deep link so refresh returns here
  let tries=0;const go=()=>{if(run!==jumpRun)return;const el=document.getElementById(JUMP[wanted]);const ready=el&&(wanted!=='shares'||el.offsetHeight)&&(wanted!=='report-card'&&wanted!=='peers'||el.querySelector('.rc-card'));if(ready){if(wanted==='history'){const d=el.closest('details');if(d)d.open=true;const h=el.querySelector('details[data-business-section=history]');if(h)h.open=true;}el.scrollIntoView({behavior:'smooth',block:'start'});}else if(++tries<40)setTimeout(go,500);};setTimeout(go,150);
 }
 root.labJump=labJump;
