@@ -446,10 +446,10 @@ ZONE_META = {
 }
 
 
-def zone_for(price: float | None, base: float, bull: float) -> str | None:
+def zone_for(price: float | None, base: float, bull: float, load_top: float | None = None) -> str | None:
     if not price or not base or base <= 0:
         return None
-    if price <= base * (1 - MARGIN_OF_SAFETY):
+    if price <= (load_top if load_top else base * (1 - MARGIN_OF_SAFETY)):
         return "load"
     if price <= base:
         return "accumulate"
@@ -458,18 +458,20 @@ def zone_for(price: float | None, base: float, bull: float) -> str | None:
     return "pricey"
 
 
-def build_zones(price: float | None, base: float, bull: float) -> dict:
+def build_zones(price: float | None, base: float, bull: float, load_top: float | None = None,
+                meta: dict | None = None) -> dict:
     """The four zones in dollars, today's zone, and how far to the next buy zone."""
-    load_top = base * (1 - MARGIN_OF_SAFETY)
-    current = zone_for(price, base, bull)
+    load_top = load_top if load_top else base * (1 - MARGIN_OF_SAFETY)
+    current = zone_for(price, base, bull, load_top)
+    meta = meta or ZONE_META
     rows = [
-        dict(ZONE_META["pricey"], key="pricey", lo=bull, hi=None,
+        dict(meta["pricey"], key="pricey", lo=bull, hi=None,
              range_fmt=f"Above {_fmt_price(bull)}"),
-        dict(ZONE_META["fair"], key="fair", lo=base, hi=bull,
+        dict(meta["fair"], key="fair", lo=base, hi=bull,
              range_fmt=f"{_fmt_price(base)} – {_fmt_price(bull)}"),
-        dict(ZONE_META["accumulate"], key="accumulate", lo=load_top, hi=base,
+        dict(meta["accumulate"], key="accumulate", lo=load_top, hi=base,
              range_fmt=f"{_fmt_price(load_top)} – {_fmt_price(base)}"),
-        dict(ZONE_META["load"], key="load", lo=None, hi=load_top,
+        dict(meta["load"], key="load", lo=None, hi=load_top,
              range_fmt=f"Under {_fmt_price(load_top)}"),
     ]
     for r in rows:
@@ -478,7 +480,7 @@ def build_zones(price: float | None, base: float, bull: float) -> dict:
     if price and current in ("fair", "pricey"):
         to_buy = {"price": base, "price_fmt": _fmt_price(base),
                   "pct": base / price - 1, "pct_fmt": f"{(base / price - 1) * 100:.0f}%"}
-    return {"current": current, "meta": ZONE_META.get(current) if current else None,
+    return {"current": current, "meta": meta.get(current) if current else None,
             "rows": rows, "load_top": load_top, "accum_top": base, "bull": bull,
             "to_buy_zone": to_buy}
 
@@ -511,9 +513,9 @@ def implied_growth(price: float | None, power: float | None, shares: float | Non
     return (lo + hi) / 2
 
 
-def buy_plan(base: float) -> list[dict]:
+def buy_plan(base: float, load_top: float | None = None) -> list[dict]:
     """A three-step ladder through the buy zones: 25% / 25% / 50%."""
-    load_top = base * (1 - MARGIN_OF_SAFETY)
+    load_top = load_top if load_top else base * (1 - MARGIN_OF_SAFETY)
     steps = [("Starter", 0.25, base), ("Add", 0.25, (base + load_top) / 2),
              ("Load the boat", 0.50, load_top)]
     return [{"label": label, "weight": w, "weight_pct": f"{w * 100:.0f}%",
@@ -606,7 +608,68 @@ def multiple_history(data: dict, bars: dict | None, basis_key: str = "earnings")
             "low": lo, "high": hi,
             "price_at_median": at_median, "price_at_median_fmt": _fmt_price(at_median),
             "spark": spark, "spark_min": min(spark), "spark_max": max(spark),
-            "years": round(len(series) / 252, 1), "read": read}
+            "series": vals, "years": round(len(series) / 252, 1), "read": read}
+
+
+# --- When the cash model can't explain the stock at all ---------------------
+#
+# The model above prices a business on today's earnings (or cash) at a
+# growth-scaled multiple capped at 32x. That is a sound value-investor yardstick
+# and the right one for most companies. For a company the market prices on a
+# distant future (Tesla at ~380x free cash flow) it lands far below every price
+# the stock has traded at for years: a "buy at $42" ladder for a $405 stock is
+# true to the arithmetic and useless as a plan.
+#
+# So when the model's base value sits under half the 52-week low, the ladder is
+# anchored on the company's OWN valuation history instead: buy where it has been
+# cheap for itself, load the boat where it has rarely been, pricey where it has
+# rarely been dearer. The page says so plainly and keeps the model's number as a
+# warning. Nothing here makes such a stock "cheap"; it says when it is cheap by
+# its own standards.
+
+HISTORY_SWITCH = 0.5          # model base under half the 52-week low → history anchor
+HISTORY_PCT = {"load": 0.15, "accum": 0.50, "bull": 0.85}
+
+HISTORY_ZONE_META = {
+    "load":       {"label": "Load the boat", "short": "LOAD", "tone": "load",
+                   "action": "As cheap as it has been on 15% of days in its own history. Buy with size."},
+    "accumulate": {"label": "Accumulate", "short": "ACCUM", "tone": "accum",
+                   "action": "Cheaper than its usual (median) valuation. Start or add to a position."},
+    "fair":       {"label": "Fair", "short": "FAIR", "tone": "fair",
+                   "action": "Between its usual valuation and its rich end. Hold; add only on strong setups."},
+    "pricey":     {"label": "Pricey", "short": "PRICEY", "tone": "pricey",
+                   "action": "Dearer than 85% of its own history. Wait for a pullback."},
+}
+
+
+def _quantile(vals: list[float], q: float) -> float:
+    vals = sorted(vals)
+    i = max(0, min(len(vals) - 1, int(round(q * (len(vals) - 1)))))
+    return vals[i]
+
+
+def history_anchor(targets: dict, hist: dict | None, rng: dict | None, price: float | None) -> dict | None:
+    """History-anchored levels when the cash model is far below every recent
+    price, else None. Needs at least two years of the company's own multiple."""
+    if not (targets.get("available") and hist and hist.get("available") and rng and price):
+        return None
+    if targets["base"] >= rng["low"] * HISTORY_SWITCH or (hist.get("years") or 0) < 2:
+        return None
+    series = hist.get("series") or []
+    today = hist.get("today")
+    if len(series) < 250 or not today:
+        return None
+    at = lambda m: price * m / today                       # price at that multiple, today's earnings
+    load, accum, bull = (at(_quantile(series, HISTORY_PCT[k])) for k in ("load", "accum", "bull"))
+    if not (0 < load < accum < bull):
+        return None
+    return {"method": "history", "load_top": load, "accum_top": accum, "bull": bull,
+            "label": hist["label"], "years": hist["years"],
+            "model_base": targets["base"], "model_base_fmt": _fmt_price(targets["base"]),
+            "note": (f"The cash-flow model values this company at about {_fmt_price(targets['base'])} a share, "
+                     f"less than half of anything it has traded at in a year — the market prices it on growth "
+                     f"far beyond today's {targets['basis']}. So these zones use its own {hist['label']} history "
+                     f"over {hist['years']} years: cheap or dear by its own standards, not by the model's.")}
 
 
 # --- Timing: is the daily chart turning up? ---------------------------------
@@ -664,19 +727,25 @@ def zone_summary(data: dict, ticker: str, bars: dict | None = None) -> dict:
     t = build_targets(data, ticker)
     if not t.get("available") or not t.get("price"):
         return {"available": False, "ticker": ticker}
-    z = build_zones(t["price"], t["base"], t["bull"])
+    anchor = history_anchor(t, multiple_history(data, bars, t["basis_key"]) if bars else None,
+                            trading_range(bars), t["price"])
+    base, bull, load_top = ((anchor["accum_top"], anchor["bull"], anchor["load_top"]) if anchor
+                            else (t["base"], t["bull"], None))
+    z = build_zones(t["price"], base, bull, load_top)
     trend = trend_check(bars) if bars else {"available": False}
     sig = load_signal(z["current"], trend) if bars else None
     return {"available": True, "ticker": ticker, "price": t["price"],
             "zone": z["current"], "zone_label": ZONE_META[z["current"]]["label"],
-            "load_top": round(z["load_top"], 2), "accum_top": round(t["base"], 2),
-            "bull": round(t["bull"], 2), "bear": round(t["bear"], 2),
-            "basis": t["basis"], "signal": sig, "trend": trend if bars else None}
+            "load_top": round(z["load_top"], 2), "accum_top": round(base, 2),
+            "bull": round(bull, 2), "bear": round(t["bear"], 2),
+            "method": "history" if anchor else "model",
+            "basis": (f"own {anchor['label']} history ({anchor['years']} yrs)" if anchor else t["basis"]),
+            "signal": sig, "trend": trend if bars else None}
 
 
 def restate_zone(summary: dict, price: float) -> dict:
     """A cached zone summary re-read at a new price (levels unchanged)."""
-    zone = zone_for(price, summary["accum_top"], summary["bull"])
+    zone = zone_for(price, summary["accum_top"], summary["bull"], summary.get("load_top"))
     if zone is None:
         return summary
     out = dict(summary, price=price, zone=zone, zone_label=ZONE_META[zone]["label"])
@@ -713,11 +782,15 @@ def build_thesis(data: dict, ticker: str, basis: str = "auto", bars: dict | None
         targets = build_targets(data, ticker, basis=basis)
         value = {"available": False}
         if targets.get("available") and price:
-            zones = build_zones(price, targets["base"], targets["bull"])
+            rng = trading_range(bars)
+            hist = multiple_history(data, bars, targets["basis_key"])
+            anchor = history_anchor(targets, hist, rng, price)
+            z_base, z_bull, z_load = ((anchor["accum_top"], anchor["bull"], anchor["load_top"]) if anchor
+                                      else (targets["base"], targets["bull"], None))
+            zones = build_zones(price, z_base, z_bull, z_load, HISTORY_ZONE_META if anchor else None)
             ig = implied_growth(price, targets["power"], targets.get("shares"), targets["sales_based"],
                                 targets.get("share_drift"), targets.get("net_cash_ps") or 0.0)
             trend = trend_check(bars)
-            rng = trading_range(bars)
             for r in zones["rows"]:
                 lo, hi = r["lo"], r["hi"]
                 inside = lambda p: p is not None and (lo is None or p > lo) and (hi is None or p <= hi)
@@ -730,6 +803,7 @@ def build_thesis(data: dict, ticker: str, basis: str = "auto", bars: dict | None
                 "available": True,
                 "range": rng,
                 "cautions": model_cautions(_history_series(data), price, targets.get("shares")),
+                "anchor": anchor,
                 "zones": zones,
                 "implied_growth": ig,
                 "implied_growth_fmt": (f"{ig * 100:+.0f}%" if ig is not None else "—"),
@@ -738,16 +812,17 @@ def build_thesis(data: dict, ticker: str, basis: str = "auto", bars: dict | None
                                        else targets["growth_pct"]),
                 "growth_capped": (_revenue_cagr_raw(_history_series(data)) or 0) > _GROWTH_MAX,
                 "growth_gap": (ig - targets["growth"]) if ig is not None else None,
-                "plan": buy_plan(targets["base"]),
-                "history": multiple_history(data, bars, targets["basis_key"]),
+                "plan": buy_plan(z_base, z_load),
+                "history": hist,
                 "trend": trend,
                 "track": backtest(data, bars, targets.get("shares")),
                 "map": price_map(price, bars, ath_bars,
-                                 {"accum_top": targets["base"], "bull": targets["bull"]}),
+                                 {"accum_top": z_base, "bull": z_bull, "load_top": z_load}),
                 "signal": load_signal(zones["current"], trend),
                 "model": {"power": targets["power"], "shares": targets.get("shares"),
-                          "zone": zones["current"], "accum_top": targets["base"],
-                          "load_top": zones["load_top"], "bull": targets["bull"],
+                          "zone": zones["current"], "accum_top": z_base,
+                          "load_top": zones["load_top"], "bull": z_bull,
+                          "method": "history" if anchor else "model",
                           "growth": targets["growth"], "sales_based": targets["sales_based"],
                           "drift": targets.get("share_drift") or 0.0, "cash_ps": targets.get("net_cash_ps") or 0.0,
                           "pe": valuation.get("pe"),
@@ -1064,7 +1139,7 @@ def price_map(price: float | None, bars: dict | None, ath_bars: dict | None = No
     def zone_at(p):
         if not z.get("accum_top") or not z.get("bull"):
             return None
-        return zone_for(p, z["accum_top"], z["bull"])
+        return zone_for(p, z["accum_top"], z["bull"], z.get("load_top"))
 
     levels = []
 
