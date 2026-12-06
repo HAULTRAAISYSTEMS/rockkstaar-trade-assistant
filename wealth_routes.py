@@ -1592,7 +1592,24 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         unrealized = {"cost_basis": round(basis, 2), "market_value": round(basis + open_pnl, 2),
                       "dollars": round(open_pnl, 2),
                       "pct": round(open_pnl / basis * 100, 2)} if basis and open_pnl is not None else None
+        stored = [a for a in (data["sync"].get("as_of") or [])]
+        oldest = stored[0] if stored and data["sync"].get("stored") else None
+        stale_days = None
+        if oldest:
+            try:
+                stamp = datetime.fromisoformat(str(oldest).replace("Z", "+00:00"))
+                if stamp.tzinfo is None:
+                    stamp = stamp.replace(tzinfo=timezone.utc)
+                stale_days = (datetime.now(timezone.utc) - stamp).total_seconds() / 86400
+            except ValueError:
+                stale_days = None
         return jsonify({"ok": True, "empty": False, "source": source, "value": value, "cash": cash,
+                        "value_partial": s.get("value_partial"), "value_missing": s.get("value_missing") or [],
+                        "cash_partial": s.get("cash_partial"),
+                        # Schwab has not answered live since this snapshot: the app
+                        # cannot refresh it until the connection is renewed.
+                        "schwab_stale_days": round(stale_days, 1) if stale_days is not None else None,
+                        "schwab_reconnect_url": "/schwab/account" if stale_days and stale_days >= 1 else None,
                         "account_scope": scope, "schwab_sync": data["sync"],
                         "balance_source": balance_source_label(scope, data["sync"]),
                         "unrealized_total": unrealized,

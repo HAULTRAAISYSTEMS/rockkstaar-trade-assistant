@@ -731,6 +731,25 @@
       '<polyline points="' + pts.join(' ') + '" class="l ' + (up ? 'up' : 'dn') + '"/>';
   }
 
+  // Portfolio value / cash: the full total when every account is valued;
+  // otherwise what is known, labelled partial with the reason, never a bare dash.
+  function escTxt(x) { return String(x == null ? '' : x).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
+  function showValue(d, value) {
+    if (num(value)) { setTile('value', cents(value), null, null, null, 'MY-VALUE'); return; }
+    if (num(d.value_partial)) {
+      var why = (d.value_missing || [])[0] || 'one account could not be valued';
+      setTile('value', cents(d.value_partial), '<span class="cmd27-partial">Partial · ' + escTxt(why) + '</span>', null, null, 'MY-VALUE');
+      return;
+    }
+    setTile('value', '—', escTxt((d.value_missing || [])[0] || 'Balance unavailable'), null, null, 'MY-VALUE');
+  }
+  function showCash(d) {
+    var label = d.source === 'schwab' ? 'Cash &amp; sweep' : 'Cash balance';
+    if (num(d.cash)) setTile('cash', cents(d.cash), null, null, label);
+    else if (num(d.cash_partial)) setTile('cash', cents(d.cash_partial), '<span class="cmd27-partial">Partial · not every account reported cash</span>', null, label);
+    else setTile('cash', '—', 'Not in the latest Schwab data', null, label);
+  }
+
   function renderReturn(d) {
     var u = d && d.unrealized_total;
     var tile = strip && strip.querySelector('[data-m="return"]');
@@ -772,7 +791,7 @@
       mode === 'ext' ? ({ pre: 'Pre-market', post: 'After hours', overnight: '24H' }[session] || '24H') + ' <i class="cmd27-mdot is-ext" aria-hidden="true"></i>' :
       (d.day_label ? d.day_label + ' close' : 'Today');
     var tally = rows.length ? ' · <span class="cmd27-tally"><b class="is-up">▲' + up + '</b> <b class="is-down">▼' + dn + '</b></span>' : '';
-    setTile('value', cents(value), null, null, null, 'MY-VALUE');
+    showValue(d, value);
     setTile('day', cents(day, true), '<span>' + pct(dayPct) + '</span>' + tally + ' · Position move', day, lbl, 'MY-DAY');
     if (mode !== 'close') { pushSpark(day); }
     drawSpark();
@@ -835,14 +854,20 @@
         }
         source.textContent = label;
       }
-      setTile('cash', cents(d.cash), null, null, d.source === 'schwab' ? 'Cash &amp; sweep' : 'Cash balance');
+      showCash(d);
+      var rc = strip.querySelector('.cmd27-reconnect');
+      if (d.schwab_reconnect_url && source) {
+        if (!rc) { rc = document.createElement('a'); rc.className = 'cmd27-reconnect'; source.parentNode.insertBefore(rc, source.nextSibling); }
+        rc.href = d.schwab_reconnect_url;
+        rc.textContent = 'Schwab hasn\u2019t updated in ' + Math.round(d.schwab_stale_days) + ' days · Reconnect →';
+      } else if (rc) { rc.remove(); }
       strip.classList.remove('is-empty'); strip.querySelector('.cmd27-money__empty').hidden = true;
       M0 = d;
       M0.localScope = scopeKey;
       renderReturn(d, 'close');
       if (!(d.moves && d.moves.length)) {
         window.__cmd27Money = d.value;
-        setTile('value', cents(d.value), null, null);
+        showValue(d, d.value);
         setTile('day', d.priced ? cents(d.day_dollars, true) : '—', pct(d.day_pct) + ' · Position move', d.day_dollars,
           d.day_label ? d.day_label + ' close' : (d.session === 'regular' ? 'Today · live' : 'Today'));
         if (d.best) setTile('best', d.best.ticker, pct(d.best.pct) + ' · ' + money(d.best.dollars, true), d.best.pct);
