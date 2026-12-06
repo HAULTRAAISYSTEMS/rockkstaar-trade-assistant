@@ -230,7 +230,7 @@ def test_api_returns_rendered_card(monkeypatch):
     monkeypatch.setattr(th, "fetch_peers", lambda t: [])
     import fundamentals_engine as fe
     monkeypatch.setattr(fe, "get_fundamentals", lambda t, force_refresh=False: {"history": []})
-    monkeypatch.setattr(bp, "fetch_estimates", lambda t: {"reason": "your FMP plan does not include this data"})
+    monkeypatch.setattr(bp, "fetch_estimates", lambda t, *a: {"reason": "your FMP plan does not include this data"})
     monkeypatch.setattr(bp, "current_gate", lambda: {"available": False, "env": None, "text": "Market data unavailable right now."})
     client = legacy.app.test_client()
     with client.session_transaction() as s:

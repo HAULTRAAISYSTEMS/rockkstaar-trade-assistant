@@ -1145,25 +1145,51 @@ def fetch_peers(ticker: str, limit: int = 8) -> list[str]:
     """Finnhub's peer list (same industry), without the ticker itself."""
     import json
     import os
+    import time as _t
+    store = f"peers:{ticker}"
+
+    def saved() -> list[str]:
+        # An industry's peer list barely changes, so the last good answer is
+        # kept for 30 days: Finnhub's rate limit used to blank "Vs. peers"
+        # and the report card's peer table whenever it hit.
+        try:
+            from database import get_setting
+            raw = get_setting(store)
+            if raw:
+                d = json.loads(raw)
+                if _t.time() - float(d.get("t", 0)) < 30 * 86400:
+                    return list(d.get("v") or [])[:limit]
+        except Exception:
+            pass
+        return []
+
     key = os.environ.get("FINNHUB_API_KEY", "").strip()
     if not key:
-        return []
+        return saved()
     try:
         import intel_engine
         if intel_engine._fh_is_rate_limited():
-            return []
+            return saved()
         url = f"https://finnhub.io/api/v1/stock/peers?symbol={ticker}&grouping=industry&token={key}"
         with intel_engine._fh_urlopen(url, timeout=8) as resp:
             rows = json.loads(resp.read().decode() or "[]") or []
     except Exception as exc:
         logger.debug("peers unavailable for %s: %s", ticker, exc)
-        return []
+        return saved()
     out = []
     for p in rows if isinstance(rows, list) else []:
         p = str(p or "").upper().strip()
         if p and p != ticker and "." not in p and p not in out:
             out.append(p)
-    return out[:limit]
+    out = out[:limit]
+    if out:
+        try:
+            from database import set_setting
+            set_setting(store, json.dumps({"t": _t.time(), "v": out}))
+        except Exception:
+            pass
+        return out
+    return saved()
 
 
 def _median(vals: list[float]) -> float | None:
@@ -1224,9 +1250,10 @@ def yahoo_peer_metrics(symbol: str, info_fn=None) -> dict:
         out["pfcfShareTTM"] = cap / fcf
     if num("revenueGrowth") is not None:
         out["revenueGrowthTTMYoy"] = num("revenueGrowth") * 100
-    if len(_YAHOO_PEER) > 500:
-        _YAHOO_PEER.clear()
-    _YAHOO_PEER[symbol] = (_t.time(), out)
+    if out:                     # a rate-limited empty answer must not stick
+        if len(_YAHOO_PEER) > 500:
+            _YAHOO_PEER.clear()
+        _YAHOO_PEER[symbol] = (_t.time(), out)
     return out
 
 
