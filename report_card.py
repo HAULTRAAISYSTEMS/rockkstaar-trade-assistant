@@ -373,6 +373,8 @@ def quality(data: dict, ys: dict, debt_hint: dict | None = None) -> list[dict]:
     cap = data.get("capital") or {}
     debt, cash = _num(cap.get("debt")), _num(cap.get("cash"))
     debt_src = "latest balance sheet"
+    if cash is None and debt is None and debt_hint and _num(debt_hint.get("cash")) is not None:
+        cash = _num(debt_hint["cash"])
     if debt is None and cash is not None and debt_hint and _num(debt_hint.get("debt")) is not None:
         # Companies with little or no borrowing (GEV) often file no debt
         # concept at all, which left this check blank. Use the market-data
@@ -541,6 +543,13 @@ def peer_row(ticker: str, metric: dict) -> dict:
             v = v / 100.0
         row[key] = v
         row[key + "_fmt"] = ("—" if v is None else _pct(v, signed=False, digits=0) if kind == "pct" else f"{v:.2f}")
+    # Net margin far from operating margin means a one-time item below the
+    # operating line (LITE 2026: a $7.8B convertible-note charge turned a 28%
+    # operating margin into −176% net). Mark it so the row isn't read as the business.
+    op = metric.get("operatingMarginTTM")
+    if isinstance(op, (int, float)) and row.get("net") is not None and abs(row["net"] - op / 100.0) > 0.25:
+        row["net_fmt"] += " ⚠"
+        row["oneoff"] = f"Net margin {row['net_fmt'][:-2]} vs operating margin {op:.0f}% — a one-time item, not the business."
     return row
 
 
@@ -579,16 +588,31 @@ def _debt_hint(data: dict, peers: dict | None, metric: dict | None = None) -> di
     """Debt from the company's own market data (debt ÷ equity × book equity)
     when the filings carry no debt figure. Uses the company's own Finnhub
     metrics first, so it no longer depends on the peer table loading."""
-    eq = _num((data.get("capital") or {}).get("equity"))
     m = metric or {}
+    eq = _num((data.get("capital") or {}).get("equity"))
+    if eq is None:
+        # Cached fundamentals from before equity was stored, or a filer whose
+        # equity tag didn't load: book value per share × shares outstanding.
+        bvps = _num(m.get("bookValuePerShareQuarterly")) or _num(m.get("bookValuePerShareAnnual"))
+        sh = _num(((data.get("shares_outstanding") or {}).get("value")))
+        eq = bvps * sh if bvps and sh else None
     de = next((_num(m.get(k)) for k in ("totalDebt/totalEquityQuarterly", "totalDebt/totalEquityAnnual")
                if _num(m.get(k)) is not None), None)
     if de is None:
         rows = (peers or {}).get("rows") or []
         de = _num(rows[0].get("debt")) if rows else None      # row 0 is always the company itself
+    if de is not None and de == 0:
+        # Zero debt is zero debt, whatever the equity (ANET, UI).
+        return {"debt": 0.0, "source": "debt ÷ equity 0.00 (Finnhub)", "cash": _cash_hint(data, m)}
     if eq is None or eq <= 0 or de is None or de < 0:
         return None
-    return {"debt": de * eq, "source": "debt ÷ equity (Finnhub) × book equity (SEC)"}
+    return {"debt": de * eq, "source": "debt ÷ equity (Finnhub) × book equity", "cash": _cash_hint(data, m)}
+
+
+def _cash_hint(data: dict, m: dict) -> float | None:
+    cps = _num(m.get("cashPerSharePerShareQuarterly")) or _num(m.get("cashPerSharePerShareAnnual"))
+    sh = _num(((data.get("shares_outstanding") or {}).get("value")))
+    return cps * sh if cps and sh else None
 
 
 def build(data: dict, zone: dict | None = None, peers: dict | None = None, metric: dict | None = None) -> dict:

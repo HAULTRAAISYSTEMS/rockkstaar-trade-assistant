@@ -202,3 +202,22 @@ def test_tax_benefit_caveat_on_price():
          "tax_adjusted": True}
     c = rc.build(dict(_gev_like(), capital={"debt": 0.0, "cash": 1e9, "equity": 9e9}), zone=z)
     assert "tax benefit" in (c["quadrant"]["caveat"] or "")
+
+
+def test_zero_debt_needs_no_equity():
+    d = dict(_gev_like(), capital={"debt": None, "cash": 10.7e9})
+    c = rc.build(d, metric={"totalDebt/totalEquityQuarterly": 0.0})
+    chk = {x["key"]: x for x in c["checks"]}["debt"]
+    assert chk["points"] == 2 and chk["value"] == "net cash"
+
+
+def test_equity_falls_back_to_book_value_per_share():
+    d = dict(_gev_like(), capital={"debt": None, "cash": 8.8e9}, shares_outstanding={"value": 270e6})
+    c = rc.build(d, metric={"totalDebt/totalEquityQuarterly": 0.25, "bookValuePerShareQuarterly": 33.0})
+    assert {x["key"]: x for x in c["checks"]}["debt"]["available"]
+
+
+def test_peer_net_margin_distorted_by_one_off_is_marked():
+    r = rc.peer_row("LITE", {"netProfitMarginTTM": -176, "operatingMarginTTM": 28, "roicTTM": -116})
+    assert r["net_fmt"].endswith("⚠") and "one-time" in r["oneoff"]
+    assert "oneoff" not in rc.peer_row("ANET", {"netProfitMarginTTM": 40, "operatingMarginTTM": 45})

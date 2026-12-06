@@ -93,7 +93,7 @@
     if (!p) return `<p class="rc-muted">Loading industry peers…</p>`;
     if (!p.available) return `<p class="rc-muted">${esc(p.text)}</p>`;
     return `<div class="rc-peers" role="region" aria-label="Peer comparison" tabindex="0"><table><thead><tr><th>Company</th>${p.fields.map(f => `<th>${esc(f.label)}</th>`).join('')}</tr></thead><tbody>` +
-      p.rows.map((r, i) => `<tr class="${i ? '' : 'is-self'}"><th>${esc(r.ticker)}</th>${p.fields.map(f => `<td>${esc(r[f.key + '_fmt'])}</td>`).join('')}</tr>`).join('') +
+      p.rows.map((r, i) => `<tr class="${i ? '' : 'is-self'}"><th>${esc(r.ticker)}</th>${p.fields.map(f => `<td${f.key === 'net' && r.oneoff ? ` title="${esc(r.oneoff)}"` : ''}>${esc(r[f.key + '_fmt'])}</td>`).join('')}</tr>`).join('') +
       `</tbody>${Object.keys(p.ranks).length ? `<tfoot><tr><th>Rank</th>${p.fields.map(f => `<td>${esc(p.ranks[f.key] || '')}</td>`).join('')}</tr></tfoot>` : ''}</table></div>
       <small>${esc(p.source)} · rank 1 = best (lowest for debt)${p.note ? ' · ' + esc(p.note) : ''}</small>`;
   }
