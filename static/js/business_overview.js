@@ -2,7 +2,7 @@
   const decimal = new Intl.NumberFormat('en-US', {maximumFractionDigits: 2});
   const compact = new Intl.NumberFormat('en-US', {notation: 'compact', maximumFractionDigits: 2});
   const percent = new Intl.NumberFormat('en-US', {style: 'percent', maximumFractionDigits: 1});
-  const format = (value, formatter) => Number.isFinite(value) ? formatter.format(value) : '—';
+  const format = (value, formatter) => Number.isFinite(value) ? formatter.format(Math.abs(value) < 1e-9 ? 0 : value).replace(/^-0(\.0+)?(%?)$/, '0$1$2') : '—';
 
   window.renderBusinessOverview = (root, {description, history, notes}, mcffLink) => {
     const previousLimit = root.querySelector('select')?.value || '10';
@@ -37,14 +37,15 @@
 
     const progress = element('article', null, questions);
     element('h3', 'Is the business getting better?', progress);
-    const latest = rows[0];
+    const fiscalRows = rows.filter(r => !r.ttm);
+    const latest = fiscalRows[0];
     if (latest?.change) {
       const summary = element('ul', null, progress);
       ['Revenue', 'Cash flow margin', 'Cash flow per share'].forEach((label, index) => {
         const [key] = fields[index];
         const value = latest.change[key];
         const movement = value == null ? 'comparison unavailable' : value > 0 ? 'improved' : value < 0 ? 'declined' : 'flat';
-        const prior = rows[1][key];
+        const prior = fiscalRows[1][key];
         let detail = '';
         if (value != null) {
           if (key === 'margin') detail = ' · ' + (value * 100).toFixed(1) + ' pp';
@@ -53,7 +54,7 @@
         }
         element('li', label + ' ' + movement + detail, summary);
       });
-      element('small', rows[1].date + ' → ' + latest.date, progress);
+      element('small', fiscalRows[1].date + ' → ' + latest.date, progress);
     } else {
       element('p', 'Two consecutive reported fiscal years are needed to compare progress.', progress);
     }
@@ -95,7 +96,7 @@
     }
 
     if (!rows.length) return;
-    const historyPanel = disclosure(root, 'history', 'Fiscal-year track record · ' + rows.length + ' reported');
+    const historyPanel = disclosure(root, 'history', 'Fiscal-year track record · ' + rows.filter(r => !r.ttm).length + ' reported' + (rows[0].ttm ? ' + TTM' : ''));
     const label = element('label', 'History window', historyPanel);
     const select = element('select', null, label);
     for (const limit of [10, 20]) {
@@ -117,14 +118,24 @@
     function renderRows() {
       body.replaceChildren();
       const limit = Number(select.value);
-      const latestYear = Number(rows[0].date.slice(0, 4));
-      const selected = rows.filter(r => latestYear - Number(r.date.slice(0, 4)) < limit).slice(0, limit);
-      coverage.textContent = 'Showing ' + selected.length + ' of the requested ' + limit +
-        ' fiscal years · ' + history.source + ' · ' + (history.currency || 'reporting currency') +
-        '. Per-share figures use comparable diluted shares when available.';
+      const ttm = rows[0].ttm ? rows[0] : null;
+      const fiscal = rows.filter(r => !r.ttm);
+      const latestYear = fiscal.length ? Number(fiscal[0].date.slice(0, 4)) : 0;
+      const chosen = fiscal.filter(r => latestYear - Number(r.date.slice(0, 4)) < limit).slice(0, limit);
+      const selected = ttm ? [ttm].concat(chosen) : chosen;
+      let text = 'Showing ' + chosen.length + ' of the requested ' + limit + ' fiscal years';
+      if (chosen.length < limit && history.earliest) {
+        text += ' — the SEC\'s machine-readable filings for this company start with fiscal ' + history.earliest;
+      }
+      text += ' · ' + history.source + ' · ' + (history.currency || 'reporting currency') +
+        '. Per-share figures use diluted shares, adjusted for stock splits.';
+      if (ttm) text += ' ' + ttm.note;
+      text += ' "—" means the filing for that year doesn\'t carry the figure in a form the app can read.';
+      coverage.textContent = text;
       for (const row of selected) {
         const tr = body.insertRow();
-        element('th', row.date, tr).scope = 'row';
+        if (row.ttm) tr.className = 'business-ttm';
+        element('th', row.label || row.date, tr).scope = 'row';
         for (const [key, formatter] of fields) {
           const value = format(row[key], formatter);
           const change = row.change?.[key];
