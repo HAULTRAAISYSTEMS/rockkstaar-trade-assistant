@@ -279,7 +279,7 @@ def peers_method(peers: dict | None, price: float, growth: float | None) -> dict
     if peers is None:
         return _method("peers", pending=True, note="Loading peers…")
     if not peers.get("available"):
-        return _method("peers", note="Not enough comparable peers with usable multiples.")
+        return _method("peers", note=peers.get("reason") or "Not enough comparable peers with usable multiples.")
     rows = peers.get("peers") or []
     vals = [r["value"] for r in rows if isinstance(r.get("value"), (int, float))]
     med, prem = peers.get("median_pe"), peers.get("premium")
