@@ -117,3 +117,24 @@ def test_api_and_page_wiring(monkeypatch):
     assert d["peers"]["available"] is False
     html = open("templates/research_workbench.html").read()
     assert 'id="lab-report-card"' in html and "report_card.js" in html and "report_card.css" in html
+
+
+def test_card_falls_back_to_the_five_year_scorecard_when_the_long_history_is_missing():
+    """KLAC showed 'Not enough SEC filing history' when the SEC was busy and
+    the fundamentals came from another provider without the 20-year rows."""
+    d = _great()
+    hist = [{"period_end": f"{y}-12-31", "revenue_num": 100 * 1.1 ** i, "net_income_num": 30 * 1.1 ** i,
+             "fcf_num": 32 * 1.1 ** i, "cfo_num": 36 * 1.1 ** i, "capex_num": 4 * 1.1 ** i,
+             "gross_margin_num": 0.7, "roic_num": 0.25} for i, y in enumerate(range(2021, 2026))][::-1]
+    d = {"history": hist, "capital": {"debt": 50.0, "cash": 200.0, "diluted_shares": [96, 97, 98, 99, 100]}}
+    c = rc.build(d)
+    assert c["available"] and c["partial"] and "five years" in c["partial"]
+    assert c["grade"]["available"] and c["growth"]["revenue"]["available"]
+    assert c["shares"]["verdict"] == "Buying back shares"
+    assert rc.build(dict(_great()))["partial"] is None
+
+
+def test_peers_without_any_numbers_are_dropped():
+    m = {"A": {"roicTTM": 30}, "B": {"psTTM": 3}, "C": {"grossMarginTTM": 40}}
+    t = rc.peers_table("A", ["B", "C"], lambda x: m.get(x))
+    assert [r["ticker"] for r in t["rows"]] == ["A", "C"]

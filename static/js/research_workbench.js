@@ -136,7 +136,7 @@ const parts=['snapshot','quarter','financials','benchmarks','earnings','ttm'];
 $('lab-refresh').onclick=()=>{for(const t of timers)clearTimeout(t);timers.clear();parts.forEach(p=>fetchPart(p,true));loadNotebook();};
 window.addEventListener('pagehide',()=>{stopped=true;timers.forEach(clearTimeout);});
 // Deep links from search: #report-card, #shares, #history, #peers open the Brief tab and scroll there once loaded.
-const JUMP={'report-card':'lab-report-card','shares':'rc-shares','history':'lab-business-overview','peers':'lab-report-card'};
+const JUMP={'report-card':'lab-report-card','shares':'rc-shares','history':'lab-business-overview','peers':'rc-peers'};
 const TABS=['brief','financials','move','price','earnings','map','promises','thesis','exposure','replay'];
 let jumpRun=0;
 // Deep links (#report-card, #shares, #history, #peers) open the Brief tab and
@@ -147,7 +147,17 @@ function labJump(wanted){
  const selected=document.querySelector(`[data-tab="${TABS.includes(wanted)?wanted:'brief'}"]`);if(selected)selected.click();
  if(!JUMP[wanted])return;
  history.replaceState(null,'','#'+wanted);   // the tab click wrote #brief; keep the deep link so refresh returns here
- let tries=0;const go=()=>{if(run!==jumpRun)return;const el=document.getElementById(JUMP[wanted]);const ready=el&&(wanted!=='shares'||el.offsetHeight)&&(wanted!=='report-card'&&wanted!=='peers'||el.querySelector('.rc-card'));if(ready){if(wanted==='history'){const d=el.closest('details');if(d)d.open=true;const h=el.querySelector('details[data-business-section=history]');if(h)h.open=true;}el.scrollIntoView({behavior:'smooth',block:'start'});}else if(++tries<40)setTimeout(go,500);};setTimeout(go,150);
+ let tries=0;const go=()=>{if(run!==jumpRun)return;
+ // The report card fills in after the financials load. Once it has painted
+ // (a card or a message), a section it doesn't have falls back to the card.
+ const card=document.getElementById('lab-report-card');const painted=card&&(card.querySelector('.rc-card')||(card.textContent.trim()&&!/Loading/.test(card.textContent)));
+ let el=document.getElementById(JUMP[wanted]);
+ if(wanted==='history'&&el){const d=el.closest('details');if(d)d.open=true;const h=el.querySelector('details[data-business-section=history]');if(h){h.open=true;el=h;}}
+ if(!el&&painted)el=card;
+ const ready=el&&el.offsetHeight&&(wanted==='history'?el.matches('details[data-business-section=history]'):painted);
+ if(ready)el.scrollIntoView({behavior:'smooth',block:'start'});
+ else if(++tries<40)setTimeout(go,500);
+ else (el&&el.offsetHeight?el:card)?.scrollIntoView({behavior:'smooth',block:'start'});};setTimeout(go,150);
 }
 root.labJump=labJump;
 labJump(location.hash.slice(1));

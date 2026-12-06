@@ -467,3 +467,4 @@
 .dv-read{list-style:none;margin:4px 0 0;padding:0;display:grid;gap:6px}
 .dv-read li{color:#8f9aa6;font:500 12px/1.45 var(--font-ui)}
 .dv-read b{color:#d7dde3}
+#buy-price{scroll-margin-top:140px}

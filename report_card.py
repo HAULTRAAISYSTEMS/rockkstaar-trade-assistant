@@ -83,10 +83,37 @@ def _year(end):
 
 # --- 1. growth -------------------------------------------------------------------
 
+def _history_as_long(data: dict) -> list[dict]:
+    """The 5-year scorecard rows in the 20-year history's shape.
+
+    When the SEC was busy the fundamentals fall back to other providers and
+    carry no 20-year history; the scorecard's own five years still answer
+    most of the report card instead of 'not enough history'."""
+    shares = ((data.get("capital") or {}).get("diluted_shares") or [])
+    out = []
+    for i, h in enumerate(data.get("history") or []):
+        if not isinstance(h, dict) or not h.get("period_end"):
+            continue
+        rev = _num(h.get("revenue_num"))
+        gm = _num(h.get("gross_margin_num"))
+        gm = gm / 100 if gm is not None and abs(gm) > 1.5 else gm
+        cfo, capex = _num(h.get("cfo_num")), _num(h.get("capex_num"))
+        fcf = _num(h.get("fcf_num"))
+        if (cfo is None or capex is None) and fcf is not None:
+            cfo, capex = fcf, 0.0
+        out.append({"period_end": h["period_end"], "revenue": rev, "net_income": _num(h.get("net_income_num")),
+                    "cfo": cfo, "capex": capex,
+                    "diluted_shares": _num(shares[i]) if i < len(shares) else None,
+                    "gross_profit": rev * gm if rev is not None and gm is not None else None,
+                    "receivables": None, "debt": None})
+    return out
+
+
 def yearly_series(data: dict) -> dict:
-    """{metric: [(end, value)] oldest→newest} from the 20-year SEC history."""
-    rows = sorted([r for r in (data.get("business_history") or []) if isinstance(r, dict) and r.get("period_end")],
-                  key=lambda r: r["period_end"])
+    """{metric: [(end, value)] oldest→newest} from the 20-year SEC history,
+    or the 5-year scorecard when the long history didn't load."""
+    long_rows = [r for r in (data.get("business_history") or []) if isinstance(r, dict) and r.get("period_end")]
+    rows = sorted(long_rows or _history_as_long(data), key=lambda r: r["period_end"])
     out = {"revenue": [], "eps": [], "fcf_ps": [], "net_income": [], "fcf": [], "shares": [],
            "gross_margin": [], "receivables": [], "debt": []}
     for r in rows:
@@ -456,7 +483,10 @@ def peers_table(ticker: str, peers: list[str], fetch_metric) -> dict:
         except Exception:
             m = {}
         if m:
-            rows.append(peer_row(t, m))
+            row = peer_row(t, m)
+            # A peer with none of the five numbers is a row of dashes: leave it out.
+            if t == ticker or any(row[k] is not None for k, *_ in PEER_FIELDS):
+                rows.append(row)
     if len(rows) < 2:
         return {"available": False, "text": "No industry peers with comparable data."}
     ranks = {}
@@ -481,10 +511,13 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None) -> di
         g = grade(checks)
         flags = red_flags(ys)
         avail = [k for k, v in growth.items() if v.get("available")]
-        if not avail and not g.get("available"):
-            return {"available": False, "reason": "Not enough SEC filing history for a report card."}
+        if not avail and not g.get("available") and not any(c["available"] for c in checks):
+            return {"available": False, "reason": "No annual filings loaded for this company yet — press Refresh data."}
         headline = _headline(growth, g, flags)
+        short = not any(isinstance(r, dict) and r.get("period_end") for r in ((data or {}).get("business_history") or []))
         return {"available": True, "ticker": (data or {}).get("ticker"), "headline": headline,
+                "partial": ("Showing the last five years only — the 20-year SEC history didn't load this time. "
+                            "Press Refresh data to try again.") if short else None,
                 "shares": shares_block(data or {}, ys), "growth": growth, "dots": dots, "checks": checks, "grade": g, "flags": flags,
                 "quadrant": quadrant(g, zone), "peers": peers, "learn": LEARN,
                 "labels": {"revenue": "Revenue", "eps": "Earnings / share", "fcf_ps": "Free cash flow / share"}}
