@@ -135,3 +135,15 @@ def test_scanner_page_and_alert_setting(monkeypatch):
     finally:
         web_app.app.config["WTF_CSRF_ENABLED"] = was
     assert saved.get("discount_alert_cents") == "75"
+
+
+def test_report_card_quadrant_shows_cents_per_dollar():
+    import report_card as rc
+    q = rc.quadrant({"available": True, "tier": "great"},
+                    {"available": True, "zone": "accumulate", "zone_label": "Accumulate", "price": 80.0, "accum_top": 100.0})
+    assert q["cents_fmt"] == "80¢" and q["discount_fmt"] == "20% discount"
+
+
+def test_buy_price_card_template_has_reading_guide():
+    html = open("templates/_buy_price.html").read()
+    assert "What $1 buys" in html and "75¢ or less" in html and "10-year Treasury" in html

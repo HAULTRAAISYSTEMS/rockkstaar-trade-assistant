@@ -20,12 +20,18 @@
     <div class="dv-head">
       <span class="vz-kicker">What $1 buys</span>
       <div class="dv-big tone-{{ d.head.band_tone }}"><strong>{{ d.head.cents_fmt }}</strong><span>paid for each $1 of fair value</span></div>
-      <p>{{ d.head.band_label }} · {{ d.head.discount_fmt }} · fair value {{ d.head.fair_fmt }} ({{ 'own history' if bp.method == 'history' else 'cash-flow model' }}, the value the zones use)</p>
+      <p class="tone-{{ d.head.band_tone }}"><b class="dv-band">{{ d.head.band_label }}</b> · {{ d.head.discount_fmt }} · fair value {{ d.head.fair_fmt }} ({{ 'own history' if bp.method == 'history' else 'cash-flow model' }}, the value the zones use)</p>
       <div class="dv-gauge" role="img" aria-label="{{ d.head.cents_fmt }} on a scale from 50 cents to $1.50">
         <i class="dv-gauge__fill" style="left:0;width:25%"></i><i style="left:25%;width:15%"></i><i style="left:40%;width:20%"></i><i style="left:60%;width:40%"></i>
         <b style="left:{{ '%.1f'|format(d.head.gauge) }}%"></b>
         <span style="left:0">50¢</span><span style="left:25%">75¢</span><span style="left:50%">$1</span><span style="left:100%">$1.50</span>
       </div>
+      <ul class="dv-read">
+        <li><b>Under $1</b> — you pay less than the app's fair value for each $1 of it.</li>
+        <li><b>75¢ or less</b> — a 25%+ margin of safety: room to be wrong about the value and still do fine.</li>
+        <li><b>Over $1</b> — a premium. It only works out if the company grows into it.</li>
+        <li>Cheap only matters for a business worth owning — check the report card grade.</li>
+      </ul>
     </div>
     <div class="dv-side">
       <span class="vz-kicker">Each method</span>
