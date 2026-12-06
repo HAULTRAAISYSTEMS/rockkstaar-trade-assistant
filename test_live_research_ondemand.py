@@ -30,10 +30,31 @@ class OnDemandTests(unittest.TestCase):
              patch.object(od, "ensure_fresh", return_value=True) as fresh:
             d = self.client.get("/api/live-research/headlines?ticker=adsk").get_json()
         fresh.assert_called_once_with("ADSK")
-        self.assertEqual([168, 168], calls)
+        self.assertEqual([168, 168], calls[:2])
         self.assertEqual(168, d["window_hours"]); self.assertEqual("ADSK", d["ticker"])
         self.assertEqual("ADSK", d["headlines"][0]["ticker"])
         self.assertIn("sec.gov", d["sec_url"])
+
+    def test_a_search_word_that_matches_nothing_is_dropped(self):
+        seen = []
+
+        def listed(**kw):
+            seen.append((kw["max_age_hours"], kw.get("search")))
+            return [] if kw.get("search") else [{"id": "1", "ticker": "ADSK"}]
+        with patch("live_research_routes.svc.list_live_headlines", side_effect=listed), \
+             patch.object(od, "ensure_fresh", return_value=True):
+            d = self.client.get("/api/live-research/headlines?ticker=ADSK&q=news").get_json()
+        self.assertEqual("1", d["headlines"][0]["id"])
+        self.assertIn("news", d["note"]); self.assertEqual((168, None), seen[-1])
+
+    def test_falls_back_to_the_last_30_days(self):
+        def listed(**kw):
+            return [{"id": "10q"}] if kw["max_age_hours"] == 720 else []
+        with patch("live_research_routes.svc.list_live_headlines", side_effect=listed), \
+             patch.object(od, "ensure_fresh", return_value=False):
+            d = self.client.get("/api/live-research/headlines?ticker=ADSK").get_json()
+        self.assertEqual(720, d["window_hours"]); self.assertEqual("10q", d["headlines"][0]["id"])
+        self.assertIn("30 days", d["note"])
 
     def test_unfiltered_feed_stays_24_hours_and_never_fetches(self):
         with patch("live_research_routes.svc.list_live_headlines", return_value=[]) as listed, \
