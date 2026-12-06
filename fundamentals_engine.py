@@ -986,12 +986,12 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
                                             "form": _newest.get("form"), "classes": len(_same)}
     except Exception:
         logger.debug("cover shares unavailable for %s", ticker, exc_info=True)
-    def _freshest_quarters(concepts):
+    def _freshest_quarters(concepts, annual=None):
         # One concept at a time, newest wins. Pooling the first three gave JPM
         # dots from 2013-14: it stopped tagging "Revenues" each quarter then.
         best = []
         for name in concepts:
-            qs = _hx.quarterly(_raw([name]), dict(rev_d))
+            qs = _hx.quarterly(_raw([name]), annual if annual is not None else dict(rev_d))
             if qs and (not best or qs[0]["end"] > best[0]["end"]):
                 best = qs
         return best
@@ -999,7 +999,9 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
     try:
         result["quarterly"] = {
             "revenue": _freshest_quarters(_REV_CONCEPTS_LONG),
-            "net_income": _hx.quarterly(_raw(_ni_concepts[:1]), _ni_long),
+            # Same for profit: AVGO's dots ran 2018-19 because only the first
+            # profit concept was read and it stopped being tagged quarterly.
+            "net_income": _freshest_quarters(_ni_concepts[:3], _ni_long),
         }
     except Exception:
         logger.debug("quarterly series unavailable for %s", ticker, exc_info=True)
@@ -3168,7 +3170,7 @@ def score_fundamentals(raw: dict) -> dict:
 # streak, the ROE line, split handling - shipped and deployed correctly and then
 # appeared not to work, because the page kept serving a scorecard computed by the
 # previous code. Hours went into re-diagnosing bugs that were already fixed.
-SCORECARD_VERSION = "2026-12-06.4"   # + equity/assets/shares per year, income tax, single receivables concept, IFRS shares, bank revenue
+SCORECARD_VERSION = "2026-12-06.5"   # + equity/assets/shares per year, income tax, single receivables concept, IFRS shares, bank revenue
 
 # The unit buckets in EDGAR are keyed by currency. Everything read only "USD",
 # so a filer that reports in its own currency lost every figure with no USD
