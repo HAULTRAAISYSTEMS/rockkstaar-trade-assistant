@@ -13522,18 +13522,29 @@ def api_report_card(ticker):
     ticker = _valid_ticker(ticker)
     if not ticker:
         return jsonify({"available": False, "error": "Invalid ticker"}), 400
+    try:
+        return jsonify(_report_card_full(ticker))
+    except Exception as exc:
+        logger.exception("report card failed for %s", ticker)
+        return jsonify({"available": False, "error": str(exc)}), 500
+
+
+def _report_card_full(ticker: str, with_peers: bool = True) -> dict:
+    """The full report card for one ticker (filings, live price zone, own
+    market data, and optionally peers). Raises on failure."""
     import report_card
     from fundamentals_engine import get_fundamentals
     from thesis import zone_summary, fetch_peers
     from finnhub_ttm import fetch_finnhub_metrics
+    data = get_fundamentals(ticker)
+    zone = None
     try:
-        data = get_fundamentals(ticker)
-        zone = None
-        try:
-            bars = _thesis_daily_bars(ticker)
-            zone = zone_summary(_with_live_price(data, _thesis_live_price(ticker)), ticker, bars)
-        except Exception:
-            logger.info("report card: zone unavailable for %s", ticker, exc_info=True)
+        bars = _thesis_daily_bars(ticker)
+        zone = zone_summary(_with_live_price(data, _thesis_live_price(ticker)), ticker, bars)
+    except Exception:
+        logger.info("report card: zone unavailable for %s", ticker, exc_info=True)
+    peers = None
+    if with_peers:
         hit = _THESIS_PEERS.get(ticker)
         if hit and _time.time() - hit[0] < _THESIS_PEERS_TTL:
             plist = hit[1]
@@ -13547,14 +13558,33 @@ def api_report_card(ticker):
                 _THESIS_PEERS[ticker] = (_time.time(), plist)
         peers = report_card.peers_table(
             ticker, plist, lambda t: (fetch_finnhub_metrics(t) or {}).get("_raw_metric") or {})
+    try:
+        own_metric = (fetch_finnhub_metrics(ticker) or {}).get("_raw_metric") or {}
+    except Exception:
+        own_metric = {}
+    return report_card.build(data, zone=zone, peers=peers, metric=own_metric)
+
+
+@app.route("/api/report-card-audit")
+def api_report_card_audit():
+    """Every ticker's grade and price verdict side by side, with the reasons
+    to doubt each — so a portfolio can be checked in one place. ?tickers=A,B,C
+    (up to 25). Add &format=html for a table."""
+    import report_card
+    raw = (request.args.get("tickers") or "").upper().replace(" ", "")
+    tickers = [t for t in (_valid_ticker(x) for x in raw.split(",")) if t][:25]
+    if not tickers:
+        return jsonify({"error": "Pass ?tickers=AAPL,MSFT,..."}), 400
+    rows = []
+    for t in tickers:
         try:
-            own_metric = (fetch_finnhub_metrics(ticker) or {}).get("_raw_metric") or {}
-        except Exception:
-            own_metric = {}
-        return jsonify(report_card.build(data, zone=zone, peers=peers, metric=own_metric))
-    except Exception as exc:
-        logger.exception("report card failed for %s", ticker)
-        return jsonify({"available": False, "error": str(exc)}), 500
+            rows.append(report_card.audit_row(t, _report_card_full(t, with_peers=False)))
+        except Exception as exc:
+            logger.info("audit failed for %s", t, exc_info=True)
+            rows.append({"ticker": t, "error": str(exc)})
+    if request.args.get("format") == "html":
+        return report_card.audit_html(rows)
+    return jsonify({"rows": rows})
 
 
 @app.route("/api/quarter/forward-growth/<ticker>")

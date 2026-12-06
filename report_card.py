@@ -704,7 +704,65 @@ def red_flags(ys: dict, btype: str | None = None, capital: dict | None = None, c
 
 # --- 3. company vs price -------------------------------------------------------------
 
-def quadrant(g: dict, zone: dict | None) -> dict:
+EXTREME_DISCOUNT = 0.40     # cheaper than this on one model is more often a data or model problem
+EXTREME_PREMIUM = 0.80
+
+
+def price_confidence(zone: dict, data: dict | None = None, g: dict | None = None) -> dict:
+    """How far to trust the price verdict. A long-term buy rests on it, so
+    every reason for doubt is listed rather than hidden behind one number.
+
+    High   — two independent methods agree and nothing below applies.
+    Medium — one method only, or one caution.
+    Low    — the methods disagree, the gap is extreme, or two+ cautions."""
+    data = data or {}
+    price = _num(zone.get("price"))
+    bases = [("cash-flow model", _num(zone.get("model_base"))), ("own valuation history", _num(zone.get("history_base")))]
+    used = zone.get("methods_used") or []
+    votes = [(n, b) for (n, b), k in zip(bases, ("model", "history")) if b and b > 0 and (not used or k in used)]
+    reasons = []
+    disagree = False
+    if price and len(votes) >= 2:
+        sides = {b > price for _, b in votes}
+        spread = max(b for _, b in votes) / min(b for _, b in votes) - 1
+        if len(sides) > 1:
+            disagree = True
+            reasons.append("the two valuation methods disagree — one says cheap, the other expensive")
+        elif spread > 0.6:
+            reasons.append(f"the two methods are {spread:.0%} apart")
+    elif len(votes) < 2:
+        reasons.append("only one valuation method could be used")
+    fair = _num(zone.get("accum_top"))
+    extreme = False
+    if price and fair:
+        gap = 1 - price / fair
+        if gap > EXTREME_DISCOUNT:
+            extreme = True
+            reasons.append(f"a {gap:.0%} discount is unusually large — check the inputs before trusting it")
+        elif -gap > EXTREME_PREMIUM:
+            extreme = True
+            reasons.append(f"a {-gap:.0%} premium is unusually large")
+    if zone.get("fcf_surge"):
+        reasons.append("recent cash flow was swollen by customer deposits and set aside")
+    if zone.get("tax_adjusted"):
+        reasons.append("one-time items (tax benefit or investment gains) were removed from profit")
+    if zone.get("cyclical"):
+        reasons.append("earnings look like a cyclical peak and were valued on typical margins")
+    if (data.get("currency") or "USD") != "USD":
+        reasons.append(f"figures are in {data['currency']}, not dollars")
+    if data.get("data_source_note"):
+        reasons.append("no SEC annual filings yet — yearly figures come from Yahoo Finance")
+    if g and g.get("available") and g.get("used") is not None and g["used"] < 5:
+        reasons.append(f"the quality grade rests on only {g['used']} checks")
+    cautions = len(reasons) - (1 if len(votes) < 2 else 0)
+    level = ("low" if disagree or extreme or cautions >= 2 else
+             "medium" if reasons else "high")
+    return {"level": level, "label": {"high": "High confidence", "medium": "Medium confidence",
+                                      "low": "Low confidence"}[level],
+            "reasons": reasons, "methods": [{"name": n, "fair": b, "fair_fmt": f"${b:,.2f}"} for n, b in votes]}
+
+
+def quadrant(g: dict, zone: dict | None, data: dict | None = None) -> dict:
     if not g.get("available"):
         return {"available": False, "text": "Needs a quality grade first."}
     if not zone or not zone.get("available"):
@@ -724,11 +782,20 @@ def quadrant(g: dict, zone: dict | None) -> dict:
         ("weak", "high"): ("Weak company, expensive price", "The market expects a turnaround that the filings don't show yet.", "avoid"),
     }
     title, text, tone = table[(tier, price_tier)]
+    conf = price_confidence(zone, data, g)
+    if conf["level"] == "low" and price_tier == "good":
+        # A shaky "cheap" is the costly mistake for a 10-20 year hold: never
+        # call it a good price on low confidence.
+        title = {"great": "Great company — price signal unclear", "okay": "Average company — price signal unclear",
+                 "weak": "Weak company — price signal unclear"}[tier]
+        text = "The model says cheap, but confidence is low (see why below). Check the buy price card's methods before buying."
+        tone = "wait"
+        price_tier = "unclear"
     import dollar_value
     pd = dollar_value.from_zone(zone)
     return {"available": True, "title": title, "text": text, "tone": tone, "quality": tier, "price": price_tier,
             "cents_fmt": pd["cents_fmt"] if pd else None, "discount_fmt": pd["discount_fmt"] if pd else None,
-            "zone_label": zone.get("zone_label"), "basis": zone.get("basis"),
+            "zone_label": zone.get("zone_label"), "basis": zone.get("basis"), "confidence": conf,
             "caveat": " ".join(x for x in (
                 (f"Recent free cash flow is {zone['fcf_surge']:.1f}× a normal year (likely customer deposits); "
                  "the price zone ignores it." if zone.get("fcf_surge") else ""),
@@ -885,7 +952,7 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
                 "partial": ("Showing the last five years only — the 20-year SEC history didn't load this time. "
                             "Press Refresh data to try again.") if short and not (data or {}).get("data_source_note") else None,
                 "shares": shares_block(_with_market_shares(data or {}, metric), ys), "growth": growth, "dots": dots, "checks": checks, "grade": g, "flags": flags,
-                "quadrant": quadrant(g, zone), "peers": peers, "learn": LEARN,
+                "quadrant": quadrant(g, zone, data), "peers": peers, "learn": LEARN,
                 "labels": labels}
     except Exception as exc:
         logger.exception("report card failed")
@@ -902,3 +969,48 @@ def _headline(growth, g, flags):
         parts.append(f"quality {g['letter']} ({g['text'].lower()})")
     parts.append(f"{len(flags)} red flag{'s' if len(flags) != 1 else ''}" if flags else "no red flags")
     return " · ".join(parts)
+
+
+# --- portfolio audit -------------------------------------------------------------------
+
+def audit_row(ticker: str, card: dict) -> dict:
+    """One line per stock: grade, its basis, the price verdict and every reason to doubt either."""
+    if not card.get("available"):
+        return {"ticker": ticker, "error": card.get("reason") or card.get("error") or "no card"}
+    g, q = card.get("grade") or {}, card.get("quadrant") or {}
+    conf = q.get("confidence") or {}
+    missing = [c["label"] for c in card.get("checks") or [] if not c["available"] and not c.get("not_used")]
+    doubts = list(conf.get("reasons") or [])
+    if g.get("available") and missing:
+        doubts.append("grade missing: " + ", ".join(missing))
+    if not g.get("available"):
+        doubts.append(g.get("text") or "no grade")
+    return {"ticker": ticker, "grade": g.get("letter") if g.get("available") else None,
+            "score": g.get("score_fmt"), "checks": f"{g.get('used', 0)} of {g.get('of', 0)}",
+            "verdict": q.get("title") if q.get("available") else q.get("text"),
+            "price_per_dollar": q.get("cents_fmt"), "discount": q.get("discount_fmt"),
+            "confidence": conf.get("label"), "level": conf.get("level"),
+            "methods": "; ".join(f"{m['name']} {m['fair_fmt']}" for m in conf.get("methods") or []),
+            "flags": [f["title"] for f in card.get("flags") or []],
+            "source": card.get("source_note") or "SEC filings", "doubts": doubts}
+
+
+def audit_html(rows: list[dict]) -> str:
+    from html import escape as e
+    order = {"low": 0, "medium": 1, "high": 2, None: 0}
+    rows = sorted(rows, key=lambda r: (order.get(r.get("level")), r.get("ticker")))
+    body = "".join(
+        f"<tr class='c-{e(str(r.get('level')))}'><td><b>{e(r['ticker'])}</b></td><td>{e(str(r.get('grade') or '—'))}</td>"
+        f"<td>{e(str(r.get('checks') or ''))}</td><td>{e(str(r.get('verdict') or r.get('error') or ''))}</td>"
+        f"<td>{e(str(r.get('price_per_dollar') or '—'))} {e(str(r.get('discount') or ''))}</td>"
+        f"<td>{e(str(r.get('confidence') or '—'))}</td><td>{e(str(r.get('methods') or ''))}</td>"
+        f"<td><ul>{''.join(f'<li>{e(d)}</li>' for d in r.get('doubts') or [])}</ul></td></tr>"
+        for r in rows)
+    return ("<!doctype html><meta charset=utf-8><title>Report card audit</title>"
+            "<style>body{font:14px system-ui;background:#0b0f14;color:#e6edf3;padding:20px}"
+            "table{border-collapse:collapse;width:100%}td,th{border-bottom:1px solid #223;padding:6px;vertical-align:top;text-align:left}"
+            "tr.c-low td:first-child{border-left:4px solid #ff6b6b}tr.c-medium td:first-child{border-left:4px solid #e3b341}"
+            "tr.c-high td:first-child{border-left:4px solid #2ee6a6}ul{margin:0;padding-left:1rem}</style>"
+            "<h1>Report card audit</h1><p>Lowest confidence first. A low-confidence price is never shown as a good price.</p>"
+            "<table><tr><th>Ticker</th><th>Grade</th><th>Checks</th><th>Verdict</th><th>Price</th><th>Confidence</th>"
+            f"<th>Fair value by method</th><th>Reasons to doubt</th></tr>{body}</table>")

@@ -946,7 +946,13 @@ def zone_summary(data: dict, ticker: str, bars: dict | None = None) -> dict:
             "basis": (f"own {anchor['label']} history ({anchor['years']} yrs)" if anchor
                       else lv["basis_text"] if lv else t["basis"]),
             "signal": sig, "trend": trend if bars else None, "fcf_surge": t.get("fcf_surge"),
-            "tax_adjusted": t.get("tax_adjusted")}
+            "tax_adjusted": t.get("tax_adjusted"), "cyclical": bool(t.get("cyclical_note")),
+            # Each method's own fair value, so a reader can see whether they agree.
+            "model_base": round(t["base"], 2) if t.get("base") else None,
+            "history_base": (lv.get("history_base") if lv and lv.get("method") == "blend"
+                             else lv.get("accum_top") if lv and lv.get("method") == "history" else None),
+            "methods_used": (lv.get("used") if lv and lv.get("method") == "blend"
+                             else ["history"] if anchor else ["model"])}
 
 
 def restate_zone(summary: dict, price: float) -> dict:

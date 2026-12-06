@@ -103,3 +103,8 @@
 .rc-cents { color: #cfd5db !important; } .rc-cents strong { color: #f3f1ec; font: 800 1.05rem var(--font-mono, monospace); }
 .rc-partial { margin: 0; padding: .55rem .75rem; border-radius: 10px; background: rgba(229,185,79,.08); border: 1px dashed rgba(229,185,79,.35); color: #e6d39a; font-size: .8rem; }
 #lab-report-card, #rc-shares, #rc-peers, #lab-business-overview details[data-business-section=history] { scroll-margin-top: 140px; }
+.rc-conf { margin-top: .6rem; padding: .5rem .7rem; border-radius: 8px; border-left: 3px solid var(--rc-mid, #e3b341); background: rgba(255,255,255,.03); }
+.rc-conf.conf-high { border-left-color: var(--rc-good, #2ee6a6); }
+.rc-conf.conf-low { border-left-color: var(--rc-bad, #ff6b6b); }
+.rc-conf ul { margin: .3rem 0 0 1rem; padding: 0; }
+.rc-conf small { display: block; opacity: .8; }

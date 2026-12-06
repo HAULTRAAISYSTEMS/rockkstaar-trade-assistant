@@ -332,3 +332,51 @@ def test_net_cash_debt_flag_is_softened():
          "history": [], "capital": {"debt": 49.1e9, "cash": 126.8e9}}
     f = [x for x in rc.build(d)["flags"] if x["key"] == "debt"][0]
     assert f["severity"] == "watch" and "net cash" in f["text"]
+
+
+def _zone(price, model, history=None, **kw):
+    z = {"available": True, "zone": "load" if price < model * 0.75 else "accumulate" if price < model else "fair",
+         "zone_label": "x", "price": price, "accum_top": (model + history) / 2 if history else model,
+         "model_base": model, "history_base": history,
+         "methods_used": ["model", "history"] if history else ["model"]}
+    z.update(kw)
+    return z
+
+
+def test_two_agreeing_methods_give_high_confidence():
+    c = rc.price_confidence(_zone(100, 120, 125), {}, {"available": True, "used": 6})
+    assert c["level"] == "high" and len(c["methods"]) == 2
+
+
+def test_disagreeing_methods_are_low_confidence_and_never_a_good_price():
+    q = rc.quadrant({"available": True, "tier": "great"}, _zone(100, 130, 80), {})
+    assert q["confidence"]["level"] == "low" and "disagree" in q["confidence"]["reasons"][0]
+    q2 = rc.quadrant({"available": True, "tier": "great"}, _zone(100, 260, 240), {})
+    assert q2["confidence"]["level"] == "low" and q2["price"] == "unclear" and "unclear" in q2["title"]
+
+
+def test_cautions_lower_confidence():
+    z = _zone(100, 120, 125, tax_adjusted=True, cyclical=True)
+    assert rc.price_confidence(z, {}, {"available": True, "used": 6})["level"] == "low"
+    assert rc.price_confidence(_zone(100, 120), {}, {"available": True, "used": 6})["level"] == "medium"
+
+
+def test_audit_row_lists_every_reason_to_doubt():
+    card = rc.build(_gev_like(), zone=_zone(100, 120, 70))
+    row = rc.audit_row("GEV", card)
+    assert row["level"] == "low" and any("disagree" in d for d in row["doubts"])
+    assert any("grade missing" in d for d in row["doubts"])
+    assert "<table>" in rc.audit_html([row])
+
+
+def test_audit_endpoint(monkeypatch):
+    import os
+    os.environ.setdefault("SECRET_KEY", "abcdefabcdefabcdefabcdef123456")
+    import app as legacy
+    monkeypatch.setattr(legacy, "_report_card_full", lambda t, with_peers=True: rc.build(_great(), zone=_zone(100, 120, 125)))
+    c = legacy.app.test_client()
+    with c.session_transaction() as s:
+        s["user_id"] = 1
+    d = c.get("/api/report-card-audit?tickers=AAPL,KLAC").get_json()
+    assert [r["ticker"] for r in d["rows"]] == ["AAPL", "KLAC"] and d["rows"][0]["grade"] == "A"
+    assert c.get("/api/report-card-audit").status_code == 400
