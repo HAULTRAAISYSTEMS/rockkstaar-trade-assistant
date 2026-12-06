@@ -52,3 +52,6 @@
 .business-disclosure > .vx-btn { margin-top: .35rem; }
 .business-questions details summary { color: #83dcef; min-height: 44px; align-content: center; }
 .business-questions h4 { font-size: 1em; margin: .8rem 0 .25rem; }
+
+.business-history-scroll tr.business-ttm th, .business-history-scroll tr.business-ttm td { background: rgba(229,185,79,.06); }
+.business-history-scroll tr.business-ttm th { color: #e5b94f; }

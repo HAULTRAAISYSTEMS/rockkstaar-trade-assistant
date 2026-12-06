@@ -35,11 +35,24 @@ def annual(fund):
             result.append({"date": row.get("period_end"), "revenue": revenue, "margin": ratio(fcf, revenue),
                            "per_share": None})
     result = [r for r in result if day(r["date"])]
+    ttm = fund.get("business_ttm") if rows else None
     for current, prior in zip(result, result[1:]):
         if 330 <= (day(current["date"]) - day(prior["date"])).days <= 400:
             current["change"] = {key: current[key] - prior[key] if current[key] is not None and prior[key] is not None else None
                                  for key in ("revenue", "margin", "per_share")}
-    return {"rows": result, "source": source, "currency": fund.get("currency")}
+    earliest = result[-1]["date"][:4] if result else None
+    if ttm and result and day(ttm.get("period_end")) and day(ttm["period_end"]) > day(result[0]["date"]):
+        cfo, capex = number(ttm.get("cfo")), number(ttm.get("capex"))
+        fcf = cfo - abs(capex) if cfo is not None and capex is not None else None
+        revenue = number(ttm.get("revenue"))
+        end = day(ttm["period_end"])
+        result.insert(0, {"date": ttm["period_end"], "ttm": True,
+                          "label": f"TTM · {end.strftime('%b %Y')}",
+                          "note": (f"Trailing twelve months to {end.strftime('%b %d, %Y')} from the latest 10-Q — "
+                                   "this fiscal year isn't over, so it has no 10-K yet."),
+                          "revenue": revenue, "margin": ratio(fcf, revenue),
+                          "per_share": ratio(fcf, number(ttm.get("diluted_shares")))})
+    return {"rows": result, "source": source, "currency": fund.get("currency"), "earliest": earliest}
 
 
 def notes(research, drafts=None):

@@ -436,7 +436,7 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
 
     # ── 3. Helper: extract up to n annual values, most recent first ──────────
     def _annual_dated(concepts, n: int = 5, merge: bool = False,
-                      same_filing: bool = False):
+                      same_filing: bool = False, keep_stale: bool = False):
         """Try each concept in order; return (period_end, value) newest-first.
 
         ``same_filing`` keeps only the facts carried by the single newest
@@ -502,8 +502,10 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
                     # produced single-digit margins.
                     if _fact_rank(v) > _fact_rank(incumbent):
                         by_end[end] = v
-                if _is_stale(max(by_end)):
+                if not keep_stale and _is_stale(max(by_end)):
                     continue          # retired concept; try the next name
+                                      # (the 20-year history keeps it: a line
+                                      # renamed in 2016 still holds 2010-2015)
                 if same_filing:
                     newest = max(by_end.values(), key=lambda f: str(f.get("filed", "")))
                     newest_accn = str(newest.get("accn", ""))
@@ -573,12 +575,13 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
 
     # ── 4. Income statement ──────────────────────────────────────────────────
     # US-GAAP names first, then IFRS equivalents (for 20-F filers like TSM)
-    rev_d = _annual_dated(["RevenueFromContractWithCustomerExcludingAssessedTax",
+    _REV_CONCEPTS_LONG = ["RevenueFromContractWithCustomerExcludingAssessedTax",
                    "RevenueFromContractWithCustomerIncludingAssessedTax",
                    "Revenues", "SalesRevenueNet", "SalesRevenueGoodsNet",
                    # IFRS equivalents
                    "Revenue", "RevenueFromContractWithCustomer",
-                   "SalesRevenueFromContractsWithCustomers"], n=20, merge=True)
+                   "SalesRevenueFromContractsWithCustomers"]
+    rev_d = _annual_dated(_REV_CONCEPTS_LONG, n=20, merge=True)
     gp_d  = _annual_dated(["GrossProfit",
                    "GrossProfitLoss"], merge=True)       # IFRS
     oi_d  = _annual_dated(["OperatingIncomeLoss",
@@ -896,13 +899,53 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
     _shares_map = dict(_annual_dated(_share_concepts, same_filing=True))
     # Keep the longer business history separate from the five-year scorecard.
     # Only a single filing's diluted shares are used for per-share comparisons.
-    long_cfo = dict(_annual_dated(cfo_concepts, n=20, merge=True))
-    long_capex = dict(_annual_dated(capex_concepts, n=20, merge=True))
+    long_cfo = dict(_annual_dated(cfo_concepts, n=20, merge=True, keep_stale=True))
+    long_capex = dict(_annual_dated(capex_concepts, n=20, merge=True, keep_stale=True))
+    # Every annual report's share counts chained onto today's split basis, so
+    # free cash flow per share reaches back past the newest report's three
+    # years. The single-filing map stays first: it is the reference basis.
+    import history_extras as _hx
+
+    def _raw(concepts, unit=None):
+        out = []
+        for ns in [x for x in (us_gaap, ifrs_data) if x]:
+            for name in concepts:
+                units = (ns.get(name) or {}).get("units") or {}
+                out.extend((units.get(unit) if unit else units.get(_currency)) or [])
+        return out
+    try:
+        _long_shares = _hx.split_normalize(_raw(_share_concepts, "shares"))
+    except Exception:
+        _long_shares = {}
+    _long_shares.update({e: v for e, v in _shares_map.items() if v})
     result["business_history"] = [
         {"period_end": end, "revenue": revenue, "cfo": long_cfo.get(end),
-         "capex": long_capex.get(end), "diluted_shares": _shares_map.get(end)}
+         "capex": long_capex.get(end), "diluted_shares": _long_shares.get(end)}
         for end, revenue in rev_d
     ]
+    # The fiscal year in progress has no 10-K yet; show trailing twelve
+    # months from the newest 10-Q instead of leaving the year off.
+    try:
+        _ttm = {}
+        _fy_end = rev_d[0][0] if rev_d else None
+        for key, concepts, annual in (("revenue", _REV_CONCEPTS_LONG, dict(rev_d)),
+                                      ("cfo", cfo_concepts, long_cfo),
+                                      ("capex", capex_concepts, long_capex)):
+            for name in concepts:
+                hit = _hx.ttm(_raw([name]), _fy_end, annual.get(_fy_end))
+                if hit:
+                    _ttm[key] = hit
+                    break
+        if _ttm.get("revenue"):
+            result["business_ttm"] = {
+                "period_end": _ttm["revenue"]["end"], "months": _ttm["revenue"]["months"],
+                "revenue": _ttm["revenue"]["val"],
+                "cfo": _ttm["cfo"]["val"] if _ttm.get("cfo", {}).get("end") == _ttm["revenue"]["end"] else None,
+                "capex": abs(_ttm["capex"]["val"]) if _ttm.get("capex", {}).get("end") == _ttm["revenue"]["end"] else None,
+                "diluted_shares": _hx.latest_quarter_shares(_raw(_share_concepts, "shares"), _fy_end),
+            }
+    except Exception:
+        logger.debug("TTM history unavailable for %s", ticker, exc_info=True)
     if ticker.upper() == "KLAC":
         from kla_filing_mix import fetch
         result["sales_mix"] = fetch(facts, dict(rev_d), get=_req_module.get, agent=_EDGAR_HEADERS["User-Agent"])
@@ -2908,6 +2951,7 @@ def score_fundamentals(raw: dict) -> dict:
         "error":            raw.get("error"),
         "history":          history,
         "business_history": raw.get("business_history") or [],
+        "business_ttm": raw.get("business_ttm"),
         "sales_mix": raw.get("sales_mix") or {},
         "statements":       _build_statements(raw),
         "charts":           charts,
