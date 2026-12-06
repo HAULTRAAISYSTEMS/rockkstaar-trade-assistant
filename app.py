@@ -12824,10 +12824,13 @@ def api_thesis_buy_price(ticker):
             if hit and _time.time() - hit[0] < _THESIS_PEERS_TTL:
                 plist = hit[1]
             else:
-                plist = fetch_peers(ticker)
+                plist = fetch_peers(ticker) or []
                 if len(_THESIS_PEERS) > 300:
                     _THESIS_PEERS.clear()
-                _THESIS_PEERS[ticker] = (_time.time(), plist)
+                # An empty list is usually a Finnhub rate limit; caching it hid
+                # "Vs. peers" for the whole TTL.
+                if plist:
+                    _THESIS_PEERS[ticker] = (_time.time(), plist)
             return peer_comparison(ticker, price, pe if isinstance(pe, (int, float)) else None,
                                    t.get("growth"), peers=plist)
 

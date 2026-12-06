@@ -1190,6 +1190,46 @@ def _metric_value(m: dict, fields) -> float | None:
     return None
 
 
+_YAHOO_PEER: dict = {}
+_YAHOO_PEER_TTL = 12 * 3600
+
+
+def yahoo_peer_metrics(symbol: str, info_fn=None) -> dict:
+    """Yahoo's multiples in Finnhub's field names: peTTM, psTTM, pfcfShareTTM,
+    revenueGrowthTTMYoy (percent). Empty dict when Yahoo has nothing."""
+    import time as _t
+    hit = _YAHOO_PEER.get(symbol)
+    if hit and _t.time() - hit[0] < _YAHOO_PEER_TTL:
+        return hit[1]
+    try:
+        if info_fn is None:
+            import yfinance as yf
+            info = yf.Ticker(symbol).info or {}
+        else:
+            info = info_fn(symbol) or {}
+    except Exception as exc:
+        logger.debug("yahoo peer metrics unavailable for %s: %s", symbol, exc)
+        info = {}
+
+    def num(k):
+        v = info.get(k)
+        return float(v) if isinstance(v, (int, float)) and v == v else None
+    out = {}
+    if num("trailingPE"):
+        out["peTTM"] = num("trailingPE")
+    if num("priceToSalesTrailing12Months"):
+        out["psTTM"] = num("priceToSalesTrailing12Months")
+    cap, fcf = num("marketCap"), num("freeCashflow")
+    if cap and fcf and fcf > 0:
+        out["pfcfShareTTM"] = cap / fcf
+    if num("revenueGrowth") is not None:
+        out["revenueGrowthTTMYoy"] = num("revenueGrowth") * 100
+    if len(_YAHOO_PEER) > 500:
+        _YAHOO_PEER.clear()
+    _YAHOO_PEER[symbol] = (_t.time(), out)
+    return out
+
+
 def peer_comparison(ticker: str, price: float | None, today_pe: float | None,
                     growth: float | None, peers: list[str] | None = None, metrics_fn=None) -> dict:
     """This company's multiple against its industry peers' median, plus the
@@ -1200,6 +1240,7 @@ def peer_comparison(ticker: str, price: float | None, today_pe: float | None,
     zero (P/E above 150x, or none) the comparison moves to price / free cash
     flow, then price / sales, so a tiny profit can't read as a 10,000% premium.
     """
+    yahoo_fill = metrics_fn is None
     if metrics_fn is None:
         from finnhub_ttm import fetch_finnhub_metrics
         metrics_fn = lambda t: (fetch_finnhub_metrics(t) or {}).get("_raw_metric") or {}
@@ -1210,6 +1251,17 @@ def peer_comparison(ticker: str, price: float | None, today_pe: float | None,
             peer_m[p] = metrics_fn(p) or {}
         except Exception:
             continue
+    if yahoo_fill:
+        # A rate-limited or thin Finnhub answer left peers with no multiple
+        # (ADSK: "not enough comparable peers"). Fill those from Yahoo.
+        thin = [p for p, m in peer_m.items()
+                if not any(_metric_value(m, f) for _k, _l, f in _PEER_METRICS)]
+        if thin:
+            from concurrent.futures import ThreadPoolExecutor
+            with ThreadPoolExecutor(max_workers=4) as ex:
+                for p, m in zip(thin, ex.map(yahoo_peer_metrics, thin)):
+                    if m:
+                        peer_m[p] = {**peer_m[p], **m}
     own = {}
     if not (today_pe and 0 < today_pe <= _PE_MEANINGFUL_MAX):
         try:
