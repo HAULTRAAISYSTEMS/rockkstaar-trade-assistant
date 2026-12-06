@@ -537,25 +537,40 @@ def _quality_standard(data: dict, ys: dict, hist: list[dict], debt_hint: dict | 
         # every year end; when that misses (AVGO), rebuild it from the same
         # rows: operating margin × revenue, taxed, over equity + debt.
         debt_by_year = {_year(e): v for e, v in ys["debt"] if v is not None}
-        alt = []
+        eq_by_year = {_year(e): v for e, v in (ys.get("equity") or []) if v is not None}
+        alt, used_ni = [], False
         for h in hist:
             om, rev, ni, eq = (_num(h.get("operating_margin_num")), _num(h.get("revenue_num")),
                                _num(h.get("net_income_num")), _num(h.get("equity_num")))
+            yr = _year(h.get("period_end"))
+            if eq is None:
+                eq = eq_by_year.get(yr)
             if om is not None and abs(om) > 1.5:
                 om /= 100
-            if om is None or not rev or eq is None:
+            if eq is None:
                 continue
-            oi = om * rev
-            if oi <= 0:
-                alt.append(0.0)
+            if om is not None and rev:
+                oi = om * rev
+                if oi <= 0:
+                    alt.append(0.0)
+                    continue
+                tax = 1 - ni / oi if ni is not None else 0.21
+                tax = 0.21 if tax <= 0 else min(0.40, tax)
+                nopat = oi * (1 - tax)
+            elif ni is not None:
+                # No operating-income line at all (AVGO's filings): after-tax
+                # profit over the same capital. Slightly understates the
+                # return (interest is already deducted), so it errs low.
+                nopat, used_ni = max(ni, 0.0), True
+            else:
                 continue
-            tax = 1 - ni / oi if ni is not None else 0.21
-            tax = 0.21 if tax <= 0 else min(0.40, tax)
-            capital = eq + (debt_by_year.get(_year(h["period_end"])) or _num((data.get("capital") or {}).get("debt")) or 0)
+            capital = eq + (debt_by_year.get(yr) or _num((data.get("capital") or {}).get("debt")) or 0)
             if capital > 0:
-                alt.append(oi * (1 - tax) / capital)
+                alt.append(nopat / capital)
         if len(alt) >= 3:
-            roic, roic_src = alt, "rebuilt from operating margin, equity and debt"
+            roic = alt
+            roic_src = ("rebuilt from net income, equity and debt" if used_ni
+                        else "rebuilt from operating margin, equity and debt")
     if len(roic) >= 3:
         hi = sum(1 for r in roic if r >= 0.15)
         avg = sum(roic) / len(roic)

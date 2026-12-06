@@ -421,3 +421,13 @@ def test_normal_cover_count_is_not_flagged():
     # a cover date before the fiscal year end, or market-data shares, are ignored
     assert rc.new_shares_since_annual(_tsla_like(as_of="2025-06-30"), rc.yearly_series(_tsla_like())) is None
     assert rc.new_shares_since_annual(_tsla_like(as_of="latest (Finnhub)"), rc.yearly_series(_tsla_like())) is None
+
+
+def test_roic_rebuilt_from_net_income_when_no_operating_line():
+    d = _great()
+    for i, h in enumerate(d["history"]):
+        h.pop("roic_num")
+        h.update(operating_margin_num=None, revenue_num=50e9, net_income_num=20e9 - 2e9 * i,
+                 equity_num=80e9)
+    chk = {x["key"]: x for x in rc.build(d)["checks"]}["roic"]
+    assert chk["available"] and "net income" in chk["used"]
