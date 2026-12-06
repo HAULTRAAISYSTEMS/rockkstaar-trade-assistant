@@ -80,7 +80,15 @@
     const grid = `<div class="rc-quad" role="img" aria-label="${esc(q.title)}"><span></span>${cols.map(c => `<span class="h">${cl[c]}</span>`).join('')}` +
       rows.map(r => `<span class="h r">${rl[r]}</span>` + cols.map(c => `<span class="cell ${r === q.quality && c === q.price ? 'is-here' : ''} q-${r}-${c}">${r === q.quality && c === q.price ? '●' : ''}</span>`).join('')).join('') + '</div>';
     return `<div class="rc-quad-wrap">${grid}<div><b class="tone-${esc(q.tone)}">${esc(q.title)}</b>${q.cents_fmt ? `<p class="rc-cents"><strong>${esc(q.cents_fmt)}</strong> per $1 of fair value · ${esc(q.discount_fmt)}</p>` : ''}<p>${esc(q.text)}</p>
-      <small>Price zone: ${esc(q.zone_label || '')}${q.basis ? ' · ' + esc(q.basis) : ''}${q.caveat ? ' · ' + esc(q.caveat) : ''}</small></div></div>`;
+      <small>Price zone: ${esc(q.zone_label || '')}${q.basis ? ' · ' + esc(q.basis) : ''}${q.caveat ? ' · ' + esc(q.caveat) : ''}</small>
+      ${confidenceHtml(q.confidence)}</div></div>`;
+  }
+
+  function confidenceHtml(c) {
+    if (!c) return '';
+    const methods = (c.methods || []).map(m => `${esc(m.name)} ${esc(m.fair_fmt)}`).join(' · ');
+    return `<div class="rc-conf conf-${esc(c.level)}"><b>${esc(c.label)}</b>${methods ? `<small>Fair value by method: ${methods}</small>` : ''}
+      ${(c.reasons || []).length ? `<ul>${c.reasons.map(r => `<li>${esc(r)}</li>`).join('')}</ul>` : '<small>Two methods agree; no data cautions.</small>'}</div>`;
   }
 
   function flagsHtml(card) {
