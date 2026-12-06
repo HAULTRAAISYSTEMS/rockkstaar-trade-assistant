@@ -115,7 +115,7 @@ def test_business_history_compares_consecutive_years_and_preserves_negative_cash
         {"period_end": "2023-01-30", "revenue": 90, "cfo": None, "capex": 10, "diluted_shares": None},
     ]})
     assert out["rows"][1]["per_share"] == -.5
-    assert out["rows"][0]["change"] == pytest.approx({"revenue": 100, "margin": .20, "per_share": 3.5})
+    assert out["rows"][0]["change"] == pytest.approx({"revenue": 100, "margin": .20, "per_share": 3.5, "shares": 0})
     assert "change" not in out["rows"][1]
     assert out["rows"][2]["per_share"] is None
 

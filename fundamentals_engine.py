@@ -938,6 +938,19 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
          "receivables": _ar_long.get(end), "debt": _debt_long.get(end)}
         for end, revenue in rev_d
     ]
+    # Shares outstanding from the cover page of the newest filing (dei).
+    # Companies with several share classes tag one fact per class on the same
+    # date; those add up to the company total.
+    try:
+        _cover = ((all_facts.get("dei") or {}).get("EntityCommonStockSharesOutstanding") or {}).get("units", {}).get("shares") or []
+        _cover = [f for f in _cover if f.get("end") and isinstance(f.get("val"), (int, float)) and f["val"] > 0]
+        if _cover:
+            _newest = max(_cover, key=lambda f: (str(f.get("filed", "")), f["end"]))
+            _same = [f for f in _cover if f.get("accn") == _newest.get("accn") and f["end"] == _newest["end"]]
+            result["shares_outstanding"] = {"value": float(sum(f["val"] for f in _same)), "as_of": _newest["end"],
+                                            "form": _newest.get("form"), "classes": len(_same)}
+    except Exception:
+        logger.debug("cover shares unavailable for %s", ticker, exc_info=True)
     try:
         result["quarterly"] = {
             "revenue": _hx.quarterly(_raw(_REV_CONCEPTS_LONG[:3]), dict(rev_d)),
@@ -2975,6 +2988,7 @@ def score_fundamentals(raw: dict) -> dict:
         "business_history": raw.get("business_history") or [],
         "business_ttm": raw.get("business_ttm"),
         "quarterly": raw.get("quarterly"),
+        "shares_outstanding": raw.get("shares_outstanding"),
         "sales_mix": raw.get("sales_mix") or {},
         "statements":       _build_statements(raw),
         "charts":           charts,
@@ -3034,7 +3048,7 @@ def score_fundamentals(raw: dict) -> dict:
 # streak, the ROE line, split handling - shipped and deployed correctly and then
 # appeared not to work, because the page kept serving a scorecard computed by the
 # previous code. Hours went into re-diagnosing bugs that were already fixed.
-SCORECARD_VERSION = "2026-11-15.2"
+SCORECARD_VERSION = "2026-12-06.1"   # 20-yr per-share, TTM, report-card lines, shares outstanding
 
 # The unit buckets in EDGAR are keyed by currency. Everything read only "USD",
 # so a filer that reports in its own currency lost every figure with no USD

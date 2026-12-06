@@ -46,17 +46,83 @@
     function companyUrl(symbol) {
       return ticker.dataset.researchUrl + '?ticker=' + encodeURIComponent(symbol);
     }
+    // Company jumps: every part of a company's page, reachable from search.
+    // A topic word after the company ("tesla shares", "amd buy price") puts
+    // that destination first so Enter opens it.
+    const jumpsBox = document.getElementById('workspace-company-jumps');
+    const JUMPS = [
+      {key: 'card', label: 'Report card', hint: 'Growth, quality grade, red flags, peers', words: ['report', 'card', 'grade', 'quality', 'good', 'growing', 'growth', 'flags', 'red'],
+       url: s => companyUrl(s) + '#report-card'},
+      {key: 'buy', label: 'Buy price', hint: 'Where to buy and when to load the boat', words: ['buy', 'entry', 'load', 'boat', 'tranche', 'support'],
+       url: s => dialog.dataset.thesisUrl + '?ticker=' + encodeURIComponent(s) + '#buy-price'},
+      {key: 'ladder', label: 'Value & price ladder', hint: 'Fair value, zones and thesis', words: ['value', 'valuation', 'ladder', 'zone', 'zones', 'thesis', 'fair', 'worth'],
+       url: s => dialog.dataset.thesisUrl + '?ticker=' + encodeURIComponent(s)},
+      {key: 'shares', label: 'Shares & buybacks', hint: 'Shares outstanding, dilution or buybacks', words: ['shares', 'share', 'dilution', 'buyback', 'buybacks', 'outstanding', 'float'],
+       url: s => companyUrl(s) + '#shares'},
+      {key: 'history', label: '20-year history', hint: 'Revenue, cash flow and per-share by year', words: ['history', 'revenue', 'sales', 'years', 'annual', 'yearly', 'cash', 'fcf'],
+       url: s => companyUrl(s) + '#history'},
+      {key: 'checks', label: 'Seven Checks · P/E · PEG', hint: 'Latest quarter graded', words: ['peg', 'pe', 'p/e', 'checks', 'quarter', 'quarterly', 'eps', 'earnings'],
+       url: s => dialog.dataset.checksUrl + '?ticker=' + encodeURIComponent(s) + '&tab=quarter'},
+      {key: 'peers', label: 'Peers', hint: 'Against its industry', words: ['peers', 'peer', 'competitors', 'compare', 'industry'],
+       url: s => companyUrl(s) + '#peers'},
+    ];
+    function splitTopic(value) {
+      const words = value.trim().split(/\s+/);
+      const topicWords = [];
+      while (words.length > 1 && JUMPS.some(j => j.words.includes(words[words.length - 1].toLowerCase()))) topicWords.unshift(words.pop().toLowerCase());
+      const topic = topicWords.length ? JUMPS.find(j => topicWords.some(w => j.words.includes(w))) : null;
+      return {company: words.join(' '), topic};
+    }
+    const peeks = {};
+    function renderJumps(symbol, name, topic) {
+      jumpsBox.replaceChildren();
+      jumpsBox.hidden = false;
+      const head = document.createElement('div');
+      head.className = 'workspace-jumps-head';
+      const title = document.createElement('strong');
+      title.textContent = symbol + (name ? ' · ' + name : '');
+      const peek = document.createElement('small');
+      peek.className = 'workspace-peek';
+      head.append(title, peek);
+      jumpsBox.append(head);
+      const order = topic ? [topic].concat(JUMPS.filter(j => j !== topic)) : JUMPS;
+      const grid = document.createElement('div');
+      grid.className = 'workspace-jumps-grid';
+      order.forEach((j, i) => {
+        const a = document.createElement('a');
+        a.href = j.url(symbol);
+        if (i === 0 && topic) a.className = 'is-topic';
+        const b = document.createElement('b'); b.textContent = j.label;
+        const sm = document.createElement('small'); sm.textContent = j.hint;
+        a.append(b, sm);
+        grid.append(a);
+      });
+      jumpsBox.append(grid);
+      const show = d => {
+        if (!d || !d.cached) { peek.textContent = 'Open to load its filings'; return; }
+        if (d.name && !name) title.textContent = symbol + ' · ' + d.name;
+        peek.textContent = [d.grade ? 'Quality ' + d.grade : null, d.sales, d.shares ? d.shares + ' shares' + (d.share_trend ? ' (' + d.share_trend.toLowerCase() + ')' : '') : null].filter(Boolean).join(' · ') || 'Open to load its filings';
+      };
+      if (peeks[symbol]) show(peeks[symbol]);
+      else fetch('/api/company-peek/' + encodeURIComponent(symbol)).then(r => r.ok ? r.json() : null)
+        .then(d => { peeks[symbol] = d; if (title.textContent.startsWith(symbol)) show(d); }).catch(() => {});
+    }
     function filter() {
-      const value = query.value.trim();
-      const lower = value.toLowerCase();
+      const raw = query.value.trim();
+      const parsed = splitTopic(raw);
+      const value = parsed.topic ? parsed.company : raw;
+      const lower = raw.toLowerCase();
       const symbol = value.replace(/^\$/, '').toUpperCase();
-      const matchesTool = destinations.some(a => a.textContent.toLowerCase().includes(lower));
+      const matchesTool = !parsed.topic && destinations.some(a => a.textContent.toLowerCase().includes(lower));
+      jumpsBox.hidden = true; jumpsBox.replaceChildren();
       ticker.hidden = !/^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol) || (matchesTool && !value.startsWith('$'));
+      const exact = !ticker.hidden;
+      if (exact) { renderJumps(symbol, '', parsed.topic); ticker.hidden = true; }
       if (!ticker.hidden) {
         ticker.href = companyUrl(symbol);
         ticker.querySelector('strong').textContent = 'Research ' + symbol;
       }
-      destinations.forEach(a => { a.hidden = !a.textContent.toLowerCase().includes(lower); });
+      destinations.forEach(a => { a.hidden = parsed.topic ? true : !a.textContent.toLowerCase().includes(lower); });
       clearTimeout(searchTimer);
       pendingSearch?.abort();
       remote.replaceChildren();
@@ -71,9 +137,12 @@
           const data = await response.json();
           if (request.signal.aborted || !dialog.open) return;
           const found = (data.results || []).filter(row => row.name && /^[A-Z][A-Z0-9.\-]{0,9}$/.test(row.symbol));
-          if (found.length && !found.some(row => row.symbol === symbol)) ticker.hidden = true;
+          if (found.length && !found.some(row => row.symbol === symbol)) { ticker.hidden = true; }
+          // A company name ("tesla") gets the jump list for the best match.
+          const best = found.find(row => row.symbol === symbol) || found[0];
+          if (best) renderJumps(best.symbol, best.name, parsed.topic);
           found.slice(0, 6).forEach(row => {
-            if (!ticker.hidden && row.symbol === symbol) return;
+            if (best && row.symbol === best.symbol) return;
             const link = document.createElement('a');
             link.href = companyUrl(row.symbol);
             const name = document.createElement('strong');

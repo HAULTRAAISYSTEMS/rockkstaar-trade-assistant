@@ -135,6 +135,10 @@ $('lab-replay-date').value=new Date().toISOString().slice(0,10);$('lab-replay-da
 const parts=['snapshot','quarter','financials','benchmarks','earnings','ttm'];
 $('lab-refresh').onclick=()=>{for(const t of timers)clearTimeout(t);timers.clear();parts.forEach(p=>fetchPart(p,true));loadNotebook();};
 window.addEventListener('pagehide',()=>{stopped=true;timers.forEach(clearTimeout);});
-const selected=document.querySelector(`[data-tab="${['brief','financials','move','price','earnings','map','promises','thesis','exposure','replay'].includes(location.hash.slice(1))?location.hash.slice(1):'brief'}"]`);if(selected)selected.click();
+// Deep links from search: #report-card, #shares, #history, #peers open the Brief tab and scroll there once loaded.
+const JUMP={'report-card':'lab-report-card','shares':'rc-shares','history':'lab-business-overview','peers':'lab-report-card'};
+const wanted=location.hash.slice(1);
+const selected=document.querySelector(`[data-tab="${['brief','financials','move','price','earnings','map','promises','thesis','exposure','replay'].includes(wanted)?wanted:'brief'}"]`);if(selected)selected.click();
+if(JUMP[wanted]){let tries=0;const go=()=>{const el=document.getElementById(JUMP[wanted]);const ready=el&&(wanted!=='shares'||el.offsetHeight)&&(wanted!=='report-card'&&wanted!=='peers'||el.querySelector('.rc-card'));if(ready){if(wanted==='history'){const d=el.closest('details');if(d)d.open=true;const h=el.querySelector('details[data-business-section=history]');if(h)h.open=true;}el.scrollIntoView({behavior:'smooth',block:'start'});}else if(++tries<40)setTimeout(go,500);};setTimeout(go,300);}
 parts.forEach(p=>fetchPart(p));loadNotebook();
 })(typeof window==='undefined'?globalThis:window);

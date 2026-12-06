@@ -52,6 +52,8 @@ LEARN = {
                  "Flat or falling (buybacks). Rising over 2–3% a year quietly cuts your share."),
     "consistency": ("How many of the last ten years sales grew.",
                     "8+ of 10 = a steady grower; under 5 = cyclical or struggling."),
+    "shares": ("Shares outstanding — how many slices the company is cut into. Diluted shares also count options and convertibles that could become shares.",
+               "Flat or falling over the years (buybacks). Rising 2%+ a year means each share owns less of the company."),
     "quarters": ("Each dot is a quarter against the same quarter a year earlier — seasonality cancels out.",
                  "Mostly green. A run of red often shows up here before the yearly numbers."),
 }
@@ -166,6 +168,57 @@ def quarter_dots(q: list[dict] | None, n: int = 8) -> list[dict]:
 
 def _qlabel(d):
     return f"{d.strftime('%b')} '{d.strftime('%y')}"
+
+
+# --- shares -------------------------------------------------------------------------
+
+def shares_block(data: dict, ys: dict) -> dict:
+    """How many shares exist and whether the count is shrinking (buybacks) or
+    growing (dilution). Cover-page shares outstanding for "now"; diluted
+    weighted-average shares by year (split-adjusted) for the trend."""
+    cover = (data or {}).get("shares_outstanding") or {}
+    series = [(e, v) for e, v in ys["shares"] if v]
+    out = {"available": bool(cover.get("value") or series)}
+    if not out["available"]:
+        return {"available": False, "text": "Share counts aren't in the filings the app can read."}
+    if cover.get("value"):
+        out.update(now=cover["value"], now_fmt=_count(cover["value"]), as_of=cover.get("as_of"),
+                   classes=cover.get("classes") or 1)
+    if series:
+        last = series[-1]
+        by_year = {int(_year(e)): v for e, v in series}
+        ly = int(_year(last[0]))
+
+        def chg(n):
+            old = by_year.get(ly - n)
+            return _cagr(last[1], old, n) if old else None
+        c1, c5, c10 = chg(1), chg(5), chg(10)
+        ref = c5 if c5 is not None else c1
+        if ref is None:
+            verdict, tone = "Not enough years to tell", "mid"
+        elif ref < -0.005:
+            verdict, tone = "Buying back shares", "good"
+        elif ref <= 0.005:
+            verdict, tone = "Share count flat", "good"
+        elif ref <= 0.02:
+            verdict, tone = "Slow dilution", "mid"
+        else:
+            verdict, tone = "Diluting owners", "bad"
+        total = (last[1] / by_year[ly - 10] - 1) if by_year.get(ly - 10) else None
+        out.update(diluted=last[1], diluted_fmt=_count(last[1]), diluted_year=_year(last[0]),
+                   chg1_fmt=_pct(c1, digits=1), chg5_fmt=_pct(c5, digits=1) + ("/yr" if c5 is not None else ""),
+                   chg10_fmt=_pct(c10, digits=1) + ("/yr" if c10 is not None else ""),
+                   total10_fmt=_pct(total, digits=0) if total is not None else "—",
+                   verdict=verdict, tone=tone,
+                   spark=[{"year": _year(e), "v": v} for e, v in series[-12:]])
+    return out
+
+
+def _count(n):
+    if n is None:
+        return "—"
+    a = abs(n)
+    return (f"{n / 1e9:.2f}B" if a >= 1e9 else f"{n / 1e6:.1f}M" if a >= 1e6 else f"{n:,.0f}")
 
 
 # --- 2. quality ------------------------------------------------------------------
@@ -429,7 +482,7 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None) -> di
             return {"available": False, "reason": "Not enough SEC filing history for a report card."}
         headline = _headline(growth, g, flags)
         return {"available": True, "ticker": (data or {}).get("ticker"), "headline": headline,
-                "growth": growth, "dots": dots, "checks": checks, "grade": g, "flags": flags,
+                "shares": shares_block(data or {}, ys), "growth": growth, "dots": dots, "checks": checks, "grade": g, "flags": flags,
                 "quadrant": quadrant(g, zone), "peers": peers, "learn": LEARN,
                 "labels": {"revenue": "Revenue", "eps": "Earnings / share", "fcf_ps": "Free cash flow / share"}}
     except Exception as exc:

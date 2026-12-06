@@ -190,3 +190,16 @@ body::before { opacity: .05; }
 @media (max-width: 600px) {
   .page-contents nav { display: grid; }
 }
+
+/* Company jumps: every part of a company page from the search bar */
+.workspace-jumps { display: grid; gap: .55rem; margin: .2rem 0 .6rem; padding: .8rem; border: 1px solid rgba(229,185,79,.28); border-radius: 14px; background: linear-gradient(150deg, rgba(229,185,79,.07), rgba(255,255,255,.01)); }
+.workspace-jumps[hidden] { display: none; }
+.workspace-jumps-head { display: grid; gap: .15rem; }
+.workspace-jumps-head strong { color: #f3f1ec; font-size: 1rem; }
+.workspace-peek { color: #b9a26a; font-size: .78rem; }
+.workspace-jumps-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: .4rem; }
+.workspace-results .workspace-jumps-grid a { display: grid; gap: .1rem; padding: .55rem .65rem; border: 1px solid rgba(255,255,255,.08); border-radius: 10px; background: rgba(0,0,0,.25); text-decoration: none; }
+.workspace-results .workspace-jumps-grid a b { color: #eef0f1; font-size: .85rem; }
+.workspace-results .workspace-jumps-grid a small { color: #8b96a2; font-size: .72rem; }
+.workspace-results .workspace-jumps-grid a.is-topic { border-color: #2ee6a6; background: rgba(46,230,166,.08); }
+.workspace-results .workspace-jumps-grid a:focus-visible, .workspace-results .workspace-jumps-grid a:hover { border-color: #e5b94f; outline: none; }

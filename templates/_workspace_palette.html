@@ -1,12 +1,13 @@
-<dialog id="workspace-search" class="workspace-search" aria-labelledby="workspace-search-title" data-user="{{ session.get('user_id', 'local') }}">
+<dialog id="workspace-search" class="workspace-search" aria-labelledby="workspace-search-title" data-user="{{ session.get('user_id', 'local') }}" data-thesis-url="{{ url_for('thesis_view') }}" data-checks-url="{{ url_for('fundamentals_page') }}">
   <div class="workspace-search-head"><div><h2 id="workspace-search-title">Search Tradestaar</h2></div><button type="button" id="workspace-search-close" aria-label="Close search">×</button></div>
   <label class="workspace-mode-choice">Workspace mode <select id="workspace-mode">
     <option value="trade">Trading</option><option value="invest">Investing</option><option value="research">Research</option><option value="legacy">Legacy</option>
   </select></label>
   <label for="workspace-query" class="workspace-input-label">Company ticker or tool name</label>
-  <input id="workspace-query" type="search" placeholder="Try AMD, Seven Checks, calendar…" autocomplete="off" maxlength="60">
+  <input id="workspace-query" type="search" placeholder="Try TSLA, “tesla shares”, “amd buy price”, Seven Checks…" autocomplete="off" maxlength="60">
   <div id="workspace-results" class="workspace-results">
     <a id="workspace-ticker" href="{{ url_for('research_page') }}" data-research-url="{{ url_for('research_page') }}" hidden><span>COMPANY</span><strong></strong><small>Open financials, filings and valuation →</small></a>
+    <div id="workspace-company-jumps" class="workspace-jumps" hidden></div>
     <div id="workspace-company-results" class="workspace-company-results"></div>
     {% for endpoint, title, description, mode in [
       ('liquidity_page', 'Command Center', 'Market briefing and what changed', 'trade'),
@@ -47,6 +48,6 @@
     <a href="{{ url_for(endpoint, tab='quarter') if endpoint == 'fundamentals_page' else url_for(endpoint) }}" data-workspace-destination data-mode="{{ mode }}"><strong>{{ title }}</strong><small>{{ description }}</small></a>
     {% endfor %}
   </div>
-  <p id="workspace-empty" hidden>No matching tool. For a company, enter its ticker symbol.</p>
+  <p id="workspace-empty" hidden>No matching tool or company. Try a ticker (TSLA) or a company name (Tesla), optionally with a topic: shares, buy price, report card, history, PEG.</p>
   <p class="workspace-search-help">↑ ↓ to navigate <span>Enter to open · Esc to close</span></p>
 </dialog>

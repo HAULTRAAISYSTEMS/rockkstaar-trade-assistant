@@ -89,3 +89,13 @@
 .rc-flags .rc-learn { display: none; } .rc--study .rc-flags .rc-learn { display: block; }
 @media (max-width: 900px) { .rc-tiles, .rc-split { grid-template-columns: minmax(0, 1fr); } .rc-dots { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 560px) { .rc-head { grid-template-columns: auto minmax(0, 1fr); } .rc-study-btn { grid-column: 1 / -1; justify-self: start; } .rc-quad-wrap { grid-template-columns: minmax(0, 1fr); } .rc-card { padding: .85rem; } .rc-tile dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+.rc-shares { display: grid; gap: .55rem; padding: .85rem; border: 1px solid var(--rc-line); border-radius: 12px; background: #090c0f; }
+.rc-shares-top { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1rem; align-items: center; }
+.rc-shares-top b { font: 800 .95rem var(--font-display, system-ui); }
+.rc-shares.tone-good .rc-shares-top b { color: var(--rc-good); } .rc-shares.tone-mid .rc-shares-top b { color: var(--rc-mid); } .rc-shares.tone-bad .rc-shares-top b { color: var(--rc-bad); }
+.rc-shares .rc-spark { height: 38px; } .rc-shares .rc-spark rect { fill: rgba(130,170,255,.7); }
+.rc-shares dl { display: grid; grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); gap: .6rem; margin: 0; }
+.rc-shares dt { color: #6f7a86; font: 700 .56rem var(--font-mono, monospace); letter-spacing: .08em; text-transform: uppercase; }
+.rc-shares dd { margin: .1rem 0 0; color: #f1efe9; font: 800 1rem var(--font-mono, monospace); }
+.rc-shares dl small { color: #66717d; font-size: .64rem; }
