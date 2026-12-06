@@ -167,6 +167,24 @@ def _fcf_power(history: list[dict], growth: float) -> float | None:
 _FCF_OVER_NI_SWITCH = 1.3
 
 
+# Trailing free cash flow more than this multiple of the last fiscal year's is
+# almost always working capital, not earning power: customer down payments
+# and reservation fees (GEV 2026: $10.5B in two quarters against $3.7B for all
+# of FY2025), a tax refund, or a one-off collection. Valuing the stock on it
+# reads a deposit as profit and shows a deep "discount" that isn't there.
+_FCF_SURGE = 2.0
+
+
+def fcf_surge(history: list[dict], ttm: dict | None) -> float | None:
+    """TTM FCF ÷ last fiscal-year FCF when it exceeds _FCF_SURGE, else None."""
+    t = (ttm or {}).get("fcf")
+    last = next((h["fcf"] for h in history if isinstance(h.get("fcf"), (int, float))), None)
+    if not isinstance(t, (int, float)) or not last or last <= 0:
+        return None
+    r = t / last
+    return r if r > _FCF_SURGE else None
+
+
 def _choose_power(history: list[dict], growth: float, basis: str,
                   ttm: dict | None = None) -> tuple[float | None, str, str]:
     """(power, basis label, basis key) for the requested yardstick.
@@ -325,6 +343,9 @@ def build_targets(data: dict, ticker: str, basis: str = "auto") -> dict:
     price = float(price) if isinstance(price, (int, float)) and price > 0 else None
 
     ttm = _ttm_values(ticker)
+    surge = fcf_surge(history, ttm)
+    if surge:
+        ttm = {k: v for k, v in ttm.items() if k != "fcf"}
     g0 = _revenue_cagr(history)
     power, basis_label, basis_key = _choose_power(history, g0, basis, ttm)
     uses_ttm = g0 >= 0 and ((basis_key == "earnings" and bool(ttm.get("net_income")))
@@ -422,9 +443,13 @@ def build_targets(data: dict, ticker: str, basis: str = "auto") -> dict:
         "sales_based": sales_based,
         "base_multiple": base_mult,
         "scenarios": scenario_rows,
+        "fcf_surge": surge,
         "note": (f"Forward {basis} capitalized at growth-scaled multiples "
                  f"(base {base_mult:.1f}x). Simple by design — check the "
-                 "assumptions, not just the numbers."),
+                 "assumptions, not just the numbers."
+                 + (f" Last-12-month free cash flow is {surge:.1f}× the last fiscal year — likely customer "
+                    "deposits or other working-capital swings — so it was not used as earning power."
+                    if surge else "")),
     }
 
 
@@ -841,7 +866,7 @@ def zone_summary(data: dict, ticker: str, bars: dict | None = None) -> dict:
             "method": lv["method"] if lv else "model",
             "basis": (f"own {anchor['label']} history ({anchor['years']} yrs)" if anchor
                       else lv["basis_text"] if lv else t["basis"]),
-            "signal": sig, "trend": trend if bars else None}
+            "signal": sig, "trend": trend if bars else None, "fcf_surge": t.get("fcf_surge")}
 
 
 def restate_zone(summary: dict, price: float) -> dict:

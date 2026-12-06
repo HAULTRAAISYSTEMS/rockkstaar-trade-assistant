@@ -138,3 +138,44 @@ def test_peers_without_any_numbers_are_dropped():
     m = {"A": {"roicTTM": 30}, "B": {"psTTM": 3}, "C": {"grossMarginTTM": 40}}
     t = rc.peers_table("A", ["B", "C"], lambda x: m.get(x))
     assert [r["ticker"] for r in t["rows"]] == ["A", "C"]
+
+
+def _gev_like():
+    """GE Vernova's shape: loss in FY2022, spin-off in 2024, rising margins,
+    net cash with no debt concept in the filings, near-flat share count."""
+    yrs = [2022, 2023, 2024, 2025]
+    rev = [29.7e9, 33.2e9, 34.9e9, 38.1e9]
+    return {"ticker": "GEV",
+            "business_history": _bh(yrs, rev, ni=[-2.7e9, 0.4e9, 1.6e9, 4.9e9],
+                                    cfo=[0.2e9, 1.2e9, 2.6e9, 5.0e9], capex=[0.9e9, 0.7e9, 0.9e9, 1.3e9],
+                                    shares=[274.1e6, 274.1e6, 278.0e6, 276.0e6],
+                                    gp=[r * g for r, g in zip(rev, (0.117, 0.15, 0.18, 0.198))]),
+            "history": [{"period_end": f"{y}-12-31", "roic_num": r, "gross_margin_num": g}
+                        for y, r, g in zip(yrs[1:], (-0.04, 0.05, 0.12), (0.15, 0.18, 0.198))],
+            "capital": {"debt": None, "cash": 8.8e9, "equity": 9.0e9}}
+
+
+def test_gev_shaped_company_is_not_graded_below_average():
+    peers = {"available": True, "rows": [{"ticker": "GEV", "debt": 0.25}], "fields": [], "ranks": {}}
+    c = rc.build(_gev_like(), peers=peers)
+    chk = {x["key"]: x for x in c["checks"]}
+    assert chk["margins"]["points"] == 2 and "expanding" in chk["margins"]["text"]
+    assert chk["roic"]["points"] == 1 and "rising" in chk["roic"]["text"]
+    assert chk["debt"]["available"] and chk["debt"]["value"] == "net cash"
+    assert chk["dilution"]["points"] == 2
+    assert not chk["consistency"]["available"]           # too little history: left out, not failed
+    assert c["grade"]["letter"] in ("A", "B")
+    assert c["growth"]["eps"]["label"] == "Improving"   # 3 of 3 up from a loss year
+    assert c["shares"]["verdict"] == "Share count flat"  # agrees with the dilution check
+
+
+def test_debt_stays_blank_without_any_source():
+    c = rc.build(_gev_like())
+    assert not {x["key"]: x for x in c["checks"]}["debt"]["available"]
+
+
+def test_falling_margin_still_penalised():
+    d = _gev_like()
+    for h, g in zip(d["history"], (0.30, 0.26, 0.22)):
+        h["gross_margin_num"] = g
+    assert {x["key"]: x for x in rc.build(d)["checks"]}["margins"]["points"] == 0

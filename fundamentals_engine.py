@@ -3001,6 +3001,7 @@ def score_fundamentals(raw: dict) -> dict:
             "cash": next((x for x in (raw.get("cash_and_st_investments") or raw.get("cash") or [])
                           if isinstance(x, (int, float))), None),
             "debt": next((x for x in (raw.get("total_debt") or []) if isinstance(x, (int, float))), None),
+            "equity": next((x for x in (raw.get("total_equity") or []) if isinstance(x, (int, float))), None),
             "diluted_shares": [x if isinstance(x, (int, float)) and x > 0 else None
                                for x in (raw.get("diluted_shares") or [])],
         },

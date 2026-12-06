@@ -79,7 +79,7 @@
     const grid = `<div class="rc-quad" role="img" aria-label="${esc(q.title)}"><span></span>${cols.map(c => `<span class="h">${cl[c]}</span>`).join('')}` +
       rows.map(r => `<span class="h r">${rl[r]}</span>` + cols.map(c => `<span class="cell ${r === q.quality && c === q.price ? 'is-here' : ''} q-${r}-${c}">${r === q.quality && c === q.price ? '●' : ''}</span>`).join('')).join('') + '</div>';
     return `<div class="rc-quad-wrap">${grid}<div><b class="tone-${esc(q.tone)}">${esc(q.title)}</b>${q.cents_fmt ? `<p class="rc-cents"><strong>${esc(q.cents_fmt)}</strong> per $1 of fair value · ${esc(q.discount_fmt)}</p>` : ''}<p>${esc(q.text)}</p>
-      <small>Price zone: ${esc(q.zone_label || '')}${q.basis ? ' · ' + esc(q.basis) : ''}</small></div></div>`;
+      <small>Price zone: ${esc(q.zone_label || '')}${q.basis ? ' · ' + esc(q.basis) : ''}${q.caveat ? ' · ' + esc(q.caveat) : ''}</small></div></div>`;
   }
 
   function flagsHtml(card) {
@@ -94,7 +94,7 @@
     return `<div class="rc-peers" role="region" aria-label="Peer comparison" tabindex="0"><table><thead><tr><th>Company</th>${p.fields.map(f => `<th>${esc(f.label)}</th>`).join('')}</tr></thead><tbody>` +
       p.rows.map((r, i) => `<tr class="${i ? '' : 'is-self'}"><th>${esc(r.ticker)}</th>${p.fields.map(f => `<td>${esc(r[f.key + '_fmt'])}</td>`).join('')}</tr>`).join('') +
       `</tbody>${Object.keys(p.ranks).length ? `<tfoot><tr><th>Rank</th>${p.fields.map(f => `<td>${esc(p.ranks[f.key] || '')}</td>`).join('')}</tr></tfoot>` : ''}</table></div>
-      <small>${esc(p.source)} · rank 1 = best (lowest for debt)</small>`;
+      <small>${esc(p.source)} · rank 1 = best (lowest for debt)${p.note ? ' · ' + esc(p.note) : ''}</small>`;
   }
 
   function html(card) {

@@ -448,3 +448,11 @@ def test_price_map_shows_real_prices_ath_and_entries():
     assert th.price_map(None, bars) == {"available": False}
     tpl = open("templates/thesis.html", encoding="utf-8").read()
     assert "Where to buy · real prices" in tpl and "Your entry plan" in tpl and "data-level-pct" in tpl
+
+
+def test_fcf_surge_from_deposits_is_not_used_as_earning_power():
+    import thesis
+    hist = [{"fcf": 3.7e9}, {"fcf": 1.7e9}]
+    assert thesis.fcf_surge(hist, {"fcf": 13.0e9}) > 3
+    assert thesis.fcf_surge(hist, {"fcf": 5.0e9}) is None
+    assert thesis.fcf_surge([{"fcf": -1.0}], {"fcf": 5.0e9}) is None
