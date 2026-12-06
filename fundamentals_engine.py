@@ -1309,6 +1309,27 @@ def apply_downgrade(verdict: str, red_flags: list) -> tuple[str, list]:
 
 # ─── Data fetching ────────────────────────────────────────────────────────────
 
+def _first_row(df, *labels):
+    """First row of a Yahoo statement matching any label: exact match on every
+    label first, then a containment match. Replaces `_brow(a) or _brow(b)`,
+    which raised on a pandas Series whenever `a` existed - and the bare except
+    around it then silently dropped the whole statement."""
+    if df is None or getattr(df, "empty", True):
+        return None
+    norm = lambda x: str(x).lower().replace(" ", "").replace("_", "")
+    keys = {norm(k): k for k in df.index}
+    for label in labels:
+        k = keys.get(norm(label))
+        if k is not None:
+            return df.loc[k]
+    for label in labels:
+        n = norm(label)
+        for key_norm, original in keys.items():
+            if n in key_norm:
+                return df.loc[original]
+    return None
+
+
 def _safe_val(series, year_offset: int = 0) -> float | None:
     """Safely extract a value from a pandas Series (indexed by date columns)."""
     try:
@@ -1331,18 +1352,41 @@ def _pct_change(new_val: float | None, old_val: float | None) -> float | None:
     return (new_val - old_val) / abs(old_val)
 
 
+def _years(r) -> int:
+    return len([x for x in ((r or {}).get("revenue") or []) if isinstance(x, (int, float))])
+
+
 def fetch_fundamentals_raw(ticker: str) -> dict:
+    """EDGAR first; FMP/Yahoo when EDGAR has nothing or too little.
+
+    A company that listed this year (a US IPO with one or two 10-Qs, or a
+    foreign ADS whose first 20-F isn't due yet) gives EDGAR under two annual
+    revenue figures - not enough for any trend - while Yahoo usually carries
+    the three or four years from its prospectus. Use whichever has more."""
+    edgar_result = fetch_fundamentals_edgar(ticker)
+    if edgar_result is not None and _years(edgar_result) >= 2:
+        return edgar_result
+    logger.warning("EDGAR has %s for %s, trying FMP/yfinance",
+                   "too little" if edgar_result is not None else "nothing", ticker)
+    fallback = _fetch_fundamentals_fallback(ticker)
+    if edgar_result is not None and _years(fallback) <= _years(edgar_result):
+        return edgar_result
+    if isinstance(fallback, dict) and _years(fallback):
+        fallback["data_source_note"] = (
+            "No SEC annual filings yet (new listing or foreign filer) — yearly figures from Yahoo Finance"
+            + (f" ({fallback['statement_symbol']})" if fallback.get("statement_symbol") else "")
+            + (f", in {fallback['currency']}" if fallback.get("currency") and fallback["currency"] != "USD" else "")
+            + ".")
+    return fallback
+
+
+def _fetch_fundamentals_fallback(ticker: str) -> dict:
     """
     Fetch raw financial data and return a structured dict.
     Tries Financial Modeling Prep (FMP) first when FMP_API_KEY is set —
     FMP is not subject to Yahoo Finance's cloud-IP rate-limiting.
     Falls back to yfinance if FMP is not configured or returns no data.
     """
-    # ── EDGAR primary path (free, no key needed) ─────────────────────────────
-    edgar_result = fetch_fundamentals_edgar(ticker)
-    if edgar_result is not None:
-        return edgar_result
-    logger.warning("EDGAR returned nothing for %s, trying FMP/yfinance", ticker)
 
     # ── FMP secondary path (requires FMP_API_KEY env var) ────────────────────
     if _FMP_API_KEY:
@@ -1444,10 +1488,27 @@ def fetch_fundamentals_raw(ticker: str) -> dict:
         })
         t = yf.Ticker(ticker, session=_session)
         _info_cache: dict = {}  # shared info dict — fetched once, reused everywhere
+        # Statements: the US ticker first, then the home listing. SKHY trades as
+        # an ADS but Yahoo files SK hynix's statements under 000660.KS.
+        t_info = t
+        try:
+            from quarter_fmp import HOME_SYMBOLS as _HOME
+        except Exception:
+            _HOME = {}
+        for _cand in [ticker] + list(_HOME.get(ticker.upper(), [])):
+            _tc = t if _cand == ticker else yf.Ticker(_cand, session=_session)
+            try:
+                _probe_df = _tc.income_stmt
+            except Exception:
+                _probe_df = None
+            if _probe_df is not None and not _probe_df.empty:
+                t = _tc
+                result["statement_symbol"] = _cand
+                break
 
         # ── Info ──────────────────────────────────────────────────────────────
         try:
-            _info_cache.update(t.info or {})
+            _info_cache.update(t_info.info or {})
             info = _info_cache
             result["company_name"] = info.get("longName") or info.get("shortName")
             result["sector"]       = info.get("sector")
@@ -1510,6 +1571,19 @@ def fetch_fundamentals_raw(ticker: str) -> dict:
                 ni_row   = _row("Net Income", "NetIncome", "Net Income Common Stockholders")
 
                 n_years = min(5, inc.shape[1])
+                # Period dates and reporting currency. Without dates every
+                # year was thrown away by the report card; without the
+                # currency, won were read as dollars.
+                result["fiscal_period_ends"] = [str(c)[:10] for c in list(inc.columns)[:n_years]]
+                try:
+                    _cur = ((t.info or {}) if t is not t_info else _info_cache).get("financialCurrency")
+                except Exception:
+                    _cur = None
+                if _cur:
+                    result["currency"] = str(_cur).upper()
+                    result["currency_symbol"] = currency_symbol(result["currency"])
+                sh_row = _row("Diluted Average Shares", "Basic Average Shares")
+                result["diluted_shares"] = [_safe_val(sh_row, i) for i in range(n_years)]
                 for i in range(n_years):
                     result["revenue"].append(_safe_val(rev_row, i))
                     result["gross_profit"].append(_safe_val(gp_row, i))
@@ -1531,7 +1605,7 @@ def fetch_fundamentals_raw(ticker: str) -> dict:
                 except Exception:
                     # Fallback: grab from financials if possible
                     try:
-                        eps_row = _row("Diluted EPS") or _row("Basic EPS")
+                        eps_row = _row("Diluted EPS", "Basic EPS")
                         if eps_row is not None:
                             result["diluted_eps"] = [_safe_val(eps_row, i) for i in range(n_years)]
                     except Exception:
@@ -1551,25 +1625,20 @@ def fetch_fundamentals_raw(ticker: str) -> dict:
                 except Exception:
                     bs = None
             if bs is not None and not bs.empty:
-                def _brow(label):
-                    label_norm = label.lower().replace(" ", "").replace("_", "")
-                    for key in bs.index:
-                        key_norm = str(key).lower().replace(" ", "").replace("_", "")
-                        if label_norm == key_norm or label_norm in key_norm:
-                            return bs.loc[key]
-                    return None
+                def _brow(*labels):
+                    return _first_row(bs, *labels)
 
                 n_years = min(5, bs.shape[1])
-                ta_row   = _brow("Total Assets") or _brow("TotalAssets")
-                tl_row   = _brow("Total Liabilities Net Minority Interest") or _brow("Total Liabilities") or _brow("TotalLiabilities")
-                eq_row   = _brow("Stockholders Equity") or _brow("Total Equity Gross Minority Interest") or _brow("Common Stock Equity") or _brow("StockholdersEquity")
-                ca_row   = _brow("Current Assets") or _brow("CurrentAssets")
-                cl_row   = _brow("Current Liabilities") or _brow("CurrentLiabilities")
-                cash_row = _brow("Cash And Cash Equivalents") or _brow("Cash Cash Equivalents And Short Term Investments") or _brow("CashAndCashEquivalents")
-                debt_row = _brow("Total Debt") or _brow("Long Term Debt And Capital Lease Obligation") or _brow("TotalDebt")
+                ta_row   = _brow("Total Assets", "TotalAssets")
+                tl_row   = _brow("Total Liabilities Net Minority Interest", "Total Liabilities", "TotalLiabilities")
+                eq_row   = _brow("Stockholders Equity", "Total Equity Gross Minority Interest", "Common Stock Equity", "StockholdersEquity")
+                ca_row   = _brow("Current Assets", "CurrentAssets")
+                cl_row   = _brow("Current Liabilities", "CurrentLiabilities")
+                cash_row = _brow("Cash And Cash Equivalents", "Cash Cash Equivalents And Short Term Investments", "CashAndCashEquivalents")
+                debt_row = _brow("Total Debt", "Long Term Debt And Capital Lease Obligation", "TotalDebt")
                 gw_row   = _brow("Goodwill")
-                ia_row   = _brow("Intangible Assets") or _brow("Other Intangible Assets") or _brow("OtherIntangibleAssets")
-                re_row   = _brow("Retained Earnings") or _brow("RetainedEarnings")
+                ia_row   = _brow("Intangible Assets", "Other Intangible Assets", "OtherIntangibleAssets")
+                re_row   = _brow("Retained Earnings", "RetainedEarnings")
 
                 for i in range(n_years):
                     result["total_assets"].append(_safe_val(ta_row, i))
@@ -1600,19 +1669,14 @@ def fetch_fundamentals_raw(ticker: str) -> dict:
                 except Exception:
                     continue
             if cf is not None and not cf.empty:
-                def _crow(label):
-                    label_norm = label.lower().replace(" ", "").replace("_", "")
-                    for key in cf.index:
-                        key_norm = str(key).lower().replace(" ", "").replace("_", "")
-                        if label_norm == key_norm or label_norm in key_norm:
-                            return cf.loc[key]
-                    return None
+                def _crow(*labels):
+                    return _first_row(cf, *labels)
 
                 n_years = min(5, cf.shape[1])
-                ocf_row  = _crow("Operating Cash Flow") or _crow("Cash From Operations") or _crow("CashFlowFromContinuingOperatingActivities")
-                cap_row  = _crow("Capital Expenditure") or _crow("Purchase Of Property Plant And Equipment") or _crow("CapitalExpenditure")
-                fcf_row  = _crow("Free Cash Flow") or _crow("FreeCashFlow")
-                fin_row  = _crow("Financing Activities") or _crow("Cash Flow From Financing") or _crow("CashFlowFromContinuingFinancingActivities")
+                ocf_row  = _crow("Operating Cash Flow", "Cash From Operations", "CashFlowFromContinuingOperatingActivities")
+                cap_row  = _crow("Capital Expenditure", "Purchase Of Property Plant And Equipment", "CapitalExpenditure")
+                fcf_row  = _crow("Free Cash Flow", "FreeCashFlow")
+                fin_row  = _crow("Financing Activities", "Cash Flow From Financing", "CashFlowFromContinuingFinancingActivities")
 
                 for i in range(n_years):
                     ocf = _safe_val(ocf_row, i)
@@ -2999,6 +3063,8 @@ def score_fundamentals(raw: dict) -> dict:
         "sector":           raw.get("sector"),
         "industry":         raw.get("industry"),
         "business_type":    btype,
+        "data_source_note": raw.get("data_source_note"),
+        "statement_symbol": raw.get("statement_symbol"),
         "business_note":    (f"Graded as {_bt.LABELS[btype]}: {_bt.WHY[btype]}, so checks that "
                              "don't describe it are not used." if btype != "standard" else None),
         "sections":         sections,
@@ -3084,7 +3150,7 @@ def score_fundamentals(raw: dict) -> dict:
 # streak, the ROE line, split handling - shipped and deployed correctly and then
 # appeared not to work, because the page kept serving a scorecard computed by the
 # previous code. Hours went into re-diagnosing bugs that were already fixed.
-SCORECARD_VERSION = "2026-12-06.2"   # + equity/assets/shares per year, income tax, single receivables concept, IFRS shares, bank revenue
+SCORECARD_VERSION = "2026-12-06.3"   # + equity/assets/shares per year, income tax, single receivables concept, IFRS shares, bank revenue
 
 # The unit buckets in EDGAR are keyed by currency. Everything read only "USD",
 # so a filer that reports in its own currency lost every figure with no USD

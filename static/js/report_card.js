@@ -106,7 +106,8 @@
         <div class="rc-grade grade-${esc(g.letter || 'na')}" title="${esc(g.available ? g.score_fmt + ' / 100 from ' + g.used + ' of ' + g.of + ' checks' : g.text)}"><span>${esc(g.letter || '—')}</span><small>Quality</small></div>
         <div class="rc-title"><span class="rc-kicker">Company report card</span><h3>${esc(card.headline)}</h3>
           <p>${esc(g.available ? g.text + ' — ' + g.score_fmt + '/100 from ' + g.used + ' checks' : g.text || '')}</p>
-          ${card.business_note ? `<p class="rc-note">${esc(card.business_note)}</p>` : ''}</div>
+          ${card.business_note ? `<p class="rc-note">${esc(card.business_note)}</p>` : ''}
+          ${card.source_note ? `<p class="rc-note">ⓘ ${esc(card.source_note)}</p>` : ''}</div>
         <button type="button" class="rc-study-btn" aria-pressed="${study}">📖 Study mode</button>
       </header>
       ${card.partial ? `<p class="rc-partial">${esc(card.partial)}</p>` : ''}
