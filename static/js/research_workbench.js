@@ -137,8 +137,19 @@ $('lab-refresh').onclick=()=>{for(const t of timers)clearTimeout(t);timers.clear
 window.addEventListener('pagehide',()=>{stopped=true;timers.forEach(clearTimeout);});
 // Deep links from search: #report-card, #shares, #history, #peers open the Brief tab and scroll there once loaded.
 const JUMP={'report-card':'lab-report-card','shares':'rc-shares','history':'lab-business-overview','peers':'lab-report-card'};
-const wanted=location.hash.slice(1);
-const selected=document.querySelector(`[data-tab="${['brief','financials','move','price','earnings','map','promises','thesis','exposure','replay'].includes(wanted)?wanted:'brief'}"]`);if(selected)selected.click();
-if(JUMP[wanted]){let tries=0;const go=()=>{const el=document.getElementById(JUMP[wanted]);const ready=el&&(wanted!=='shares'||el.offsetHeight)&&(wanted!=='report-card'&&wanted!=='peers'||el.querySelector('.rc-card'));if(ready){if(wanted==='history'){const d=el.closest('details');if(d)d.open=true;const h=el.querySelector('details[data-business-section=history]');if(h)h.open=true;}el.scrollIntoView({behavior:'smooth',block:'start'});}else if(++tries<40)setTimeout(go,500);};setTimeout(go,300);}
+const TABS=['brief','financials','move','price','earnings','map','promises','thesis','exposure','replay'];
+let jumpRun=0;
+// Deep links (#report-card, #shares, #history, #peers) open the Brief tab and
+// scroll once the section has loaded. Runs on load, when the hash changes,
+// and when search calls it for the page that's already open.
+function labJump(wanted){
+ const run=++jumpRun;
+ const selected=document.querySelector(`[data-tab="${TABS.includes(wanted)?wanted:'brief'}"]`);if(selected)selected.click();
+ if(!JUMP[wanted])return;
+ let tries=0;const go=()=>{if(run!==jumpRun)return;const el=document.getElementById(JUMP[wanted]);const ready=el&&(wanted!=='shares'||el.offsetHeight)&&(wanted!=='report-card'&&wanted!=='peers'||el.querySelector('.rc-card'));if(ready){if(wanted==='history'){const d=el.closest('details');if(d)d.open=true;const h=el.querySelector('details[data-business-section=history]');if(h)h.open=true;}el.scrollIntoView({behavior:'smooth',block:'start'});}else if(++tries<40)setTimeout(go,500);};setTimeout(go,150);
+}
+root.labJump=labJump;
+labJump(location.hash.slice(1));
+root.addEventListener('hashchange',()=>labJump(location.hash.slice(1)));
 parts.forEach(p=>fetchPart(p));loadNotebook();
 })(typeof window==='undefined'?globalThis:window);

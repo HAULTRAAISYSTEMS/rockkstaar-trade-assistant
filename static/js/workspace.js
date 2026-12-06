@@ -53,9 +53,9 @@
     const JUMPS = [
       {key: 'card', label: 'Report card', hint: 'Growth, quality grade, red flags, peers', words: ['report', 'card', 'grade', 'quality', 'good', 'growing', 'growth', 'flags', 'red'],
        url: s => companyUrl(s) + '#report-card'},
-      {key: 'buy', label: 'Buy price', hint: 'Where to buy and when to load the boat', words: ['buy', 'entry', 'load', 'boat', 'tranche', 'support'],
+      {key: 'buy', label: 'Buy price', hint: 'Where to buy and when to load the boat', words: ['buy', 'price', 'entry', 'load', 'boat', 'tranche', 'support', 'dip', 'discount'],
        url: s => dialog.dataset.thesisUrl + '?ticker=' + encodeURIComponent(s) + '#buy-price'},
-      {key: 'ladder', label: 'Value & price ladder', hint: 'Fair value, zones and thesis', words: ['value', 'valuation', 'ladder', 'zone', 'zones', 'thesis', 'fair', 'worth'],
+      {key: 'ladder', label: 'Value & price ladder', hint: 'Fair value, zones and thesis', words: ['value', 'valuation', 'ladder', 'zone', 'zones', 'thesis', 'fair', 'worth', 'price', 'target', 'targets'],
        url: s => dialog.dataset.thesisUrl + '?ticker=' + encodeURIComponent(s)},
       {key: 'shares', label: 'Shares & buybacks', hint: 'Shares outstanding, dilution or buybacks', words: ['shares', 'share', 'dilution', 'buyback', 'buybacks', 'outstanding', 'float'],
        url: s => companyUrl(s) + '#shares'},
@@ -66,13 +66,42 @@
       {key: 'peers', label: 'Peers', hint: 'Against its industry', words: ['peers', 'peer', 'competitors', 'compare', 'industry'],
        url: s => companyUrl(s) + '#peers'},
     ];
+    const FILLER = ['the', 'a', 'an', 'of', 'and', 'to', 'its', 'my', 'for', 'per', '&', 'vs'];
     function splitTopic(value) {
       const words = value.trim().split(/\s+/);
       const topicWords = [];
-      while (words.length > 1 && JUMPS.some(j => j.words.includes(words[words.length - 1].toLowerCase()))) topicWords.unshift(words.pop().toLowerCase());
-      const topic = topicWords.length ? JUMPS.find(j => topicWords.some(w => j.words.includes(w))) : null;
+      const isTopic = w => JUMPS.some(j => j.words.includes(w));
+      // Peel topic words (and the small words between them) off the end:
+      // "nvda load the boat" → company "nvda", topic words load + boat.
+      while (words.length > 1) {
+        const w = words[words.length - 1].toLowerCase().replace(/[?.,!]+$/, '');
+        if (!isTopic(w) && !FILLER.includes(w)) break;
+        words.pop();
+        if (isTopic(w)) topicWords.unshift(w);
+      }
+      if (!topicWords.length) return {company: value.trim(), topic: null};
+      // The destination matching the most words wins; ties go to list order.
+      let topic = null, best = 0;
+      JUMPS.forEach(j => { const n = topicWords.filter(w => j.words.includes(w)).length; if (n > best) { best = n; topic = j; } });
       return {company: words.join(' '), topic};
     }
+    window.__wsSplitTopic = splitTopic;   // exposed for tests
+    // A jump into the page that's already open only changes the #hash, which
+    // a browser doesn't treat as navigation — the search stayed open over the
+    // page and nothing seemed to happen. Close it and scroll there instead.
+    jumpsBox.addEventListener('click', event => {
+      const a = event.target.closest && event.target.closest('a[href]');
+      if (!a) return;
+      const url = new URL(a.href, location.href);
+      if (url.pathname !== location.pathname || url.search !== location.search) return;
+      event.preventDefault();
+      dialog.close();
+      const hash = url.hash.slice(1);
+      history.replaceState(null, '', url.pathname + url.search + url.hash);
+      if (typeof window.labJump === 'function') window.labJump(hash);
+      else if (hash) document.getElementById(hash)?.scrollIntoView({behavior: 'smooth', block: 'start'});
+      else window.scrollTo({top: 0, behavior: 'smooth'});
+    });
     const peeks = {};
     function renderJumps(symbol, name, topic) {
       jumpsBox.replaceChildren();
@@ -109,7 +138,9 @@
     }
     function filter() {
       const raw = query.value.trim();
-      const parsed = splitTopic(raw);
+      // A tool's own name ("Seven Checks") is a tool, not company + topic.
+      const toolNamed = raw.length > 2 && destinations.some(a => a.textContent.toLowerCase().includes(raw.toLowerCase()));
+      const parsed = toolNamed ? {company: raw, topic: null} : splitTopic(raw);
       const value = parsed.topic ? parsed.company : raw;
       const lower = raw.toLowerCase();
       const symbol = value.replace(/^\$/, '').toUpperCase();
