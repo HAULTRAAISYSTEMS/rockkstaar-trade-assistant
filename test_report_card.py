@@ -243,3 +243,37 @@ def test_multi_class_company_shows_totals_and_operating_margin():
     assert m["available"] and m["label"].startswith("Operating margin") and "cost-of-sales" in m["text"]
     assert c["shares"]["now_fmt"] == "1.93B" and "Finnhub" in c["shares"]["as_of"]
     assert c["grade"]["available"]
+
+
+def _bank_like(btype="bank"):
+    yrs = list(range(2017, 2026))
+    rev = [100e9 * 1.06 ** i for i in range(len(yrs))]
+    hist = [{"period_end": f"{y}-12-31", "net_income_num": r * .33, "net_margin_num": 0.33,
+             "equity_num": 250e9 + 15e9 * i, "assets_num": 3.5e12, "diluted_shares_num": 3.1e9 - 0.08e9 * i}
+            for i, (y, r) in enumerate(zip(yrs[-5:], rev[-5:]))]
+    return {"ticker": "JPM", "business_type": btype,
+            "business_history": _bh(yrs, rev, ni=[r * .33 for r in rev], shares=[3.5e9 - 0.08e9 * i for i in range(len(yrs))]),
+            "history": hist, "capital": {"debt": 400e9, "cash": 20e9}}
+
+
+def test_bank_is_graded_on_bank_yardsticks():
+    c = rc.build(_bank_like())
+    chk = {x["key"]: x for x in c["checks"]}
+    assert chk["roe"]["available"] and chk["capital"]["available"] and chk["book"]["points"] == 2
+    assert chk["cash"].get("not_used") and "bank" in chk["cash"]["text"]
+    assert c["grade"]["available"] and c["grade"]["of"] == 6     # 7 checks, 1 not used
+    assert "bank" in c["business_note"]
+    assert not c["growth"]["fcf_ps"]["available"] and "banks" in c["growth"]["fcf_ps"]["reason"]
+
+
+def test_bank_debt_growth_is_not_a_red_flag():
+    d = _bank_like()
+    for r in d["business_history"]:
+        r["debt"] = 100e9 if r["period_end"] < "2023" else 300e9
+    assert not [f for f in rc.build(d)["flags"] if f["key"] == "debt"]
+
+
+def test_insurer_has_no_capital_check_but_grades():
+    c = rc.build(_bank_like("insurer"))
+    keys = {x["key"]: x for x in c["checks"]}
+    assert keys["debt"].get("not_used") and c["grade"]["available"]
