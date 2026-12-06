@@ -115,3 +115,12 @@ def test_a_company_name_typed_as_a_ticker_redirects_to_the_real_symbol(monkeypat
 def test_search_waits_for_the_name_lookup_before_enter():
     js = open("static/js/workspace.js").read()
     assert "looksLikeName" in js and "enterWaiting = true" in js and "Looking up" in js
+
+
+def test_every_jump_has_a_landing_spot():
+    js = open("static/js/research_workbench.js").read()
+    assert "'peers':'rc-peers'" in js and "if(!el&&painted)el=card" in js
+    rc_js = open("static/js/report_card.js").read()
+    assert 'id="rc-shares"' in rc_js and 'id="rc-peers"' in rc_js
+    css = open("static/css/report_card.css").read()
+    assert "scroll-margin-top" in css and "#buy-price{scroll-margin-top" in open("static/css/thesis.css").read()

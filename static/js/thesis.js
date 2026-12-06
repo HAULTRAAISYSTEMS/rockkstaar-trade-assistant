@@ -50,7 +50,14 @@
     fetch(bp.getAttribute('data-bp-url'), {credentials: 'same-origin'})
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
-        if (d && d.ok && d.html) { var box = document.createElement('div'); box.innerHTML = d.html; var nb = box.firstElementChild; if (nb) bp.replaceWith(nb); }
+        if (d && d.ok && d.html) {
+          var box = document.createElement('div'); box.innerHTML = d.html; var nb = box.firstElementChild;
+          if (nb) {
+            bp.replaceWith(nb);
+            // Arrived from search (#buy-price): the swap can move the card, so land on it again.
+            if (location.hash === '#buy-price') nb.scrollIntoView({block: 'start'});
+          }
+        }
         else { bp.querySelectorAll('[data-bp-loading]').forEach(function (x) { x.textContent = 'Unavailable right now'; }); }
       })
       .catch(function () { bp.querySelectorAll('[data-bp-loading]').forEach(function (x) { x.textContent = 'Unavailable right now'; }); });

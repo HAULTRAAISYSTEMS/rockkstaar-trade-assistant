@@ -107,6 +107,7 @@
           <p>${esc(g.available ? g.text + ' — ' + g.score_fmt + '/100 from ' + g.used + ' checks' : g.text || '')}</p></div>
         <button type="button" class="rc-study-btn" aria-pressed="${study}">📖 Study mode</button>
       </header>
+      ${card.partial ? `<p class="rc-partial">${esc(card.partial)}</p>` : ''}
       <section><h4 class="rc-h">Is it growing year over year?</h4><div class="rc-tiles">${['revenue', 'eps', 'fcf_ps'].map(k => growthTile(k, card)).join('')}</div>
         <div class="rc-qtr">${dots(card.dots.revenue, 'Sales · last 8 quarters vs a year earlier')}${dots(card.dots.net_income, 'Profit · last 8 quarters vs a year earlier')}${learn('quarters', card)}</div></section>
       <section id="rc-shares"><h4 class="rc-h">How many shares? Buybacks or dilution?</h4>${sharesHtml(card)}</section>
@@ -115,7 +116,7 @@
         <section><h4 class="rc-h">Good company vs good price</h4>${quadrantHtml(card)}
           <h4 class="rc-h">Red flags</h4>${flagsHtml(card)}</section>
       </div>
-      <section><h4 class="rc-h">Against its industry peers</h4>${peersHtml(card)}</section>
+      <section id="rc-peers"><h4 class="rc-h">Against its industry peers</h4>${peersHtml(card)}</section>
       <p class="rc-foot">From the company's SEC filings (per-share figures split-adjusted). A starting point for research, not a buy or sell signal.</p>
     </div>`;
   }
