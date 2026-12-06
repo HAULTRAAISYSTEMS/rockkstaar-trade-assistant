@@ -199,6 +199,7 @@ def snapshot(ticker: str, today: date | None = None) -> dict:
             except Exception as exc:
                 logger.info("snapshot %s for %s failed: %s", k, ticker, exc)
                 out[k] = {"available": False, "reason": f"unavailable ({type(exc).__name__})"}
+    out["company"] = (out.get("filings") or {}).get("company") or ticker
     if len(_CACHE) > 200:
         _CACHE.clear()
     _CACHE[ticker] = (time.time(), out)

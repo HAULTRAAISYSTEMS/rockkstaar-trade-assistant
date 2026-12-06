@@ -136,70 +136,130 @@
     });
   }());
 
-  /* ---- One company: filings, insiders, earnings, analysts, report card ---- */
+  /* ---- One company: a hero strip, an activity timeline and the context beside it ---- */
   function money(v) { var a = Math.abs(v || 0); return (v < 0 ? "-$" : "$") + (a >= 1e9 ? (a / 1e9).toFixed(1) + "B" : a >= 1e6 ? (a / 1e6).toFixed(1) + "M" : a >= 1e3 ? (a / 1e3).toFixed(0) + "K" : a.toFixed(0)); }
-  function shortDate(s) { if (!s) return ""; var d = new Date(String(s).slice(0, 10) + "T12:00:00"); return isNaN(d) ? String(s) : d.toLocaleDateString(undefined, {month: "short", day: "numeric", year: "numeric"}); }
-  function card(title, note) { var c = node("div", "lr-snap-card"); c.appendChild(node("h3", "", title)); if (note) c.appendChild(node("small", "lr-snap-note", note)); return c; }
-  function unavailable(c, part) { c.appendChild(node("p", "lr-snap-empty", "Not available right now" + (part && part.reason ? " (" + part.reason + ")." : "."))); return c; }
-  function link(text, href) { var a = node("a", "", text); a.href = href; a.target = "_blank"; a.rel = "noopener"; return a; }
-  function renderSnapshot(box, d) {
-    box.replaceChildren();
-    var rc = d.report_card || {}, c = card("App's report card");
+  function day(s) { var d = new Date(String(s || "").slice(0, 10) + "T12:00:00"); return isNaN(d) ? null : d; }
+  function fmtDay(s, withYear) { var d = day(s); return d ? d.toLocaleDateString(undefined, withYear ? {month: "short", day: "numeric", year: "numeric"} : {month: "short", day: "numeric"}) : ""; }
+  function el(tag, cls, kids) { var n = node(tag, cls); (kids || []).forEach(function (k) { if (k == null) return; n.appendChild(typeof k === "string" ? document.createTextNode(k) : k); }); return n; }
+  function ext(text, href) { var a = node("a", "lr-snap-ext", text); a.href = href; a.target = "_blank"; a.rel = "noopener"; return a; }
+  function isBuy(r) { return String(r.side || "").toLowerCase().charAt(0) === "b"; }
+  function ownerKey(name) { return String(name || "").replace(/[.,]/g, "").split(/\s+/).slice(0, 2).join(" ").toLowerCase(); }
+
+  function tile(cls, label, big, sub, extra) {
+    return el("div", "lr-snap-tile " + (cls || ""), [node("span", "lr-snap-tile-label", label), big, sub ? node("span", "lr-snap-tile-sub", sub) : null, extra || null]);
+  }
+  function heroTiles(d) {
+    var tiles = [], rc = d.report_card || {}, e = d.earnings || {}, an = d.analysts || {}, ins = d.insiders || {};
+    // The app's grade, as a ring.
     if (rc.available) {
-      c.appendChild(node("p", "lr-snap-big", "Grade " + rc.grade)); if (rc.headline) c.appendChild(node("p", "", rc.headline));
-      (rc.red_flags || []).forEach(function (f) { c.appendChild(node("p", "lr-snap-flag", "⚑ " + f)); });
-    } else c.appendChild(node("p", "lr-snap-empty", rc.reason || "Not graded yet."));
-    var a2 = node("a", "", "Open the company page →"); a2.href = d.thesis_url; c.appendChild(a2); box.appendChild(c);
-
-    var e = d.earnings || {}; c = card("Earnings");
-    if (e.available) {
-      if (e.next) c.appendChild(node("p", "lr-snap-big", "Next: " + shortDate(e.next.event_date) + (e.next.session ? " (" + e.next.session + ")" : "")));
-      else c.appendChild(node("p", "", "Next date not announced yet."));
-      if (e.next && e.next.eps_est != null) c.appendChild(node("p", "", "Expected EPS $" + Number(e.next.eps_est).toFixed(2) + (e.next.rev_est ? " · revenue " + money(e.next.rev_est) : "")));
-      if (e.last) { var lp = node("p", "", "Last: " + (e.last.fiscal_label || "") + " reported " + shortDate(e.last.event_date) + " "); if (e.last.url) lp.appendChild(link("filing ↗", e.last.url)); c.appendChild(lp); }
-    } else unavailable(c, e);
-    box.appendChild(c);
-
-    var an = d.analysts || {}; c = card("Analyst ratings", an.period ? "as of " + shortDate(an.period) : "");
+      var tier = /[AB]/.test(rc.grade) ? "good" : rc.grade === "C" ? "ok" : "weak";
+      var ring = el("div", "lr-snap-grade is-" + tier, [node("b", "", rc.grade)]);
+      tiles.push(tile("is-grade", "Quality grade", ring, (rc.label || "") + ((rc.red_flags || []).length ? " · " + rc.red_flags.length + " red flag" + (rc.red_flags.length > 1 ? "s" : "") : "")));
+    } else tiles.push(tile("is-muted", "Quality grade", node("b", "lr-snap-tile-big", "—"), rc.reason || "Not graded yet"));
+    // Earnings countdown.
+    if (e.available && e.next) {
+      var days = Math.round((day(e.next.event_date) - new Date()) / 864e5);
+      var big = el("b", "lr-snap-tile-big", [days > 0 ? String(days) : days === 0 ? "Today" : "—", days > 0 ? node("small", "", days === 1 ? " day" : " days") : null]);
+      tiles.push(tile("is-earn", "Next earnings", big, fmtDay(e.next.event_date, true) + (e.next.eps_est != null ? " · EPS est $" + Number(e.next.eps_est).toFixed(2) : "")));
+    } else tiles.push(tile("is-muted", "Next earnings", node("b", "lr-snap-tile-big", "TBA"), e.last ? "Last: " + (e.last.fiscal_label || "") + " on " + fmtDay(e.last.event_date) : "Date not announced"));
+    // Analysts.
     if (an.available && an.total) {
-      var bull = an.strongBuy + an.buy, bear = an.sell + an.strongSell;
-      c.appendChild(node("p", "lr-snap-big", bull + " buy · " + an.hold + " hold · " + bear + " sell"));
-      var bar = node("div", "lr-snap-bar"); [["buy", bull], ["hold", an.hold], ["sell", bear]].forEach(function (p) { var s = node("span", "is-" + p[0]); s.style.flex = String(p[1] || 0); bar.appendChild(s); }); c.appendChild(bar);
-      if (an.prev) { var pb = an.prev.strongBuy + an.prev.buy; if (pb !== bull) c.appendChild(node("p", "", (bull > pb ? "Up " : "Down ") + Math.abs(bull - pb) + " buy rating" + (Math.abs(bull - pb) === 1 ? "" : "s") + " from the month before.")); }
-    } else unavailable(c, an);
-    box.appendChild(c);
+      var bull = an.strongBuy + an.buy, bear = an.sell + an.strongSell, pct = Math.round(bull / an.total * 100);
+      var bar = node("div", "lr-snap-bar"); [["buy", bull], ["hold", an.hold], ["sell", bear]].forEach(function (p) { var s = node("span", "is-" + p[0]); s.style.flex = String(p[1] || 0); bar.appendChild(s); });
+      tiles.push(tile("is-analyst", "Analysts", el("b", "lr-snap-tile-big", [pct + "%", node("small", "", " buy")]), bull + " buy · " + an.hold + " hold · " + bear + " sell", bar));
+    } else tiles.push(tile("is-muted", "Analysts", node("b", "lr-snap-tile-big", "—"), an.reason === "rate-limited" ? "Busy right now — try again shortly" : "No ratings available"));
+    // Insiders, net.
+    if (ins.available) {
+      var net = (ins.buy_value || 0) - (ins.sell_value || 0), n = (ins.rows || []).length;
+      var planned = (ins.rows || []).filter(function (r) { return r.planned_10b5_1; }).length;
+      tiles.push(tile(net < 0 ? "is-sell" : net > 0 ? "is-buy" : "is-muted", "Insiders · " + (ins.days || 90) + "d",
+        node("b", "lr-snap-tile-big", n ? (net > 0 ? "+" : net < 0 ? "−" : "") + money(Math.abs(net)).replace("-", "") : "Quiet"),
+        n ? (net < 0 ? "Net selling" : net > 0 ? "Net buying" : "Even") + " · " + n + " trade" + (n > 1 ? "s" : "") + (planned ? " · " + planned + " pre-planned" : "") : "No insider trades"));
+    } else tiles.push(tile("is-muted", "Insiders", node("b", "lr-snap-tile-big", "—"), "Not available right now"));
+    return el("div", "lr-snap-tiles", tiles);
+  }
 
-    var ins = d.insiders || {}; c = card("Insider trades", "last " + (ins.days || 90) + " days · SEC Form 4");
+  function timelineItems(d) {
+    var items = [], f = d.filings || {}, ins = d.insiders || {}, e = d.earnings || {};
+    (f.rows || []).forEach(function (r) { items.push({kind: r.earnings ? "earnings" : "filing", date: r.filed, title: r.label, tag: r.form, url: r.url}); });
+    (ins.rows || []).forEach(function (r) {
+      items.push({kind: isBuy(r) ? "buy" : "sell", date: r.trade_date, title: (isBuy(r) ? "Bought " : "Sold ") + money(r.value),
+                  sub: (r.owner || "") + (r.role ? " · " + r.role : "") + (r.planned_10b5_1 ? " · pre-planned" : ""), tag: "Form 4", url: r.source_url});
+    });
+    items.sort(function (a, b) { return String(b.date).localeCompare(String(a.date)); });
+    if (e.available && e.next) items.unshift({kind: "upcoming", date: e.next.event_date, title: "Earnings report" + (e.next.session && e.next.session !== "TBD" ? " (" + e.next.session + ")" : ""),
+      sub: (e.next.eps_est != null ? "EPS est $" + Number(e.next.eps_est).toFixed(2) : "") + (e.next.rev_est ? " · revenue est " + money(e.next.rev_est) : ""), tag: "Upcoming"});
+    return items;
+  }
+  function timeline(d) {
+    var items = timelineItems(d), wrap = node("div", "lr-snap-timeline");
+    var tabs = node("div", "lr-snap-tabs"), list = node("ol", "lr-snap-events");
+    var kinds = [["all", "All"], ["filing", "Filings"], ["insider", "Insiders"], ["earnings", "Earnings"]];
+    function matches(it, k) { return k === "all" || (k === "insider" ? (it.kind === "buy" || it.kind === "sell") : k === "earnings" ? (it.kind === "earnings" || it.kind === "upcoming") : it.kind === k); }
+    function draw(k) {
+      list.replaceChildren(); var month = "";
+      var shown = items.filter(function (it) { return matches(it, k); });
+      if (!shown.length) list.appendChild(node("li", "lr-snap-none", "Nothing here in the last 90 days."));
+      shown.forEach(function (it) {
+        var m = it.kind === "upcoming" ? "Coming up" : (day(it.date) ? day(it.date).toLocaleDateString(undefined, {month: "long", year: "numeric"}) : "");
+        if (m !== month) { month = m; list.appendChild(node("li", "lr-snap-month", m)); }
+        var li = el("li", "lr-snap-event is-" + it.kind, [
+          node("span", "lr-snap-dot"),
+          node("time", "lr-snap-when", fmtDay(it.date)),
+          el("div", "lr-snap-what", [el("b", "", [it.title]), it.sub ? node("small", "", it.sub) : null]),
+          el("span", "lr-snap-tag", [it.url ? ext(it.tag + " ↗", it.url) : node("span", "", it.tag)])
+        ]);
+        list.appendChild(li);
+      });
+    }
+    kinds.forEach(function (k) {
+      var count = items.filter(function (it) { return matches(it, k[0]); }).length;
+      var b = el("button", "", [k[1], node("i", "", String(count))]); b.type = "button"; b.dataset.k = k[0];
+      b.setAttribute("aria-pressed", k[0] === "all" ? "true" : "false");
+      b.addEventListener("click", function () { tabs.querySelectorAll("button").forEach(function (x) { x.setAttribute("aria-pressed", x === b ? "true" : "false"); }); draw(k[0]); });
+      tabs.appendChild(b);
+    });
+    wrap.appendChild(el("div", "lr-snap-sec-head", [node("h3", "", "Activity"), tabs]));
+    wrap.appendChild(list); draw("all");
+    return wrap;
+  }
+  function sideNotes(d) {
+    var side = node("aside", "lr-snap-side"), rc = d.report_card || {}, ins = d.insiders || {};
+    if (rc.available) {
+      var card = el("div", "lr-snap-note", [node("h3", "", "What the report card says"), node("p", "", rc.headline || "")]);
+      (rc.red_flags || []).forEach(function (f) { card.appendChild(node("p", "lr-snap-flag", "⚑ " + f)); });
+      var a = node("a", "lr-snap-more", "Open the report card →"); a.href = d.thesis_url; card.appendChild(a);
+      side.appendChild(card);
+    }
     if (ins.available && (ins.rows || []).length) {
-      c.appendChild(node("p", "lr-snap-big", (ins.buy_value ? "Bought " + money(ins.buy_value) : "No buys") + " · " + (ins.sell_value ? "sold " + money(ins.sell_value) : "no sales")));
-      var ul = node("ul", "lr-snap-list");
-      ins.rows.slice(0, 6).forEach(function (r) {
-        var li = node("li", String(r.side || "").toLowerCase().charAt(0) === "b" ? "is-buy" : "is-sell");
-        li.appendChild(node("span", "", shortDate(r.trade_date)));
-        li.appendChild(node("b", "", (String(r.side || "").toLowerCase().charAt(0) === "b" ? "Buy " : "Sell ") + money(r.value)));
-        li.appendChild(node("span", "", (r.owner || "") + (r.role ? " · " + r.role : "") + (r.planned_10b5_1 ? " · planned sale" : "")));
-        ul.appendChild(li);
+      var groups = {};
+      ins.rows.forEach(function (r) {
+        var k = ownerKey(r.owner); var g = groups[k] || (groups[k] = {name: String(r.owner || "").split(/\s+/).slice(0, 2).join(" ").replace(/[,.;]+$/, ""), role: r.role, sold: 0, bought: 0, filers: {}});
+        g.filers[r.owner] = 1; if (isBuy(r)) g.bought += r.value || 0; else g.sold += r.value || 0;
       });
-      c.appendChild(ul);
-    } else if (ins.available) c.appendChild(node("p", "lr-snap-empty", "No insider buys or sells on file in the last " + (ins.days || 90) + " days."));
-    else unavailable(c, ins);
-    box.appendChild(c);
-
-    var f = d.filings || {}; c = card("SEC filings", "last " + (f.days || 90) + " days, newest first");
-    c.classList.add("is-wide");
-    if (f.available && (f.rows || []).length) {
-      var fl = node("ul", "lr-snap-list");
-      f.rows.forEach(function (r) {
-        var li = node("li", r.earnings ? "is-earnings" : "");
-        li.appendChild(node("span", "", shortDate(r.filed)));
-        li.appendChild(node("b", "", r.form));
-        var t = node("span", "", r.label + " "); if (r.url) t.appendChild(link("open ↗", r.url)); li.appendChild(t);
-        fl.appendChild(li);
+      var top = Object.keys(groups).map(function (k) { return groups[k]; }).sort(function (a, b) { return (b.sold + b.bought) - (a.sold + a.bought); }).slice(0, 4);
+      var max = Math.max.apply(null, top.map(function (g) { return g.sold + g.bought; }).concat([1]));
+      var who = el("div", "lr-snap-note", [node("h3", "", "Who's trading")]);
+      top.forEach(function (g) {
+        var n = Object.keys(g.filers).length, total = g.sold + g.bought;
+        var bar = node("span", "lr-snap-whobar " + (g.bought > g.sold ? "is-buy" : "is-sell")); bar.style.width = Math.max(6, Math.round(total / max * 100)) + "%";
+        who.appendChild(el("div", "lr-snap-who", [
+          el("div", "lr-snap-who-top", [node("b", "", g.name + (n > 1 ? " (" + n + " filers)" : "")), node("span", g.bought > g.sold ? "is-buy" : "is-sell", (g.bought > g.sold ? "+" : "−") + money(total).replace("-", ""))]),
+          bar, node("small", "", g.role || "")]));
       });
-      c.appendChild(fl);
-    } else if (f.available) c.appendChild(node("p", "lr-snap-empty", "No filings in the last " + (f.days || 90) + " days."));
-    else unavailable(c, f);
-    box.appendChild(c);
+      if (top.some(function (g) { return /10%/.test(g.role || ""); }))
+        who.appendChild(node("p", "lr-snap-hint", "10% owners are big outside investors (often funds); their selling says less about the business than an executive's."));
+      side.appendChild(who);
+    }
+    return side;
+  }
+  function renderSnapshot(box, d) {
+    var hero = el("header", "lr-snap-hero", [
+      el("div", "lr-snap-id", [el("b", "lr-snap-ticker", [d.ticker]), node("span", "lr-snap-name", d.company && d.company !== d.ticker ? d.company : "")]),
+      (function () { var a = node("a", "lr-snap-open", "Full company page →"); a.href = d.thesis_url; return a; }())
+    ]);
+    hero.querySelector(".lr-snap-ticker").setAttribute("data-tk-logo", d.ticker);
+    box.replaceChildren(hero, heroTiles(d), el("div", "lr-snap-body", [timeline(d), sideNotes(d)]));
   }
   (function loadSnapshot() {
     var sec = document.getElementById("lr-snapshot"), box = document.getElementById("lr-snapshot-body");
