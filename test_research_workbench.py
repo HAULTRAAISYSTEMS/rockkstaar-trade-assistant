@@ -122,3 +122,24 @@ def test_research_technical_tab_links_to_canonical_profile():
         assert 'id="lab-technical"' in html
         assert 'BLOCKED' in html
         assert '/stock/PLTR' in html or 'technical analysis' in html
+
+
+def test_financials_report_card_sees_the_long_history(monkeypatch):
+    """The Brief tab's first report card was built after business_history had
+    been replaced by the overview's display rows, so it always showed the
+    'only five years' card until the full card arrived."""
+    from flask import Flask
+    import research_workbench as rw
+    import report_card
+    seen = {}
+    rows = [{"period_end": f"{y}-12-31", "revenue": 1e9 * y, "cfo": 1, "capex": 1, "diluted_shares": 1}
+            for y in range(2025, 2015, -1)]
+    monkeypatch.setattr(rw, "section", lambda t, p, f: {"status": "ready", "data": {"business_history": list(rows), "history": []}})
+    monkeypatch.setattr(report_card, "build", lambda d: seen.setdefault("hist", d.get("business_history")) and {"available": True})
+    monkeypatch.setattr("mcff_drafts.drafts", lambda d: {})
+    app = Flask(__name__); app.secret_key = "t"
+    app.register_blueprint(rw.create_blueprint(lambda: {"id": 1}))
+    r = app.test_client().get("/api/company-lab/NET/financials")
+    assert r.status_code == 200
+    assert isinstance(seen["hist"], list) and seen["hist"][0]["period_end"] == "2025-12-31"
+    assert isinstance(r.get_json()["data"]["business_history"], dict)   # the overview still gets its rows
