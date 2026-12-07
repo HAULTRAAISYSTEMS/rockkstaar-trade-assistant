@@ -58,7 +58,7 @@
     const cell = (label, value, sub) => `<div><dt>${esc(label)}</dt><dd>${esc(value)}</dd>${sub ? `<small>${esc(sub)}</small>` : ''}</div>`;
     return `<div class="rc-shares tone-${esc(s.tone || 'mid')}">
       <div class="rc-shares-top"><b>${esc(s.verdict || '')}</b>${s.spark ? spark(s.spark, true) : ''}</div>
-      <dl>${s.now_fmt ? cell('Shares outstanding', s.now_fmt, 'as of ' + s.as_of + (s.classes > 1 ? ' · ' + s.classes + ' share classes' : '')) : ''}
+      <dl>${s.market_cap_fmt ? cell('Market cap', s.market_cap_fmt, s.market_cap_note) : ''}${s.now_fmt ? cell('Shares outstanding', s.now_fmt, 'as of ' + s.as_of + (s.classes > 1 ? ' · ' + s.classes + ' share classes' : '')) : ''}
         ${s.diluted_fmt ? cell('Diluted (FY' + s.diluted_year + ')', s.diluted_fmt, 'incl. options & convertibles') : ''}
         ${s.chg1_fmt ? cell('Last year', s.chg1_fmt) : ''}${s.chg5_fmt ? cell('5 yrs', s.chg5_fmt) : ''}${s.total10_fmt ? cell('10 yrs total', s.total10_fmt) : ''}</dl>
       <small>Split-adjusted diluted shares from SEC annual reports; shares outstanding from the latest filing's cover page.</small>
