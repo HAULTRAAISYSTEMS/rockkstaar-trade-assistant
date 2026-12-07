@@ -129,9 +129,15 @@
     var sp = $('vz-src-price');
     if (sp) { sp.className = 'is-live'; sp.innerHTML = '<b>Price</b> live · ' + (q.source || 'Live feed'); }
     var tb = $('vz-to-buy');
-    if (tb) tb.textContent = q.price > M.accum_top ? Math.round((M.accum_top / q.price - 1) * 100) + '% from here' : "You're in it";
+    // data-split: the two valuation methods disagree, so zones are uncertain.
+    if (tb) tb.textContent = q.price > M.accum_top ? Math.round((M.accum_top / q.price - 1) * 100) + '% from here'
+      : (tb.getAttribute('data-split') ? 'In it — if the middle is right' : "You're in it");
     var z = zoneAt(q.price), mv = $('vz-moved'), chip = $('vz-zone-chip');
-    if (chip) { chip.textContent = ZONE_LABEL[z]; chip.className = 'vz-chip tone-' + ({accumulate: 'accum'}[z] || z); }
+    if (chip) {
+      var split = chip.getAttribute('data-split');
+      chip.textContent = ZONE_LABEL[z] + (split ? ' · uncertain' : '');
+      chip.className = 'vz-chip tone-' + (split ? 'fair' : ({accumulate: 'accum'}[z] || z));
+    }
     if (mv && z !== M.zone) {
       mv.hidden = false;
       mv.querySelector('span').textContent = M.ticker + ' just moved into ' + ZONE_LABEL[z] + ' (' + money(q.price) + '). Refresh for the updated verdict.';
