@@ -252,6 +252,27 @@ def _qlabel(d):
 
 # --- shares -------------------------------------------------------------------------
 
+def _with_market_cap(shares: dict, data: dict | None, zone: dict | None) -> dict:
+    """Market value: today's price × shares outstanding from the newest filing's
+    cover page (every share class). Left out when either is missing."""
+    data = data or {}
+    price = (zone or {}).get("price")
+    if not isinstance(price, (int, float)) or price <= 0:
+        price = (data.get("valuation") or {}).get("price")
+    now = (shares or {}).get("now")
+    if not shares.get("available") or not isinstance(price, (int, float)) or price <= 0 or not now:
+        return shares
+    cur = data.get("currency") or "USD"
+    if cur != "USD":
+        # A US-listed ADS price over home-market shares (SKHY) isn't one company's value.
+        return shares
+    cap = price * now
+    band = next(label for floor, label in [(200e9, "Mega cap"), (10e9, "Large cap"), (2e9, "Mid cap"),
+                                           (300e6, "Small cap"), (50e6, "Micro cap"), (0, "Nano cap")] if cap >= floor)
+    return dict(shares, market_cap=cap, market_cap_fmt=_money(cap, cur), market_cap_band=band,
+                market_cap_note=f"${price:,.2f} × {shares.get('now_fmt')} shares" + (f" · {band}" if band else ""))
+
+
 def shares_block(data: dict, ys: dict) -> dict:
     """How many shares exist and whether the count is shrinking (buybacks) or
     growing (dilution). Cover-page shares outstanding for "now"; diluted
@@ -1035,7 +1056,7 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
                                   .get(btype)),
                 "partial": ("Showing the last five years only — the 20-year SEC history didn't load this time. "
                             "Press Refresh data to try again.") if short and not (data or {}).get("data_source_note") else None,
-                "shares": shares_block(_with_market_shares(data or {}, metric), ys), "growth": growth, "dots": dots, "checks": checks, "grade": g, "flags": flags,
+                "shares": _with_market_cap(shares_block(_with_market_shares(data or {}, metric), ys), data, zone), "growth": growth, "dots": dots, "checks": checks, "grade": g, "flags": flags,
                 "quadrant": quadrant(g, zone, data), "peers": peers, "learn": LEARN,
                 "labels": labels}
     except Exception as exc:

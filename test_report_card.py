@@ -431,3 +431,11 @@ def test_roic_rebuilt_from_net_income_when_no_operating_line():
                  equity_num=80e9)
     chk = {x["key"]: x for x in rc.build(d)["checks"]}["roic"]
     assert chk["available"] and "net income" in chk["used"]
+
+
+def test_market_cap_is_price_times_cover_shares():
+    s = rc._with_market_cap({"available": True, "now": 1.26e9, "now_fmt": "1.26B"}, {"currency": "USD"}, {"price": 196.58})
+    assert round(s["market_cap"] / 1e9, 1) == 247.7 and s["market_cap_fmt"].startswith("$247")
+    assert s["market_cap_band"] == "Mega cap" and "$196.58 × 1.26B" in s["market_cap_note"]
+    assert "market_cap" not in rc._with_market_cap({"available": True, "now": 1e9}, {"currency": "KRW"}, {"price": 50})
+    assert "market_cap" not in rc._with_market_cap({"available": True}, {}, {"price": 50})

@@ -28,3 +28,11 @@ body:has(#lab) #ask-fab{display:none!important}
 }
 
 .lab-release{margin:0 0 20px;padding:18px 20px;border:1px solid var(--gold);border-radius:14px;background:linear-gradient(130deg,rgba(var(--cc-accent-rgb,237,197,94),.10),#0b1017)}.lab-release p{margin:8px 0 12px;font-size:13px}.lab-release-figs{display:flex;flex-wrap:wrap;gap:22px;margin-bottom:12px}.lab-release-figs small{display:block;color:var(--dim);font-size:10px;letter-spacing:.08em;text-transform:uppercase}.lab-release-figs b{font:700 22px var(--font-mono,monospace);color:var(--paper)}.lab-release>small{color:var(--dim);font-size:11px}
+
+/* Market cap under the quote */
+.lab-quote-wrap{display:flex;flex-direction:column;align-items:flex-start;gap:4px}
+.lab-mcap{display:flex;align-items:baseline;gap:6px;color:#9aa5b1;font-size:13px}
+.lab-mcap>span{font:10px var(--font-mono,monospace);text-transform:uppercase;letter-spacing:.08em;color:#7d8997}
+.lab-mcap strong{color:#e8edf2;font:700 14px var(--font-mono,monospace)}
+.lab-mcap em{padding:1px 6px;border:1px solid #34404c;border-radius:999px;font-style:normal;font-size:11px;color:#9aa5b1}
+.lab-mcap small{display:none}
