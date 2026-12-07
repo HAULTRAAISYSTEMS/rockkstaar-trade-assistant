@@ -893,7 +893,7 @@ def fetch_ticker_news(ticker: str, limit: int = 8) -> list[dict]:
     return items
 
 
-def fetch_general_market_news(limit: int = 12) -> list[dict]:
+def fetch_general_market_news(limit: int = 12, max_age: int | None = None) -> list[dict]:
     """Finnhub's market-wide headline stream (category=general).
 
     The per-ticker fan-out only covers the scanner universe; this adds the
@@ -902,6 +902,12 @@ def fetch_general_market_news(limit: int = 12) -> list[dict]:
     Cached 5 minutes; needs FINNHUB_API_KEY, else returns [].
     """
     cached = _cget("general_news")
+    if cached is not None and max_age is not None:
+        # Breaking news asks for a wire no older than a minute.
+        with _cache_lock:
+            entry = _cache.get("general_news")
+        if not entry or _time.monotonic() - entry["ts"] > max_age:
+            cached = None
     if cached is not None:
         return cached
     import os as _os
@@ -916,7 +922,8 @@ def fetch_general_market_news(limit: int = 12) -> list[dict]:
             ticker = syms[0] if syms else "MARKET"
             impact, reason = classify_news_impact(row["headline"], [])
             items.append({
-                "ticker": ticker, "headline": row["headline"], "source": row.get("source") or "Benzinga",
+                "ticker": ticker, "tickers": [str(x).upper() for x in syms][:6],
+                "headline": row["headline"], "source": row.get("source") or "Benzinga",
                 "url": row.get("url") or "", "image": row.get("image") or "",
                 "summary": row.get("summary") or "", "published_at": row.get("published_at") or "",
                 "impact": impact, "reason": reason,
@@ -944,7 +951,7 @@ def fetch_general_market_news(limit: int = 12) -> list[dict]:
                      if row.get("datetime") else "")
         impact, reason = classify_news_impact(headline, [])
         items.append({
-            "ticker": ticker, "headline": headline,
+            "ticker": ticker, "tickers": related[:6], "headline": headline,
             "source": row.get("source") or "Finnhub",
             "url": row.get("url") or "", "image": row.get("image") or "",
             "summary": row.get("summary") or "", "published_at": published,

@@ -42,6 +42,7 @@
   <script src="{{ url_for('static', filename='js/ticker_logos.js') }}" defer></script>
   <link rel="stylesheet" href="{{ url_for('static', filename='css/memory_save.css') }}" />
   <link rel="stylesheet" href="{{ url_for('static', filename='css/quick_mode.css') }}" />
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/breaking.css') }}" />
   <!-- Mobile / iPad responsive overrides — loaded last to take priority -->
   <link rel="stylesheet" href="{{ url_for('static', filename='css/mobile.css') }}" />
   <link rel="stylesheet" href="{{ url_for('static', filename='css/company_market_cap.css') }}">
@@ -82,6 +83,7 @@
   <div id="cc3d-veil" aria-hidden="true"></div>
 
   {% include "_elite_navigation.html" %}
+  {% if session.get('user_id') %}{% include "_breaking_strip.html" %}{% endif %}
 
   <!-- Pull-to-refresh loader (touch devices): center-stage -->
   <div class="ptr-indicator" id="ptr-indicator" aria-hidden="true">

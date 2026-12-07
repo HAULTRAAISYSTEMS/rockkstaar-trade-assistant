@@ -972,6 +972,10 @@ try:
         # their release windows (SEC 8-K, IR feed, provider fallback).
         import earnings_scanner as _earn_scan
         _earn_scan.start_background()
+        # Red Alert: the market-wide wire every minute, scored for breaking
+        # news on followed and held stocks; plus held movers with no headline.
+        import breaking_news as _breaking
+        threading.Thread(target=_breaking.loop, daemon=True, name="breaking-news").start()
 except Exception as _loop_err:
     logger.error("intel alert loop failed to start: %s", _loop_err)
 
@@ -13557,6 +13561,51 @@ def api_company_peek(ticker):
                     "grade": g.get("letter") if g.get("available") else None, "grade_text": g.get("text"),
                     "shares": sh.get("now_fmt") or sh.get("diluted_fmt"), "share_trend": sh.get("verdict"),
                     "sales": (f"sales up {rev['ups']} of {rev['of']} yrs" if rev.get("available") else None)})
+
+
+def _breaking_payload(story: dict, uid: int, quotes: dict, mine: set) -> dict:
+    import breaking_news
+    held = (breaking_news.holdings_by_user().get(int(uid)) or {})
+    out = dict(story)
+    out["card"] = breaking_news.card(story, quotes=quotes, held=held)
+    out["mine"] = bool(set(story.get("tickers") or []) & mine)
+    return out
+
+
+def _breaking_mine(uid: int) -> set:
+    import breaking_news
+    mine = {t for t, users in breaking_news.followers().items() if int(uid) in users}
+    return mine
+
+
+@app.route("/api/breaking")
+def api_breaking():
+    """Breaking stories for the red strip: last 6 hours, newest first, each
+    with live moves and what it means for shares the viewer holds."""
+    import breaking_news
+    try:
+        uid = current_user_id()
+        stories = breaking_news.recent()
+        tick = sorted({t for s in stories for t in s.get("tickers") or []})
+        quotes = breaking_news._quotes(tick) if tick else {}
+        mine = _breaking_mine(uid) if stories else set()
+        return jsonify({"stories": [_breaking_payload(s, uid, quotes, mine) for s in stories]})
+    except Exception as exc:
+        logger.warning("breaking api: %s", exc)
+        return jsonify({"stories": [], "error": type(exc).__name__})
+
+
+@app.route("/breaking/<sid>")
+def breaking_story(sid):
+    """The story card: what happened, the price reaction, what it means for you."""
+    import breaking_news
+    story = breaking_news.get(re.sub(r"[^a-f0-9]", "", sid or "")[:32])
+    if not story:
+        flash("That breaking story has expired or wasn't found.", "info")
+        return redirect("/")
+    uid = current_user_id()
+    quotes = breaking_news._quotes(story.get("tickers") or [])
+    return render_template("breaking.html", story=_breaking_payload(story, uid, quotes, _breaking_mine(uid)))
 
 
 @app.route("/api/report-card/<ticker>")

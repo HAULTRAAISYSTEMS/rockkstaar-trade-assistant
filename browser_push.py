@@ -360,7 +360,7 @@ def _inbox_from_payload(user_id: int, payload: dict, conn=None, *, kind: str | N
         logger.debug("inbox record: %s", exc)
 
 
-def send_to_user(user_id: int, payload: dict, conn=None) -> dict:
+def send_to_user(user_id: int, payload: dict, conn=None, *, record: bool = True) -> dict:
     """Push one notification to every enabled device of a user.
 
     Expired subscriptions (404/410) are disabled, like everywhere else.
@@ -369,7 +369,8 @@ def send_to_user(user_id: int, payload: dict, conn=None) -> dict:
     owns = conn is None
     conn = conn or get_db()
     result = {"sent": 0, "expired": 0, "errors": 0}
-    _inbox_from_payload(user_id, payload, conn)
+    if record:      # callers that already recorded (breaking news) pass False
+        _inbox_from_payload(user_id, payload, conn)
     try:
         rows = conn.execute(
             "SELECT * FROM browser_push_subscriptions WHERE user_id=? AND enabled=1", (int(user_id),),
