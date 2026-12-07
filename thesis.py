@@ -415,15 +415,32 @@ def net_cash(capital: dict | None, sector: str = "") -> float | None:
     return float(c) - float(d if isinstance(d, (int, float)) else 0)
 
 
+SPIKE_MIN = 0.35        # a last-12-month jump at least this big...
+SPIKE_OVER_TREND = 3.0  # ...and over 3x the trend (+15 pts) is a spike, not a new normal
+SPIKE_TTM_WEIGHT = 0.25
+
+
+def is_growth_spike(history_cagr: float | None, ttm_growth: float | None) -> bool:
+    return (history_cagr is not None and ttm_growth is not None and ttm_growth >= SPIKE_MIN
+            and ttm_growth > SPIKE_OVER_TREND * max(history_cagr, 0.0) + 0.15)
+
+
 def blended_growth(history_cagr: float | None, ttm_growth: float | None) -> tuple[float, str]:
     """Half the multi-year revenue trend, half the last 12 months, clamped.
-    The trend alone reacts a year late to an acceleration or a slowdown."""
+    The trend alone reacts a year late to an acceleration or a slowdown.
+
+    A one-year spike far above the trend (DELL: ~4%/yr for five years, then
+    +60%+ on AI servers) gets a quarter weight. The earning power the model
+    starts from already contains the spike; letting it also set the growth
+    rate counted it twice and priced a 12x hardware maker at 30x."""
     if history_cagr is None and ttm_growth is None:
         return 0.0, "none"
     if ttm_growth is None:
         g, src = history_cagr, "history"
     elif history_cagr is None:
         g, src = ttm_growth, "ttm"
+    elif is_growth_spike(history_cagr, ttm_growth):
+        g, src = (1 - SPIKE_TTM_WEIGHT) * history_cagr + SPIKE_TTM_WEIGHT * ttm_growth, "spike"
     else:
         g, src = (history_cagr + ttm_growth) / 2, "blend"
     return max(_GROWTH_MIN, min(_GROWTH_MAX, g)), src

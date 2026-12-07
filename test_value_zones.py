@@ -514,3 +514,17 @@ def test_methods_far_apart_turn_load_the_boat_into_a_caution():
     # One cheap, one expensive: caution even when not far apart in %.
     assert th.methods_split(120.0, 90.0, 100.0)["opposite"]
     assert th.methods_split(None, 90.0, 100.0) is None
+
+
+def test_one_year_spike_does_not_set_the_growth_multiple():
+    """DELL: ~4%/yr for five years, then +60%+ on AI servers. Averaging the
+    two (capped at 30%) gave a 30x multiple on earnings that already include
+    the spike: $905 fair value on a $341 stock the market prices at ~12x."""
+    g, src = th.blended_growth(0.037, 0.62)
+    assert src == "spike" and g == pytest.approx(0.75 * 0.037 + 0.25 * 0.62)
+    assert th._base_multiple(g) < 24 and th._base_multiple(th.blended_growth(0.037, 0.62)[0]) < 24
+    assert th._base_multiple(min(0.30, (0.037 + 0.62) / 2)) == 30.0  # what the old blend gave
+    # Real accelerations still blend half and half.
+    assert th.blended_growth(0.10, 0.40) == (pytest.approx(0.25), "blend")
+    assert th.blended_growth(0.20, 0.62)[1] == "blend"           # 62% < 3 x 20% + 15
+    assert th.blended_growth(0.02, 0.30)[1] == "blend"           # under the 35% floor

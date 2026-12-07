@@ -61,9 +61,9 @@
       <p>{{ sig.text }}</p>
     </div>
     <div class="vz-verdict__stats">
-      <div><span>Today</span><strong data-live-price>{{ thesis.price_fmt }}</strong><em class="vz-chip tone-{{ z.meta.tone }}" id="vz-zone-chip">{{ z.meta.label }}</em></div>
-      <div><span>Buy zone starts</span><strong>{{ '$%.2f'|format(z.accum_top) }}</strong><em id="vz-to-buy">{% if z.to_buy_zone %}{{ z.to_buy_zone.pct_fmt }} from here{% else %}You're in it{% endif %}</em></div>
-      <div><span>Load the boat</span><strong>{{ '$%.2f'|format(z.load_top) }}</strong><em>& below</em></div>
+      <div><span>Today</span><strong data-live-price>{{ thesis.price_fmt }}</strong>{% set split = sig.key == 'split' %}<em class="vz-chip tone-{{ 'fair' if split else z.meta.tone }}" id="vz-zone-chip"{% if split %} data-split="1"{% endif %}>{{ z.meta.label }}{% if split %} · uncertain{% endif %}</em></div>
+      <div><span>Buy zone starts</span><strong>{{ '$%.2f'|format(z.accum_top) }}</strong><em id="vz-to-buy"{% if split %} data-split="1"{% endif %}>{% if z.to_buy_zone %}{{ z.to_buy_zone.pct_fmt }} from here{% elif split %}In it — if the middle is right{% else %}You're in it{% endif %}</em></div>
+      <div><span>Load the boat</span><strong>{{ '$%.2f'|format(z.load_top) }}</strong><em>{% if split %}& below — uncertain{% else %}& below{% endif %}</em></div>
     </div>
   </section>
 
@@ -377,7 +377,7 @@
     <div class="th-section__head"><div><span>06 · The math</span><h2>Assumptions, on screen</h2></div><small>Simple by design</small></div>
     <div class="th-math">
       <div><span>Earnings power</span><strong>{{ t.power_fmt }}</strong><em>{% if t.uses_ttm %}{{ t.basis }} (through the latest quarter){% elif t.growth >= 0 %}latest annual {{ t.basis }}{% else %}median of positive annual {{ t.basis }}{% endif %}</em></div>
-      <div><span>Growth anchor</span><strong>{{ t.growth_pct }}</strong><em>{% if t.growth_source == 'blend' %}half the multi-year revenue trend ({{ '%+.0f%%'|format(t.growth_history * 100) }}), half the last 12 months ({{ '%+.0f%%'|format(t.growth_ttm * 100) }}){% elif t.growth_source == 'ttm' %}revenue growth, last 12 months{% else %}multi-year revenue trend{% endif %}, kept between −10% and +30%</em></div>
+      <div><span>Growth anchor</span><strong>{{ t.growth_pct }}</strong><em>{% if t.growth_source == 'spike' %}mostly the multi-year revenue trend ({{ '%+.0f%%'|format(t.growth_history * 100) }}); the last 12 months ({{ '%+.0f%%'|format(t.growth_ttm * 100) }}) is a one-year spike, so it counts a quarter — the earnings already include it{% elif t.growth_source == 'blend' %}half the multi-year revenue trend ({{ '%+.0f%%'|format(t.growth_history * 100) }}), half the last 12 months ({{ '%+.0f%%'|format(t.growth_ttm * 100) }}){% elif t.growth_source == 'ttm' %}revenue growth, last 12 months{% else %}multi-year revenue trend{% endif %}, kept between −10% and +30%</em></div>
       <div><span>Cash and debt</span><strong>{% if t.net_cash is not none %}{{ ('+' if t.net_cash_ps >= 0 else '−') }}${{ '%.2f'|format(t.net_cash_ps|abs) }}<small>/share</small>{% else %}—{% endif %}</strong><em>{% if t.net_cash is not none %}{{ 'net cash' if t.net_cash >= 0 else 'net debt' }} of {{ t.net_cash_fmt }} added to every target{% else %}not applied (no balance sheet, or a financial company){% endif %}</em></div>
       <div><span>Share count</span><strong>{% if t.share_drift is not none %}{{ '%+.1f%%'|format(t.share_drift * 100) }}<small>/yr</small>{% else %}—{% endif %}</strong><em>{% if t.share_drift is none %}not applied (too little history or a split){% elif t.share_drift < 0 %}buybacks shrink the share count, raising value per share{% else %}new shares dilute value per share{% endif %}</em></div>
       <div><span>Method</span><strong>Forward {{ t.basis }} × scenario multiple</strong><em>base {{ '%.1f'|format(t.base_multiple) }}x, scaled to growth · bear 0.6x · bull 1.35x</em></div>
