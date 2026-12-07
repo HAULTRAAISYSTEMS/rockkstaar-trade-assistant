@@ -247,9 +247,12 @@ def create_blueprint(current_user):
             if result['status'] == 'ready' and part == 'financials':
                 from mcff_drafts import drafts
                 data = result['data']
-                data['business_history'] = business_overview.annual(data)
+                # The report card reads the 20-year SEC rows; the overview below
+                # replaces them with its own display rows. Build the card first,
+                # or it sees no history and briefly shows a five-year card.
                 import report_card
                 data['report_card'] = report_card.build(data)
+                data['business_history'] = business_overview.annual(data)
                 data['business_notes'] = business_overview.notes(None, drafts(data))
             return jsonify(result), 200 if result['status'] == 'ready' else 202
         except ValueError as exc:
