@@ -498,3 +498,19 @@ def test_one_year_cash_surge_does_not_switch_the_basis_to_cash():
     assert key == "earnings" and power == 7.5e9
     steady = [{"fcf": 15e9, "net_income": 10e9}] * 4      # cash above profit for years: switch is fine
     assert thesis._choose_power(steady, 0.1, "auto", {"net_income": 10e9, "fcf": 15e9})[2] == "fcf"
+
+
+def test_methods_far_apart_turn_load_the_boat_into_a_caution():
+    """DELL, Dec 2026: $352 with the cash-flow model at $938 and its own
+    history at $476 read 'Load the boat — deep value'."""
+    up = {"confirmed": True}
+    split = th.methods_split(937.95, 475.62, 352.0)
+    assert split and split["spread"] > 0.9 and not split["opposite"]
+    sig = th.load_signal("load", up, split)
+    assert sig["key"] == "split" and "$937.95" in sig["text"] and "$475.62" in sig["text"]
+    assert th.load_signal("pricey", up, split)["key"] == "wait"        # only cheap zones are second-guessed
+    # Close enough (ADSK-like 28% apart): no caution.
+    assert th.methods_split(330.0, 423.0, 241.0) is None
+    # One cheap, one expensive: caution even when not far apart in %.
+    assert th.methods_split(120.0, 90.0, 100.0)["opposite"]
+    assert th.methods_split(None, 90.0, 100.0) is None

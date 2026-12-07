@@ -1,3 +1,4 @@
+import pytest
 """The buy price: methods, support, tranches, checklist, market gate, scorecard."""
 import math
 from datetime import datetime, timezone
@@ -55,6 +56,22 @@ def test_deep_in_the_load_zone_steps_down_from_today():
     s = bp.tranches(100.0, 200.0, 150.0, zones)
     assert s[0]["level"] == 100.0 and s[1]["level"] == 90
     assert s[2]["level"] < s[1]["level"]
+
+
+def test_deepest_buy_is_never_a_years_old_low():
+    """DELL, Dec 2026: $352 already under its $434.71 load level; the card
+    said load the boat at $116 (a 3-year-old low, -67%)."""
+    zones = [{"lo": 314, "hi": 316, "mid": 315, "strength": 2, "why": "50-day EMA", "range_fmt": "$314–$316"},
+             {"lo": 270, "hi": 272, "mid": 271, "strength": 1, "why": "Volume shelf", "range_fmt": "$270–$272"},
+             {"lo": 116, "hi": 118, "mid": 117, "strength": 4, "why": "52-week low · Swing low ×3", "range_fmt": "$116–$118"}]
+    s = bp.tranches(352.0, 705.0, 434.71, zones)
+    assert s[1]["level"] == 315 and s[2]["level"] == 271 and s[2]["support"]
+    s = bp.tranches(352.0, 705.0, 434.71, [zones[0], zones[2]])        # nothing in range: 15% under today
+    assert s[2]["level"] == pytest.approx(352 * 0.85) and not s[2]["support"]
+    # Above the load zone: the load tranche stays within 20% of the load level.
+    s = bp.tranches(195.0, 167.5, 129.7, [{"lo": 80, "hi": 82, "mid": 81, "strength": 4, "why": "Swing low",
+                                           "range_fmt": "$80–$82"}])
+    assert s[2]["level"] == 129.7 and not s[2]["support"]
 
 
 # --- methods -------------------------------------------------------------------
@@ -209,6 +226,18 @@ def test_build_marks_pending_until_async_inputs_arrive():
                     gate={"available": True, "env": "caution", "label": "Caution", "text": ""})
     assert not full["pending"] and len(full["checks"]) == 4 and len(full["methods"]) == 4
     assert full["tone"] in ("accum", "load")
+
+
+def test_split_methods_cap_the_card_at_starter_size():
+    closes = [100 + 10 * math.sin(i / 12) for i in range(400)]
+    th_out = _th_out()
+    th_out["value"]["signal"] = thesis.load_signal("accumulate", {"confirmed": True},
+                                                   thesis.methods_split(250.0, 120.0, 100.0))
+    out = bp.build(th_out, {"history": _hist(range(2016, 2025), 1e9)}, _bars(closes),
+                   estimates={"reason": "no estimates"}, peers={"available": False},
+                   gate={"available": True, "env": "on", "label": "Risk-on", "text": ""})
+    assert out["title"].startswith("Starter size at most") and out["tone"] == "fair"
+    assert "$250.00" in out["text"] and "$120.00" in out["text"]
 
 
 def test_build_never_raises():

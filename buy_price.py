@@ -48,6 +48,11 @@ _fmt = th._fmt_price
 CLUSTER_PCT = 0.015          # levels within 1.5% read as one zone
 AT_SUPPORT_PCT = 0.03        # "at support": within 3% above a zone
 TRANCHE_WEIGHTS = (0.25, 0.25, 0.50)
+# The deepest tranche looks for support no further down than this. Without a
+# floor "the strongest support below" could be a years-old low: DELL at $352,
+# already under its $434.71 load level, got "load the boat $116" (-67%).
+DEEP_FLOOR = 0.70             # in the load zone: no lower than 30% under today
+LOAD_FLOOR = 0.80             # above it: no lower than 20% under the load level
 DISCOUNT_RATE = 0.10         # forward value is two years out: bring it back a year
 PEER_GROWTH_SLOPE = 1.5      # each point of extra growth earns 1.5% more multiple
 PEER_ADJ_BOUNDS = (0.70, 1.50)
@@ -700,7 +705,7 @@ def tranches(price: float, accum_top: float, load_top: float, zones: list[dict])
     if price <= load_top:                           # already deep value: today, then the next two supports down
         below = [z for z in zones if z["mid"] < price * 0.98]
         s2 = max([z for z in below if z["mid"] >= price * 0.85], key=lambda z: (z["strength"], z["mid"]), default=None)
-        s3 = max([z for z in below if z["mid"] < (s2["mid"] if s2 else price * 0.85) * (1 - CLUSTER_PCT * 2)],
+        s3 = max([z for z in below if price * DEEP_FLOOR <= z["mid"] < (s2["mid"] if s2 else price * 0.85) * (1 - CLUSTER_PCT * 2)],
                  key=lambda z: (z["strength"], z["mid"]), default=None)
         mk = lambda label, w, z, lv, why: {"label": label, "weight_pct": f"{w * 100:.0f}%",
                                            "level": z["mid"] if z else lv, "range_fmt": z["range_fmt"] if z else _fmt(lv),
@@ -714,7 +719,7 @@ def tranches(price: float, accum_top: float, load_top: float, zones: list[dict])
     starter = best(lt, top)
     add_hi = (starter["mid"] * (1 - CLUSTER_PCT * 2)) if starter else (top + lt) / 2
     add = best(lt, add_hi) if add_hi > lt else None
-    load = best(0, lt)
+    load = best(lt * LOAD_FLOOR, lt)
 
     def step(label, weight, z, fallback, why_none):
         if z:
@@ -803,7 +808,12 @@ def _build(th_out, data, bars, long_bars, estimates, peers, gate):
     spread = (fairs[-1] / fairs[0] - 1) if len(fairs) >= 2 and fairs[0] > 0 else None
 
     s1 = steps[0]
-    if zone == "load" and met == 4:
+    split = (v.get("signal") or {}).get("key") == "split"
+    if split and zone in ("load", "accumulate"):
+        tone, title = "fair", "Starter size at most — the methods disagree"
+        text = ((v.get("signal") or {}).get("text") or
+                "The valuation methods disagree badly, so the discount is uncertain.")
+    elif zone == "load" and met == 4:
         tone, title = "load", "Load the boat"
         text = "Deep in the load zone, cheap on several methods, at support, chart turning, market OK. All four checks pass."
     elif zone in ("load", "accumulate") and ok["confirm"] and ok["value"]:

@@ -939,9 +939,41 @@ def trend_check(bars: dict | None) -> dict:
             "confirmed": score >= 3}
 
 
-def load_signal(zone: str | None, trend: dict) -> dict:
-    """Value (zone) and timing (trend) together."""
+SPLIT_SPREAD = 0.6     # same threshold the report card uses for "the methods are far apart"
+
+
+def methods_split(model_base, history_base, price=None) -> dict | None:
+    """The two valuation methods too far apart to trust the middle.
+
+    The buy zones sit halfway between the cash-flow model and the stock's own
+    history. When those are 60%+ apart, or one says cheap and the other
+    expensive, "deep value" is the average of two answers that don't agree:
+    DELL in Dec 2026 read "Load the boat" on $938 vs $476."""
+    try:
+        m, h = float(model_base or 0), float(history_base or 0)
+    except (TypeError, ValueError):
+        return None
+    if m <= 0 or h <= 0:
+        return None
+    spread = max(m, h) / min(m, h) - 1
+    opposite = bool(price) and (m > price * 1.03 and h < price * 0.97 or h > price * 1.03 and m < price * 0.97)
+    if spread <= SPLIT_SPREAD and not opposite:
+        return None
+    return {"model": m, "history": h, "spread": spread, "opposite": opposite,
+            "model_fmt": _fmt_price(m), "history_fmt": _fmt_price(h)}
+
+
+def load_signal(zone: str | None, trend: dict, split: dict | None = None) -> dict:
+    """Value (zone) and timing (trend) together. When the two valuation
+    methods disagree badly, a cheap zone reads as uncertain, not as a buy."""
     confirmed = bool(trend.get("confirmed"))
+    if split and zone in ("load", "accumulate"):
+        why = ("one says cheap, the other expensive" if split["opposite"]
+               else f"{split['spread']:.0%} apart")
+        return {"key": "split", "title": "Looks cheap — but the methods disagree", "tone": "fair",
+                "text": (f"The cash-flow model says {split['model_fmt']}, its own history {split['history_fmt']} "
+                         f"({why}). The buy zone is the middle of two answers that don't agree, so the discount "
+                         "is uncertain. If you buy, keep it starter-size until they line up.")}
     if zone == "load":
         return ({"key": "load", "title": "Load the boat", "tone": "load",
                  "text": "Deep value and the daily chart is turning up. Both say buy."} if confirmed else
@@ -973,7 +1005,9 @@ def zone_summary(data: dict, ticker: str, bars: dict | None = None) -> dict:
                             else (t["base"], t["bull"], None))
     z = build_zones(t["price"], base, bull, load_top)
     trend = trend_check(bars) if bars else {"available": False}
-    sig = load_signal(z["current"], trend) if bars else None
+    split = (methods_split(lv.get("model_base"), lv.get("history_base"), t["price"])
+             if lv and lv.get("method") == "blend" else None)
+    sig = load_signal(z["current"], trend, split) if bars else None
     return {"available": True, "ticker": ticker, "price": t["price"],
             "zone": z["current"], "zone_label": ZONE_META[z["current"]]["label"],
             "load_top": round(z["load_top"], 2), "accum_top": round(base, 2),
@@ -998,7 +1032,9 @@ def restate_zone(summary: dict, price: float) -> dict:
         return summary
     out = dict(summary, price=price, zone=zone, zone_label=ZONE_META[zone]["label"])
     if summary.get("trend"):
-        out["signal"] = load_signal(zone, summary["trend"])
+        split = (methods_split(summary.get("model_base"), summary.get("history_base"), price)
+                 if summary.get("method") == "blend" else None)
+        out["signal"] = load_signal(zone, summary["trend"], split)
     return out
 
 
@@ -1070,7 +1106,9 @@ def build_thesis(data: dict, ticker: str, basis: str = "auto", bars: dict | None
                 "track": backtest(data, bars, targets.get("shares")),
                 "map": price_map(price, bars, ath_bars,
                                  {"accum_top": z_base, "bull": z_bull, "load_top": z_load}),
-                "signal": load_signal(zones["current"], trend),
+                "signal": load_signal(zones["current"], trend,
+                                      methods_split(blend.get("model_base"), blend.get("history_base"), price)
+                                      if blend else None),
                 "model": {"power": targets["power"], "shares": targets.get("shares"),
                           "zone": zones["current"], "accum_top": z_base,
                           "load_top": zones["load_top"], "bull": z_bull,
