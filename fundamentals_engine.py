@@ -1169,8 +1169,31 @@ def fetch_fundamentals_fmp(ticker: str) -> dict | None:
             missing.append("company_info")
 
         # ── Income statement ─────────────────────────────────────────────────
-        inc = _fmp_get("income-statement", {"limit": 5, "period": "annual"}, ticker=ticker)
-        if inc and isinstance(inc, list):
+        # The US ticker first, then the home listing: SKHY trades as an ADS but
+        # SK hynix files its statements under 000660.KS.
+        try:
+            from quarter_fmp import HOME_SYMBOLS as _HOME
+        except Exception:
+            _HOME = {}
+        stmt_sym, inc = ticker, None
+        for _cand in [ticker] + list(_HOME.get(ticker.upper(), [])):
+            _rows = _fmp_get("income-statement", {"limit": 5, "period": "annual"}, ticker=_cand)
+            if _rows and isinstance(_rows, list) and any(isinstance(r, dict) for r in _rows):
+                stmt_sym, inc = _cand, [r for r in _rows if isinstance(r, dict)]
+                break
+        if stmt_sym != ticker:
+            result["statement_symbol"] = stmt_sym
+        if inc:
+            # Period dates, reporting currency and share counts. Without dates
+            # the report card threw every year away; without the currency, won
+            # were read as dollars.
+            result["fiscal_period_ends"] = [str(r.get("date") or "")[:10] or None for r in inc]
+            _cur = next((r.get("reportedCurrency") for r in inc if r.get("reportedCurrency")), None)
+            if _cur:
+                result["currency"] = str(_cur).upper()
+                result["currency_symbol"] = currency_symbol(result["currency"])
+            result["diluted_shares"] = [r.get("weightedAverageShsOutDil") or r.get("weightedAverageShsOut")
+                                        for r in inc]
             for row in inc:
                 result["revenue"].append(row.get("revenue"))
                 result["gross_profit"].append(row.get("grossProfit"))
@@ -1181,7 +1204,7 @@ def fetch_fundamentals_fmp(ticker: str) -> dict | None:
             missing.append("income_statement")
 
         # ── Balance sheet ────────────────────────────────────────────────────
-        bs = _fmp_get("balance-sheet-statement", {"limit": 5, "period": "annual"}, ticker=ticker)
+        bs = _fmp_get("balance-sheet-statement", {"limit": 5, "period": "annual"}, ticker=stmt_sym)
         if bs and isinstance(bs, list):
             for row in bs:
                 result["total_assets"].append(row.get("totalAssets"))
@@ -1205,7 +1228,7 @@ def fetch_fundamentals_fmp(ticker: str) -> dict | None:
             missing.append("balance_sheet")
 
         # ── Cash flow ────────────────────────────────────────────────────────
-        cf = _fmp_get("cash-flow-statement", {"limit": 5, "period": "annual"}, ticker=ticker)
+        cf = _fmp_get("cash-flow-statement", {"limit": 5, "period": "annual"}, ticker=stmt_sym)
         if cf and isinstance(cf, list):
             for row in cf:
                 ocf = row.get("operatingCashFlow")
@@ -1233,8 +1256,9 @@ def fetch_fundamentals_fmp(ticker: str) -> dict | None:
             if roic is not None:
                 result["roic"] = float(roic) * 100
 
-        # Return None only if ALL major sections are missing (FMP returned nothing useful)
-        if len(missing) >= 4:
+        # A profile alone isn't fundamentals. Returning it hid the next source
+        # (Yahoo) and left foreign filers with an empty report card.
+        if "income_statement" in missing or len(missing) >= 4:
             logger.warning("FMP returned no data for %s — falling back to yfinance", ticker)
             return None
 
@@ -1242,6 +1266,7 @@ def fetch_fundamentals_fmp(ticker: str) -> dict | None:
         logger.warning("FMP fetch error for %s: %s", ticker, exc)
         return None
 
+    result["source"] = "FMP"
     return result
 
 # ─── Education blurbs ────────────────────────────────────────────────────────
@@ -1411,7 +1436,8 @@ def fetch_fundamentals_raw(ticker: str) -> dict:
         return edgar_result
     if isinstance(fallback, dict) and _years(fallback):
         fallback["data_source_note"] = (
-            "No SEC annual filings yet (new listing or foreign filer) — yearly figures from Yahoo Finance"
+            "No SEC annual filings yet (new listing or foreign filer) — yearly figures from "
+            + ("Financial Modeling Prep" if fallback.get("source") == "FMP" else "Yahoo Finance")
             + (f" ({fallback['statement_symbol']})" if fallback.get("statement_symbol") else "")
             + (f", in {fallback['currency']}" if fallback.get("currency") and fallback["currency"] != "USD" else "")
             + ".")
@@ -3210,7 +3236,7 @@ def _total_borrowings(raw: dict):
     return lt
 
 
-SCORECARD_VERSION = "2026-12-06.7"   # + equity/assets/shares per year, income tax, single receivables concept, IFRS shares, bank revenue
+SCORECARD_VERSION = "2026-12-06.8"   # + FMP home-listing statements with dates/currency/shares; + equity/assets/shares per year, income tax, single receivables concept, IFRS shares, bank revenue
 
 # The unit buckets in EDGAR are keyed by currency. Everything read only "USD",
 # so a filer that reports in its own currency lost every figure with no USD
