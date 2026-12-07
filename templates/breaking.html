@@ -1,0 +1,51 @@
+{% extends "hx_base.html" %}
+{% block title %}🚨 {{ story.tickers|join(' · ') }} — Breaking — Tradestaar Elite{% endblock %}
+
+{% block hx_content %}
+<main class="ra-card-page">
+  <article class="ra-story" aria-labelledby="ra-h">
+    <p class="ra-eyebrow"><span class="ra-dot" aria-hidden="true"></span>BREAKING{% if story.event %} · {{ story.event }}{% endif %}</p>
+    <h1 id="ra-h" class="ra-headline">{{ story.headline }}</h1>
+    <p class="ra-meta">
+      {{ story.source or 'Newswire' }}{% if story.sources|length > 1 %} + {{ story.sources|length - 1 }} more source{{ 's' if story.sources|length > 2 }}{% endif %}
+      · <time datetime="{{ story.published_at }}" data-ra-ago>{{ story.published_at[:16].replace('T', ' ') }} UTC</time>
+    </p>
+    <ul class="ra-why" aria-label="Why it's breaking">
+      {% for r in story.reasons %}<li class="ra-why-{{ r.key }}">{{ {'event': '⚡', 'price': '📉', 'sources': '📰'}[r.key] }} {{ r.text }}</li>{% endfor %}
+    </ul>
+    {% if story.summary %}<p class="ra-summary">{{ story.summary }}</p>{% endif %}
+    {% if story.url %}<p><a class="ra-read" href="{{ story.url }}" target="_blank" rel="noopener">Read the full story ↗</a></p>{% endif %}
+  </article>
+
+  <section class="ra-react" aria-labelledby="ra-react-h">
+    <h2 id="ra-react-h">Price reaction</h2>
+    <div class="ra-wrap" role="region" aria-label="Price reaction by ticker" tabindex="0">
+    <table class="ra-table">
+      <thead><tr><th>Ticker</th><th>Price</th><th>Today</th><th>Since headline</th><th>Your shares</th><th>Your $ today</th><th></th></tr></thead>
+      <tbody>
+      {% for r in story.card.rows %}
+        <tr>
+          <th scope="row"><a href="/stock/{{ r.ticker }}">{{ r.ticker }}</a></th>
+          <td>{{ '$%.2f'|format(r.price) if r.price else '—' }}</td>
+          <td class="{{ 'up' if (r.day_pct or 0) > 0 else ('down' if (r.day_pct or 0) < 0) }}">{{ '%+.1f%%'|format(r.day_pct) if r.day_pct is not none else '—' }}</td>
+          <td class="{{ 'up' if (r.since_pct or 0) > 0 else ('down' if (r.since_pct or 0) < 0) }}">{{ '%+.1f%%'|format(r.since_pct) if r.since_pct is not none else '—' }}</td>
+          <td>{{ '%g'|format(r.shares) if r.shares else '—' }}</td>
+          <td class="{{ 'up' if (r.impact or 0) > 0 else ('down' if (r.impact or 0) < 0) }}">{{ ('+$' if r.impact > 0 else '−$') ~ '{:,.0f}'.format(r.impact|abs) if r.impact is not none else '—' }}</td>
+          <td class="ra-links">
+            <a href="/research?ticker={{ r.ticker }}#report-card">Report card</a>
+            <a href="/thesis?ticker={{ r.ticker }}#buy-price">Buy price</a>
+          </td>
+        </tr>
+      {% endfor %}
+      </tbody>
+    </table>
+    </div>
+    {% if story.card.total_impact is not none %}
+      <p class="ra-total {{ 'up' if story.card.total_impact > 0 else 'down' }}">What it means for you: {{ ('+$' if story.card.total_impact > 0 else '−$') ~ '{:,.0f}'.format(story.card.total_impact|abs) }} on the day across your shares in this story.</p>
+    {% elif story.mine %}
+      <p class="ra-total">You follow {{ story.tickers|join(', ') }} — no shares held in a connected account.</p>
+    {% endif %}
+    <p class="ra-fine">"Since headline" starts from the first price seen after the story broke. Prices are live where Schwab or the market feed has them. News moves fast and first reports can be wrong — check the source before acting. Not a buy or sell signal.</p>
+  </section>
+</main>
+{% endblock %}

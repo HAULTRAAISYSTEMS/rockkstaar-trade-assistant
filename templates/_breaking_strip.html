@@ -1,0 +1,7 @@
+{# Red Alert strip: breaking news on every page. Hidden until /api/breaking has a story. #}
+<div class="ra-strip" id="ra-strip" role="region" aria-label="Breaking news" aria-live="polite" hidden>
+  <span class="ra-strip-tag"><span class="ra-dot" aria-hidden="true"></span>BREAKING</span>
+  <div class="ra-strip-view"><div class="ra-strip-track" id="ra-strip-track"></div></div>
+  <button type="button" class="ra-strip-x" id="ra-strip-x" aria-label="Hide these breaking stories">✕</button>
+</div>
+<script src="{{ url_for('static', filename='js/breaking.js') }}" defer></script>

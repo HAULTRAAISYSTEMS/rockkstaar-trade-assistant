@@ -88,9 +88,35 @@ def _followers(watch: dict[int, set[str]]) -> dict[str, list[int]]:
 
 # ── News ─────────────────────────────────────────────────────────────────────
 
-def news(watch: dict[int, set[str]], *, now: datetime, ticker_news, market_news, add) -> int:
+def pick_tickers(followers: dict[str, list[int]], *, priority=(), get=None, put=None) -> list[str]:
+    """Which followed tickers to fetch this run.
+
+    Held stocks every run; everything else in rotating batches so the whole
+    list is covered every few runs. This used to take the first 40 by
+    follower count then alphabet, so with a long watchlist TSLA and every
+    other late-alphabet name was never checked at all."""
+    ranked = sorted(followers, key=lambda t: (-len(followers[t]), t))
+    pri = [t for t in ranked if t in set(priority)][:MAX_TICKERS]
+    rest = [t for t in ranked if t not in set(pri)]
+    slots = MAX_TICKERS - len(pri)
+    if not rest or slots <= 0:
+        return pri
+    try:
+        start = int(float((get("inbox_news_cursor") if get else 0) or 0)) % len(rest)
+    except (TypeError, ValueError):
+        start = 0
+    batch = (rest[start:] + rest[:start])[:slots]
+    if put:
+        put("inbox_news_cursor", str((start + len(batch)) % len(rest)))
+    return pri + batch
+
+
+def news(watch: dict[int, set[str]], *, now: datetime, ticker_news, market_news, add,
+         priority=(), get=None, put=None, consider=None) -> int:
     followers = _followers(watch)
-    tickers = sorted(followers, key=lambda t: (-len(followers[t]), t))[:MAX_TICKERS]
+    tickers = pick_tickers(followers, priority=priority, get=get, put=put)
+    checked = set(tickers)
+    batch: list[dict] = []
     n = 0
     for t in tickers:
         try:
@@ -104,6 +130,7 @@ def news(watch: dict[int, set[str]], *, now: datetime, ticker_news, market_news,
             if s.get("headline") and ts and now - ts <= NEWS_WINDOW:
                 fresh.append((ts, s))
         fresh.sort(key=lambda p: p[0], reverse=True)
+        batch.extend(dict(s, ticker=s.get("ticker") or t) for _ts, s in fresh)
         for ts, s in fresh[:PER_TICKER]:
             impact = str(s.get("impact") or "").upper()
             body = " ".join(str(s.get("summary") or "").split())[:280]
@@ -113,12 +140,16 @@ def news(watch: dict[int, set[str]], *, now: datetime, ticker_news, market_news,
                        url=s.get("url") or f"/stock/{t}", ticker=t, severity=_SEV.get(impact, "info"),
                        user_id=uid, key=f"news|{t}|{_norm(s['headline'])}", now=now):
                     n += 1
-    followed = set(followers)
     try:
         rows = market_news() or []
     except Exception as exc:
         logger.debug("inbox market news: %s", exc)
         rows = []
+    if consider is not None:
+        try:
+            consider(batch + list(rows))
+        except Exception as exc:
+            logger.debug("inbox breaking: %s", exc)
     picked = 0
     for s in sorted(rows, key=lambda r: str(r.get("published_at") or ""), reverse=True):
         if picked >= MARKET_PER_RUN:
@@ -126,7 +157,9 @@ def news(watch: dict[int, set[str]], *, now: datetime, ticker_news, market_news,
         impact = str(s.get("impact") or "").upper()
         ts = _parse(s.get("published_at"))
         t = str(s.get("ticker") or "MARKET").upper()
-        if impact not in _SEV or not ts or now - ts > MARKET_WINDOW or t in followed or not s.get("headline"):
+        # Skip only tickers whose own feed was read this run: a followed name
+        # outside this batch must still get the big market headline.
+        if impact not in _SEV or not ts or now - ts > MARKET_WINDOW or t in checked or not s.get("headline"):
             continue
         body = " ".join(str(s.get("summary") or "").split())[:280]
         src = s.get("source") or ""
@@ -287,13 +320,24 @@ def run(conn=None, *, now: datetime | None = None, ticker_news=None, market_news
     finally:
         if owns:
             conn.close()
+    # Stocks you own are followed even when they're on no watchlist.
+    held: set[str] = set()
+    try:
+        import breaking_news
+        for uid, h in breaking_news.holdings_by_user().items():
+            watch.setdefault(int(uid), set()).update(h)
+            held.update(h)
+    except Exception as exc:
+        out["errors"].append("holdings:" + type(exc).__name__)
     import intel_engine as ie
     try:
         if _due("news", now, get, put):
+            import breaking_news
             out["news"] = news(watch, now=now,
                                ticker_news=ticker_news or (lambda t: ie.fetch_ticker_news(t, limit=8)),
                                market_news=market_news or (lambda: ie.fetch_general_market_news(limit=20)),
-                               add=add)
+                               add=add, priority=held, get=get, put=put,
+                               consider=None if ticker_news else (lambda stories: breaking_news.consider(stories, now=now)))
     except Exception as exc:
         out["errors"].append("news:" + type(exc).__name__)
     try:
