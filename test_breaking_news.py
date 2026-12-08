@@ -204,7 +204,9 @@ def _client(monkeypatch, db):
 
 
 def test_api_and_card_page(monkeypatch, db):
-    bn.consider([story(MERGER)], now=datetime.now(timezone.utc) - timedelta(minutes=1), quotes=TSLA_DOWN,
+    real_now = datetime.now(timezone.utc)
+    live = dict(story(MERGER), published_at=(real_now - timedelta(minutes=5)).isoformat())   # relative to the clock, not NOW
+    bn.consider([live], now=real_now - timedelta(minutes=1), quotes=TSLA_DOWN,
                 by={}, conn=db, add=lambda *a, **k: True, push=lambda *a: None)
     sid = bn.recent(conn=db)[0]["id"]
     real_recent, real_get = bn.recent, bn.get

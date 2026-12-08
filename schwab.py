@@ -573,7 +573,8 @@ def parse_quote_entry(entry: dict) -> dict | None:
     return out
 
 
-def fetch_quotes(symbols: list[str], user_id: int | None = None) -> dict:
+def fetch_quotes(symbols: list[str], user_id: int | None = None,
+                 fields: str = "quote,regular,extended") -> dict:
     """Real-time quotes {SYM: entry} for up to a few hundred symbols, or {}.
 
     Never raises. Any failure (not connected, not entitled to market data,
@@ -599,7 +600,7 @@ def fetch_quotes(symbols: list[str], user_id: int | None = None) -> dict:
     for i in range(0, len(symbols), 200):
         chunk = symbols[i:i + 200]
         url = f"{_BASE_MARKET}/quotes?" + urlencode(
-            {"symbols": ",".join(chunk), "fields": "quote,regular,extended", "indicative": "false"})
+            {"symbols": ",".join(chunk), "fields": fields, "indicative": "false"})
         req = urllib.request.Request(url, headers={
             "Authorization": f"Bearer {tokens['access_token']}", "Accept": "application/json"})
         try:

@@ -1,0 +1,246 @@
+"""Tradestaar Radar R1: universe, rows, Five-Pillar scoring, catalysts,
+halts, freshness, alerts, settings and routes.
+
+Quotes, headlines and halts below are made-up fixtures for the tests."""
+import json
+import time
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+import database
+import radar
+
+NOW = datetime(2026, 12, 8, 15, 0, tzinfo=timezone.utc)      # 10:00 ET, 30 min into the session
+
+
+@pytest.fixture(autouse=True)
+def _tmp(tmp_path, monkeypatch):
+    monkeypatch.setattr(radar, "DIR", tmp_path / "radar")
+    radar._news_cache.clear()
+    yield
+
+
+@pytest.fixture
+def db(tmp_path, monkeypatch):
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "t.db"))
+    database.init_db()
+    c = database.get_db()
+    yield c
+    c.close()
+
+
+def quote(price, prev, vol, avg10, *, t=None, bid=None, ask=None, status="Normal"):
+    t = t or int(NOW.timestamp() * 1000)
+    return {"quote": {"lastPrice": price, "closePrice": prev, "totalVolume": vol, "tradeTime": t,
+                      "bidPrice": bid or price - 0.01, "askPrice": ask or price + 0.01, "securityStatus": status},
+            "fundamental": {"avg10DaysVolume": avg10}}
+
+
+NASDAQ = """Symbol|Security Name|Market Category|Test Issue|Financial Status|Round Lot Size|ETF|NextShares
+ABCD|Abcd Therapeutics, Inc. - Common Stock|S|N|N|100|N|N
+ABCDW|Abcd Therapeutics, Inc. - Warrants|S|N|N|100|N|N
+QQQ|Invesco QQQ Trust|G|N|N|100|Y|N
+ZZZT|Test Co|S|Y|N|100|N|N
+File Creation Time: 1208202600:00|||||||"""
+OTHER = """ACT Symbol|Security Name|Exchange|CQS Symbol|ETF|Round Lot Size|Test Issue|NASDAQ Symbol
+EFGH|Efgh Corp Common Stock|A|EFGH|N|100|N|EFGH
+BRK.B|Berkshire Class B|N|BRK.B|N|100|N|BRK.B
+PRZ|Prz 6.5% Preferred|N|PRZ|N|100|N|PRZ"""
+
+
+def test_universe_keeps_common_stocks_only():
+    assert [r["symbol"] for r in radar.parse_symbol_directory(NASDAQ, "nasdaq")] == ["ABCD"]
+    other = radar.parse_symbol_directory(OTHER, "other")
+    assert [r["symbol"] for r in other] == ["EFGH"] and other[0]["exchange"] == "NYSE American"
+
+
+def test_universe_keeps_the_last_good_list_when_a_refresh_fails(monkeypatch):
+    big_n = "\n".join(["Symbol|Security Name|Market Category|Test Issue|Financial Status|Round Lot Size|ETF|NextShares"]
+                      + [f"A{chr(65 + i // 26)}{chr(65 + i % 26)}|Co {i} Common Stock|S|N|N|100|N|N" for i in range(676)])
+    big_o = "\n".join(["ACT Symbol|Security Name|Exchange|CQS Symbol|ETF|Round Lot Size|Test Issue|NASDAQ Symbol"]
+                      + [f"B{chr(65 + i // 26)}{chr(65 + i % 26)}|Co {i} Common|N|X|N|100|N|X" for i in range(676)])
+    uni = radar.load_universe(fetch=lambda u: big_n if "nasdaqlisted" in u else big_o)
+    assert len(uni) == 1352
+    monkeypatch.setattr(radar, "UNIVERSE_TTL", -1)        # force a refresh, which fails
+    def boom(u):
+        raise OSError("blocked")
+    assert len(radar.load_universe(fetch=boom)) == 1352
+
+
+def test_row_paces_relative_volume_to_the_session():
+    r = radar.row_from_quote("ABCD", quote(4.40, 4.00, 3_000_000, 1_000_000), NOW, {"name": "Abcd"})
+    assert r["gain_pct"] == 10.0 and r["volume"] == 3_000_000
+    # 30 of 390 minutes elapsed: 3x the whole-day average is ~39x the pace.
+    assert r["rvol"] == pytest.approx(3 / (30 / 390), rel=0.01) and r["rvol_basis"] == "paced"
+    assert r["spread_pct"] == pytest.approx(0.02 / 4.40 * 100, abs=0.01)
+    pre = radar.row_from_quote("ABCD", quote(4.4, 4.0, 300_000, 1_000_000), NOW - timedelta(hours=2))
+    assert pre["rvol"] == 0.3 and pre["rvol_basis"].startswith("premarket")
+    assert radar.row_from_quote("X", quote(4.4, 4.0, 10, 0), NOW)["rvol"] is None
+
+
+def _row(**kw):
+    base = {"symbol": "ABCD", "price": 4.4, "gain_pct": 25.0, "rvol": 8.0, "float_shares": None,
+            "catalyst": None, "status": "Normal"}
+    base.update(kw)
+    return base
+
+
+def test_five_pillars_with_float_left_out_until_connected():
+    crit = radar.clean_criteria({})
+    fresh = {"headline": "Abcd wins FDA nod", "published_at": (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()}
+    s = radar.score(_row(catalyst=fresh, catalyst_checked=1), crit)
+    assert s["pillars"] == {"price": "pass", "gain": "pass", "rvol": "pass", "float": "nodata", "catalyst": "pass"}
+    assert (s["score"], s["scored"], s["full_match"]) == (4, 4, True)
+    # No catalyst checked yet: never a full match, whatever else passes.
+    s = radar.score(_row(), crit)
+    assert s["pillars"]["catalyst"] == "nodata" and not s["full_match"]
+    # Checked, nothing found: fails.
+    s = radar.score(_row(catalyst_checked=1), crit)
+    assert s["pillars"]["catalyst"] == "fail" and not s["full_match"]
+    # Old news fails; a float when known counts.
+    old = dict(fresh, published_at=(datetime.now(timezone.utc) - timedelta(hours=30)).isoformat())
+    assert radar.score(_row(catalyst=old, catalyst_checked=1), crit)["pillars"]["catalyst"] == "fail"
+    s = radar.score(_row(catalyst=fresh, catalyst_checked=1, float_shares=8e6), crit)
+    assert (s["score"], s["scored"], s["full_match"]) == (5, 5, True)
+    assert not radar.score(_row(catalyst=fresh, catalyst_checked=1, float_shares=80e6), crit)["full_match"]
+    # Halted: keeps its pillars, never a match (can't be traded).
+    h = radar.score(_row(catalyst=fresh, catalyst_checked=1, status="Halted"), crit)
+    assert h["halted"] and h["score"] == 4 and not h["full_match"]
+    assert not radar.score(_row(catalyst=fresh, catalyst_checked=1), crit, {"ABCD"})["full_match"]
+    assert radar.score(_row(price=25.0), crit)["pillars"]["price"] == "fail"
+
+
+def test_criteria_are_validated_and_customizable(db):
+    assert radar.clean_criteria({"price_max": 500})["price_max"] == 20.0        # over the $100 cap: ignored
+    c = radar.clean_criteria({"price_min": "30", "price_max": "5", "gain_min": "-4", "rvol_min": "abc", "alerts": "off"})
+    assert (c["price_min"], c["price_max"]) == (5.0, 30.0)         # swapped into order
+    assert c["gain_min"] == 10.0 and c["rvol_min"] == 5.0 and c["alerts"] is False
+    radar.save_criteria(7, {"gain_min": 20, "alerts": True}, conn=db)
+    assert radar.get_criteria(7, conn=db)["gain_min"] == 20.0
+    assert radar.get_criteria(8, conn=db) == radar.DEFAULTS
+    radar.save_criteria(8, {"alerts": False}, conn=db)
+    assert set(radar.alert_users(conn=db)) == {7}
+
+
+def test_catalyst_must_be_tagged_to_the_ticker_and_recent():
+    now = datetime.now(timezone.utc)
+    news = [{"headline": "Sector roundup", "tickers": ["SPY"], "published_at": now.isoformat()},
+            {"headline": "Abcd prices offering", "ticker": "ABCD", "source": "Benzinga",
+             "published_at": (now - timedelta(hours=1)).isoformat()},
+            {"headline": "Abcd old news", "ticker": "ABCD", "published_at": (now - timedelta(days=9)).isoformat()}]
+    c = radar.catalyst_for("ABCD", news_for=lambda t: news)
+    assert c["headline"] == "Abcd prices offering" and c["source"] == "Benzinga"
+    assert radar.catalyst_for("ZZZ", news_for=lambda t: news) is None
+
+
+HALTS = """<?xml version="1.0"?><rss xmlns:ndaq="http://www.nasdaqtrader.com/"><channel>
+<item><ndaq:HaltDate>12/08/2026</ndaq:HaltDate><ndaq:HaltTime>09:41:12.345</ndaq:HaltTime>
+<ndaq:IssueSymbol>ABCD</ndaq:IssueSymbol><ndaq:IssueName>Abcd Therapeutics</ndaq:IssueName><ndaq:Market>NASDAQ</ndaq:Market>
+<ndaq:ReasonCode>LUDP</ndaq:ReasonCode><ndaq:ResumptionDate></ndaq:ResumptionDate><ndaq:ResumptionTradeTime></ndaq:ResumptionTradeTime></item>
+<item><ndaq:HaltDate>12/01/2026</ndaq:HaltDate><ndaq:HaltTime>09:35:00</ndaq:HaltTime>
+<ndaq:IssueSymbol>EFGH</ndaq:IssueSymbol><ndaq:ReasonCode>T1</ndaq:ReasonCode>
+<ndaq:ResumptionDate>12/01/2026</ndaq:ResumptionDate><ndaq:ResumptionTradeTime>09:50:00</ndaq:ResumptionTradeTime></item>
+</channel></rss>"""
+
+
+def test_halts_feed_parses_active_and_resumed():
+    from zoneinfo import ZoneInfo
+    h = radar.parse_halts(HALTS, now=datetime(2026, 12, 8, 10, 0, tzinfo=ZoneInfo("America/New_York")))
+    assert [(x["symbol"], x["active"], x["reason"]) for x in h] == [("ABCD", True, "LUDP"), ("EFGH", False, "T1")]
+    assert radar.parse_halts("not xml") == []
+
+
+def _scanner(clock, quotes, news=None, halts=HALTS):
+    uni = [{"symbol": s, "name": s + " Inc", "exchange": "NASDAQ"} for s in ("ABCD", "EFGH", "BIGG", "FLAT")]
+    return radar.Scanner(quotes=lambda syms: {s: quotes[s] for s in syms if s in quotes},
+                         universe=lambda: uni, news_for=news or (lambda t: []),
+                         halts_fetch=lambda: halts, clock=clock, add=None, push=lambda *a: None)
+
+
+def test_scanner_passes_snapshot_and_view(monkeypatch):
+    t = [1000.0]
+    monkeypatch.setattr(radar, "session_fraction", lambda now: 30 / 390)
+    quotes = {"ABCD": quote(4.4, 4.0, 3e6, 1e6), "EFGH": quote(7.0, 5.0, 4e6, 5e5),
+              "BIGG": quote(150.0, 120.0, 9e6, 1e6), "FLAT": quote(3.0, 3.0, 1e5, 1e6)}
+    now = datetime.now(timezone.utc)
+    news = lambda s: [{"headline": f"{s} news", "ticker": s, "published_at": (now - timedelta(hours=1)).isoformat()}] if s == "EFGH" else []
+    sc = _scanner(lambda: t[0], quotes, news)
+    assert sc.full_pass() == 4 and sc.full_at == 1000.0
+    sc.poll_halts()
+    sc.check_news()
+    snap = sc.write()
+    assert {r["symbol"] for r in snap["rows"]} == {"ABCD", "EFGH"}     # FLAT isn't moving; BIGG is over $100
+    v = radar.view(radar.clean_criteria({}), snap)
+    syms = [r["symbol"] for r in v["rows"]]
+    assert syms[0] == "EFGH" and v["matches"] == 1                 # news + 40% + volume
+    abcd = next(r for r in v["rows"] if r["symbol"] == "ABCD")
+    assert abcd["halted"] and abcd["pillars"]["catalyst"] == "fail"
+    assert radar.view(radar.clean_criteria({}), snap, only_matches=True)["rows"][0]["symbol"] == "EFGH"
+    # hot pass re-quotes only movers
+    seen = []
+    sc.quotes = lambda syms: seen.extend(syms) or {s: quotes[s] for s in syms}
+    t[0] = 1011.0
+    sc.hot_pass()
+    assert set(seen) == {"ABCD", "EFGH"} and sc.hot_at == 1011.0
+
+
+def test_freshness_levels():
+    now = 10_000.0
+    assert radar.freshness({"hot_at": now - 5, "full_at": now - 60}, now)["level"] == "green"
+    assert radar.freshness({"hot_at": now - 45, "full_at": now - 60}, now)["level"] == "amber"
+    assert radar.freshness({"hot_at": now - 500, "full_at": now - 60}, now)["level"] == "red"
+    assert radar.freshness({}, now)["level"] == "red"
+
+
+def test_alerts_once_per_day_and_never_when_stale(monkeypatch, db):
+    t = [time.time()]
+    monkeypatch.setattr(radar, "session_fraction", lambda now: 30 / 390)
+    now = datetime.now(timezone.utc)
+    quotes = {"EFGH": quote(7.0, 5.0, 4e6, 5e5)}
+    news = lambda s: [{"headline": "Efgh contract", "ticker": s, "published_at": (now - timedelta(hours=1)).isoformat()}]
+    sent = []
+    sc = _scanner(lambda: t[0], quotes, news, halts="<rss/>")
+    sc.add = lambda kind, title, body, **k: sent.append((kind, title, k)) or (k["key"] not in [x[2]["key"] for x in sent[:-1]])
+    sc.full_pass(); sc.hot_at = t[0]; sc.check_news()
+    snap = sc.write()
+    users = {1: radar.clean_criteria({})}
+    assert sc.alert(snap, users) == 1
+    kind, title, k = sent[0]
+    assert kind == "radar" and "EFGH" in title and "float not loaded" in title and k["url"] == "/radar?focus=EFGH"
+    assert sc.alert(snap, users) == 0                              # same day: deduped
+    stale = dict(snap, hot_at=t[0] - 600)
+    sent.clear()
+    assert sc.alert(stale, users) == 0 and sent == []
+
+
+def test_closed_market_does_not_scan(monkeypatch):
+    import exchange_schedule
+    monkeypatch.setattr(exchange_schedule, "session_status", lambda now=None: {"session": "closed", "label": "MARKET CLOSED"})
+    calls = []
+    sc = _scanner(time.time, {})
+    sc.quotes = lambda syms: calls.append(syms) or {}
+    assert sc.tick() is None and calls == []
+
+
+def test_routes(monkeypatch, db):
+    import web_app
+    snap = {"mode": "free", "source": "Schwab quotes (polled)", "full_at": time.time(), "hot_at": time.time(),
+            "universe_count": 5400, "quoted_count": 5200, "status": "ok", "halts": [],
+            "rows": [dict(_row(symbol="EFGH", price=7.0, gain_pct=40.0, rvol=30.0, catalyst_checked=1,
+                                catalyst={"headline": "Efgh contract", "published_at": datetime.now(timezone.utc).isoformat()}))]}
+    radar._write(radar.DIR / radar.SNAPSHOT, snap)
+    c = web_app.app.test_client()
+    with c.session_transaction() as s:
+        s["user_id"] = 1
+    html = c.get("/radar").get_data(as_text=True)
+    assert "RADAR · DAY TRADING" in html and "js/radar.js" in html and "never places an order" in html
+    d = c.get("/api/radar/scan").get_json()
+    assert d["rows"][0]["symbol"] == "EFGH" and d["rows"][0]["full_match"] and d["freshness"]["level"] == "green"
+    assert d["universe"] == 5400 and d["matches"] == 1
+    assert c.post("/api/radar/settings", json={"gain_min": 50}).status_code == 400     # CSRF enforced
+    monkeypatch.setitem(web_app.app.config, "WTF_CSRF_ENABLED", False)
+    r = c.post("/api/radar/settings", json={"gain_min": 50})
+    assert r.status_code == 200 and r.get_json()["criteria"]["gain_min"] == 50
+    assert c.get("/api/radar/scan").get_json()["matches"] == 0
+    assert c.post("/api/radar/settings", json={"reset": True}).get_json()["criteria"]["gain_min"] == 10

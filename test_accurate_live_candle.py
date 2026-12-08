@@ -23,7 +23,8 @@ SESSION = {"price": 752.69, "epoch": MON_CLOSE + 3600, "day_open": 739.1, "day_h
 
 def test_schwab_requests_regular_and_extended_fields():
     src = open("schwab.py", encoding="utf-8").read()
-    assert '"fields": "quote,regular,extended"' in src
+    # The default request (every caller but Radar) asks for all three blocks.
+    assert 'fields: str = "quote,regular,extended"' in src and '"fields": fields' in src
 
 
 def test_extended_block_newer_trade_wins():

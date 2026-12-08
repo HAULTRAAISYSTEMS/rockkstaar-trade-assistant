@@ -1,0 +1,71 @@
+{% extends "hx_base.html" %}
+{% block title %}Radar — Small-Cap Momentum — Tradestaar Elite{% endblock %}
+{% block hx_content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/radar.css') }}">
+<main class="rd" id="radar" data-focus="{{ focus }}">
+  <header class="rd-head">
+    <div class="rd-title">
+      <span class="rd-badge">RADAR · DAY TRADING</span>
+      <h1>Small-Cap Momentum</h1>
+      <p class="rd-sub">Every listed stock, scored on five pillars. Radar shows and scores; it never places an order.</p>
+    </div>
+    <div class="rd-bar" role="status" aria-live="polite">
+      <span class="rd-chip" id="rd-session">Session …</span>
+      <span class="rd-chip rd-fresh" id="rd-fresh" data-level="red"><span class="rd-dot" aria-hidden="true"></span><span id="rd-fresh-text">Waiting for data</span></span>
+      <span class="rd-chip" id="rd-source">Schwab quotes (polled)</span>
+      <span class="rd-chip" id="rd-count">— stocks</span>
+      <span class="rd-chip rd-chip--hot" id="rd-matches">0 full matches</span>
+    </div>
+  </header>
+
+  <details class="rd-criteria" id="rd-criteria">
+    <summary>Criteria <span id="rd-crit-sum">${{ '%g'|format(criteria.price_min) }}–${{ '%g'|format(criteria.price_max) }} · +{{ '%g'|format(criteria.gain_min) }}% · {{ '%g'|format(criteria.rvol_min) }}x vol · float &lt; {{ '%g'|format(criteria.float_max_m) }}M · news {{ criteria.news_hours }}h</span></summary>
+    <form id="rd-crit-form" class="rd-crit-grid">
+      <label>Min price ($)<input type="number" step="0.01" name="price_min" value="{{ criteria.price_min }}"></label>
+      <label>Max price ($)<input type="number" step="0.01" name="price_max" value="{{ criteria.price_max }}"></label>
+      <label>Min gain (%)<input type="number" step="0.5" name="gain_min" value="{{ criteria.gain_min }}"></label>
+      <label>Min rel. volume (x)<input type="number" step="0.5" name="rvol_min" value="{{ criteria.rvol_min }}"></label>
+      <label>Max float (M shares)<input type="number" step="1" name="float_max_m" value="{{ criteria.float_max_m }}"></label>
+      <label>News within (hours)<input type="number" step="1" name="news_hours" value="{{ criteria.news_hours }}"></label>
+      <label class="rd-check"><input type="checkbox" name="alerts" {% if criteria.alerts %}checked{% endif %}> Alert me on full matches</label>
+      <div class="rd-crit-actions">
+        <button type="submit" class="rd-btn rd-btn--go">Save</button>
+        <button type="button" class="rd-btn" id="rd-reset">Reset to defaults</button>
+        <span class="rd-saved" id="rd-saved" role="status"></span>
+      </div>
+    </form>
+  </details>
+
+  <div class="rd-layout">
+    <section class="rd-grid-wrap" aria-labelledby="rd-grid-h">
+      <div class="rd-grid-head">
+        <h2 id="rd-grid-h">Five-Pillar scan</h2>
+        <label class="rd-check"><input type="checkbox" id="rd-only"> Full matches only</label>
+      </div>
+      <div class="rd-table-wrap" tabindex="0" role="region" aria-label="Scanner results">
+        <table class="rd-table">
+          <thead><tr>
+            <th scope="col">Symbol</th><th scope="col">Price</th><th scope="col">Gain</th><th scope="col">Rel vol</th>
+            <th scope="col">Float</th><th scope="col">Catalyst</th><th scope="col">Pillars</th><th scope="col">Spread</th><th scope="col">Age</th>
+          </tr></thead>
+          <tbody id="rd-rows"><tr><td colspan="9" class="rd-empty">Loading the scan…</td></tr></tbody>
+        </table>
+      </div>
+      <p class="rd-legend">
+        <span class="rd-pill is-pass"></span> pass <span class="rd-pill is-fail"></span> fail <span class="rd-pill is-nodata"></span> no data ·
+        Pillars: price, gain, relative volume, float, catalyst. Relative volume is today's volume against the 10-day average, paced to the share of the session elapsed; before the open it is compared with a whole day, so it reads low, never high.
+        <strong>Float isn't connected yet</strong> (needs FMP Starter), so it is left out of the score until it is.
+      </p>
+    </section>
+
+    <aside class="rd-side" aria-labelledby="rd-halts-h">
+      <h2 id="rd-halts-h">Halts &amp; resumptions</h2>
+      <ul class="rd-halts" id="rd-halts"><li class="rd-empty">No halts today yet.</li></ul>
+      <p class="rd-fine">From Nasdaq Trader's halt feed, checked once a minute.</p>
+    </aside>
+  </div>
+
+  <p class="rd-fine rd-foot">Data: Schwab real-time quotes polled in batches (the whole market about every 90 s, movers about every 10 s), ticker-tagged news, Nasdaq halts. Every row shows its age; when the feed goes stale the light turns red and alerts pause. Education and screening only — not a recommendation to buy or sell.</p>
+</main>
+<script src="{{ url_for('static', filename='js/radar.js') }}" defer></script>
+{% endblock %}

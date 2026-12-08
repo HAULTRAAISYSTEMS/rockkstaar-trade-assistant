@@ -1,0 +1,670 @@
+"""Tradestaar Radar — small-cap momentum scanner (R1: the free Schwab path).
+
+Radar is a day-trading division kept apart from the long-term investing side:
+its own tables (radar_*), its own alert kind ("radar"), its own pages. It
+shows, scores and alerts; it never places or automates an order.
+
+Data path in R1 (no paid feed):
+
+    universe   every listed common stock, from Nasdaq Trader's free symbol
+               directory (nasdaqlisted.txt + otherlisted.txt), refreshed daily
+    full pass  Schwab batch quotes for the whole universe, 200 symbols a
+               call, every FULL_EVERY seconds (~28 calls a pass)
+    hot pass   the stocks already moving, re-quoted every HOT_EVERY seconds
+    catalyst   ticker-tagged news (Benzinga via Alpaca, Finnhub, ...) for the
+               stocks that pass price, gain and volume
+    halts      Nasdaq Trader's free trade-halt RSS, polled once a minute
+               (their stated limit), plus Schwab's own security status
+
+One worker (the background leader) runs the loop and writes a snapshot file;
+every worker serves /api/radar/scan from that file, scoring it against the
+viewer's own criteria. Nothing here invents a number: a pillar with no data
+(float, until a float source is connected) is shown as "no data" and is
+left out of the score rather than guessed.
+
+The Five Pillars (defaults, each customizable per user):
+    1 price      $2 to $20
+    2 gain       +10% or more on the day (vs. yesterday's close, any session)
+    3 rel. vol   5x or more — today's volume against the 10-day average daily
+                 volume, paced to the share of the regular session elapsed
+    4 float      under 20M shares        (no data in R1)
+    5 catalyst   a ticker-tagged headline in the last 24 hours
+"""
+from __future__ import annotations
+
+import fcntl
+import json
+import logging
+import os
+import re
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+logger = logging.getLogger(__name__)
+
+ET = ZoneInfo("America/New_York")
+DIR = Path(os.environ.get("RADAR_DIR", "/tmp/radar"))
+SNAPSHOT = "scan.json"
+MODE = "free"                       # "free" = Schwab polling; a paid stream later
+SOURCE_LABEL = "Schwab quotes (polled)"
+
+FULL_EVERY = 90                     # seconds between whole-market passes
+HOT_EVERY = 10                      # seconds between passes over movers
+HOT_MAX = 200                       # one Schwab call
+BATCH = 200
+QUOTE_FIELDS = "quote,fundamental,extended,regular"
+HALTS_EVERY = 60
+UNIVERSE_TTL = 20 * 3600
+NEWS_TTL = 300
+NEWS_PER_PASS = 15
+SNAPSHOT_KEEP = 400                 # rows written for the API (loosest filter)
+
+# Freshness for the free path. Green: the movers were re-quoted within 20 s
+# and the whole market within 3 minutes. Red stops alerts.
+FRESH = {"hot_green": 20, "hot_amber": 60, "full_green": 180, "full_amber": 420}
+
+DEFAULTS = {"price_min": 2.0, "price_max": 20.0, "gain_min": 10.0, "rvol_min": 5.0,
+            "float_max_m": 20.0, "news_hours": 24, "alerts": True}
+# Price tops out at $100: the snapshot keeps $0.50–$100 movers (Radar is a
+# small-cap tool), so a wider setting would promise rows that never arrive.
+LIMITS = {"price_min": (0.1, 100), "price_max": (0.1, 100), "gain_min": (0, 500),
+          "rvol_min": (0, 100), "float_max_m": (0.1, 10000), "news_hours": (1, 168)}
+
+PILLARS = ("price", "gain", "rvol", "float", "catalyst")
+PILLAR_LABELS = {"price": "Price", "gain": "Gain", "rvol": "Rel. volume",
+                 "float": "Float", "catalyst": "Catalyst"}
+
+UNIVERSE_URLS = ("https://www.nasdaqtrader.com/dynamic/SymDir/nasdaqlisted.txt",
+                 "https://www.nasdaqtrader.com/dynamic/SymDir/otherlisted.txt")
+HALTS_URL = "https://www.nasdaqtrader.com/rss.aspx?feed=tradehalts"
+
+_SYM = re.compile(r"^[A-Z]{1,5}$")
+_NOT_COMMON = re.compile(r"\b(warrants?|units?|rights?|preferred|notes?|debentures?|depositary shares? representing"
+                         r"|trust preferred|% |subordinated|when issued|acquisition corp)\b", re.I)
+
+_lock = threading.Lock()
+_thread: threading.Thread | None = None
+_news_cache: dict[str, tuple[float, dict | None]] = {}
+
+
+# ── settings ────────────────────────────────────────────────────────────────
+
+def clean_criteria(raw: dict | None) -> dict:
+    """Defaults overlaid with whatever valid numbers `raw` carries."""
+    out = dict(DEFAULTS)
+    for k, (lo, hi) in LIMITS.items():
+        try:
+            v = float((raw or {}).get(k))
+        except (TypeError, ValueError):
+            continue
+        if lo <= v <= hi:
+            out[k] = int(v) if k == "news_hours" else round(v, 2)
+    if out["price_max"] < out["price_min"]:
+        out["price_min"], out["price_max"] = out["price_max"], out["price_min"]
+    if raw and "alerts" in raw:
+        out["alerts"] = bool(raw.get("alerts")) and str(raw.get("alerts")).lower() not in ("0", "false", "off")
+    return out
+
+
+def _create_tables(conn) -> None:
+    conn.execute("""
+        CREATE TABLE IF NOT EXISTS radar_settings (
+            user_id INTEGER PRIMARY KEY,
+            criteria TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+    """)
+
+
+def ensure_tables(conn) -> None:
+    from database import ensure_schema
+    ensure_schema(conn, "radar", ["radar_settings"], _create_tables)
+
+
+def get_criteria(user_id: int, conn=None) -> dict:
+    owns = conn is None
+    if owns:
+        from database import get_db
+        conn = get_db()
+    try:
+        ensure_tables(conn)
+        r = conn.execute("SELECT criteria FROM radar_settings WHERE user_id=?", (int(user_id),)).fetchone()
+        try:
+            return clean_criteria(json.loads(r[0]) if r else None)
+        except (TypeError, ValueError):
+            return dict(DEFAULTS)
+    finally:
+        if owns:
+            conn.close()
+
+
+def save_criteria(user_id: int, raw: dict, conn=None) -> dict:
+    crit = clean_criteria(raw)
+    owns = conn is None
+    if owns:
+        from database import get_db
+        conn = get_db()
+    try:
+        ensure_tables(conn)
+        now = datetime.now(timezone.utc).isoformat()
+        conn.execute("INSERT INTO radar_settings (user_id, criteria, updated_at) VALUES (?,?,?) "
+                     "ON CONFLICT (user_id) DO UPDATE SET criteria=excluded.criteria, updated_at=excluded.updated_at",
+                     (int(user_id), json.dumps(crit), now))
+        conn.commit()
+        return crit
+    finally:
+        if owns:
+            conn.close()
+
+
+def alert_users(conn=None) -> dict[int, dict]:
+    """{user_id: criteria} for everyone with Radar alerts on."""
+    owns = conn is None
+    if owns:
+        from database import get_db
+        conn = get_db()
+    try:
+        ensure_tables(conn)
+        out = {}
+        for uid, raw in conn.execute("SELECT user_id, criteria FROM radar_settings").fetchall():
+            try:
+                c = clean_criteria(json.loads(raw))
+            except (TypeError, ValueError):
+                continue
+            if c["alerts"]:
+                out[int(uid)] = c
+        return out
+    finally:
+        if owns:
+            conn.close()
+
+
+# ── universe ────────────────────────────────────────────────────────────────
+
+def parse_symbol_directory(text: str, kind: str) -> list[dict]:
+    """One Nasdaq Trader directory file → common stocks only.
+
+    nasdaqlisted: Symbol|Security Name|Market Category|Test Issue|Financial Status|Round Lot|ETF|NextShares
+    otherlisted:  ACT Symbol|Security Name|Exchange|CQS Symbol|ETF|Round Lot|Test Issue|NASDAQ Symbol
+    """
+    out = []
+    lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+    if not lines:
+        return out
+    head = [h.strip() for h in lines[0].split("|")]
+    idx = {h: i for i, h in enumerate(head)}
+    sym_col = "Symbol" if kind == "nasdaq" else "ACT Symbol"
+    if sym_col not in idx or "Security Name" not in idx:
+        return out
+    for ln in lines[1:]:
+        if ln.startswith("File Creation Time"):
+            continue
+        f = ln.split("|")
+        if len(f) < len(head):
+            continue
+        get = lambda col: f[idx[col]].strip() if col in idx else ""
+        sym, name = get(sym_col).upper(), get("Security Name")
+        if not _SYM.match(sym) or get("Test Issue") == "Y" or get("ETF") == "Y":
+            continue
+        if _NOT_COMMON.search(name):
+            continue
+        exch = "NASDAQ" if kind == "nasdaq" else {"A": "NYSE American", "N": "NYSE", "P": "NYSE Arca",
+                                                   "Z": "Cboe BZX", "V": "IEX"}.get(get("Exchange"), get("Exchange"))
+        out.append({"symbol": sym, "name": name[:80], "exchange": exch})
+    return out
+
+
+def _http_get(url: str, timeout: int = 15) -> str:
+    import requests
+    r = requests.get(url, timeout=timeout, headers={"User-Agent": "Tradestaar-Radar/1.0"})
+    r.raise_for_status()
+    return r.text
+
+
+def load_universe(fetch=None) -> list[dict]:
+    """Every listed common stock. Cached on disk for UNIVERSE_TTL; on a failed
+    refresh the last good list is kept rather than scanning nothing."""
+    fetch = fetch or _http_get
+    path = DIR / "universe.json"
+    cached = _read(path)
+    if cached and time.time() - cached.get("at", 0) < UNIVERSE_TTL and cached.get("symbols"):
+        return cached["symbols"]
+    rows: list[dict] = []
+    try:
+        for url, kind in zip(UNIVERSE_URLS, ("nasdaq", "other")):
+            rows.extend(parse_symbol_directory(fetch(url), kind))
+    except Exception as exc:
+        logger.warning("radar universe: %s", exc)
+        rows = []
+    seen, uniq = set(), []
+    for r in rows:
+        if r["symbol"] not in seen:
+            seen.add(r["symbol"])
+            uniq.append(r)
+    if len(uniq) > 1000:
+        _write(path, {"at": time.time(), "symbols": uniq})
+        return uniq
+    return (cached or {}).get("symbols") or []
+
+
+# ── quotes → rows ───────────────────────────────────────────────────────────
+
+def session_fraction(now: datetime) -> float | None:
+    """Share of the regular session elapsed (0..1); None before the open.
+    Floored at 5% so the first minutes don't explode the pace."""
+    et = now.astimezone(ET)
+    m = et.hour * 60 + et.minute + et.second / 60
+    if m < 570:
+        return None
+    return max(0.05, min(1.0, (m - 570) / 390))
+
+
+def row_from_quote(sym: str, entry: dict, now: datetime, meta: dict | None = None) -> dict | None:
+    from schwab import parse_quote_entry
+    q = parse_quote_entry(entry)
+    if not q or not q.get("prev_close"):
+        return None
+    quote = (entry or {}).get("quote") or {}
+    fund = (entry or {}).get("fundamental") or {}
+    try:
+        vol = float(quote.get("totalVolume") or 0)
+    except (TypeError, ValueError):
+        vol = 0.0
+    try:
+        avg10 = float(fund.get("avg10DaysVolume") or 0)
+    except (TypeError, ValueError):
+        avg10 = 0.0
+    frac = session_fraction(now)
+    rvol_day = vol / avg10 if avg10 > 0 else None
+    # Before the open there is no session to pace against: premarket volume
+    # is compared with a whole average day, which understates it — never
+    # overstates.
+    rvol = (rvol_day / frac if frac else rvol_day) if rvol_day is not None else None
+    bid, ask = q.get("bid"), q.get("ask")
+    spread_pct = round((ask - bid) / ((ask + bid) / 2) * 100, 2) if bid and ask and ask >= bid else None
+    status = str(quote.get("securityStatus") or (entry or {}).get("securityStatus") or "").strip()
+    meta = meta or {}
+    return {
+        "symbol": sym, "name": meta.get("name") or "", "exchange": meta.get("exchange") or "",
+        "price": q["price"], "prev_close": q["prev_close"], "gain_pct": q.get("change_pct"),
+        "high": q.get("day_high"), "volume": int(vol), "avg10_volume": int(avg10) if avg10 else None,
+        "rvol": round(rvol, 2) if rvol is not None else None,
+        "rvol_basis": "paced" if frac else "premarket vs. full-day average",
+        "bid": bid, "ask": ask, "spread_pct": spread_pct,
+        "quote_epoch": q.get("epoch"), "status": status,
+        "float_shares": None, "catalyst": None,
+    }
+
+
+def _loose(row: dict) -> bool:
+    """Wide net for what the snapshot keeps; each viewer's criteria narrow it."""
+    p, g = row.get("price") or 0, row.get("gain_pct") or 0
+    return 0.5 <= p <= 100 and (g >= 3 or (row.get("rvol") or 0) >= 2)
+
+
+def score(row: dict, crit: dict, halted: set[str] | None = None) -> dict:
+    """Five pillars for one row. Unknown data = "nodata", left out of the score."""
+    c = crit
+    pills = {}
+    p = row.get("price")
+    pills["price"] = "nodata" if p is None else ("pass" if c["price_min"] <= p <= c["price_max"] else "fail")
+    g = row.get("gain_pct")
+    pills["gain"] = "nodata" if g is None else ("pass" if g >= c["gain_min"] else "fail")
+    r = row.get("rvol")
+    pills["rvol"] = "nodata" if r is None else ("pass" if r >= c["rvol_min"] else "fail")
+    f = row.get("float_shares")
+    pills["float"] = "nodata" if not f else ("pass" if f / 1e6 < c["float_max_m"] else "fail")
+    cat = row.get("catalyst")
+    if cat is None:
+        pills["catalyst"] = "nodata" if row.get("catalyst_checked") is None else "fail"
+    else:
+        ts = _parse(cat.get("published_at"))
+        fresh = ts and datetime.now(timezone.utc) - ts <= timedelta(hours=c["news_hours"])
+        pills["catalyst"] = "pass" if fresh else "fail"
+    scored = [k for k in PILLARS if pills[k] != "nodata"]
+    passed = [k for k in scored if pills[k] == "pass"]
+    out = dict(row)
+    out["pillars"] = pills
+    out["score"] = len(passed)
+    out["scored"] = len(scored)
+    # A full match needs the three price/volume pillars AND a checked catalyst;
+    # float counts only once a float source exists.
+    out["halted"] = bool(halted and row["symbol"] in halted) or row.get("status", "").lower() == "halted"
+    # A halted stock can't be traded: it keeps its pillars but is never a match.
+    out["full_match"] = not out["halted"] and len(passed) == len(scored) and all(
+        pills[k] == "pass" for k in ("price", "gain", "rvol", "catalyst"))
+    return out
+
+
+def _parse(ts) -> datetime | None:
+    if not ts:
+        return None
+    try:
+        if isinstance(ts, (int, float)):
+            return datetime.fromtimestamp(float(ts), timezone.utc)
+        d = datetime.fromisoformat(str(ts).replace("Z", "+00:00"))
+        return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+    except (TypeError, ValueError):
+        return None
+
+
+# ── catalysts ───────────────────────────────────────────────────────────────
+
+def catalyst_for(sym: str, *, news_for=None, now: datetime | None = None, hours: int = 72) -> dict | None:
+    """Newest ticker-tagged headline in the last `hours`, or None. Cached 5 min."""
+    hit = _news_cache.get(sym)
+    if hit and time.time() - hit[0] < NEWS_TTL:
+        return hit[1]
+    if news_for is None:
+        import intel_engine
+        news_for = lambda t: intel_engine.fetch_ticker_news(t, limit=6)
+    now = now or datetime.now(timezone.utc)
+    best = None
+    try:
+        for s in news_for(sym) or []:
+            tags = {str(x).upper() for x in (s.get("tickers") or [])} | {str(s.get("ticker") or "").upper()}
+            if sym not in tags:
+                continue
+            ts = _parse(s.get("published_at"))
+            if not ts or now - ts > timedelta(hours=hours) or ts - now > timedelta(minutes=10):
+                continue
+            if best is None or ts > _parse(best["published_at"]):
+                best = {"headline": str(s.get("headline") or "")[:200], "source": s.get("source") or "",
+                        "url": s.get("url") or "", "published_at": ts.isoformat()}
+    except Exception as exc:
+        logger.debug("radar news %s: %s", sym, exc)
+        return None          # not cached: try again next pass
+    _news_cache[sym] = (time.time(), best)
+    return best
+
+
+# ── halts ───────────────────────────────────────────────────────────────────
+
+def parse_halts(xml_text: str, now: datetime | None = None) -> list[dict]:
+    """Nasdaq Trader trade-halt RSS → [{symbol, name, reason, halted_at, resumed_at, active}]."""
+    import xml.etree.ElementTree as ET_
+    now = now or datetime.now(ET)
+    out = []
+    try:
+        root = ET_.fromstring(xml_text)
+    except ET_.ParseError:
+        return out
+
+    def val(item, tag):
+        for el in item.iter():
+            if el.tag.split("}")[-1] == tag:
+                return (el.text or "").strip()
+        return ""
+    for item in root.iter():
+        if item.tag.split("}")[-1] != "item":
+            continue
+        sym = val(item, "IssueSymbol").upper()
+        if not sym:
+            continue
+
+        def when(d, t):
+            if not d or not t:
+                return None
+            for fmt in ("%m/%d/%Y %H:%M:%S.%f", "%m/%d/%Y %H:%M:%S"):
+                try:
+                    return datetime.strptime(f"{d} {t}", fmt).replace(tzinfo=ET)
+                except ValueError:
+                    continue
+            return None
+        halted = when(val(item, "HaltDate"), val(item, "HaltTime"))
+        resumed = when(val(item, "ResumptionDate"), val(item, "ResumptionTradeTime"))
+        out.append({"symbol": sym, "name": val(item, "IssueName")[:80], "reason": val(item, "ReasonCode"),
+                    "market": val(item, "Market"),
+                    "halted_at": halted.isoformat() if halted else None,
+                    "resumed_at": resumed.isoformat() if resumed else None,
+                    "active": resumed is None or resumed > now})
+    return out
+
+
+HALT_REASONS = {"T1": "News pending", "T2": "News released", "T5": "Single-stock pause",
+                "T6": "Extraordinary activity", "T8": "ETF halt", "T12": "Info requested",
+                "H4": "Non-compliance", "H9": "Not current in filings", "H10": "SEC suspension",
+                "H11": "Regulatory concern", "LUDP": "Volatility pause (LULD)", "LUDS": "Volatility pause (straddle)",
+                "MWC1": "Market-wide circuit breaker", "M": "Volatility pause", "IPO1": "IPO not yet trading"}
+
+
+# ── snapshot files (shared by gunicorn workers) ─────────────────────────────
+
+def _read(path: Path) -> dict | None:
+    try:
+        return json.loads(path.read_text())
+    except (OSError, ValueError):
+        return None
+
+
+def _write(path: Path, data: dict) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, default=str))
+    os.replace(tmp, path)
+
+
+def snapshot() -> dict:
+    return _read(DIR / SNAPSHOT) or {}
+
+
+def freshness(snap: dict, now: float | None = None) -> dict:
+    """green / amber / red for the scan as a whole, with the ages behind it."""
+    now = now or time.time()
+    hot_age = now - snap["hot_at"] if snap.get("hot_at") else None
+    full_age = now - snap["full_at"] if snap.get("full_at") else None
+    if hot_age is None or full_age is None:
+        level = "red"
+    elif hot_age <= FRESH["hot_green"] and full_age <= FRESH["full_green"]:
+        level = "green"
+    elif hot_age <= FRESH["hot_amber"] and full_age <= FRESH["full_amber"]:
+        level = "amber"
+    else:
+        level = "red"
+    return {"level": level, "hot_age": round(hot_age, 1) if hot_age is not None else None,
+            "full_age": round(full_age, 1) if full_age is not None else None}
+
+
+def view(crit: dict, snap: dict | None = None, *, only_matches: bool = False, limit: int = 80) -> dict:
+    """What /api/radar/scan returns: the snapshot scored against `crit`."""
+    snap = snapshot() if snap is None else snap
+    halts = snap.get("halts") or []
+    active = {h["symbol"] for h in halts if h.get("active")}
+    rows = [score(r, crit, active) for r in snap.get("rows") or []]
+    rows = [r for r in rows if r["score"] >= 2 or r["halted"]]
+    if only_matches:
+        rows = [r for r in rows if r["full_match"]]
+    rows.sort(key=lambda r: (not r["full_match"], -r["score"], -(r.get("gain_pct") or 0)))
+    from exchange_schedule import session_status
+    return {
+        "mode": snap.get("mode") or MODE, "source": snap.get("source") or SOURCE_LABEL,
+        "session": session_status(), "freshness": freshness(snap),
+        "full_at": snap.get("full_at"), "hot_at": snap.get("hot_at"),
+        "universe": snap.get("universe_count") or 0, "quoted": snap.get("quoted_count") or 0,
+        "status": snap.get("status") or ("waiting for the first scan" if not snap else "ok"),
+        "criteria": crit, "rows": rows[:limit], "matches": sum(1 for r in rows if r["full_match"]),
+        "halts": sorted(halts, key=lambda h: h.get("halted_at") or "", reverse=True)[:30],
+        "float_source": snap.get("float_source"),
+    }
+
+
+# ── the loop (leader worker only) ───────────────────────────────────────────
+
+class Scanner:
+    """Holds the latest row per symbol between passes."""
+
+    def __init__(self, *, quotes=None, universe=None, news_for=None, halts_fetch=None, clock=time.time,
+                 add=None, push=None, pace: float | None = None):
+        import schwab
+        self.quotes = quotes or (lambda syms: schwab.fetch_quotes(syms, fields=QUOTE_FIELDS))
+        self.universe = universe or load_universe
+        self.news_for = news_for
+        self.halts_fetch = halts_fetch or (lambda: _http_get(HALTS_URL, timeout=10))
+        self.clock = clock
+        self.add, self.push = add, push
+        self.rows: dict[str, dict] = {}
+        self.meta: dict[str, dict] = {}
+        self.full_at = self.hot_at = self.halts_at = 0.0
+        self.halts: list[dict] = []
+        self.status = "starting"
+        # A short gap between Schwab batches keeps a whole-market pass (~28
+        # calls) well inside the 120/minute limit the rest of the app shares.
+        self.pace = (0.25 if quotes is None else 0.0) if pace is None else pace
+
+    def _quote(self, syms: list[str], now: datetime) -> int:
+        n = 0
+        for i in range(0, len(syms), BATCH):
+            if i and self.pace:
+                time.sleep(self.pace)
+            got = self.quotes(syms[i:i + BATCH]) or {}
+            if not got and i == 0:
+                return 0          # Schwab is backing off: don't spin through the rest
+            for sym, entry in got.items():
+                row = row_from_quote(sym, entry, now, self.meta.get(sym))
+                if row:
+                    old = self.rows.get(sym)
+                    if old:      # keep the catalyst found earlier
+                        row["catalyst"], row["catalyst_checked"] = old.get("catalyst"), old.get("catalyst_checked")
+                    self.rows[sym] = row
+                    n += 1
+        return n
+
+    def full_pass(self) -> int:
+        uni = self.universe()
+        self.meta = {u["symbol"]: u for u in uni}
+        n = self._quote([u["symbol"] for u in uni], datetime.now(timezone.utc))
+        if n:
+            self.full_at = self.clock()
+        self.status = "ok" if n else ("no symbol list yet" if not uni else "Schwab quotes unavailable")
+        return n
+
+    def hot_pass(self) -> int:
+        hot = sorted((r for r in self.rows.values() if _loose(r)),
+                     key=lambda r: -(r.get("gain_pct") or 0))[:HOT_MAX]
+        if not hot:
+            self.hot_at = self.clock()
+            return 0
+        n = self._quote([r["symbol"] for r in hot], datetime.now(timezone.utc))
+        if n:
+            self.hot_at = self.clock()
+        return n
+
+    def check_news(self, crit: dict | None = None) -> int:
+        """Catalyst lookups for movers that already pass price, gain and volume."""
+        crit = crit or DEFAULTS
+        todo = [r for r in self.rows.values()
+                if score(r, crit)["pillars"]["price"] == "pass" and (r.get("gain_pct") or 0) >= crit["gain_min"] / 2]
+        todo.sort(key=lambda r: -(r.get("gain_pct") or 0))
+        n = 0
+        for r in todo[:NEWS_PER_PASS]:
+            r["catalyst"] = catalyst_for(r["symbol"], news_for=self.news_for)
+            r["catalyst_checked"] = self.clock()
+            n += 1
+        return n
+
+    def poll_halts(self) -> None:
+        if self.clock() - self.halts_at < HALTS_EVERY:
+            return
+        self.halts_at = self.clock()
+        try:
+            self.halts = parse_halts(self.halts_fetch())
+        except Exception as exc:
+            logger.debug("radar halts: %s", exc)
+
+    def write(self) -> dict:
+        keep = sorted((r for r in self.rows.values() if _loose(r)),
+                      key=lambda r: -(r.get("gain_pct") or 0))[:SNAPSHOT_KEEP]
+        snap = {"mode": MODE, "source": SOURCE_LABEL, "full_at": self.full_at or None,
+                "hot_at": self.hot_at or None, "universe_count": len(self.meta),
+                "quoted_count": len(self.rows), "status": self.status, "rows": keep,
+                "halts": self.halts, "float_source": None, "written_at": self.clock()}
+        _write(DIR / SNAPSHOT, snap)
+        return snap
+
+    def alert(self, snap: dict, users: dict[int, dict] | None = None) -> int:
+        """Inbox + push the first time a stock becomes a full match today."""
+        if freshness(snap, self.clock())["level"] == "red":
+            return 0
+        import notify_inbox
+        add = self.add or notify_inbox.add
+        users = alert_users() if users is None else users
+        sent = 0
+        for uid, crit in users.items():
+            for r in view(crit, snap, only_matches=True)["rows"]:
+                if r["halted"]:
+                    continue
+                gain = f"{r['gain_pct']:+.1f}%" if r.get("gain_pct") is not None else ""
+                why = f"{r['score']}/{r['scored']} pillars" + ("" if r["scored"] == 5 else " (float not loaded)")
+                title = f"📡 {r['symbol']} {gain} · ${r['price']:.2f} · {why}"
+                cat = (r.get("catalyst") or {}).get("headline") or ""
+                rv = r.get("rvol")
+                body = (f"Rel. volume {rv:.1f}x. " if rv is not None else "") + cat
+                key = f"radar|{r['symbol']}|{notify_inbox._et_day(datetime.now(timezone.utc))}"
+                if add("radar", title, body, url=f"/radar?focus={r['symbol']}", ticker=r["symbol"],
+                       severity="watch", user_id=uid, key=key):
+                    sent += 1
+                    try:
+                        push = self.push
+                        if push is None:
+                            import browser_push
+                            push = lambda u, p: browser_push.send_to_user(int(u), p, record=False)
+                        push(uid, {"title": f"📡 Radar · {r['symbol']} {gain}", "body": f"${r['price']:.2f} · {why}",
+                                   "url": f"/radar?focus={r['symbol']}", "tag": f"radar-{r['symbol']}"})
+                    except Exception as exc:
+                        logger.debug("radar push: %s", exc)
+        return sent
+
+    def tick(self) -> dict | None:
+        """One step: whatever is due (full pass, hot pass, halts, news), then write."""
+        from exchange_schedule import session_status
+        if session_status()["session"] == "closed":
+            if self.rows:
+                self.status = "market closed"
+                return self.write()
+            return None
+        now = self.clock()
+        if now - self.full_at >= FULL_EVERY:
+            self.full_pass()
+        elif now - self.hot_at >= HOT_EVERY:
+            self.hot_pass()
+        else:
+            return None
+        self.poll_halts()
+        self.check_news()
+        snap = self.write()
+        try:
+            self.alert(snap)
+        except Exception as exc:
+            logger.debug("radar alert: %s", exc)
+        return snap
+
+
+def loop() -> None:
+    lock_path = DIR / "leader.lock"
+    DIR.mkdir(parents=True, exist_ok=True)
+    fh = open(lock_path, "a+")
+    while True:
+        try:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            time.sleep(30)
+    scanner = Scanner()
+    while True:
+        try:
+            scanner.tick()
+        except Exception as exc:
+            logger.warning("radar loop: %s", exc)
+        time.sleep(2)
+
+
+def start_background() -> None:
+    global _thread
+    with _lock:
+        if _thread and _thread.is_alive():
+            return
+        _thread = threading.Thread(target=loop, daemon=True, name="radar-scan")
+        _thread.start()

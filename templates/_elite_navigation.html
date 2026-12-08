@@ -200,6 +200,7 @@
 {% set destinations = [
   ('Command', 'home', url_for('liquidity_page'), ep == 'liquidity_page', none),
   ('Terminal', 'candles', url_for('terminal'), terminal_active, terminal_groups),
+  ('Radar', 'target', url_for('radar_page'), ep == 'radar_page', none),
   ('Research', 'search', url_for('intel'), research_active, research_groups),
   ('Watchlists', 'star', url_for('watchlists_page'), watchlists_active, none),
   ('Portfolio', 'pie', url_for('wealth.dashboard', p=portfolio_id), portfolio_active, portfolio_groups),

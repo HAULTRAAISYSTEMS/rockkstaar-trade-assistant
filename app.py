@@ -976,6 +976,9 @@ try:
         # news on followed and held stocks; plus held movers with no headline.
         import breaking_news as _breaking
         threading.Thread(target=_breaking.loop, daemon=True, name="breaking-news").start()
+        # Tradestaar Radar: the small-cap scan loop (free Schwab path in R1).
+        import radar as _radar
+        _radar.start_background()
 except Exception as _loop_err:
     logger.error("intel alert loop failed to start: %s", _loop_err)
 
@@ -13576,6 +13579,38 @@ def _breaking_mine(uid: int) -> set:
     import breaking_news
     mine = {t for t, users in breaking_news.followers().items() if int(uid) in users}
     return mine
+
+
+@app.route("/radar")
+def radar_page():
+    """Tradestaar Radar: small-cap momentum scanner (day trading, kept apart
+    from the long-term portfolio). Shows and scores; never places orders."""
+    import radar
+    crit = radar.get_criteria(current_user_id())
+    return render_template("radar.html", criteria=crit, defaults=radar.DEFAULTS,
+                           pillar_labels=radar.PILLAR_LABELS, focus=(request.args.get("focus") or "").upper()[:6])
+
+
+@app.route("/api/radar/scan")
+def api_radar_scan():
+    import radar
+    try:
+        crit = radar.get_criteria(current_user_id())
+        return jsonify(radar.view(crit, only_matches=request.args.get("only") == "1"))
+    except Exception as exc:
+        logger.warning("radar scan api: %s", exc)
+        return jsonify({"rows": [], "halts": [], "status": "error", "error": type(exc).__name__,
+                        "freshness": {"level": "red"}})
+
+
+@app.route("/api/radar/settings", methods=["POST"])
+def api_radar_settings():
+    import radar
+    raw = request.get_json(silent=True) or request.form.to_dict()
+    if raw.get("reset"):
+        raw = dict(radar.DEFAULTS)
+    crit = radar.save_criteria(current_user_id(), raw)
+    return jsonify({"ok": True, "criteria": crit})
 
 
 @app.route("/api/breaking")

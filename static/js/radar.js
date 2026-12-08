@@ -1,0 +1,164 @@
+/* Tradestaar Radar — scanner grid. Polls /api/radar/scan every 3 s. */
+(function () {
+  var root = document.getElementById('radar');
+  if (!root) return;
+  var $ = function (id) { return document.getElementById(id); };
+  var focus = root.getAttribute('data-focus') || '';
+  var last = {};
+  var PILLARS = ['price', 'gain', 'rvol', 'float', 'catalyst'];
+  var NAMES = {price: 'Price', gain: 'Gain', rvol: 'Relative volume', float: 'Float', catalyst: 'Catalyst'};
+  var WORD = {pass: 'pass', fail: 'fail', nodata: 'no data'};
+
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text !== undefined && text !== null) n.textContent = text;
+    return n;
+  }
+  function money(v) { return v === null || v === undefined ? '—' : '$' + Number(v).toFixed(v < 1 ? 4 : 2); }
+  function pct(v) { return v === null || v === undefined ? '—' : (v > 0 ? '+' : '') + Number(v).toFixed(1) + '%'; }
+  function age(sec) {
+    if (sec === null || sec === undefined || isNaN(sec)) return '—';
+    sec = Math.max(0, Math.round(sec));
+    return sec < 60 ? sec + 's' : sec < 3600 ? Math.round(sec / 60) + 'm' : Math.round(sec / 3600) + 'h';
+  }
+  function shares(v) {
+    if (!v) return '—';
+    return v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? Math.round(v / 1e3) + 'K' : String(v);
+  }
+
+  function row(r, now) {
+    var tr = el('tr', 'rd-row' + (r.full_match ? ' is-match' : '') + (r.halted ? ' is-halted' : '') + (r.symbol === focus ? ' is-focus' : ''));
+    tr.dataset.sym = r.symbol;
+    var sym = el('th', 'rd-sym');
+    sym.scope = 'row';
+    var a = el('a', null, r.symbol);
+    a.href = '/stock/' + encodeURIComponent(r.symbol);
+    sym.appendChild(a);
+    if (r.halted) sym.appendChild(el('span', 'rd-tag rd-tag--halt', 'HALTED'));
+    if (r.name) sym.title = r.name;
+    tr.appendChild(sym);
+    var prev = last[r.symbol];
+    var price = el('td', 'rd-num', money(r.price));
+    if (prev && prev.price !== r.price) price.classList.add(r.price > prev.price ? 'flash-up' : 'flash-down');
+    tr.appendChild(price);
+    tr.appendChild(el('td', 'rd-num ' + ((r.gain_pct || 0) >= 0 ? 'up' : 'down'), pct(r.gain_pct)));
+    var rv = el('td', 'rd-num', r.rvol === null || r.rvol === undefined ? '—' : Number(r.rvol).toFixed(1) + 'x');
+    rv.title = 'Volume ' + shares(r.volume) + ' vs 10-day average ' + shares(r.avg10_volume) + ' (' + (r.rvol_basis || '') + ')';
+    tr.appendChild(rv);
+    tr.appendChild(el('td', 'rd-num rd-muted', r.float_shares ? shares(r.float_shares) : 'no data'));
+    var cat = el('td', 'rd-cat');
+    if (r.catalyst && r.catalyst.headline) {
+      var link = el('a', null, r.catalyst.headline);
+      if (r.catalyst.url) { link.href = r.catalyst.url; link.target = '_blank'; link.rel = 'noopener'; }
+      cat.appendChild(link);
+      var t = Date.parse(r.catalyst.published_at);
+      cat.appendChild(el('small', null, ' ' + (r.catalyst.source || '') + (t ? ' · ' + age((now - t) / 1000) + ' ago' : '')));
+    } else {
+      cat.appendChild(el('span', 'rd-muted', r.pillars && r.pillars.catalyst === 'fail' ? 'none found' : 'not checked'));
+    }
+    tr.appendChild(cat);
+    var cell = el('td', 'rd-pills');
+    var pills = el('span', 'rd-pillbox');
+    cell.appendChild(pills);
+    PILLARS.forEach(function (k) {
+      var st = (r.pillars || {})[k] || 'nodata';
+      var p = el('span', 'rd-pill is-' + st);
+      p.title = NAMES[k] + ': ' + WORD[st];
+      p.setAttribute('aria-label', NAMES[k] + ' ' + WORD[st]);
+      pills.appendChild(p);
+    });
+    pills.appendChild(el('b', 'rd-score', r.score + '/' + r.scored));
+    tr.appendChild(cell);
+    tr.appendChild(el('td', 'rd-num rd-muted', r.spread_pct === null || r.spread_pct === undefined ? '—' : Number(r.spread_pct).toFixed(2) + '%'));
+    var ageSec = r.quote_epoch ? now / 1000 - r.quote_epoch : null;
+    var ag = el('td', 'rd-num rd-age' + (ageSec !== null && ageSec > 120 ? ' is-stale' : ''), age(ageSec));
+    ag.title = 'Time since this quote last traded or updated';
+    tr.appendChild(ag);
+    return tr;
+  }
+
+  function render(d) {
+    var now = Date.now();
+    var s = d.session || {};
+    $('rd-session').textContent = s.label || 'Session';
+    var f = d.freshness || {level: 'red'};
+    var fr = $('rd-fresh');
+    fr.dataset.level = f.level;
+    $('rd-fresh-text').textContent = f.level === 'green' ? 'Live · movers ' + age(f.hot_age) + ' old'
+      : f.level === 'amber' ? 'Slow · movers ' + age(f.hot_age) + ' old'
+      : (d.status && d.status !== 'ok' ? d.status : 'Stale — alerts paused');
+    $('rd-source').textContent = d.source || 'Schwab quotes (polled)';
+    $('rd-count').textContent = (d.quoted || 0).toLocaleString() + ' of ' + (d.universe || 0).toLocaleString() + ' stocks quoted';
+    $('rd-matches').textContent = (d.matches || 0) + ' full match' + (d.matches === 1 ? '' : 'es');
+    var body = $('rd-rows');
+    body.textContent = '';
+    var rows = d.rows || [];
+    if (!rows.length) {
+      var td = el('td', 'rd-empty', d.status && d.status !== 'ok' ? 'No scan data: ' + d.status + '.' : 'Nothing passes two or more pillars right now.');
+      td.colSpan = 9;
+      var tr = el('tr'); tr.appendChild(td); body.appendChild(tr);
+    }
+    rows.forEach(function (r) { body.appendChild(row(r, now)); });
+    var next = {};
+    rows.forEach(function (r) { next[r.symbol] = r; });
+    last = next;
+    var hl = $('rd-halts');
+    hl.textContent = '';
+    var halts = d.halts || [];
+    if (!halts.length) hl.appendChild(el('li', 'rd-empty', 'No halts today yet.'));
+    halts.forEach(function (h) {
+      var li = el('li', 'rd-halt' + (h.active ? ' is-active' : ''));
+      li.appendChild(el('b', null, h.symbol));
+      li.appendChild(el('span', null, (h.active ? 'Halted' : 'Resumed') + ' · ' + (h.reason || '')));
+      var t = Date.parse(h.active ? h.halted_at : h.resumed_at);
+      if (t) li.appendChild(el('small', null, new Date(t).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit'})));
+      hl.appendChild(li);
+    });
+  }
+
+  function poll() {
+    var only = $('rd-only').checked ? '?only=1' : '';
+    fetch('/api/radar/scan' + only, {credentials: 'same-origin', headers: {Accept: 'application/json'}})
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (d) { if (d) render(d); })
+      .catch(function () { /* keep the last view; the age column shows it growing */ });
+  }
+
+  function save(body) {
+    return fetch('/api/radar/settings', {method: 'POST', credentials: 'same-origin',
+      headers: {'Content-Type': 'application/json', Accept: 'application/json'}, body: JSON.stringify(body)})
+      .then(function (r) { return r.ok ? r.json() : null; });
+  }
+  function showCrit(c) {
+    var f = $('rd-crit-form');
+    Object.keys(c).forEach(function (k) {
+      var i = f.elements[k];
+      if (!i) return;
+      if (i.type === 'checkbox') i.checked = !!c[k]; else i.value = c[k];
+    });
+    $('rd-crit-sum').textContent = '$' + c.price_min + '–$' + c.price_max + ' · +' + c.gain_min + '% · ' + c.rvol_min +
+      'x vol · float < ' + c.float_max_m + 'M · news ' + c.news_hours + 'h';
+  }
+  $('rd-crit-form').addEventListener('submit', function (e) {
+    e.preventDefault();
+    var f = e.target, body = {};
+    ['price_min', 'price_max', 'gain_min', 'rvol_min', 'float_max_m', 'news_hours'].forEach(function (k) { body[k] = f.elements[k].value; });
+    body.alerts = f.elements.alerts.checked;
+    save(body).then(function (d) {
+      $('rd-saved').textContent = d ? 'Saved' : 'Could not save';
+      if (d) { showCrit(d.criteria); poll(); }
+    });
+  });
+  $('rd-reset').addEventListener('click', function () {
+    save({reset: true}).then(function (d) {
+      $('rd-saved').textContent = d ? 'Defaults restored' : 'Could not save';
+      if (d) { showCrit(d.criteria); poll(); }
+    });
+  });
+  $('rd-only').addEventListener('change', poll);
+
+  poll();
+  setInterval(function () { if (!document.hidden) poll(); }, 3000);
+  document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
+})();
