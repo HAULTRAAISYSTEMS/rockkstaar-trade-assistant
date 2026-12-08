@@ -33,9 +33,13 @@
     var tr = el('tr', 'rd-row' + (r.full_match ? ' is-match' : '') + (r.halted ? ' is-halted' : '') + (r.symbol === focus ? ' is-focus' : ''));
     tr.dataset.sym = r.symbol;
     tr.addEventListener('click', function (e) {
-      if (e.target.closest('a')) return;            // headline links keep their own target
-      location.href = chartUrl(r.symbol);
+      var link = e.target.closest('a');
+      if (link && !link.closest('.rd-sym')) return;          // headline links keep their own target
+      if (link && (e.metaKey || e.ctrlKey || e.shiftKey)) return;   // cmd/ctrl-click: Terminal in a new tab
+      e.preventDefault();
+      if (window.RadarPanel) window.RadarPanel.open(r.symbol); else location.href = chartUrl(r.symbol);
     });
+    if (window.RadarPanel && window.RadarPanel.current() === r.symbol) tr.classList.add('is-selected');
     var sym = el('th', 'rd-sym');
     sym.scope = 'row';
     // The Terminal chart opens any ticker; /stock/<sym> only knows stocks with
@@ -111,6 +115,8 @@
       var tr = el('tr'); tr.appendChild(td); body.appendChild(tr);
     }
     rows.forEach(function (r) { body.appendChild(row(r, now)); });
+    window.RadarRows = rows;
+    document.dispatchEvent(new CustomEvent('radar:rows', {detail: rows}));
     var next = {};
     rows.forEach(function (r) { next[r.symbol] = r; });
     last = next;

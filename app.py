@@ -13611,6 +13611,16 @@ def api_radar_scan():
                         "freshness": {"level": "red"}})
 
 
+@app.route("/api/radar/detail/<ticker>")
+def api_radar_detail(ticker):
+    """Side panel data for one Radar row: scored row, halts, offering filings."""
+    import radar
+    sym = (ticker or "").upper().strip()
+    if not re.fullmatch(r"[A-Z]{1,5}", sym):
+        return jsonify({"error": "bad symbol"}), 400
+    return jsonify(radar.detail(sym, radar.get_criteria(current_user_id())))
+
+
 @app.route("/api/radar/settings", methods=["POST"])
 def api_radar_settings():
     import radar

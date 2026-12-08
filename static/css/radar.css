@@ -107,3 +107,47 @@
 .rdm-flash .rdm-head{animation:rdm-flash 1.4s ease-out}
 @keyframes rdm-flash{0%{box-shadow:0 0 0 3px var(--rd-mag)}100%{box-shadow:none}}
 @media (prefers-reduced-motion:reduce){.rdm-flash .rdm-head{animation:none}}
+
+/* ── Radar side panel: chart + L2 + tape ─────────────────────────────── */
+.rd-row.is-selected{outline:2px solid var(--rd-cyan);outline-offset:-2px;background:rgba(53,224,255,.08)}
+.rp{position:fixed;top:0;right:0;bottom:0;width:min(520px,100vw);z-index:2147483000;overflow-y:auto;
+  background:rgba(5,9,18,.97);border-left:1px solid var(--rd-line);box-shadow:-18px 0 48px rgba(0,0,0,.55);
+  padding:.8rem .9rem 1.5rem;color:var(--rd-ink);animation:rp-in .18s ease-out;outline:none}
+.rp[hidden]{display:none}
+@keyframes rp-in{from{transform:translateX(24px);opacity:0}}
+@media (prefers-reduced-motion:reduce){.rp{animation:none}}
+/* Wide screens: the panel docks beside the grid instead of covering it. */
+@media (min-width:1900px){body.rp-open .rd{margin-right:540px;margin-left:1rem}}
+.rp-head{display:grid;grid-template-columns:1fr auto auto;align-items:center;gap:.6rem}
+.rp-sym{font:700 1.5rem "IBM Plex Mono",monospace;color:var(--rd-cyan)}
+.rp-name{display:block;color:var(--rd-mute);font-size:.8rem;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rp-px{text-align:right;font-family:"IBM Plex Mono",monospace}
+.rp-px b{display:block;font-size:1.3rem}
+.rp-px .up{color:var(--rd-up)}.rp-px .down{color:var(--rd-down)}
+.rp-x{background:#0c1424;border:1px solid var(--rd-line);color:var(--rd-ink);border-radius:8px;width:2.2rem;height:2.2rem;cursor:pointer}
+.rp-x:hover,.rp-x:focus-visible{outline:2px solid var(--rd-cyan)}
+.rp-actions{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin:.6rem 0}
+.rp-actions .rd-btn{text-decoration:none;font-size:.8rem}
+.rp-keys{color:var(--rd-mute);font:500 .7rem "IBM Plex Mono",monospace}
+.rp-badges{display:flex;flex-wrap:wrap;gap:.35rem;margin-bottom:.6rem}
+.rp-badge{font:600 .72rem "IBM Plex Mono",monospace;padding:.2rem .5rem;border-radius:999px;border:1px solid var(--rd-line);background:#0a1120}
+.rp-badge.is-match{border-color:var(--rd-mag);color:#ffd0f5}
+.rp-badge.is-watch{border-color:var(--rd-amber);color:var(--rd-amber)}
+.rp-badge.is-danger{border-color:var(--rd-down);color:#fff;background:rgba(255,107,122,.25)}
+.rp-chart-wrap{border:1px solid var(--rd-line);border-radius:12px;padding:.4rem;margin-bottom:.7rem;background:#050a14}
+.rp-legend{display:flex;flex-wrap:wrap;gap:.6rem;font:500 .68rem "IBM Plex Mono",monospace;color:var(--rd-mute);padding:.1rem .2rem .3rem}
+.rp-legend i{font-style:normal}
+.lg-vwap{color:#ffc048}.lg-e9{color:#35e0ff}.lg-e20{color:#b48cff}
+.rp-chart{height:260px}
+.rp .dp{margin-bottom:.7rem}
+.rp-info h3{font:700 .78rem Rajdhani,sans-serif;letter-spacing:.1em;text-transform:uppercase;color:var(--rd-cyan);margin:.8rem 0 .3rem}
+.rp-info h3 small{color:var(--rd-mute);letter-spacing:0;text-transform:none;font-family:"IBM Plex Sans",sans-serif}
+.rp-text{font-size:.85rem;line-height:1.45}
+.rp-text a{color:var(--rd-ink)}
+.rp-text small{color:var(--rd-mute)}
+.rp-dil{list-style:none;padding:0;margin:0;display:grid;gap:.3rem;font-size:.8rem}
+.rp-dil li{padding:.35rem .5rem;border-radius:8px;background:rgba(255,255,255,.03)}
+.rp-dil li.is-danger{border-left:3px solid var(--rd-down)}
+.rp-dil li.is-watch{border-left:3px solid var(--rd-amber)}
+.rp-dil a{font-family:"IBM Plex Mono",monospace;font-weight:700;color:var(--rd-ink)}
+@media (max-width:640px){.rp{width:100vw;padding:.6rem}.rp-chart{height:220px}}

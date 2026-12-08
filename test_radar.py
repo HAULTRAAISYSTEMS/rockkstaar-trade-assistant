@@ -252,10 +252,14 @@ def test_mover_lists_are_not_catalysts():
     for h in ("Top US Stock Movers in Today's Session: Gainers and Losers",
               "After-Hours Market Movers: USNA and FTHM Lead Postmarket Gainers and Losers",
               "Top Stock Movers: U.S. Session on Dec. 7, 2026",
-              "12 Health Care Stocks Moving In Monday's After-Hours Session"):
+              "12 Health Care Stocks Moving In Monday's After-Hours Session",
+              "Gap Movers: Stocks Gapping Higher and Lower in Today's US Session",
+              "Unusual Volume Movers in US Stocks on Dec. 7, 2026"):
         assert radar.is_roundup({"headline": h}), h
     for h in ("USANA Health Sciences Expects $180 Million in Proceeds from Sale of Built Brands Stake",
-              "Jlhl surges after FDA approval", "Abcd prices $20M registered direct offering"):
+              "Jlhl surges after FDA approval", "Abcd prices $20M registered direct offering",
+              "Why Is Poas Stock Soaring Today?", "Twg announces 1-for-10 reverse stock split",
+              "Abcd shares gap up after partnership with Pfizer"):
         assert not radar.is_roundup({"headline": h}), h
     assert radar.is_roundup({"headline": "Five names to own", "tickers": ["A", "B", "C", "D", "E"]})
     now = datetime.now(timezone.utc)
@@ -281,9 +285,54 @@ def test_rows_open_the_chart_and_the_mini_radar_pops_out(monkeypatch, db):
     with c.session_transaction() as s:
         s["user_id"] = 1
     page = c.get("/radar").get_data(as_text=True)
-    assert 'id="rd-popout"' in page and "tap for chart" in page
+    assert 'id="rd-popout"' in page and "tap to trade view" in page
     mini = c.get("/radar/mini?pip=1")
     assert mini.status_code == 200
     html = mini.get_data(as_text=True)
     assert 'id="radar-mini"' in html and 'data-pip="1"' in html and "js/radar_mini.js" in html
     assert "elite-navbar" not in html          # no app chrome in the floating window
+
+
+def _subs(*filings):
+    return {"filings": {"recent": {"form": [f for f, _ in filings], "filingDate": [d for _, d in filings],
+                                   "accessionNumber": [f"0000000000-26-{i:06d}" for i in range(len(filings))],
+                                   "primaryDocument": ["doc.htm"] * len(filings), "items": [""] * len(filings)}}}
+
+
+def test_dilution_check_reads_offering_filings():
+    from datetime import date
+    today = date(2026, 12, 7)
+    d = radar.dilution_from_submissions(_subs(("424B5", "2026-11-30"), ("S-3", "2025-06-01"), ("10-Q", "2026-11-10")),
+                                        cik="1234567", today=today)
+    assert d["available"] and d["level"] == "danger"
+    assert [i["form"] for i in d["items"]] == ["424B5", "S-3"]
+    assert d["items"][0]["days_ago"] == 7 and d["items"][0]["url"].startswith("https://www.sec.gov/")
+    w = radar.dilution_from_submissions(_subs(("S-3", "2025-06-01"), ("424B3", "2026-08-01")), today=today)
+    assert w["level"] == "watch" and [i["form"] for i in w["items"]] == ["S-3"]      # old prospectus is not "recent"
+    assert radar.dilution_from_submissions(_subs(("S-1", "2025-01-01"), ("S-3", "2022-01-01"), ("8-K", "2026-12-01")),
+                                           today=today)["level"] == "clear"
+    assert not radar.dilution_from_submissions({}, today=today)["available"]
+
+
+def test_side_panel_detail_route_and_page(monkeypatch, db):
+    import web_app
+    monkeypatch.setattr(radar, "dilution_for", lambda s: {"available": True, "level": "watch", "items": []})
+    snap = {"mode": "free", "full_at": time.time(), "hot_at": time.time(), "status": "ok",
+            "halts": [{"symbol": "EFGH", "active": True, "reason": "LUDP"}],
+            "rows": [dict(_row(symbol="EFGH", price=7.0, gain_pct=40.0, rvol=30.0))]}
+    radar._write(radar.DIR / radar.SNAPSHOT, snap)
+    c = web_app.app.test_client()
+    with c.session_transaction() as s:
+        s["user_id"] = 1
+    d = c.get("/api/radar/detail/efgh").get_json()
+    assert d["symbol"] == "EFGH" and d["row"]["halted"] and not d["row"]["full_match"]
+    assert d["halts"][0]["reason"] == "LUDP" and d["dilution"]["level"] == "watch"
+    assert c.get("/api/radar/detail/NOPE").get_json()["row"] is None
+    assert c.get("/api/radar/detail/TOOLONG1").status_code == 400
+    page = c.get("/radar").get_data(as_text=True)
+    assert 'id="rp"' in page and 'id="dp"' in page and "js/radar_panel.js" in page and "js/depth_panel.js" in page
+    assert "Radar never places" in page or "never places an order" in page
+    term = c.get("/terminal?ticker=EFGH").get_data(as_text=True)
+    assert term.count('id="dp"') == 1
+    js = open("static/js/radar_panel.js", encoding="utf-8").read()
+    assert "window.RadarPanel" in js and "ArrowDown" in js and "Escape" in js and "dpStop" in js

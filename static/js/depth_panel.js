@@ -116,6 +116,9 @@
   function start() { stop(); poll(); timer = setInterval(poll, 1000); }
   function stop() { if (timer) clearInterval(timer); timer = null; }
 
+  // The Radar side panel closes: stop polling until a symbol is set again.
+  window.dpStop = function () { stop(); sym = ''; lastPrice = null; };
+
   window.dpSetSymbol = function (s) {
     s = String(s || '').toUpperCase();
     if (!s || s === sym) return;
