@@ -16,11 +16,12 @@
   <div class="bt-facts">
     <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.price|tojson }}'><small>Price</small><b>{{ bt.price_fmt }}</b>{% if bt.facts.price_source %}<em>{{ bt.facts.price_source }}</em>{% endif %}</button>
     <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.fair|tojson }}'><small>Base-case fair value</small><b>{{ bt.fair_fmt }}</b>{% if bt.fair_source %}<em>{{ bt.fair_source }}</em>{% endif %}</button>
-    <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.mos|tojson }}'><small>Margin of safety</small><b class="{{ 'is-pos' if bt.margin_of_safety > 0 else 'is-neg' }}">{{ '%.0f'|format(bt.margin_of_safety * 100) }}%</b><em>{{ bt.upside_fmt }} to fair value</em></button>
+    <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.mos|tojson }}'>{% if bt.margin_of_safety >= 0 %}<small>Margin of safety</small><b class="is-pos">{{ '%.0f'|format(bt.margin_of_safety * 100) }}%</b><em>{{ bt.upside_fmt }} to fair value</em>{% else %}<small>Premium to fair value</small><b class="is-neg">{{ '%.0f'|format(-bt.margin_of_safety * 100) }}%</b><em>no margin of safety · {{ bt.upside_fmt }} to fair value</em>{% endif %}</button>
     <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.entry|tojson }}'><small>Research entry</small><b>{{ bt.entry_fmt }}</b><em>{{ bt.entry_move_fmt }} from here · top of Accumulate</em></button>
   </div>
 
   {% if bt.scenarios %}
+  <span class="vz-kicker">Scenarios · from the value ladder (the DCF card below runs its own cash-flow model)</span>
   <div class="bt-scen" aria-label="Bear, base and bull values">
     {% for x in bt.scenarios %}
     <button type="button" class="bt-scen__item bt-scen--{{ x.key }}" data-inspect='{{ bt.inspect[x.key]|tojson }}'>
@@ -81,7 +82,7 @@
     <summary>🕓 Valuation history · {{ vh.rows|length }} earnings report{{ '' if vh.rows|length == 1 else 's' }}</summary>
     <ol>
     {% for r in vh.rows %}
-      <li><b>Period ending {{ r.period_end }}</b> · fair {{ r.fair_fmt }} · price {{ r.price_fmt }} · margin of safety {{ r.mos_fmt }}{% if r.zone_label %} · {{ r.zone_label }}{% endif %}
+      <li><b>Period ending {{ r.period_end }}</b> · fair {{ r.fair_fmt }} · price {{ r.price_fmt }} · {{ r.mos_label }} {{ r.mos_fmt }}{% if r.zone_label %} · {{ r.zone_label }}{% endif %}
         {% if r.change %}<p>{% if r.change.verdict %}<strong>{{ r.change.verdict }}.</strong> {% endif %}{{ r.change.text }}</p>{% endif %}</li>
     {% endfor %}
     </ol>

@@ -159,8 +159,11 @@ def test_thesis_page_renders_ladder_timing_plan_and_whatif(monkeypatch):
     for s in ("Too pricey — wait", "What price do I buy at?", "Strong buy", 'id="bt-slot"', "js/buy_targets.js",
               "data-alert-price=",
               "What today's price assumes", "Vs. its own past", "Is the chart turning up?",
-              "Scale in, don't guess the bottom", "Move the assumptions", 'id="vz-model"', "js/thesis.js"):
+              "Move the assumptions", 'id="vz-model"', "js/thesis.js"):
         assert s in html, s
+    # One zone ladder on the page (buy targets); the old duplicate ladder and
+    # the third buy plan were removed.
+    assert "Scale in, don't guess the bottom" not in html and 'class="vz-ladder"' not in html
     assert 'class="is-on" href="/thesis?ticker=MRVL&amp;basis=fcf"' in cash
 
 

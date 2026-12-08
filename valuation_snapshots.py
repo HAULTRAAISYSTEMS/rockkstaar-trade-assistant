@@ -95,13 +95,22 @@ def explain(prev: dict, cur: dict) -> dict:
     return out
 
 
+def _mos(price, fair) -> dict:
+    """Margin of safety, or the premium when the price is above fair value."""
+    if not price or not fair:
+        return {"mos_label": "margin of safety", "mos_fmt": "—"}
+    m = 1 - price / fair
+    return ({"mos_label": "margin of safety", "mos_fmt": f"{m:.0%}"} if m >= 0
+            else {"mos_label": "premium", "mos_fmt": f"{-m:.0%}"})
+
+
 def build(rows: list[dict]) -> dict:
     """Rows newest first, each with the explanation from the report before it."""
     rows = sorted(rows or [], key=lambda r: r["period_end"])
     out = []
     for i, r in enumerate(rows):
         item = dict(r, fair_fmt=_money(r.get("fair")), price_fmt=_money(r.get("price")),
-                    mos_fmt=(f"{1 - r['price'] / r['fair']:.0%}" if r.get("price") and r.get("fair") else "—"))
+                    **_mos(r.get("price"), r.get("fair")))
         if i:
             item["change"] = explain(rows[i - 1], r)
         out.append(item)

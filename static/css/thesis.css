@@ -599,3 +599,7 @@ dialog.ins::backdrop{background:rgba(0,0,0,.6)}
 .vz-btn--ghost{background:transparent!important;border:1px solid rgba(255,255,255,.2)!important;color:#e6ebf0!important}
 .sotp .vz-note{margin:8px 0 12px}.sotp-table th[scope=row]{text-transform:none;letter-spacing:0;font:700 12.5px var(--font-ui)}
 .bt-hist{border-color:rgba(53,224,255,.25)}.bt-hist summary{color:#7fe9ff}
+.bt-bar__ends{margin-top:28px}
+.dcf-head .vz-btn{align-self:flex-start;height:auto;min-height:0;line-height:1.2;padding:8px 14px}
+.vz-grid--side{grid-template-columns:minmax(0,1fr)}
+.vz-grid--side .vz-side{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}

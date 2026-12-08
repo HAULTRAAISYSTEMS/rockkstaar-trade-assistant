@@ -305,3 +305,23 @@ def test_api_answers_fast_with_what_is_ready(monkeypatch):
     d = client.get("/api/thesis/buy-price/TEST").get_json()
     assert d["partial"] is False and "data-bp-pending" not in d["html"]
     legacy._BP_INFLIGHT.clear()
+
+
+def test_low_confidence_turns_buys_into_research_levels():
+    """Same rule as the buy-targets card: Low confidence never says Buy."""
+    closes = [100 + 10 * math.sin(i / 12) for i in range(400)]
+    th_out = _th_out()
+    th_out["targets"]["earnings_trough"] = {"ratio": 0.45, "label": "Earnings"}
+    out = bp.build(th_out, {"history": _hist(range(2016, 2025), 1e9)}, _bars(closes),
+                   estimates={"reason": "no estimates"}, peers={"available": False},
+                   gate={"available": True, "env": "on", "label": "Risk-on", "text": ""})
+    assert out["research_only"] and out["confidence"]["level"] == "low"
+    assert out["answer"].startswith("Research levels") and "Buy" not in out["answer"]
+    assert out["title"].startswith("Research levels only")
+    from flask import Flask, render_template
+    import os
+    app = Flask(__name__, template_folder=os.path.join(os.path.dirname(__file__), "templates"))
+    app.add_url_rule("/api/thesis/buy-price/<ticker>", "api_thesis_buy_price", lambda ticker: "")
+    with app.test_request_context():
+        html = render_template("_buy_price.html", bp=out, bp_basis="auto")
+    assert "Level 1" in html and "Starter" not in html and "not buy signals" in html
