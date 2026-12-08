@@ -1,0 +1,35 @@
+<div class="pv">
+  {% if not pv.available %}
+    <p class="wa-note">No open holdings to value.</p>
+  {% else %}
+  <div class="pv-sum">
+    <div><small>Valued</small><b>{{ pv.valued }} of {{ pv.count }}</b></div>
+    <div><small>Weighted margin of safety</small><b class="{{ 'is-pos' if (pv.weighted_mos or 0) > 0 else 'is-neg' }}">{{ pv.weighted_mos_fmt }}</b></div>
+    <div><small>Eligible for new money</small><b>{{ pv.eligible|join(', ') or 'None right now' }}</b></div>
+    <div><small>At position limit</small><b>{{ pv.over_limit|join(', ') or 'None' }}</b></div>
+  </div>
+  <div class="hm-wrap" tabindex="0" role="region" aria-label="Holdings against their valuations">
+  <table class="hm-table pv-table">
+    <thead><tr><th scope="col">Holding</th><th scope="col">Avg cost</th><th scope="col">Price</th><th scope="col">Fair value · bear–bull</th>
+      <th scope="col">Margin of safety</th><th scope="col">Next entry</th><th scope="col">Weight</th><th scope="col">M.C.F.F. · thesis</th><th scope="col">New money</th></tr></thead>
+    <tbody>
+    {% for r in pv.rows %}
+      <tr class="pv-{{ r.action }}">
+        <th scope="row"><a href="/thesis?ticker={{ r.ticker }}">{{ r.ticker }}</a><small>{{ r.shares_fmt }} sh · {{ r.zone_label }}</small></th>
+        <td>{{ r.avg_cost_fmt }}{% if r.dividends_fmt %}<small>{{ r.adj_cost_fmt }} after {{ r.dividends_fmt }} dividends</small>{% endif %}</td>
+        <td>{{ r.price_fmt }}<small>{{ r.gain_fmt }} vs cost</small></td>
+        <td>{{ r.fair_fmt }}<small>{{ r.bear_fmt }} – {{ r.bull_fmt }} · {{ r.confidence_label }} confidence</small></td>
+        <td class="{{ 'is-pos' if (r.mos or 0) > 0 else 'is-neg' if r.mos is not none else '' }}">{{ r.mos_fmt }}</td>
+        <td>{{ r.entry_fmt }}</td>
+        <td class="{{ 'is-neg' if r.over_limit else '' }}">{{ r.weight_fmt }}<small>limit {{ r.limit_fmt }}</small></td>
+        <td>{{ r.mcff }}<small>thesis {{ r.thesis }}</small></td>
+        <td><b>{{ r.action_text }}</b><small>{{ r.action_why }}</small>{% if r.cost_note %}<small class="pv-cost">{{ r.cost_note }}</small>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  {% if pv.skipped %}<p class="wa-note">{{ pv.skipped }} smaller holdings not valued here.</p>{% endif %}
+  <p class="wa-note">{{ pv.note }} Your average cost never counts as a reason to buy. Not investment advice.</p>
+  {% endif %}
+</div>

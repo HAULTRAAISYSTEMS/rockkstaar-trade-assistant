@@ -75,6 +75,19 @@
     <p class="vz-note">All seven must pass, plus a price under {{ '%.0f'|format(bt.settings.strong_low * 100) }}% of fair value. A low price on its own never qualifies.</p>
   </details>
 
+  {% set vh = bt.history %}
+  {% if vh and vh.available %}
+  <details class="bt-study bt-hist">
+    <summary>🕓 Valuation history · {{ vh.rows|length }} earnings report{{ '' if vh.rows|length == 1 else 's' }}</summary>
+    <ol>
+    {% for r in vh.rows %}
+      <li><b>Period ending {{ r.period_end }}</b> · fair {{ r.fair_fmt }} · price {{ r.price_fmt }} · margin of safety {{ r.mos_fmt }}{% if r.zone_label %} · {{ r.zone_label }}{% endif %}
+        {% if r.change %}<p>{% if r.change.verdict %}<strong>{{ r.change.verdict }}.</strong> {% endif %}{{ r.change.text }}</p>{% endif %}</li>
+    {% endfor %}
+    </ol>
+    <p class="vz-note">{{ vh.note }}</p>
+  </details>
+  {% endif %}
   <details class="bt-study">
     <summary>📖 Study mode · how {{ ticker }} is valued</summary>
     <ol>{% for l in bt.study %}<li><b>{{ l.title }}</b><p>{{ l.text }}</p></li>{% endfor %}</ol>

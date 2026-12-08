@@ -2136,7 +2136,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         limits = [x for x in limits if x]
         return {"weight_pct": mv / total * 100 if total else None, "limit_pct": min(limits) if limits else None}
 
-    def buy_targets_for(user_id, ticker):
+    def buy_targets_for(user_id, ticker, position=False):
         import buy_price
         import buy_targets
         import report_card
@@ -2181,12 +2181,38 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         facts = {"last_update": mcff_history.latest_filing(fund),
                  "verification": ("SEC-verified: " + ", ".join(verified)) if verified else "Market data (not SEC-verified)",
                  "price_source": q.get("source"), "source": (zone or {}).get("basis") or ""}
-        return buy_targets.build(
+        out = buy_targets.build(
             price=(zone or {}).get("price") or price, fair=(zone or {}).get("accum_top"),
             fair_source=(zone or {}).get("basis") or "", bear=(zone or {}).get("bear"),
             bull=(zone or {}).get("bull"), facts=facts,
             methods=methods or [], confidence=conf, mcff=m.get("evaluation"), data_issues=issues,
-            thesis=thesis, position=_bt_position(user_id, ticker), settings=_bt_settings(user_id))
+            thesis=thesis, position=_bt_position(user_id, ticker) if position is False else position,
+            settings=_bt_settings(user_id))
+        _record_valuation(ticker, fund, out)
+        return out
+
+    def _record_valuation(ticker, fund, bt):
+        """One valuation snapshot per earnings report; attach the history."""
+        import valuation_snapshots as vs
+        try:
+            from database import get_db
+            import thesis as _th
+            conn = get_db()
+            try:
+                ttm = _th.sec_ttm(fund or {}, date.today()) if fund else None
+                if bt.get("available") and bt["facts"].get("last_update"):
+                    vs.record(conn, ticker, vs.snapshot(
+                        period_end=bt["facts"]["last_update"], price=bt.get("price"), fair=bt.get("fair"),
+                        bear=bt.get("bear"), bull=next((x["value"] for x in bt.get("scenarios") or [] if x["key"] == "bull"), None),
+                        zone=bt.get("zone"), zone_label=bt.get("zone_label"),
+                        confidence=(bt.get("confidence") or {}).get("level"),
+                        eps=(ttm or {}).get("eps"), basis=bt.get("fair_source")))
+                bt["history"] = vs.build(vs.load(conn, ticker))
+            finally:
+                conn.close()
+        except Exception as exc:
+            logger.debug("valuation snapshot %s: %s", ticker, exc)
+            bt["history"] = {"available": False, "rows": []}
 
     @bp.get("/api/wealth/buy-targets/<ticker>")
     def buy_targets_api(ticker):
@@ -2208,6 +2234,42 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         s, notes = buy_targets.clean_settings({k: d.get(k) for k in buy_targets.DEFAULTS})
         set_user_setting(user_id, BT_SETTINGS, _json.dumps(s))
         return jsonify({"ok": not notes, "settings": s, "notes": notes})
+
+    def portfolio_valuation_for(user_id, current):
+        import portfolio_valuation
+        balance = performance_payload(user_id, current, "all", balance_only=True)
+        pos = balance.get("position") or {}
+        total = pos.get("value")
+        s = summary_for(user_id, current) if wealth_store.list_portfolios(user_id) else None
+        divs = {h["ticker"]: h.get("dividends") or 0.0 for h in (s or {}).get("holdings") or []}
+        holdings = []
+        for h in pos.get("holdings") or []:
+            if not h.get("shares"):
+                continue
+            mv = h.get("market_value")
+            holdings.append(dict(h, dividends=divs.get(h["ticker"], 0.0),
+                                 price=(mv / h["shares"]) if mv and h["shares"] else None,
+                                 weight_pct=(mv / total * 100) if mv and total else None))
+        limits = [_num(p.get("max_position_pct")) for p in wealth_store.list_portfolios(user_id)]
+        limits = [x for x in limits if x]
+        limit = min(limits) if limits else None
+        targets = {}
+        for h in holdings[:40]:
+            try:
+                targets[h["ticker"]] = buy_targets_for(user_id, h["ticker"],
+                                                       position={"weight_pct": h["weight_pct"], "limit_pct": limit})
+            except Exception as exc:
+                logger.debug("portfolio valuation %s: %s", h["ticker"], exc)
+        out = portfolio_valuation.build({"holdings": holdings}, targets, limit)
+        out["skipped"] = max(0, len(holdings) - 40)
+        return out
+
+    @bp.get("/api/wealth/portfolio-valuation")
+    def portfolio_valuation_api():
+        user_id = uid()
+        current = owned(user_id, request.args.get("p"))
+        pv = portfolio_valuation_for(user_id, current)
+        return jsonify({"ok": True, "html": render_template("_portfolio_valuation.html", pv=pv)})
 
     def _sotp_settings(user_id, t):
         import json as _json

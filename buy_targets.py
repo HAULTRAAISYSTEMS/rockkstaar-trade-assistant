@@ -278,7 +278,7 @@ def build(*, price, fair, fair_source="", bear=None, methods=None, confidence=No
                                      fair_source or "", "Scenario values depend on the growth and multiple assumed.")
     return {"available": True, "price": price, "price_fmt": _money(price), "fair": fair, "fair_fmt": _money(fair),
             "scenarios": scen, "entry": entry, "entry_fmt": _money(entry), "entry_move_fmt": f"{entry / price - 1:+.0%}",
-            "mcff_pass": mcff_pass, "mcff_known": bool(gates), "facts": f, "inspect": inspect,
+            "mcff_pass": mcff_pass, "mcff_known": any((gates.get(g) or {}).get("passed") is not None for g in ("moat", "ceo", "financials", "future")), "facts": f, "inspect": inspect,
             "ladder": ladder(price, rows, scen), "study": study(methods, fair_source, s),
             "fair_source": fair_source, "bear": bear, "bear_fmt": _money(bear),
             "zone": zone, "zone_label": label, "rows": rows, "status": status, "tone": tone, "text": text,
