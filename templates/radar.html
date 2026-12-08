@@ -75,12 +75,17 @@
         <span class="rp-name" id="rp-name"></span>
       </div>
       <div class="rp-px"><b id="rp-price">—</b><span id="rp-gain"></span></div>
-      <button type="button" class="rp-x" id="rp-close" aria-label="Close panel">✕</button>
+      <div class="rp-nav">
+        <button type="button" class="rp-x" id="rp-prev" aria-label="Previous stock">‹</button>
+        <button type="button" class="rp-x" id="rp-next" aria-label="Next stock">›</button>
+        <button type="button" class="rp-x" id="rp-close" aria-label="Close panel">✕</button>
+      </div>
     </header>
     <div class="rp-actions">
       <a class="rd-btn" id="rp-terminal" href="#">Open full Terminal ↗</a>
       <button type="button" class="rd-btn rp-wb" id="rp-webull" title="Show this stock in Webull Desktop (W)">→ Webull</button>
       <label class="rd-check rp-wb-auto" title="Every stock you open here also opens in Webull"><input type="checkbox" id="rp-webull-auto"> Auto</label>
+      <a class="rd-btn rp-wb rp-wb-phone" id="rp-webull-phone" href="#" target="_blank" rel="noopener" title="Open this stock in the Webull app">Open in Webull ↗</a>
       <span class="rp-keys" aria-hidden="true">↑ ↓ next · W Webull · Esc close</span>
     </div>
     <p class="rp-wb-note" id="rp-webull-note" aria-live="polite" hidden></p>

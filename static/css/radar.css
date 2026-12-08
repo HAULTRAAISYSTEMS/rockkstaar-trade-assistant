@@ -111,7 +111,7 @@
 /* ── Radar side panel: chart + L2 + tape ─────────────────────────────── */
 .rd-row.is-selected{outline:2px solid var(--rd-cyan);outline-offset:-2px;background:rgba(53,224,255,.08)}
 .rp{position:fixed;top:0;right:0;bottom:0;width:min(520px,100vw);z-index:2147483000;overflow-y:auto;
-  background:rgba(5,9,18,.97);border-left:1px solid var(--rd-line);box-shadow:-18px 0 48px rgba(0,0,0,.55);
+  background:#050912;border-left:1px solid var(--rd-line);box-shadow:-18px 0 48px rgba(0,0,0,.55);
   padding:.8rem .9rem 1.5rem;color:var(--rd-ink);animation:rp-in .18s ease-out;outline:none}
 .rp[hidden]{display:none}
 @keyframes rp-in{from{transform:translateX(24px);opacity:0}}
@@ -158,3 +158,19 @@
 .rp-wb-note{margin:-.2rem 0 .6rem;font-size:.8rem;color:var(--rd-up)}
 .rp-wb-note.is-bad{color:var(--rd-amber)}
 .rp-wb-note a{color:var(--rd-cyan)}
+
+/* Panel header stays on screen while the panel scrolls, below the iPhone
+   status bar / Dynamic Island (viewport-fit=cover lets the page run under it). */
+.rp{padding-top:0}
+.rp-head{position:sticky;top:0;z-index:3;margin:0 -.9rem;padding:calc(.7rem + env(safe-area-inset-top,0px)) .9rem .6rem;
+  background:rgba(5,9,18,.98);border-bottom:1px solid rgba(53,224,255,.12);grid-template-columns:1fr auto auto}
+.rp{padding-bottom:calc(1.5rem + env(safe-area-inset-bottom,0px))}
+.rp-nav{display:flex;gap:.35rem}
+.rp-wb-phone{display:none;text-decoration:none}
+/* Touch screens: no keyboard hints, no Mac helper; Webull opens as an app link. */
+@media (hover:none) and (pointer:coarse){
+  .rp-keys,#rp-webull,.rp-wb-auto{display:none!important}
+  .rp-wb-phone{display:inline-flex}
+  .rp-x{width:2.6rem;height:2.6rem;font-size:1.1rem}
+}
+@media (max-width:640px){.rp-head{margin:0 -.6rem;padding-left:.6rem;padding-right:.6rem}.rp-name{max-width:150px}}
