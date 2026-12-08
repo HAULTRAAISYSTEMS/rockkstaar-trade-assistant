@@ -5,7 +5,7 @@ from flask import render_template, session
 import pytest
 
 ROOT = Path(__file__).parent
-DESTINATIONS = ["Command", "Terminal", "Research", "Watchlists", "Portfolio"]
+DESTINATIONS = ["Command", "Terminal", "Radar", "Research", "Watchlists", "Portfolio"]
 
 
 @pytest.fixture
@@ -34,6 +34,7 @@ def test_elite_navigation_allows_dropdown_panels_to_escape_nav_row():
     ("/fundamentals?ticker=NVDA&tab=quarter", "Research"),
     ("/thesis?ticker=NVDA", "Research"),
     ("/watchlists", "Watchlists"),
+    ("/radar", "Radar"),
     ("/wealth/research", "Watchlists"),
     ("/wealth/performance?p=7", "Portfolio"),
 ])
@@ -46,7 +47,7 @@ def test_desktop_and_phone_share_one_active_destination(nav, path, active):
     assert desktop.count('aria-current=') == phone.count('aria-current=') == 1
     assert re.search(r'aria-current="(?:page|true)">\s*<span class="nav-tile__ic">.*?</span><span class="nav-tile__lbl">' + active, desktop, re.S)
     assert re.search(r'aria-current="(?:page|true)">\s*<span class="mobile-app-nav__icon">.*?</span><span class="mobile-app-nav__label">' + active, phone, re.S)
-    assert re.findall(r'<a href="([^"]+)"', phone) == ["/opportunity", "/terminal", "/intel", "/watchlists", "/wealth"]
+    assert re.findall(r'<a href="([^"]+)"', phone) == ["/opportunity", "/terminal", "/radar", "/intel", "/watchlists", "/wealth"]
 
 
 def test_portfolio_menu_uses_account_context_and_one_performance_link(nav):

@@ -35,6 +35,7 @@ KINDS = {
     "fundamentals": {"label": "Fundamentals", "icon": "📊"},
     "memory":       {"label": "Memory",       "icon": "🧠"},
     "system":       {"label": "System",       "icon": "⚙️"},
+    "radar":        {"label": "Radar",        "icon": "📡"},
 }
 SEVERITIES = ("info", "watch", "danger")
 KEEP_DAYS = 30
