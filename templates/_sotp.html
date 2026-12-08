@@ -1,0 +1,60 @@
+<div class="sotp" data-ticker="{{ ticker }}">
+  <div class="dcf-head">
+    <div><span class="vz-kicker">Sum of the parts{% if s.form %} · {{ s.form }} filed {{ s.filed }}{% endif %}</span>
+      <h3 class="dcf-title">What each business is worth</h3></div>
+  </div>
+  {% if not s.available %}
+    {% if s.pending %}<p class="vz-note">Reading the latest annual report for segment revenue… this card refreshes in a moment.</p>
+    {% else %}<p class="vz-note">Sum of the parts isn't available for {{ ticker }}. Missing: {{ s.missing|join('; ') }}.{% if s.segments_note %} {{ s.segments_note }}{% endif %}</p>{% endif %}
+  {% else %}
+  <div class="bt-facts sotp-facts">
+    <button type="button" class="bt-fact" data-inspect='{{ s.inspect_total|tojson }}'><small>Parts per share</small><b>{{ s.per_share_fmt }}</b><em>{{ s.vs_price_fmt }} vs today</em></button>
+    <button type="button" class="bt-fact" data-inspect='{{ {"title": "Enterprise value today", "formula": "price × shares + debt − cash", "inputs": ["debt " ~ s.debt_fmt, "cash " ~ s.cash_fmt], "source": "Live quote and SEC balance sheet", "limits": "Debt is total borrowings; leases and preferred stock are not added."}|tojson }}'><small>Enterprise value</small><b>{{ s.ev_fmt }}</b><em>{{ s.ev_sales_fmt }} sales</em></button>
+    <button type="button" class="bt-fact" data-inspect='{{ s.inspect_implied|tojson }}'><small>Priced in beyond segments</small><b class="{{ 'is-neg' if s.implied_options > 0 else 'is-pos' }}">{{ s.implied_options_fmt }}</b><em>{% if s.edited %}{{ '%.0f'|format((s.implied_share or 0) * 100) }}% of EV{% else %}set segment multiples to see it{% endif %}</em></button>
+    <button type="button" class="bt-fact" data-inspect='{{ {"title": "Probability-weighted options", "formula": "Σ value × probability ÷ (1+discount)^years", "inputs": [s.spec_fmt, "discount " ~ ("%.0f"|format(s.settings.discount * 100)) ~ "%"], "source": "Your assumptions", "limits": "Not filed figures."}|tojson }}'><small>Options (your estimates)</small><b>{{ s.spec_fmt }}</b><em>{{ s.options|length }} entered</em></button>
+  </div>
+  <form class="sotp-form" data-ticker="{{ ticker }}">
+    <div class="hm-wrap" tabindex="0" role="region" aria-label="{{ ticker }} reported segments">
+    <table class="hm-table sotp-table">
+      <thead><tr><th scope="col">{{ s.axis }} · FY {{ s.period_end[:4] }}</th><th scope="col">Revenue</th><th scope="col">Share</th><th scope="col">YoY</th><th scope="col">EV / sales</th><th scope="col">Value</th></tr></thead>
+      <tbody>
+      {% for r in s.rows %}
+        <tr><th scope="row">{{ r.name }}</th><td>{{ r.revenue_fmt }}</td><td>{{ r.share_fmt }}</td><td>{{ r.yoy_fmt }}</td>
+          <td><input class="sotp-in" type="number" step="0.01" min="0" max="100" name="m:{{ r.name }}" value="{{ '%.2f'|format(r.multiple) }}" aria-label="EV to sales multiple for {{ r.name }}"{% if not r.edited %} data-default="1"{% endif %}></td>
+          <td><button type="button" class="hm-ins" data-inspect='{{ r.inspect|tojson }}'>{{ r.value_fmt }}</button></td></tr>
+      {% endfor %}
+      <tr class="sotp-sum"><th scope="row">Reported segments</th><td colspan="4"></td><td>{{ s.reported_fmt }}</td></tr>
+      </tbody>
+    </table>
+    </div>
+    <p class="vz-note">Every segment starts at the company's own EV / sales today ({{ s.ev_sales_fmt }}), so the parts equal the market value until you change a multiple. No peer multiples are invented.</p>
+    <span class="vz-kicker">Speculative businesses · value if it works × probability, discounted back</span>
+    <div class="sotp-opts">
+      {% set opts = s.options or [] %}
+      {% set names = opts|map(attribute='name')|list %}
+      {% for o in opts %}
+        <div class="sotp-opt"><input name="o:name" value="{{ o.name }}" maxlength="80" aria-label="Business name">
+          <label>$B if it works<input name="o:value_b" type="number" min="0" step="1" value="{{ ('%g'|format(o.value_b)) if o.value_b is not none else '' }}"></label>
+          <label>Probability %<input name="o:probability" type="number" min="0" max="100" step="1" value="{{ ('%.0f'|format(o.probability * 100)) if o.probability is not none else '' }}"></label>
+          <label>Years<input name="o:years" type="number" min="0" max="30" step="1" value="{{ '%g'|format(o.years) }}"></label>
+          {% if o.pv is not none %}<button type="button" class="hm-ins" data-inspect='{{ o.inspect|tojson }}'>{{ o.pv_fmt }}</button>{% else %}<em class="vz-note">{{ o.pv_fmt }}</em>{% endif %}</div>
+      {% endfor %}
+      {% for n in s.suggested if n not in names %}
+        <div class="sotp-opt"><input name="o:name" value="{{ n }}" maxlength="80" aria-label="Business name">
+          <label>$B if it works<input name="o:value_b" type="number" min="0" step="1" placeholder="your estimate"></label>
+          <label>Probability %<input name="o:probability" type="number" min="0" max="100" step="1" placeholder="0–100"></label>
+          <label>Years<input name="o:years" type="number" min="0" max="30" step="1" value="5"></label><em class="vz-note">Not counted until you enter a value</em></div>
+      {% endfor %}
+      {% if opts|length + s.suggested|length < 8 %}
+        <div class="sotp-opt"><input name="o:name" placeholder="Add a business" maxlength="80" aria-label="New business name">
+          <label>$B if it works<input name="o:value_b" type="number" min="0" step="1"></label>
+          <label>Probability %<input name="o:probability" type="number" min="0" max="100" step="1"></label>
+          <label>Years<input name="o:years" type="number" min="0" max="30" step="1" value="5"></label><em></em></div>
+      {% endif %}
+    </div>
+    <label class="sotp-disc">Discount rate % <input name="discount" type="number" min="3" max="30" step="0.5" value="{{ '%g'|format(s.settings.discount * 100) }}"></label>
+    <div class="sotp-actions"><button type="submit" class="vz-btn">Recalculate</button><button type="button" class="vz-btn vz-btn--ghost sotp-reset">Reset</button><span class="sotp-msg" role="status"></span></div>
+  </form>
+  <p class="vz-note">Segment revenue: {{ s.segments_note }} Option values are your estimates, not filed figures. Not investment advice.</p>
+  {% endif %}
+</div>

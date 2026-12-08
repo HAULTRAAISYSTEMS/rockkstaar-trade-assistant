@@ -2209,6 +2209,56 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         set_user_setting(user_id, BT_SETTINGS, _json.dumps(s))
         return jsonify({"ok": not notes, "settings": s, "notes": notes})
 
+    def _sotp_settings(user_id, t):
+        import json as _json
+        try:
+            raw = get_user_setting(user_id, "sotp:" + t)
+            return _json.loads(raw) if raw else None
+        except Exception:
+            return None
+
+    def sotp_for(user_id, t):
+        import intel_hub
+        import sotp
+        q = (price_lookup([t]) or {}).get(t) or {}
+        try:
+            fund, _ = fundamentals_lookup(t)
+        except Exception:
+            fund = None
+        f = fund or {}
+        shares = (f.get("shares_outstanding") or {}).get("value") or (f.get("business_ttm") or {}).get("diluted_shares")
+        cap = f.get("capital") or {}
+        try:
+            seg = intel_hub.segments(t, background=True)
+        except Exception as exc:
+            logger.debug("sotp segments %s: %s", t, exc)
+            seg = {"available": False, "note": "Segments couldn't be read right now."}
+        return sotp.build(ticker=t, segments=seg, price=q.get("price") or (f.get("valuation") or {}).get("price"),
+                          shares=shares, cash=cap.get("cash"), debt=cap.get("debt"), settings=_sotp_settings(user_id, t))
+
+    @bp.get("/api/wealth/sotp/<ticker>")
+    def sotp_api(ticker):
+        t = _tk(ticker)
+        r = sotp_for(uid(), t)
+        return jsonify({"ok": True, "ticker": t, "pending": r.get("pending"),
+                        "html": render_template("_sotp.html", s=r, ticker=t)})
+
+    @bp.post("/api/wealth/sotp/<ticker>")
+    def sotp_save(ticker):
+        import sotp
+        t = _tk(ticker)
+        user_id = uid()
+        d = request.get_json(silent=True) or {}
+        if d.get("reset"):
+            set_user_setting(user_id, "sotp:" + t, "")
+        else:
+            s, notes = sotp.clean_settings(d)
+            if notes:
+                return jsonify({"ok": False, "notes": notes}), 400
+            set_user_setting(user_id, "sotp:" + t, sotp.dumps(s))
+        r = sotp_for(user_id, t)
+        return jsonify({"ok": True, "html": render_template("_sotp.html", s=r, ticker=t)})
+
     @bp.post("/api/wealth/mcff/<ticker>")
     def mcff_save(ticker):
         user_id = uid()
