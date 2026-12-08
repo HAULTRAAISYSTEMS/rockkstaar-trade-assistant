@@ -525,6 +525,9 @@ def view(crit: dict, snap: dict | None = None, *, only_matches: bool = False, li
 
 # ── the loop (leader worker only) ───────────────────────────────────────────
 
+CLOSED_RETRY = 600          # seconds between closed-market board attempts
+
+
 class Scanner:
     """Holds the latest row per symbol between passes."""
 
@@ -540,6 +543,7 @@ class Scanner:
         self.rows: dict[str, dict] = {}
         self.meta: dict[str, dict] = {}
         self.full_at = self.hot_at = self.halts_at = 0.0
+        self.closed_try = 0.0
         self.halts: list[dict] = []
         self.status = "starting"
         # A short gap between Schwab batches keeps a whole-market pass (~28
@@ -652,12 +656,20 @@ class Scanner:
     def tick(self) -> dict | None:
         """One step: whatever is due (full pass, hot pass, halts, news), then write."""
         from exchange_schedule import session_status
+        now = self.clock()
         if session_status()["session"] == "closed":
+            # After a restart (every deploy) the board is empty. Build it once from
+            # the closing quotes so the page isn't blank until 4:00 ET; no alerts.
+            if not self.rows and now - self.closed_try >= CLOSED_RETRY:
+                self.closed_try = now
+                if self.full_pass():
+                    self.poll_halts()
+                    self.check_news()
             if self.rows:
-                self.status = "market closed"
+                at = datetime.fromtimestamp(self.full_at, ET).strftime("%-I:%M %p") if self.full_at else ""
+                self.status = "market closed · board from " + at + " ET" if at else "market closed"
                 return self.write()
             return None
-        now = self.clock()
         if now - self.full_at >= FULL_EVERY:
             self.full_pass()
         elif now - self.hot_at >= HOT_EVERY:
