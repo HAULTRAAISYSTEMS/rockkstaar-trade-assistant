@@ -2,7 +2,7 @@
 <div class="bt tone-{{ bt.tone }}" data-bt-ticker="{{ ticker }}">
   <div class="bt-head">
     <div>
-      <span class="vz-kicker">Buy targets · fundamental</span>
+      <span class="vz-kicker">Intrinsic valuation &amp; entry</span>
       <h3 class="bt-status">{{ bt.status }}</h3>
       <p class="bt-text">{{ bt.text }}</p>
     </div>
@@ -17,11 +17,11 @@
     <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.price|tojson }}'><small>Price</small><b>{{ bt.price_fmt }}</b>{% if bt.facts.price_source %}<em>{{ bt.facts.price_source }}</em>{% endif %}</button>
     <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.fair|tojson }}'><small>Base-case fair value</small><b>{{ bt.fair_fmt }}</b>{% if bt.fair_source %}<em>{{ bt.fair_source }}</em>{% endif %}</button>
     <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.mos|tojson }}'>{% if bt.margin_of_safety >= 0 %}<small>Margin of safety</small><b class="is-pos">{{ '%.0f'|format(bt.margin_of_safety * 100) }}%</b><em>{{ bt.upside_fmt }} to fair value</em>{% else %}<small>Premium to fair value</small><b class="is-neg">{{ '%.0f'|format(-bt.margin_of_safety * 100) }}%</b><em>no margin of safety · {{ bt.upside_fmt }} to fair value</em>{% endif %}</button>
-    <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.entry|tojson }}'><small>Research entry</small><b>{{ bt.entry_fmt }}</b><em>{{ bt.entry_move_fmt }} from here · top of Accumulate</em></button>
+    <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.entry|tojson }}'><small>{{ 'Model reference level' if bt.research_only else 'Maximum entry' }}</small><b>{{ bt.entry_fmt }}</b><em>{{ bt.entry_move_fmt }} from here · top of Accumulate</em></button>
   </div>
 
   {% if bt.scenarios %}
-  <span class="vz-kicker">Scenarios · from the value ladder (the DCF card below runs its own cash-flow model)</span>
+  <span class="vz-kicker">Scenarios · same intrinsic model as Valuation Workbench</span>
   <div class="bt-scen" aria-label="Bear, base and bull values">
     {% for x in bt.scenarios %}
     <button type="button" class="bt-scen__item bt-scen--{{ x.key }}" data-inspect='{{ bt.inspect[x.key]|tojson }}'>
@@ -35,6 +35,9 @@
     <span>M.C.F.F.: <b>{% if bt.mcff_known %}{{ bt.mcff_pass }} of 4 pass{% else %}not researched{% endif %}</b></span>
     <span>Last financial update: <b>{{ bt.facts.last_update or 'unknown' }}</b></span>
     <span>Data: <b>{{ bt.facts.verification }}</b></span>
+    {% if bt.facts.price_as_of %}<span>Quote time <b>{{ bt.facts.price_as_of }}</b></span>{% endif %}
+    {% if bt.facts.source %}<a href="{{ bt.facts.source }}">Original filing</a>{% endif %}
+    {% if bt.facts.version %}<span>Model version {{ bt.facts.version }}</span>{% endif %}
   </p>
 
   {% set L = bt.ladder %}
@@ -55,16 +58,16 @@
       </div>
       <strong>{{ r.range_fmt }}</strong>
       {% if r.current %}<span class="bt-here">● Today {{ bt.price_fmt }}</span>{% endif %}
-      {% if r.key in ('accumulate', 'strong', 'load') and r.hi %}
+      {% if r.key in ('accumulate', 'strong', 'load') and r.hi and not bt.intrinsic %}
       <button type="button" class="vz-bell" data-alert-price="{{ '%.2f'|format(r.hi) }}" data-alert-note="{{ ticker }} buy target · {{ r.label }}" aria-label="Alert me when {{ ticker }} reaches {{ r.label }}">🔔<span>Alert</span></button>
       {% endif %}
     </li>
     {% endfor %}
   </ol>
-  {% if bt.research_only %}<p class="vz-note bt-warn">Research levels only — valuation confidence is Low, so the app won't call any of these a buy.</p>{% endif %}
+  {% if bt.research_only %}<p class="vz-note bt-warn">Research levels only. Entry signals require verified inputs and all four M.C.F.F. gates.</p>{% endif %}
 
-  <details class="bt-ltb"{% if bt.zone in ('load', 'strong') %} open{% endif %}>
-    <summary>Load the boat · {{ bt.met }} of {{ bt.checks|length }} qualifications pass</summary>
+  <details class="bt-ltb"{% if not bt.intrinsic and bt.zone in ('load', 'strong') %} open{% endif %}>
+    <summary>Entry safeguards · {{ bt.met }} of {{ bt.checks|length }} qualifications pass</summary>
     <ul>
       {% for c in bt.checks %}
       <li class="{{ 'is-ok' if c.ok is sameas true else ('is-no' if c.ok is sameas false else 'is-unknown') }}">
@@ -73,7 +76,7 @@
       </li>
       {% endfor %}
     </ul>
-    <p class="vz-note">All seven must pass, plus a price under {{ '%.0f'|format(bt.settings.strong_low * 100) }}% of fair value. A low price on its own never qualifies.</p>
+    {% if not bt.intrinsic %}<p class="vz-note">All seven must pass, plus a price under {{ '%.0f'|format(bt.settings.strong_low * 100) }}% of fair value. A low price on its own never qualifies.</p>{% endif %}
   </details>
 
   {% set vh = bt.history %}
@@ -89,10 +92,11 @@
     <p class="vz-note">{{ vh.note }}</p>
   </details>
   {% endif %}
-  <details class="bt-study">
+  {% if not bt.intrinsic %}<details class="bt-study">
     <summary>📖 Study mode · how {{ ticker }} is valued</summary>
     <ol>{% for l in bt.study %}<li><b>{{ l.title }}</b><p>{{ l.text }}</p></li>{% endfor %}</ol>
   </details>
+  {% endif %}
   {% endif %}
 
   {% if bt.confidence.reasons %}
@@ -102,6 +106,20 @@
   </details>
   {% endif %}
 
+  {% if bt.reconciliation %}
+  <details class="bt-study">
+    <summary>Valuation reconciliation</summary>
+    <ol>{% for method in bt.reconciliation %}
+      <li><b>{{ method.label }} · {{ '$%.2f'|format(method.value) if method.value is not none else 'Unavailable' }}</b>
+        <p>{{ method.confidence }}. {{ method.reason }}</p>{% if method.note %}<p>{{ method.note }}</p>{% endif %}
+        {% if method.formula %}<p>{{ method.formula }}</p>{% endif %}{% if method.source %}<p>{{ method.source }}</p>{% endif %}
+      </li>
+    {% endfor %}</ol>
+  </details>
+  {% endif %}
+  {% if bt.intrinsic %}
+    <a href="/wealth/valuation?ticker={{ ticker }}">Inspect the model and customize margins of safety</a>
+  {% else %}
   <details class="bt-settings">
     <summary>Customize the zones</summary>
     <form class="bt-form" data-bt-form>
@@ -113,5 +131,6 @@
       {% for n in bt.notes %}<p class="vz-note bt-warn">{{ n }}</p>{% endfor %}
     </form>
   </details>
+  {% endif %}
   <p class="vz-note">Tap any number to see its formula, inputs and source. Fundamental targets only — chart support and timing are in the buy-price card. Your personal return goal is not used as a discount rate. Not investment advice.</p>
 </div>

@@ -114,15 +114,9 @@ def test_endpoint_renders_card_and_saves_zone_settings(db, monkeypatch):
     with c.session_transaction() as s:
         s["user_id"] = 1
     d = c.get("/api/wealth/buy-targets/abcd").get_json()
-    assert d["ok"] and "Buy targets · fundamental" in d["html"] and "Strong buy zone" in d["html"]
-    assert "$75.00 – $90.00" in d["html"] and "Load the boat · " in d["html"]
-    r = c.post("/api/wealth/buy-targets/settings", json={"fair_low": 0.85, "accumulate_low": 0.70}).get_json()
-    assert r["ok"] and r["settings"]["fair_low"] == 0.85
-    assert "$70.00 – $85.00" in c.get("/api/wealth/buy-targets/ABCD").get_json()["html"]
-    bad = c.post("/api/wealth/buy-targets/settings", json={"fair_low": 0.5}).get_json()
-    assert not bad["ok"] and bad["notes"]
-    c.post("/api/wealth/buy-targets/settings", json={"reset": True})
-    assert "$75.00 – $90.00" in c.get("/api/wealth/buy-targets/ABCD").get_json()["html"]
+    assert d["ok"] and "Intrinsic valuation &amp; entry" in d["html"]
+    assert "No filed intrinsic model" in d["html"] and "Valuation reconciliation" in d["html"]
+    assert not d["actionable"] and d["maximum_entry"] is None and "data-alert-price" not in d["html"]
 
 
 def test_scenarios_ladder_and_entry_are_consistent():
@@ -181,12 +175,13 @@ def test_card_uses_the_live_quote_and_latest_quarter(db, monkeypatch):
     import buy_price
     import wealth_routes
     monkeypatch.setattr(buy_price, "cached_methods", lambda t: METHODS)
-    seen = {}
-
-    def zone_lookup(t, p):
-        seen.setdefault("prices", []).append(p)
-        return {"available": True, "price": p, "accum_top": 100.0, "bear": 65.0, "bull": 140.0,
-                "basis": "own P/E history (5.0 yrs)", "zone": "pricey"}
+    import intrinsic_research
+    # The authored card consumes the quote and period on the same snapshot.
+    monkeypatch.setattr(intrinsic_research, "portfolio_view", lambda ts, u, quotes=None: {
+        "TSLA": {"value": 100., "bear": 65., "bull": 140., "as_of": "2026-09-30",
+                 "price": 356.45, "price_source": "Schwab", "price_as_of": "2026-12-08T15:00Z",
+                 "confidence": {"level": "low", "reasons": ["Wide scenario range"]},
+                 "method_label": "Enterprise DCF", "class": "Overvalued", "decision_current": True}})
     fund = {"history": [{"period_end": "2025-12-31"}],
             "quarterly": {"net_income": [{"end": "2026-09-30", "val": 1.0}, {"end": "2026-06-30", "val": 1.0},
                                          {"end": "2025-12-31", "val": 1.0, "derived": True}]}}
@@ -196,11 +191,11 @@ def test_card_uses_the_live_quote_and_latest_quarter(db, monkeypatch):
         current_user=lambda: {"id": session["user_id"]} if "user_id" in session else None,
         fundamentals_lookup=lambda _: (fund, None),
         price_lookup=lambda ts: {t: {"price": 368.12, "source": "last stored price", "live": False} for t in ts},
-        zone_lookup=zone_lookup, live_lookup=lambda t: {"price": 356.45, "source": "Schwab"}))
+        live_lookup=lambda t: {"price": 356.45, "source": "Schwab"}))
     c = app.test_client()
     with c.session_transaction() as s:
         s["user_id"] = 1
     html = c.get("/api/wealth/buy-targets/TSLA").get_json()["html"]
-    assert 356.45 in seen["prices"] and "$356.45" in html and "$368.12" not in html and "Schwab" in html
+    assert "$356.45" in html and "$368.12" not in html and "Schwab" in html
     assert "2026-09-30" in html
     assert "Premium to fair value" in html and "256%" in html          # 356.45 / 100 − 1

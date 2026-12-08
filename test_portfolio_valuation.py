@@ -157,7 +157,8 @@ def test_endpoint_values_each_holding_once(monkeypatch, tmp_path):
     html = c.get(f"/api/wealth/portfolio-valuation?p={pid}").get_json()["html"]
     assert "ABCD" in html and "$120.00" in html and "$115.00 after $50.00 dividends" in html
     # No M.C.F.F. research on file: in range, but not qualified — and cost is not a reason.
-    assert "business not qualified" in html and "not a reason to buy" in html and "not researched" in html
+    assert "Research before adding" in html and "not researched" in html
+    assert "None right now" in html
 
 
 def test_price_above_fair_value_reads_as_a_premium_not_negative_margin():

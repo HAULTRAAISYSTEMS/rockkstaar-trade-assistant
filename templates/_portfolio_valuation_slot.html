@@ -1,0 +1,5 @@
+<section class="wa-card pv-slot" id="pv-slot" aria-labelledby="pv-h" data-url="{{ url_for('wealth.portfolio_valuation_api', p=current.id if current else None) }}">
+  <h2 id="pv-h">Holdings vs. valuation <small>cost · fair value · margin of safety · next entry · what new money should do</small></h2>
+  <div class="pv-body" aria-live="polite"><p class="wa-note">Valuing your holdings…</p></div>
+</section>
+<script defer src="{{ url_for('static', filename='js/portfolio_valuation.js') }}"></script>

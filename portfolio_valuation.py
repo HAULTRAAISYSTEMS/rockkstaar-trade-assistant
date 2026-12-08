@@ -54,7 +54,7 @@ def row(h: dict, bt: dict | None, limit: float | None) -> dict:
     shares = _num(h.get("shares")) or 0.0
     cost = _num(h.get("cost_basis"))
     divs = _num(h.get("dividends")) or 0.0
-    price = _num(h.get("price")) or _num(bt.get("price"))
+    price = _num(bt.get("price")) if bt.get("intrinsic") else (_num(h.get("price")) or _num(bt.get("price")))
     avg = cost / shares if cost is not None and shares else None
     adj = (cost - divs) / shares if cost is not None and shares else None
     fair = _num(bt.get("fair")) if bt.get("available") else None
@@ -64,7 +64,7 @@ def row(h: dict, bt: dict | None, limit: float | None) -> dict:
     thesis_status = "deteriorated" if thesis_ok is False else ("ok" if thesis_ok else "unknown")
     mcff_ok = (checks.get("mcff") or {}).get("ok") is True
     weight = _num(h.get("weight_pct"))
-    key, head, why = action(zone=bt.get("zone") if fair else None, confidence=conf, thesis_status=thesis_status,
+    key, head, why = action(zone=bt.get("zone") if fair else None, confidence=("low" if bt.get("intrinsic") and not bt.get("actionable") else conf), thesis_status=thesis_status,
                             weight=weight, limit=limit, mcff_ok=mcff_ok, qualified=bool(bt.get("qualified")))
     if key == "research" and fair and bt.get("zone") in ADD_ZONES and not bt.get("mcff_known"):
         why = "No M.C.F.F. research on file yet — run it before adding."
@@ -87,7 +87,7 @@ def row(h: dict, bt: dict | None, limit: float | None) -> dict:
             "mos": (1 - price / fair) if price and fair else None,
             "mos_fmt": ((f"{1 - price / fair:.0%}" if price <= fair else f"{price / fair - 1:.0%} premium")
                         if price and fair else "—"),
-            "entry_fmt": bt.get("entry_fmt") or "—",
+            "entry_fmt": bt.get("entry_fmt") if not bt.get("intrinsic") or bt.get("actionable") else "—",
             "zone_label": bt.get("zone_label") or "—", "zone": bt.get("zone") if fair else None,
             "confidence": conf or "insufficient",
             "confidence_label": ((bt.get("confidence") or {}).get("label") or "Insufficient") if bt else "Insufficient",

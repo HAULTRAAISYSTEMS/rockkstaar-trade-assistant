@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 QUARTERS_TTL = 24 * 3600          # quarter history refetched at most daily (or on an event)
 QUARTERS_KEEP = 12
-QUARTERS_SCHEMA = 3   # 3: stock-based pay per quarter
+QUARTERS_SCHEMA = 4   # 4: component provenance and balance-sheet bridge
 # Oldest snapshot shape still served without a forced rebuild. Bumping
 # QUARTERS_SCHEMA must not make every cached company "obsolete" at once: on
 # deploy that queued a full SEC rebuild for every ticker in both web workers,
@@ -243,6 +243,7 @@ TAGS = {
             "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"],
     "capex": ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"],
     "cash_interest": ["InterestPaidNet", "InterestPaid"],
+    "investment_interest": ["InvestmentIncomeInterest"],
     "interest_expense": ["InterestExpense", "InterestAndDebtExpense", "InterestExpenseNonoperating"],
     "tax_expense": ["IncomeTaxExpenseBenefit"],
     "pretax": ["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
@@ -252,8 +253,12 @@ TAGS = {
     "sbc": ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"],
 }
 EPS_TAGS = ["EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted"]
+DILUTED_SHARES_TAGS = ["WeightedAverageNumberOfDilutedSharesOutstanding"]
 DEBT_TAGS = ["LongTermDebt", "LongTermDebtNoncurrent", "DebtInstrumentCarryingAmount"]
-DEBT_CURRENT_TAGS = ["LongTermDebtCurrent"]
+DEBT_CURRENT_TAGS = ["LongTermDebtCurrent", "DebtCurrent"]
+INVESTMENT_TAGS = ["ShortTermInvestments"]
+FINANCE_LEASE_TAGS = ("FinanceLeaseLiabilityCurrent", "FinanceLeaseLiabilityNoncurrent")
+NONCONTROLLING_TAGS = ("MinorityInterest", "RedeemableNoncontrollingInterestEquityCarryingAmount")
 CASH_TAGS = ["CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"]
 BOOK_TAGS = ["StockholdersEquity"]
 SHORT_BORROWINGS_TAGS = ["ShortTermBorrowings"]
@@ -271,13 +276,16 @@ def _days(f: dict) -> int | None:
     return (b - a).days if a and b else None
 
 
+PERIODIC_FORMS = {"10-Q", "10-K", "10-Q/A", "10-K/A"}
+
+
 def _facts(facts: dict, tags: list[str], unit: str) -> list[dict]:
     """One fact per (start, end): the first tag in ``tags`` that has it, newest filing of that tag."""
     gaap = ((facts or {}).get("facts") or {}).get("us-gaap") or {}
     seen: dict = {}
     for rank, tag in enumerate(tags):
         for f in ((gaap.get(tag) or {}).get("units") or {}).get(unit) or []:
-            if f.get("val") is None or not f.get("end"):
+            if f.get("val") is None or not f.get("end") or f.get("form") not in PERIODIC_FORMS:
                 continue
             k = (f.get("start"), f["end"])
             cur = seen.get(k)
@@ -286,7 +294,7 @@ def _facts(facts: dict, tags: list[str], unit: str) -> list[dict]:
     return list(seen.values())
 
 
-def quarterly(facts: dict, tags: list[str], unit: str = "USD", additive: bool = True) -> dict:
+def quarterly(facts: dict, tags: list[str], unit: str = "USD", additive: bool = True, *, weighted: bool = False) -> dict:
     """{period_end: {value, tag, form, filed, accn, derived}} for three-month periods.
 
     A fiscal Q4 is rarely tagged on its own (it lives inside the 10-K's year),
@@ -312,8 +320,16 @@ def quarterly(facts: dict, tags: list[str], unit: str = "USD", additive: bool = 
         for a, b in zip(items, items[1:]):
             gap = (_d(b["end"]) - _d(a["end"])).days
             if 80 <= gap <= 100 and (_days(a) or 0) >= 80 and b["end"] not in out:
-                out[b["end"]] = {"value": float(b["val"]) - float(a["val"]), "tag": b["tag"], "form": b.get("form"),
-                                 "filed": b.get("filed"), "accn": b.get("accn"), "derived": True}
+                if a["tag"] != b["tag"]:
+                    continue
+                value = float(b["val"]) - float(a["val"])
+                if weighted:
+                    value = (float(b["val"]) * (_days(b) + 1) - float(a["val"]) * (_days(a) + 1)) / gap
+                    if value <= 0 or not .75 <= value / float(b["val"]) <= 1.25:
+                        continue
+                out[b["end"]] = {"value": value, "tag": b["tag"], "form": b.get("form"),
+                                 "filed": b.get("filed"), "accn": b.get("accn"), "derived": True,
+                                 "components": [a.get("accn"), b.get("accn")]}
     return out
 
 
@@ -354,26 +370,44 @@ def build_quarters(facts: dict, cik: str | None = None, limit: int = QUARTERS_KE
     ends = sorted(rev, reverse=True)[:limit]
     series = {k: quarterly(facts, tags) for k, tags in TAGS.items() if k != "revenue"}
     eps = quarterly(facts, EPS_TAGS, unit="USD/shares", additive=False)
+    diluted = quarterly(facts, DILUTED_SHARES_TAGS, unit="shares", weighted=True)
     debt, debt_cur, cash = instant(facts, DEBT_TAGS), instant(facts, DEBT_CURRENT_TAGS), instant(facts, CASH_TAGS)
     equity = instant(facts, BOOK_TAGS)
     short_borrowings = instant(facts, SHORT_BORROWINGS_TAGS)
+    investments = instant(facts, INVESTMENT_TAGS)
+    aggregate_debt = instant(facts, ["DebtInstrumentCarryingAmount"])
+    leases = [instant(facts, [tag]) for tag in FINANCE_LEASE_TAGS]
+    minority = [instant(facts, [tag]) for tag in NONCONTROLLING_TAGS]
     out = []
     for end in sorted(ends):
         r = rev[end]
-        pick = {k: _near(s, end) for k, s in series.items()}
+        pick = {k: s.get(end) for k, s in series.items()}
         v = {k: (p or {}).get("value") for k, p in pick.items()}
         gp = v["gross_profit"] if v["gross_profit"] is not None else (
             r["value"] - v["cogs"] if v["cogs"] is not None else None)
         fcf = v["cfo"] - abs(v["capex"]) if v["cfo"] is not None and v["capex"] is not None else None
         e = _near(eps, end)
-        dt, dc = _near(debt, end, 3), _near(debt_cur, end, 3)
+        dt, dc = debt.get(end), debt_cur.get(end)
         total_debt = None
-        if dt is not None:
-            total_debt = dt["value"] + (dc["value"] if dc and dt["tag"] == "LongTermDebtNoncurrent" else 0)
-            short = _near(short_borrowings, end, 3)
-            if short and dt["tag"] != "DebtInstrumentCarryingAmount":
+        debt_basis = None
+        if dt is not None and dt["tag"] != "DebtInstrumentCarryingAmount":
+            total_debt = dt["value"]
+            debt_basis = dt["tag"]
+            if dc is not None and (dt["tag"] == "LongTermDebtNoncurrent" or dc["tag"] == "DebtCurrent"):
+                total_debt += dc["value"]
+                debt_basis += " + " + dc["tag"]
+            short = short_borrowings.get(end)
+            if short and (not dc or dc["tag"] != "DebtCurrent"):
                 total_debt += short["value"]
-        c = _near(cash, end, 3)
+                debt_basis += " + " + short["tag"]
+        aggregate = aggregate_debt.get(end)
+        if aggregate and total_debt is None:
+            total_debt, debt_basis = aggregate["value"], aggregate["tag"]
+        lease_parts = [series.get(end) for series in leases]
+        lease_debt = sum(part["value"] for part in lease_parts) if all(lease_parts) else None
+        minority_parts = [series.get(end) for series in minority]
+        minority_claims = sum(part["value"] for part in minority_parts if part) if any(minority_parts) else None
+        c = cash.get(end)
         derived = sorted({k for k, p in pick.items() if p and p.get("derived")} | ({"revenue"} if r["derived"] else set()))
         accn = r.get("accn")
         out.append({
@@ -382,14 +416,16 @@ def build_quarters(facts: dict, cik: str | None = None, limit: int = QUARTERS_KE
                                           if cik and accn else None),
             "revenue": r["value"], "gross_profit": gp, "operating_income": v["operating_income"],
             "net_income": v["net_income"], "eps": (e or {}).get("value"),
+            "diluted_shares": (diluted.get(end) or {}).get("value"),
             "cfo": v["cfo"], "capex": abs(v["capex"]) if v["capex"] is not None else None, "fcf": fcf,
-            "debt": total_debt, "cash": (c or {}).get("value"), "cash_tag": (c or {}).get("tag"),
+            "debt": total_debt, "debt_basis": debt_basis, "finance_lease_debt": lease_debt,
+            "minority_claims": minority_claims, "investment_interest": v["investment_interest"], "short_term_investments": (investments.get(end) or {}).get("value"), "cash": (c or {}).get("value"), "cash_tag": (c or {}).get("tag"),
             "currency": "USD", "equity": (_near(equity, end, 3) or {}).get("value"),
             **{k: v[k] for k in ("cash_interest", "interest_expense", "tax_expense", "pretax", "dividends")},
             "sbc": abs(v["sbc"]) if v.get("sbc") is not None else None,
             "gross_margin": _ratio(gp, r["value"]), "operating_margin": _ratio(v["operating_income"], r["value"]),
             "net_margin": _ratio(v["net_income"], r["value"]), "fcf_margin": _ratio(fcf, r["value"]),
-            "derived": derived,
+            "derived": derived, "fact_sources": {k: pick[k] for k in ("revenue", "net_income", "cfo", "capex", "sbc") if pick.get(k)},
         })
     return out
 
@@ -473,7 +509,7 @@ def cover_shares(facts):
 
 def _concept_tags() -> list[str]:
     seen, out = set(), []
-    for tags in (*TAGS.values(), EPS_TAGS, DEBT_TAGS, DEBT_CURRENT_TAGS, CASH_TAGS, BOOK_TAGS, SHORT_BORROWINGS_TAGS):
+    for tags in (*TAGS.values(), EPS_TAGS, DILUTED_SHARES_TAGS, DEBT_TAGS, DEBT_CURRENT_TAGS, CASH_TAGS, INVESTMENT_TAGS, FINANCE_LEASE_TAGS, NONCONTROLLING_TAGS, BOOK_TAGS, SHORT_BORROWINGS_TAGS):
         for t in tags:
             if t not in seen:
                 seen.add(t)

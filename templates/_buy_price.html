@@ -5,7 +5,7 @@
 <section class="th-section wa-card bp tone-{{ bp.tone }}" id="buy-price" aria-label="The buy price"
          data-bp-url="{{ url_for('api_thesis_buy_price', ticker=bp.ticker, basis=bp_basis or 'auto') }}"{% if bp.pending %} data-bp-pending{% endif %}>
   <div class="th-section__head">
-    <div><span>The buy price · four methods, one answer</span><h2>{{ bp.answer }}</h2></div>
+    <div><span>Relative valuation · research only</span><h2>Historical and relative estimates</h2></div>
     <em class="bp-met tone-{{ bp.tone }}">{{ bp.met }} of 4 timing checks</em>
   </div>
 
@@ -47,17 +47,17 @@
 
   <div class="bp-grid">
     <div class="bp-col">
-      <span class="vz-kicker">{% if bp.research_only %}Research levels · where tranches would sit (not buy signals){% else %}Where to buy · tranches on real support{% endif %}</span>
+      <span class="vz-kicker">Historical chart support</span>
       <ol class="bp-steps">
         {% for s in bp.steps %}
         <li class="bp-step{% if s.support %} has-support{% endif %}">
-          <div class="bp-step__top"><b>{% if bp.research_only %}Level {{ loop.index }}{% else %}{{ s.label }} <small>{{ s.weight_pct }}</small>{% endif %}</b><strong>{{ s.range_fmt }}</strong><em>{{ s.pct_fmt }}</em></div>
+          <div class="bp-step__top"><b>Level {{ loop.index }}</b><strong>{{ s.range_fmt }}</strong><em>{{ s.pct_fmt }}</em></div>
           <p>{% if s.support %}<i class="bp-dots" title="Strength {{ s.strength }}">{% for _ in range([s.strength, 5]|min) %}●{% endfor %}</i>{% endif %}{{ s.why }}</p>
-          <button type="button" class="vz-bell tone-{{ 'load' if loop.last else 'accum' }}" data-alert-price="{{ '%.2f'|format(s.level) }}" data-alert-note="{{ bp.ticker }} {{ ('research level ' ~ loop.index) if bp.research_only else ('buy price · ' ~ s.label) }}" aria-label="Alert me at {{ s.range_fmt }}">🔔<span>Alert</span></button>
+
         </li>
         {% endfor %}
       </ol>
-      <p class="vz-note">Each tranche sits on the strongest support inside its value band (dots = how many kinds of evidence line up there: moving averages, swing lows, volume shelves, retracements, the 52-week low). Split 25 / 25 / 50.{% if bp.research_only %} Research levels only while valuation confidence is Low.{% endif %}</p>
+      <p class="vz-note">Each tranche sits on the strongest support inside its value band (dots = how many kinds of evidence line up there: moving averages, swing lows, volume shelves, retracements, the 52-week low). Research comparison.</p>
     </div>
 
     <div class="bp-col">

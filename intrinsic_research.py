@@ -15,6 +15,8 @@ from valuation_history import split_since_filing
 KIND = "intrinsic"
 logger = logging.getLogger(__name__)
 PRICE_MAX_AGE = 7
+ACTION_QUOTE_MAX_AGE = 3
+ACTION_FILING_MAX_AGE = 135
 FILING_MAX_AGE = 200
 METHOD_NAMES = {"fcff": "Enterprise DCF · FCFF", "residual_income": "Residual income · common equity",
                 "ddm": "Dividend discount · common distributions", "unsupported": "Specialized valuation required"}
@@ -228,6 +230,8 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
 
     missing, notes = [], []
     cover = _cover_share_basis(ticker, latest, bars, today)
+    filed_basis = bool(tail and all(r.get("source") == "SEC XBRL" and _currency(r) == "USD"
+                                   and r.get("url") for r in tail))
     shares = cover["value"] if cover else iv.positive(capital.get("current_shares"))
     if shares is None:
         missing.append("Current shares outstanding on the quote share basis")
@@ -237,8 +241,8 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     listing = str(fund.get("listing_type") or "").lower()
     if "adr" in listing or "depositary" in listing or str(fund.get("company_name") or "").upper().endswith((" ADR", " ADS")):
         missing.append("Verified ordinary-share to depositary-share ratio")
-    if ticker in ("BRK.B", "BRK-B", "BRK.A", "BRK-A"):
-        missing.append("A verified equivalent-share denominator across Berkshire's unequal share classes")
+    if ticker in {"SKHY", "SPCX", "GOOG", "GOOGL", "V", "BRK.B", "BRK-B", "BRK.A", "BRK-A"}:
+        missing.append("A verified quoted-share denominator across the issuer’s listed share classes or depositary units")
     if not tail:
         missing.append("Four consecutive comparable reported quarters")
     end = latest.get("period_end")
@@ -254,8 +258,8 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     if interest is None or interest < 0:
         interest = _total(tail, "interest_expense")
         interest_source = "Interest expense proxy"
-    if debt == 0 and interest is None:
-        interest, interest_source = 0, "Explicit zero reported debt"
+    if tail and all(iv.number(r.get("debt")) == 0 for r in tail) and interest is None:
+        interest, interest_source = 0, "Explicit zero reported debt throughout the trailing period"
     if interest is not None and interest < 0:
         interest = None
     tax = iv.ratio(_total(tail, "tax_expense"), _total(tail, "pretax"))
@@ -266,10 +270,23 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     # "non-cash", so free cash flow overstates what owners keep. The DCF takes
     # it out again, and therefore does not also dilute the share count (that
     # would count the same cost twice).
+    investment_interest = _total(tail, "investment_interest")
+    reported_investments = iv.positive(latest.get("short_term_investments"))
+    # Treasury investments can enter the bridge only if their income is
+    # stripped from the operating projection. Retain the reported subtotals.
+    excess_investments = reported_investments if reported_investments and iv.positive(investment_interest) else None
+    interest_exclusion = investment_interest * (1 - tax) if excess_investments else None
+    finance_leases = iv.number(latest.get("finance_lease_debt")) if ticker == "TSLA" else None
+    minority = iv.number(latest.get("minority_claims"))
     sbc = _total(tail, "sbc")
     sbc_ok = sbc is not None and sbc >= 0
-    levered_adjustment = (fcf + interest * (1 - tax) - (sbc if sbc_ok else 0)
-                          if fcf is not None and interest is not None else None)
+    fcff_before_sbc = fcf + interest * (1 - tax) if fcf is not None and interest is not None else None
+    adjusted_fcff = fcff_before_sbc
+    if adjusted_fcff is not None and interest_exclusion is not None:
+        adjusted_fcff -= interest_exclusion
+    owner_fcff = adjusted_fcff - sbc if adjusted_fcff is not None and sbc_ok else None
+    # An unadjusted estimate remains visible for research when stock pay is missing.
+    projection_fcff = owner_fcff if sbc_ok else adjusted_fcff
     # SEC US-GAAP cash-flow classification includes cash interest in CFO.
     # FMP's mixed filing regimes do not establish that classification.
     if method == "fcff":
@@ -280,7 +297,7 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
             missing.append("Reported cash and total debt from the same balance-sheet date")
         if interest is None or latest.get("source") != "SEC XBRL":
             missing.append("US-GAAP cash-flow classification and reported interest or explicit zero debt")
-        if levered_adjustment is not None and levered_adjustment < 0:
+        if projection_fcff is not None and projection_fcff < 0:
             notes.append("Negative starting FCFF. Positive terminal margins imply a turnaround; inspect the cash-flow projection.")
         if interest is not None and interest_source == "Interest expense proxy":
             notes.append("Interest expense approximates the cash interest in operating cash flow.")
@@ -291,6 +308,14 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
             notes.append("Stock-based pay isn't in the filings read, so free cash flow is not reduced for it — "
                          "the value may be overstated for companies that pay heavily in stock.")
     dividends, earnings = (_total(tail, k) for k in ("dividends", "net_income"))
+    ttm_eps = None
+    weighted_shares = [iv.positive(r.get("diluted_shares")) for r in tail]
+    if weighted_shares and all(weighted_shares) and min(weighted_shares) >= max(weighted_shares) * .75:
+        durations = [(iv.day(r["period_end"]) - iv.day(prev["period_end"])).days
+                     for prev, r in zip(rows[-5:-1], tail)] if len(rows) >= 5 else []
+        if len(durations) == 4 and all(80 <= days <= 100 for days in durations):
+            denominator = sum(shares * days for shares, days in zip(weighted_shares, durations)) / sum(durations)
+            ttm_eps = iv.ratio(earnings, denominator)
     roe = iv.ratio(earnings, equity)
     if method == "residual_income" and (not iv.positive(roe) or roe > .50 or dividends is None or dividends < 0):
         missing.append("Positive common book equity, sustainable trailing ROE and common dividends")
@@ -299,7 +324,13 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     if method == "ddm":
         notes.append("Dividend valuation depends on the sustainability of common distributions. NAV and AFFO are outside this model.")
     if method == "fcff":
-        notes.append("Cash and debt bridge enterprise value to equity. Preferred claims, minority interests, lease adjustments and SBC are not independently modeled.")
+        notes.append("The bridge uses reported cash, debt and available noncontrolling interests. Preferred claims and incomplete lease data require separate review.")
+        if reported_investments and not excess_investments:
+            notes.append("Short-term investments remain outside the bridge until related investment income can be removed from operating cash flow.")
+        if excess_investments:
+            notes.append("The bridge includes reported short-term investments. After-tax investment interest is excluded from the operating projection using reported accrual interest as a proxy.")
+        if finance_leases is not None:
+            notes.append("Tesla’s separately reported finance-lease liabilities are included with debt. Operating leases remain operating expenses.")
     guide = _guide(release, tail, end)
     past_tail = _four(rows[:-4])
     equity_growth = iv.growth(earnings, _total(past_tail, "net_income"))
@@ -314,7 +345,15 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     cycle = _fiscal_cycle(fund, end) if method == "fcff" and currency == "USD" and fund.get("currency") == "USD" else None
     mix = _sales_mix(fund, today) if cycle else None
     return {"method": method, "method_label": METHOD_NAMES[method], "currency": currency,
-            "cycle": cycle, "sales_mix": mix, "fcff": levered_adjustment,
+            "cycle": cycle, "sales_mix": mix, "fcff": owner_fcff, "fcff_before_sbc": fcff_before_sbc,
+            "filed_basis": filed_basis, "share_basis_verified": bool(cover),
+            "debt_basis": latest.get("debt_basis"),
+            "short_term_investments": reported_investments, "bridge_investments": excess_investments,
+            "after_tax_investment_interest": interest_exclusion,
+            "finance_lease_debt": finance_leases, "minority_claims": minority,
+            "sbc_periods": [{"period_end": r.get("period_end"), "value": r.get("sbc"),
+                             "filing": r.get("url"), "fact": (r.get("fact_sources") or {}).get("sbc")}
+                            for r in tail],
             "after_tax_interest": interest * (1 - tax) if interest is not None else None,
             "filing_url": latest.get("url") if latest.get("source") == "SEC XBRL" else None,
             "period_end": end, "filed": latest.get("filed"), "shares": shares,
@@ -331,8 +370,8 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
             "fcf_growth": iv.growth(fcf, _total(past_tail, "fcf")),
             "revenue_growth": latest_revenue_growth,
             "dilution": historical[0]["shares_growth"] if historical else None,
-            "initial_margin": iv.ratio(levered_adjustment, revenue),
-            "dividends": dividends, "earnings": earnings, "roe": roe, "beta": iv.number(capital.get("beta")),
+            "initial_margin": iv.ratio(projection_fcff, revenue),
+            "dividends": dividends, "earnings": earnings, "ttm_eps": ttm_eps, "roe": roe, "beta": iv.number(capital.get("beta")),
             "tax_rate": tax, "tax_source": tax_source, "revenue_growths": growths[:5],
             "equity_growths": [equity_growth] if equity_growth is not None else [],
             "guide_growth": guide["growth"] if guide else None, "guidance": guide,
@@ -341,6 +380,10 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
 
 def market(quote, today):
     q = quote or {}
+    if not q.get("as_of"):
+        epoch = iv.positive(q.get("epoch") or q.get("ts"))
+        if epoch and epoch < 4_000_000_000:
+            q = {**q, "as_of": datetime.fromtimestamp(epoch, timezone.utc).isoformat()}
     return {"price": iv.positive(q.get("price")), "as_of": q.get("as_of"), "source": q.get("source"),
             "current": bool(iv.positive(q.get("price")) and iv.recent(q.get("as_of"), today, PRICE_MAX_AGE))}
 
@@ -354,6 +397,49 @@ def _quote_time(quote):
         return datetime.combine(date, datetime.min.time(), timezone.utc) if date else datetime.min.replace(tzinfo=timezone.utc)
 
 
+def latest_quote(saved, supplied, today):
+    return max((market(supplied, today), market(saved, today)),
+               key=lambda q: (q["current"], q["price"] is not None, _quote_time(q)))
+
+
+def model_confidence(data, values, *, pending=False, version=iv.VERSION):
+    """Decision confidence measures source coverage and model risk."""
+    if not iv.positive(values.get("base")):
+        return {"level": "insufficient", "reasons": data.get("missing") or ["No positive intrinsic base estimate"]}
+    reasons = []
+    if version != iv.VERSION:
+        reasons.append("Saved valuation uses an older model version")
+    if pending:
+        reasons.append("New earnings have not been reconciled with the model")
+    if not data.get("filed_basis"):
+        reasons.append("Four consecutive quarters lack original filing provenance")
+    if not data.get("share_basis_verified"):
+        reasons.append("Current share count or split basis has not been verified from a filing")
+    if data.get("method") == "fcff":
+        if data.get("sbc") is None:
+            reasons.append("Trailing stock-based compensation is incomplete")
+        if not data.get("debt_basis"):
+            reasons.append("Debt composition has not been verified")
+        if not iv.positive(data.get("fcff")):
+            reasons.append("Positive owner cash flow depends on a forecast recovery")
+        if iv.positive(data.get("short_term_investments")) and not data.get("bridge_investments"):
+            reasons.append("Investment income and marketable securities require a separate equity-bridge reconciliation")
+        if data.get("beta") is None or not data.get("risk_free"):
+            reasons.append("Discount rate uses a fallback for beta or the Treasury yield")
+    else:
+        reasons.append("Specialized equity estimate requires corroboration of normalized returns or distributions")
+    bear, base, bull = (iv.positive(values.get(k)) for k in iv.SCENARIOS)
+    if bear is None or bull is None or not bear <= base <= bull or bear < bull / 3:
+        reasons.append("Scenario spread is wide or scenario order needs review")
+    return {"level": "low" if reasons else "medium", "reasons": reasons}
+
+
+def entry_ready(point, *, quality=None):
+    return bool(point and point.get("decision_current") and
+                (point.get("confidence") or {}).get("level") in ("medium", "high") and
+                (quality or point.get("quality")) == "Qualifies")
+
+
 def result(data, quote, *, assumptions=None, zones=None, costs=None, baseline=None, release_pending=False):
     comparison_price = quote["price"] if quote["current"] and not release_pending else None
     analysis = iv.calculate(data, comparison_price, assumptions=assumptions,
@@ -361,9 +447,12 @@ def result(data, quote, *, assumptions=None, zones=None, costs=None, baseline=No
     notes = list(data["notes"])
     if not quote["current"]:
         notes.append("A current timestamped quote is unavailable. Price comparisons and reverse DCF are withheld.")
-    if analysis["capital_cost"]["wacc"] is None and data["method"] == "fcff":
-        notes.append("Market capitalization or debt is unavailable. The model uses a 10% required return if cash-flow inputs are complete.")
-    return {**analysis, "inputs": data, "quote": quote, "notes": notes}
+    if data["method"] == "fcff":
+        notes.append("The default discount rate uses an assumed target capital structure. Quote-weighted WACC is shown for comparison.")
+    confidence = model_confidence(data, {k: v["value"] for k, v in analysis["scenarios"].items()},
+                                  pending=release_pending)
+    return {**analysis, "inputs": data, "quote": quote, "notes": notes,
+            "confidence": confidence, "version": iv.VERSION}
 
 
 def _point(row):
@@ -405,7 +494,10 @@ def record(conn, ticker, model, *, release=None, now=None):
     control = {k: data[k] for k in ("method", "period_end", "filed", "revenue", "fcf", "initial_margin",
                                     "debt", "cash", "shares", "tax_rate", "beta", "earnings", "equity",
                                     "dividends", "guide_growth", "revenue_growths", "equity_growths")}
-    evidence = hub.digest([iv.VERSION, control, data.get("cycle"), data.get("sales_mix"), data["missing"],
+    evidence = hub.digest([iv.VERSION, control, data.get("cycle"), data.get("sales_mix"), data.get("filed_basis"), data.get("share_basis_verified"),
+                           {k: data.get(k) for k in ("sbc", "debt_basis", "bridge_investments", "short_term_investments",
+                                                       "after_tax_investment_interest", "finance_lease_debt", "minority_claims")},
+                           data["missing"],
                            release.get("event_id"), release.get("pending")])
     market_evidence = (bool(model["capital_cost"]["market_equity"]), bool(data.get("risk_free")))
     key = hub.digest([evidence, market_evidence])
@@ -443,18 +535,21 @@ def change(before, after):
         return None
     if split_since_filing(before["inputs"]["shares"], after["inputs"]["shares"]) != 1:
         return None
-    fields = ("revenue", "initial_margin", "fcf", "cash", "debt", "shares", "earnings", "equity", "dividends")
+    fields = ("revenue", "initial_margin", "fcf", "sbc", "cash", "bridge_investments", "debt",
+              "finance_lease_debt", "minority_claims", "shares", "earnings", "equity", "dividends")
     inputs_changed = [{"field": k, "before": before["inputs"].get(k), "after": after["inputs"].get(k)}
                       for k in fields if before["inputs"].get(k) != after["inputs"].get(k)]
     old_model, new_model = before["assumptions"]["base"], after["assumptions"]["base"]
     assumptions = [{"field": k, "before": old_model.get(k), "after": new_model.get(k)}
                    for k in sorted(old_model.keys() | new_model.keys()) if old_model.get(k) != new_model.get(k)]
-    bridge = iv.project(after["inputs"], before["assumptions"]["base"])["value"]
+    same_version = before.get("version") == after.get("version")
+    bridge = iv.project(after["inputs"], old_model)["value"] if same_version else None
     return {"previous": a, "current": b, "difference": b - a,
             "direction": "increased" if b - a >= .005 else "decreased" if a - b >= .005 else "unchanged",
             "input_effect": bridge - a if bridge is not None else None,
             "assumption_effect": b - bridge if bridge is not None else None,
-            "inputs_changed": inputs_changed, "assumptions_changed": assumptions}
+            "inputs_changed": inputs_changed, "assumptions_changed": assumptions,
+            "previous_version": before.get("version"), "current_version": after.get("version")}
 
 
 def earnings_update(points, releases, quarters):
@@ -494,19 +589,25 @@ def cached(conn, tickers, quotes=None, *, today=None, zone_settings=None):
     if not tickers:
         return out
     for ticker, point in _latest(conn, sorted(set(tickers))):
-        supplied = market((quotes or {}).get(ticker), today)
-        saved = market(point["quote"], today)
-        q = max((saved, supplied), key=lambda quote: (quote["current"], quote["price"] is not None, _quote_time(quote)))
+        q = latest_quote(point["quote"], (quotes or {}).get(ticker), today)
         value = point["values"]["base"]
         data = point["inputs"]
         current = bool(point.get("version") in (1, iv.VERSION) and iv.recent(data["period_end"], today, FILING_MAX_AGE)
                        and not data["missing"] and not point["release"].get("pending"))
         bands = zone_settings or iv.ZONE_DEFAULTS
         z = iv.classify(q["price"] if q["current"] and current else None, value, bands)
+        confidence = model_confidence(data, point["values"], pending=point["release"].get("pending"),
+                                      version=point.get("version"))
+        decision_current = (current and point.get("version") == iv.VERSION
+                            and iv.recent(q["as_of"], today, ACTION_QUOTE_MAX_AGE)
+                            and iv.recent(data["period_end"], today, ACTION_FILING_MAX_AGE))
         out[ticker] = {"value": value, "price": q["price"], "price_as_of": q["as_of"], "as_of": data["period_end"],
                        "price_source": q["source"], "model_as_of": point["created_at"],
                        "bear": point["values"]["bear"], "bull": point["values"]["bull"], "ranges": z["ranges"],
-                       "current": current and q["current"], "class": z["class"], "margin_of_safety": z["margin_of_safety"],
+                       "current": current and q["current"], "decision_current": decision_current,
+                       "confidence": confidence, "model_version": point.get("version"), "model_id": point["id"],
+                       "filing_url": data.get("filing_url"), "assumptions": point["assumptions"],
+                       "class": z["class"], "margin_of_safety": z["margin_of_safety"],
                        "method": point["method"], "method_label": data["method_label"],
                        "accumulation": z["class"] in ("Deeply undervalued", "Undervalued"),
                        "fcf": data["fcf"], "fcf_margin": data["fcf_margin"], "growth": point["assumptions"]["base"]["growth"]}
@@ -548,7 +649,9 @@ def saved_quality(conn, user, tickers):
             try:
                 history = json.loads(row["value"])
                 if history and isinstance(history[-1], dict):
-                    out[ticker] = qualification(history[-1].get("passed") or {})
+                    entry = history[-1]
+                    out[ticker] = ("Insufficient evidence" if entry.get("status") == "INSUFFICIENT EVIDENCE"
+                                   else qualification(entry.get("passed") or {}))
             except (ValueError, TypeError, KeyError):
                 continue
     return out
@@ -564,6 +667,8 @@ def portfolio_view(tickers, user, *, quotes=None):
         quality = saved_quality(conn, user, out)
         for ticker in out:
             out[ticker]["quality"] = quality.get(ticker, "Insufficient evidence")
+            out[ticker]["actionable"] = entry_ready(out[ticker])
+            out[ticker]["accumulation"] &= out[ticker]["actionable"]
         return out
     except Exception as exc:
         logger.warning("Cached intrinsic valuation unavailable: %s", exc)

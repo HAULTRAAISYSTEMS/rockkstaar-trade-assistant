@@ -157,7 +157,7 @@ def test_thesis_page_renders_ladder_timing_plan_and_whatif(monkeypatch):
         html = client.get("/thesis?ticker=MRVL").get_data(as_text=True)
         cash = client.get("/thesis?ticker=MRVL&basis=fcf").get_data(as_text=True)
     for s in ("Too pricey — wait", "What price do I buy at?", "Strong buy", 'id="bt-slot"', "js/buy_targets.js",
-              "data-alert-price=",
+              "Historical support and valuation methods",
               "What today's price assumes", "Vs. its own past", "Is the chart turning up?",
               "Move the assumptions", 'id="vz-model"', "js/thesis.js"):
         assert s in html, s
@@ -296,7 +296,7 @@ def test_cached_zones_are_reread_at_the_live_price(monkeypatch):
     monkeypatch.setattr(legacy, "_MKT_AVAILABLE", True)
     monkeypatch.setattr(legacy._mkt, "live_quotes", lambda syms: {"MRVL": {"price": 70.0}})
     d = client.get("/api/thesis/zones?ticker=MRVL").get_json()["zones"]["MRVL"]
-    assert d["zone"] == "accumulate" and d["price"] == 70.0 and d["signal"]["key"] == "buy"
+    assert d["zone"] == "accumulate" and d["price"] == 70.0 and d["signal"] is None and not d["actionable"]
     r = th.restate_zone(dict(z, trend={"confirmed": False}), 50.0)
     assert r["zone"] == "load" and r["signal"]["key"] == "load-wait"
 

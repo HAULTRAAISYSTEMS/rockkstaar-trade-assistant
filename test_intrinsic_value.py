@@ -276,7 +276,7 @@ def test_route_edits_only_signed_model_and_preferences_are_private(db, monkeypat
     quote["as_of"] = "2026-10-01"
     stale = a.get(url).get_json()["model"]
     assert stale["capital_cost"]["wacc"] == initial["model"]["capital_cost"]["wacc"]
-    assert stale["scenarios"]["base"]["market_comparison"]["class"] is None
+    assert stale["quote"]["price"] == QUOTE["price"]  # Stored fresh print supersedes stale provider response
     assert len(research.history(db, "FIX")) == 1
     assert a.post(url, json={**config, "assumptions": {"base": {"discount": .04, "terminal": .04}}}).status_code == 400
 

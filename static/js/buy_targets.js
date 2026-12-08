@@ -42,5 +42,6 @@
     var reset = slot.querySelector('[data-bt-reset]');
     if (reset) reset.addEventListener('click', function () { save({reset: true}); });
   }
+  document.addEventListener("tradestaar:intrinsic-ready", load);
   load();
 })();

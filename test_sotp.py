@@ -34,7 +34,8 @@ def test_probability_weighted_option_by_hand():
     s = {"options": [{"name": "Robotaxi", "value_b": 1000, "probability": 25, "years": 5}], "discount": 10}
     r = sotp.build(**ARGS, settings=s)
     pv = 1000e9 * 0.25 / 1.1 ** 5
-    assert r["options"][0]["pv"] == pytest.approx(pv) and r["spec"] == pytest.approx(pv)
+    assert r["options"][0]["pv"] == pytest.approx(pv)
+    assert r["per_share"] == pytest.approx(sotp.build(**ARGS)["per_share"])
 
 
 def test_incomplete_option_is_not_counted():

@@ -76,11 +76,14 @@
     const steps = [
       ['Reported inputs', [['Trailing revenue', amount(data.revenue)], ['Operating cash flow', amount(data.cfo)],
         ['Less capital spending', amount(data.capex)], ['Reported free cash flow', amount(data.fcf)],
-        ['Add after-tax interest', amount(data.after_tax_interest)], ['Starting cash flow before financing', amount(data.fcff)]]],
+        ['Add after-tax financing interest', amount(data.after_tax_interest)], ['Less stock-based compensation', amount(data.sbc)],
+        ['Less after-tax investment interest', amount(data.after_tax_investment_interest)], ['Starting owner cash flow', amount(data.fcff)]]],
       ['Present value', [['Cash flows in years 1–' + base.assumptions.years, amount(base.forecast_pv)],
         ['Cash flows after year ' + base.assumptions.years, amount(base.terminal_pv)],
         ['Share of enterprise value beyond forecast', percent(base.terminal_share)], ['Enterprise value', amount(base.enterprise_value)]]],
-      ['Value per share', [['Add cash', amount(data.cash)], ['Less debt', amount(data.debt)],
+      ['Value per share', [['Add cash', amount(data.cash)], ['Add short-term investments', amount(data.bridge_investments)],
+        ['Less debt', amount(data.debt)], ['Less finance leases', amount(data.finance_lease_debt)],
+        ['Less reported minority claims', amount(data.minority_claims)],
         ['Equity value', amount(base.equity_value)], ['Current shares outstanding', amount(data.shares)],
         ['Base estimate per share', money(base.value)]]],
     ];
@@ -153,7 +156,9 @@
     }}));
     renderCashFlowBridge(d, base);
     renderCycle(d);
-    write('zone', comparison.class || 'Comparison pending');
+    const confidence = model.confidence || {};
+    const researchOnly = !['medium', 'high'].includes(confidence.level);
+    write('zone', comparison.class ? comparison.class + (researchOnly ? ' · research' : '') : 'Comparison pending');
     const measures = [];
     if (comparison.margin_of_safety != null) measures.push(percent(comparison.margin_of_safety) + ' margin of safety');
     if (comparison.upside != null) measures.push(percent(comparison.upside) + ' implied move');
@@ -197,7 +202,7 @@
         (model.reverse_check ? ' ' + model.reverse_check.verdict +
           (model.reverse_check.historical != null ? ' (median historical growth ' + percent(model.reverse_check.historical) + ').' : '.') : ''));
     const c = model.capital_cost;
-    write('cost', (model.method === 'fcff' ? 'Estimated WACC ' + percent(c.wacc) : 'Cost of equity ' + percent(c.cost_of_equity))
+    write('cost', (model.method === 'fcff' ? 'Model discount ' + percent(base.assumptions.discount) + ' · target debt weight ' + percent(c.target_debt_weight) + ' · quote-weighted WACC ' + percent(c.wacc) : 'Cost of equity ' + percent(c.cost_of_equity))
       + ' · Risk-free rate ' + percent(c.risk_free) + ' · ' + c.risk_free_source
       + (c.risk_free_as_of ? ' · observed ' + c.risk_free_as_of.slice(0, 10) : '')
       + ' · Equity risk premium assumption ' + percent(c.equity_risk_premium));
@@ -215,6 +220,7 @@
     const financials = get('financials');
     financials.replaceChildren();
     [['Trailing revenue', amount(d.revenue)], ['Revenue growth YoY', percent(d.revenue_growth)],
+      ['Trailing net income', amount(d.earnings)], ['Estimated trailing diluted EPS', money(d.ttm_eps)],
       ['Operating cash flow', amount(d.cfo)], ['Capital expenditures', amount(d.capex)], ['Free cash flow', amount(d.fcf)],
       ['FCF YoY / margin', percent(d.fcf_growth) + ' / ' + percent(d.fcf_margin)], ['Cash / debt', amount(d.cash) + ' / ' + amount(d.debt)],
       ['Current shares outstanding', amount(d.shares)], ['Share-count source', (d.share_source || '—') +
@@ -235,7 +241,7 @@
         amount(r.present_value), amount(model.scenarios.bull.forecast[i]?.present_value)]).concat(
         base.forecast.length ? [['Terminal PV', ...salesColumns.map(() => '—'), amount(model.scenarios.bear.terminal_pv), '—',
           amount(base.terminal_pv), amount(model.scenarios.bull.terminal_pv)]] : []));
-    write('notes', [...d.missing.map(item => 'Missing: ' + item + '.'), ...model.notes].join(' '));
+    write('notes', [...d.missing.map(item => 'Missing: ' + item + '.'), ...model.notes, ...(confidence.reasons || [])].join(' '));
   }
 
   function control(name, field, value, select = false) {
@@ -243,7 +249,7 @@
     const input = elem(select ? 'select' : 'input');
     input.name = field;
     if (select) {
-      [5, 10].forEach(years => {
+      [5, 10, 20].forEach(years => {
         const option = elem('option', years + ' years');
         option.value = years;
         input.append(option);

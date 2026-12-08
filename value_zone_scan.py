@@ -116,7 +116,12 @@ def run(now: datetime | None = None, *, budget_s: float = 90.0, zone_fn=None, se
     now = now or _now()
     if not due(now):
         return {"skipped": "not due"}
-    zone_fn = zone_fn or _zone_for_ticker
+    if zone_fn is None:
+        from market_engine import live_quotes
+        from valuation_view import as_badge_zone, resolve
+        use_authority = True
+    else:
+        use_authority = False
     today = now.strftime("%Y-%m-%d")
     conn = get_db()
     try:
@@ -127,7 +132,15 @@ def run(now: datetime | None = None, *, budget_s: float = 90.0, zone_fn=None, se
     if not users:
         return {"skipped": "done today"}
     started, zones, sent = time.monotonic(), {}, 0
-    for t in sorted({t for u in users for t in watch[u]}):
+    tickers = sorted({t for u in users for t in watch[u]})
+    if use_authority:
+        try:
+            quotes = live_quotes(tickers) or {}
+        except Exception as exc:
+            logger.info("Valuation alert quotes unavailable: %s", exc)
+            return {"skipped": "quotes unavailable"}
+        zones = {t: {} for t in tickers}
+    for t in (() if use_authority else tickers):
         if time.monotonic() - started > budget_s:
             break                     # the next 5-minute run picks up the rest
         try:
@@ -152,8 +165,10 @@ def run(now: datetime | None = None, *, budget_s: float = 90.0, zone_fn=None, se
         if not all(t in zones for t in watch[u]):
             continue
         hits = []
+        mine = ({t: as_badge_zone(a) for t, a in resolve(u, sorted(watch[u]), quotes).items() if a.get("actionable")}
+                if use_authority else zones)
         for t in sorted(watch[u]):
-            z = zones[t]
+            z = mine.get(t, {})
             if not z.get("available"):
                 continue
             key = f"value_zone_last:{t}"
@@ -166,7 +181,7 @@ def run(now: datetime | None = None, *, budget_s: float = 90.0, zone_fn=None, se
         thr = get_user_setting(u, "discount_alert_cents") or dollar_value.ALERT_DEFAULT
         deals = []
         if thr != "off":
-            mine = {t: zones[t] for t in watch[u] if zones[t].get("available")}
+            mine = {t: mine[t] for t in watch[u] if mine.get(t, {}).get("available")}
             want = {t: grade_of(t) for t, z in mine.items()
                     if (dollar_value.from_zone(z) or {}).get("cents", 999) <= float(thr)}
             last = {t: get_user_setting(u, f"discount_last:{t}") for t in mine}

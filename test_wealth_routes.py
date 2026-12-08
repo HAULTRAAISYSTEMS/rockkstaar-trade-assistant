@@ -233,12 +233,12 @@ def test_mcff_save_status_and_privacy(env):
     g = {"score": 8, "evidence": "e", "origin": "investor"}
     saved = a.post("/api/wealth/mcff/KLAC", json={"moat": g, "ceo": g, "future": g, "buy_high": 1500,
                                                    "assumptions": {"growth": {"base": 0.12}}}).get_json()
-    assert saved["evaluation"]["status"] == "BUY ZONE"                      # price 1,400 ≤ 1,500
+    assert saved["evaluation"]["status"] == "HOLD"  # Manual target alone cannot authorize an entry
     base = [s for s in saved["scenarios"] if s["case"] == "base"][0]
     assert base["growth"] == 0.12 and base["annual_return_pct"] == pytest.approx(12, abs=0.01)
     assert b.get("/api/wealth/mcff/KLAC").get_json()["evaluation"]["status"] == "INSUFFICIENT EVIDENCE"   # not user 2's research
     st = a.get("/api/wealth/mcff-status").get_json()
-    assert st["rows"][0]["ticker"] == "KLAC" and st["rows"][0]["status"] == "BUY ZONE"
+    assert st["rows"][0]["ticker"] == "KLAC" and st["rows"][0]["status"] == "HOLD"
     d = a.post("/api/wealth/mcff/KLAC/draft", json={"gate": "moat"}).get_json()
     assert d["ok"] and d["draft"]["evidence"] == "draft"
     assert a.post("/api/wealth/mcff/KLAC/draft", json={"gate": "financials"}).status_code == 400
@@ -253,7 +253,7 @@ def test_next_dollar_api(env):
     g = {"score": 8, "origin": "investor", "evidence": "pricing power"}
     c.post("/api/wealth/mcff/KLAC", json={"moat": g, "ceo": g, "future": g, "buy_high": 1500})
     r = c.post("/api/wealth/next-dollar", json={"portfolio_id": pid, "amount": 500, "tickers": ["KLAC", "SPY"]}).get_json()
-    assert r["ok"] and r["rows"][0]["ticker"] == "KLAC" and r["rows"][1]["ticker"] == "CASH"
+    assert r["ok"] and r["rows"][0]["ticker"] == "CASH" and not r["rows"][1]["eligible"]
     assert r["rows"][2]["ticker"] == "SPY" and r["rows"][2]["status"] == "INSUFFICIENT EVIDENCE"
     assert c.post("/api/wealth/next-dollar", json={"portfolio_id": pid, "amount": 0, "tickers": ["KLAC"]}).status_code == 400
 

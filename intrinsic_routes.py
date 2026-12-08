@@ -141,11 +141,15 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
             bars = market_bars(ticker)
         data = research.inputs(ticker, fund, q, rels[-1] if rels else None, today=_today(), bars=bars)
         data["risk_free"] = _risk_free()
-        quote = research.market(_quotes([ticker], price_lookup).get(ticker), _today())
-        model = research.result(data, quote)
-        snapshot = research.record(conn, ticker, model, release=_release(rels, data))
+        previous = research.latest(conn, ticker)
+        quote = research.latest_quote((previous or {}).get("quote"), _quotes([ticker], price_lookup).get(ticker), _today())
+        release = _release(rels, data)
+        pending = bool(release and release["pending"])
+        model = research.result(data, quote, release_pending=pending)
+        snapshot = research.record(conn, ticker, model, release=release)
         if snapshot:
-            model = research.result(data, quote, baseline=snapshot["assumptions"], costs=snapshot["capital_cost"])
+            model = research.result(data, quote, baseline=snapshot["assumptions"], costs=snapshot["capital_cost"],
+                                    release_pending=pending)
             model["model_as_of"] = snapshot["created_at"]
             model["model_id"] = snapshot["id"]
         return model, q, rels, fund
