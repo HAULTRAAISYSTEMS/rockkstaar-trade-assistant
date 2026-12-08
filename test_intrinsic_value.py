@@ -398,6 +398,18 @@ def test_dcf_queues_old_quarter_cache_even_if_fresh(db, monkeypatch):
     assert "valuation_refresh_pending" not in updated and queued == ["KLAC"]
 
 
+def test_schema_bump_does_not_force_a_rebuild_of_every_company(db, monkeypatch):
+    """A fresh schema-2 snapshot is still served: bumping QUARTERS_SCHEMA on
+    deploy queued every ticker's SEC rebuild at once and starved sign-in."""
+    queued = []
+    monkeypatch.setattr(hub, "_spawn", queued.append)
+    assert hub.QUARTERS_SCHEMA > hub.MIN_QUARTERS_SCHEMA == 2
+    hub.put_snapshot(db, "KLAC", "quarters", "latest", {"quarters": quarters(), "schema": 2}, sources=[],
+                     as_of="2026-10-29", confidence="high")
+    got = hub.quarters("KLAC", conn=db, valuation=True)
+    assert "valuation_refresh_pending" not in got and queued == []
+
+
 # ── Hand-calculated references (Valuation audit, Dec 2026) ─────────────────
 import intrinsic_value as _iv
 

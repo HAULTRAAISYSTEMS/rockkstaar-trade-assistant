@@ -37,6 +37,14 @@ logger = logging.getLogger(__name__)
 QUARTERS_TTL = 24 * 3600          # quarter history refetched at most daily (or on an event)
 QUARTERS_KEEP = 12
 QUARTERS_SCHEMA = 3   # 3: stock-based pay per quarter
+# Oldest snapshot shape still served without a forced rebuild. Bumping
+# QUARTERS_SCHEMA must not make every cached company "obsolete" at once: on
+# deploy that queued a full SEC rebuild for every ticker in both web workers,
+# and the JSON parsing starved request threads badly enough that sign-in (4 s
+# connect budget) failed. Schema-2 snapshots stay valid and pick up stock-based
+# pay on their normal refresh.
+MIN_QUARTERS_SCHEMA = 2
+BUILD_PAUSE_S = 1.0   # between background builds, so request threads get the CPU
 BRIEF_MODEL = "claude-haiku-5-5"
 BRIEF_ESTIMATE = 0.02             # dollars, shown before a brief is written
 EVENT_KINDS = ("earnings.verified", "mcff.reassessed", "thesis.changed")
@@ -546,7 +554,7 @@ def quarters(ticker: str, *, conn=None, refresh: bool = False, background: bool 
         snap = get_snapshot(conn, t, "quarters", "latest")
         fresh = bool(snap) and (now or _now()).timestamp() - snap["created_ts"] < QUARTERS_TTL
         if valuation and not refresh:
-            obsolete = not snap or snap["data"].get("schema") != QUARTERS_SCHEMA
+            obsolete = not snap or (snap["data"].get("schema") or 0) < MIN_QUARTERS_SCHEMA
             if obsolete or not fresh:
                 _spawn(t)
                 return {**(_shape_q(snap, now) if snap else {}), "valuation_refresh_pending": True}
@@ -612,6 +620,7 @@ def _drain() -> None:
         finally:
             with _BUILD_LOCK:
                 _BUILDING.discard(t)
+        time.sleep(BUILD_PAUSE_S)
 
 
 # ── segments (annual report) ──────────────────────────────────────────────
