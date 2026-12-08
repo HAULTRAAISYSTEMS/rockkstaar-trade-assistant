@@ -252,3 +252,70 @@ def test_shares_outstanding_treats_finnhub_millions_as_millions():
                       return_value={"_raw_metric": {"shareOutstanding": 24000.0}}):
         shares = thesis._shares_outstanding("NVDA", 200.0)
     assert shares == 24_000.0 * 1e6  # 24,000 million = 24B shares
+
+
+def test_earnings_trough_flags_a_low_point_not_a_normal_dip():
+    """Audit, Dec 8 2026 (TSLA): earnings far under their usual level make
+    every earnings-based value unreliable; say so instead of a 1,450% number."""
+    hist = [{"net_income": v} for v in (3.8e9, 7.1e9, 15.0e9, 12.6e9, 5.5e9)]     # newest first
+    t = thesis.earnings_trough(hist, 2.9e9, "earnings")
+    assert t and round(t["ratio"], 2) == 0.41 and t["usual"] == 7.1e9 and "41% of its usual level" in t["text"]
+    assert thesis.earnings_trough(hist, 6.0e9, "earnings") is None          # 85% of usual: a dip
+    assert thesis.earnings_trough(hist[:2], 1e9, "earnings") is None        # too little history
+    assert thesis.earnings_trough(hist, 2.9e9, "sales") is None
+
+
+def test_required_earnings_replaces_a_meaningless_growth_rate():
+    t = {"power": 2.9e9, "shares": 3.95e9, "net_cash_ps": 9.0, "basis_key": "earnings", "sales_based": False}
+    r = thesis.required_earnings(356.45, t)
+    top = thesis._base_multiple(thesis._GROWTH_MAX)
+    assert r["multiple"] == top == 30.0
+    assert round(r["per_share"], 2) == round((356.45 - 9.0) / 30.0, 2) == 11.58
+    assert round(r["now"], 3) == round(2.9e9 / 3.95e9, 3) and round(r["times"], 1) == 15.8
+    assert "isn't meaningful" in r["text"] and thesis.required_earnings(356.45, dict(t, sales_based=True)) is None
+
+
+def test_per_share_math_uses_the_sec_cover_count_when_fresh():
+    """Audit: per-share values used Finnhub's count while the page's market cap
+    used the SEC cover page — two market caps on one page."""
+    from datetime import date, timedelta
+    fresh = (date.today() - timedelta(days=50)).isoformat()
+    old = (date.today() - timedelta(days=400)).isoformat()
+    assert thesis._cover_shares({"shares_outstanding": {"value": 3.95e9, "as_of": fresh}})[0] == 3.95e9
+    assert thesis._cover_shares({"shares_outstanding": {"value": 3.95e9, "as_of": old}}) is None
+    assert thesis._cover_shares({"currency": "KRW", "shares_outstanding": {"value": 7e8, "as_of": fresh}}) is None
+
+
+def _tsla_quarters():
+    # Net income attributable to common stockholders, $M, per Tesla's 10-Q/10-K
+    # filings: Q4'25 840, Q1'26 477, Q2'26 1,114, Q3'26 787.
+    return {"quarterly": {"net_income": [
+        {"end": "2026-09-30", "val": 787e6, "derived": False},
+        {"end": "2026-06-30", "val": 1114e6, "derived": False},
+        {"end": "2026-03-31", "val": 477e6, "derived": False},
+        {"end": "2025-12-31", "val": 840e6, "derived": True}]},
+        "business_ttm": {"diluted_shares": 3.80e9}, "currency": "USD"}
+
+
+def test_sec_ttm_sums_four_filed_quarters():
+    from datetime import date
+    t = thesis.sec_ttm(_tsla_quarters(), today=date(2026, 12, 8))
+    assert t["net_income"] == 3218e6 and round(t["eps"], 3) == 0.847 and t["derived_q4"]
+    assert "4 quarters to 2026-09-30" in t["source"]
+    assert thesis.sec_ttm(_tsla_quarters(), today=date(2027, 3, 1)) is None            # stale: wait for the 10-K
+    gap = _tsla_quarters()
+    gap["quarterly"]["net_income"].pop(1)
+    assert thesis.sec_ttm(gap, today=date(2026, 12, 8)) is None                        # a missing quarter
+
+
+def test_market_data_pe_is_replaced_by_the_filings(monkeypatch):
+    from datetime import date
+    monkeypatch.setattr(thesis, "sec_ttm", lambda d, today=None: {"net_income": 3218e6, "eps": 0.847, "shares": 3.8e9,
+                                                                    "period_end": "2026-09-30", "derived_q4": True,
+                                                                    "source": "SEC filings: 4 quarters to 2026-09-30"})
+    v = thesis.apply_sec_ttm({"price": 356.45, "pe": 488.3}, _tsla_quarters())
+    assert round(v["pe"], 1) == 420.8 and v["pe_market_data"] == 488.3 and v["pe_source"].startswith("SEC")
+    monkeypatch.setattr(thesis, "sec_ttm", lambda d, today=None: {"net_income": -1e9, "eps": -0.25, "shares": 4e9,
+                                                                    "period_end": "2026-09-30", "derived_q4": False,
+                                                                    "source": "SEC"})
+    assert thesis.apply_sec_ttm({"price": 10.0, "pe": 40.0}, {"currency": "USD"})["pe"] is None

@@ -12471,11 +12471,12 @@ def _thesis_live_price(ticker: str, wait_s: float = 2.5) -> dict | None:
 def _with_live_price(data: dict, live: dict | None) -> dict:
     """Fundamentals with today's price (and the trailing multiples) moved to
     the live print. The cached price can be up to a day old."""
+    from thesis import apply_sec_ttm
     val = dict(data.get("valuation") or {})
     old = val.get("price")
     if not live or not isinstance(old, (int, float)) or old <= 0:
         val["price_source"] = {"live": False, "source": "Finnhub", "note": "From the last data load"}
-        return dict(data, valuation=val)
+        return dict(data, valuation=apply_sec_ttm(val, data))
     k = live["price"] / old
     for key in ("pe", "pfcf", "ps"):
         if isinstance(val.get(key), (int, float)) and val[key] > 0:
@@ -12493,7 +12494,7 @@ def _with_live_price(data: dict, live: dict | None) -> dict:
             when = ""
     val["price_source"] = {"live": True, "source": live.get("source") or "Live feed", "as_of": when,
                            "session": live.get("session") or ""}
-    return dict(data, valuation=val)
+    return dict(data, valuation=apply_sec_ttm(val, data))
 
 
 # Value zones for the chart, watchlist badges and the daily scan. Built in the
@@ -13746,7 +13747,12 @@ def _report_card_full(ticker: str, with_peers: bool = True) -> dict:
         own_metric = (fetch_finnhub_metrics(ticker) or {}).get("_raw_metric") or {}
     except Exception:
         own_metric = {}
-    return report_card.build(data, zone=zone, peers=peers, metric=own_metric)
+    try:
+        import buy_price
+        methods = buy_price.cached_methods(ticker)      # the methods the buy-price card shows
+    except Exception:
+        methods = None
+    return report_card.build(data, zone=zone, peers=peers, metric=own_metric, methods=methods)
 
 
 @app.route("/api/report-card-audit")

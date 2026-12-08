@@ -1005,6 +1005,17 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
             _same = [f for f in _cover if f.get("accn") == _newest.get("accn") and f["end"] == _newest["end"]]
             result["shares_outstanding"] = {"value": float(sum(f["val"] for f in _same)), "as_of": _newest["end"],
                                             "form": _newest.get("form"), "classes": len(_same)}
+            # The annual report's own cover page: the like-for-like base for
+            # "new shares since the annual report" (cover vs cover). Comparing
+            # today's cover count with the year's weighted-average diluted
+            # shares called unvested award shares and timing gaps "dilution".
+            _annual = [f for f in _cover if str(f.get("form") or "").upper().startswith(("10-K", "20-F", "40-F"))
+                       and f.get("accn") != _newest.get("accn")]
+            if _annual:
+                _a = max(_annual, key=lambda f: (str(f.get("filed", "")), f["end"]))
+                _a_same = [f for f in _annual if f.get("accn") == _a.get("accn") and f["end"] == _a["end"]]
+                result["shares_outstanding"]["annual"] = {"value": float(sum(f["val"] for f in _a_same)),
+                                                          "as_of": _a["end"], "form": _a.get("form")}
     except Exception:
         logger.debug("cover shares unavailable for %s", ticker, exc_info=True)
     def _freshest_quarters(concepts, annual=None):

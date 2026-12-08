@@ -343,9 +343,36 @@ def _zone(price, model, history=None, **kw):
     return z
 
 
-def test_two_agreeing_methods_give_high_confidence():
+def test_agreeing_methods_on_the_same_input_are_one_kind_of_evidence():
+    """Audit, Dec 8 2026: the model and the company's own P/E history both value
+    today's earnings, so their agreement is one kind of evidence, not two."""
     c = rc.price_confidence(_zone(100, 120, 125), {}, {"available": True, "used": 6})
-    assert c["level"] == "high" and len(c["methods"]) == 2
+    assert c["level"] == "medium" and len(c["methods"]) == 2 and c["independent"] == 1
+    assert "one kind of evidence" in c["reasons"][0]
+
+
+def test_independent_agreeing_methods_give_high_confidence():
+    methods = [{"key": "history", "label": "Own history", "fair": 125, "usable": True},
+               {"key": "forward", "label": "Forward earnings", "fair": 118, "usable": True},
+               {"key": "peers", "label": "Vs. peers", "fair": 121, "usable": True},
+               {"key": "model", "label": "Cash-flow value", "fair": 15, "usable": False}]
+    c = rc.price_confidence(_zone(100, 120, 125), {}, {"available": True, "used": 6}, methods)
+    assert c["level"] == "high" and c["independent"] == 2 and len(c["methods"]) == 3
+
+
+def test_tsla_counts_every_method_the_page_shows():
+    """Audit, Dec 8 2026: TSLA said "only one valuation method could be used"
+    while the same page listed own history, forward earnings and peers."""
+    methods = [{"key": "model", "label": "Cash-flow value", "fair": 22.86, "usable": False},
+               {"key": "history", "label": "Own history", "fair": 104.54, "usable": True},
+               {"key": "forward", "label": "Forward earnings", "fair": 36.52, "usable": True},
+               {"key": "peers", "label": "Vs. peers", "fair": 13.12, "usable": True}]
+    trough = {"latest": 2.9e9, "usual": 7.1e9, "ratio": 0.41, "label": "earnings", "text": "…"}
+    z = _zone(356.45, 104.54, None, methods_used=["history"], earnings_trough=trough)
+    c = rc.price_confidence(z, {}, {"available": True, "used": 6}, methods)
+    assert not any("only one" in r for r in c["reasons"]) and len(c["methods"]) == 3
+    assert c["independent"] == 2 and c["level"] == "low"
+    assert any("41% of their usual level" in r for r in c["reasons"])
 
 
 def test_disagreeing_methods_are_low_confidence_and_never_a_good_price():
@@ -397,13 +424,14 @@ def test_one_percent_discount_is_fair_not_good_and_not_a_disagreement():
     assert q["price"] == "fair" and "disagree" not in " ".join(q["confidence"]["reasons"])
 
 
-def _tsla_like(now=3.95e9, as_of="2026-10-15"):
+def _tsla_like(now=3.95e9, as_of="2026-10-15", annual=3.53e9):
     yrs = list(range(2016, 2026))
     rev = [7e9 * 1.3 ** i for i in range(len(yrs))]
     d = {"business_history": _bh(yrs, rev, ni=[r * .05 for r in rev], cfo=[r * .1 for r in rev], capex=[r * .05 for r in rev],
                                  shares=[3.0e9 + 0.06e9 * i for i in range(9)] + [3.53e9]),
          "history": [], "capital": {"debt": 6.6e9, "cash": 44.1e9},
-         "shares_outstanding": {"value": now, "as_of": as_of}}
+         "shares_outstanding": {"value": now, "as_of": as_of,
+                                "annual": {"value": annual, "as_of": "2026-01-20", "form": "10-K"} if annual else None}}
     return d
 
 
@@ -421,6 +449,18 @@ def test_normal_cover_count_is_not_flagged():
     # a cover date before the fiscal year end, or market-data shares, are ignored
     assert rc.new_shares_since_annual(_tsla_like(as_of="2025-06-30"), rc.yearly_series(_tsla_like())) is None
     assert rc.new_shares_since_annual(_tsla_like(as_of="latest (Finnhub)"), rc.yearly_series(_tsla_like())) is None
+
+
+def test_dilution_compares_cover_page_with_cover_page_not_with_diluted_average():
+    """Audit, Dec 8 2026: TSLA showed "+12% new shares" from 3.95B on the October
+    cover vs 3.53B weighted-average *diluted* for FY2025 — different measures.
+    Without the annual report's own cover count there is no flag at all."""
+    ys = rc.yearly_series(_tsla_like())
+    assert rc.new_shares_since_annual(_tsla_like(annual=None), ys) is None
+    # The annual report's cover already showed 3.90B: +1.3% since, under the flag line.
+    assert rc.new_shares_since_annual(_tsla_like(annual=3.90e9), ys) is None
+    j = rc.new_shares_since_annual(_tsla_like(annual=3.53e9), ys)
+    assert j and round(j["change"], 3) == 0.119 and "annual report's cover (2026-01-20)" in j["text"]
 
 
 def test_roic_rebuilt_from_net_income_when_no_operating_line():

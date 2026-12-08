@@ -172,7 +172,7 @@
     {% if v.anchor %}
     <p class="vz-explain">These zones are <b>{{ thesis.ticker }} against its own history</b>: where its {{ v.anchor.label }} has been cheap, usual and rich over the last {{ v.anchor.years }} years, at today's {{ t.basis }}.{% if v.range %} It has traded between <b>{{ v.range.low_fmt }}</b> and <b>{{ v.range.high_fmt }}</b> over the last 52 weeks.{% endif %}</p>
     <div class="vz-anchor"><p><b>Why not the value model?</b> {{ v.anchor.note }}</p>
-      <p class="vz-anchor__model">Value model on {{ t.basis }}: base <b>{{ v.anchor.model_base_fmt }}</b>, bull {{ t.bull_fmt }}. Today's price needs {{ v.implied_growth_fmt }} growth a year under that model — see "What today's price assumes".</p></div>
+      <p class="vz-anchor__model">Value model on {{ t.basis }}: base <b>{{ v.anchor.model_base_fmt }}</b>, bull {{ t.bull_fmt }}.{% if v.required_earnings %} Today's price needs {{ v.required_earnings.label }} of ${{ '%.2f'|format(v.required_earnings.per_share) }} a share (it makes ${{ '%.2f'|format(v.required_earnings.now) }}) at the model's top multiple — see "What today's price assumes".{% else %} Today's price needs {{ v.implied_growth_fmt }} growth a year under that model — see "What today's price assumes".{% endif %}</p></div>
     {% elif v.blend %}
     <p class="vz-explain">These are <b>estimated values</b>, not prices {{ thesis.ticker }} has traded at: fair value is the <b>middle of two methods</b> — the cash-flow model and {{ thesis.ticker }}'s own usual {{ v.blend.label }} — split into buy and wait zones.{% if v.range %} It has actually traded between <b>{{ v.range.low_fmt }}</b> and <b>{{ v.range.high_fmt }}</b> over the last 52 weeks.{% endif %}</p>
     <div class="vz-anchor"><p><b>How fair value is set.</b> {{ v.blend.note }}</p>
@@ -200,6 +200,14 @@
       <div class="vz-side">
         <article class="vz-card">
           <span class="vz-kicker">What today's price assumes</span>
+          {% if v.required_earnings %}{% set re = v.required_earnings %}
+          <div class="vz-bars">
+            <div><small>Needs, per share</small><i style="width:100%" class="is-hot"></i><b>${{ '%.2f'|format(re.per_share) }}</b></div>
+            <div><small>Makes now</small><i style="width:{{ [(re.now / re.per_share * 100), 2]|max|round(1) }}%" class="is-base"></i><b>${{ '%.2f'|format(re.now) }}</b></div>
+          </div>
+          <p class="vz-note">{{ re.text }}</p>
+          {% if v.earnings_trough %}<p class="vz-note">{{ v.earnings_trough.text }}</p>{% endif %}
+          {% else %}
           {% set ig = v.implied_growth or 0 %}{% set hg = t.growth %}{% set mx = [ig|abs, hg|abs, 0.05]|max %}
           <div class="vz-bars">
             <div><small>Growth needed</small><i style="width:{{ (ig|abs / mx * 100)|round(1) }}%" class="{{ 'is-hot' if v.growth_gap and v.growth_gap > 0.1 else 'is-ok' }}"></i><b>{{ v.implied_growth_fmt }}</b></div>
@@ -207,6 +215,8 @@
           </div>
           {% if v.growth_capped %}<p class="vz-note">The model uses {{ t.growth_pct }} (its cap), not the full {{ v.history_growth_fmt }}.</p>{% endif %}
           <p class="vz-note">{% if v.growth_gap is not none and v.growth_gap > 0.1 %}The price needs much faster growth than the company has shown. That gap is what you're paying for.{% elif v.growth_gap is not none and v.growth_gap < -0.05 %}The price asks for less growth than the company has delivered. That's room in your favor.{% else %}The price asks for about the growth the company has delivered.{% endif %}</p>
+          <p class="vz-note vz-method">One-year view: the growth that would make this model's fair multiple match today's price.</p>
+          {% endif %}
         </article>
         {% set h = v.history %}
         {% if h.available %}
