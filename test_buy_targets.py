@@ -172,3 +172,35 @@ def test_card_template_renders_inspect_buttons_ladder_and_study():
         html = render_template("_buy_targets.html", bt=r, ticker="TEST")
     assert html.count("data-inspect=") >= 7
     assert "bt-bar__mark--price" in html and "Study mode" in html and "2026-10-23" in html
+
+
+def test_card_uses_the_live_quote_and_latest_quarter(db, monkeypatch):
+    """One price per page: the Terminal's live print, not the stored price;
+    and the last update is the newest 10-Q quarter, not the last 10-K."""
+    from flask import Flask, session
+    import buy_price
+    import wealth_routes
+    monkeypatch.setattr(buy_price, "cached_methods", lambda t: METHODS)
+    seen = {}
+
+    def zone_lookup(t, p):
+        seen.setdefault("prices", []).append(p)
+        return {"available": True, "price": p, "accum_top": 100.0, "bear": 65.0, "bull": 140.0,
+                "basis": "own P/E history (5.0 yrs)", "zone": "pricey"}
+    fund = {"history": [{"period_end": "2025-12-31"}],
+            "quarterly": {"net_income": [{"end": "2026-09-30", "val": 1.0}, {"end": "2026-06-30", "val": 1.0},
+                                         {"end": "2025-12-31", "val": 1.0, "derived": True}]}}
+    app = Flask(__name__)
+    app.secret_key = "test-bt2"
+    app.register_blueprint(wealth_routes.create_wealth_blueprint(
+        current_user=lambda: {"id": session["user_id"]} if "user_id" in session else None,
+        fundamentals_lookup=lambda _: (fund, None),
+        price_lookup=lambda ts: {t: {"price": 368.12, "source": "last stored price", "live": False} for t in ts},
+        zone_lookup=zone_lookup, live_lookup=lambda t: {"price": 356.45, "source": "Schwab"}))
+    c = app.test_client()
+    with c.session_transaction() as s:
+        s["user_id"] = 1
+    html = c.get("/api/wealth/buy-targets/TSLA").get_json()["html"]
+    assert 356.45 in seen["prices"] and "$356.45" in html and "$368.12" not in html and "Schwab" in html
+    assert "2026-09-30" in html
+    assert "Premium to fair value" in html and "256%" in html          # 356.45 / 100 − 1

@@ -60,7 +60,7 @@ MIN_SIGNALS = 6              # fewer buy-zone months than this = too few to judg
 EDGE_PTS = 0.03              # 3 points a year either way = a real difference
 
 METHOD_LABELS = {
-    "model": "Cash-flow value",
+    "model": "Earnings-power value",
     "history": "Own history",
     "forward": "Forward earnings",
     "peers": "Vs. peers",
@@ -843,6 +843,25 @@ def _build(th_out, data, bars, long_bars, estimates, peers, gate):
         text = f"Above the buy zone. The first buy is {s1['range_fmt']} ({s1['pct_fmt']} from here){'' if s1['support'] else ', where no chart support has formed yet'}."
     first = f"Buy now {s1['range_fmt']}" if abs(s1["level"] / price - 1) < 0.001 else f"Buy {s1['range_fmt']}"
     answer = f"{first} · add {steps[1]['range_fmt']} · third buy {steps[2]['range_fmt']}"
+    # The buy-targets card won't call a buy when valuation confidence is Low;
+    # this card must not either (same confidence rule, same methods).
+    confidence = None
+    if not (estimates is None or peers is None):
+        try:
+            import report_card
+            zone_like = {"price": price, "accum_top": accum_top,
+                         "earnings_trough": v.get("earnings_trough") or t.get("earnings_trough"),
+                         "fcf_surge": t.get("fcf_surge"), "tax_adjusted": t.get("tax_adjusted"),
+                         "cyclical": bool(t.get("cyclical_note"))}
+            confidence = report_card.price_confidence(zone_like, data, None, methods)
+        except Exception:
+            logger.debug("buy price confidence failed", exc_info=True)
+    research_only = (confidence or {}).get("level") in ("low", "insufficient")
+    if research_only:
+        tone, title = "fair", "Research levels only — valuation confidence is Low"
+        text = ("These are where the tranches would sit, not buy signals: "
+                + "; ".join((confidence.get("reasons") or [])[:3]) + ".")
+        answer = f"Research levels {s1['range_fmt']} · {steps[1]['range_fmt']} · {steps[2]['range_fmt']}"
     if not (estimates is None or peers is None):
         remember_methods(th_out["ticker"], methods, card)
     import dollar_value
@@ -851,6 +870,7 @@ def _build(th_out, data, bars, long_bars, estimates, peers, gate):
     return {"available": True, "ticker": th_out["ticker"], "price": price, "price_fmt": _fmt(price),
             "zone": zone, "method": ((v.get("model") or {}).get("method") or ("history" if v.get("anchor") else "model")),
             "tone": tone, "title": title, "text": text, "answer": answer,
+            "research_only": research_only, "confidence": confidence,
             "steps": steps, "checks": items, "met": met,
             "methods": methods, "consensus": consensus, "consensus_fmt": _fmt(consensus) if consensus else "—",
             "spread": spread, "range_fmt": f"{_fmt(fairs[0])} – {_fmt(fairs[-1])}" if len(fairs) >= 2 else "",

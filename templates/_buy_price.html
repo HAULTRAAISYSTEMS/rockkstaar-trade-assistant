@@ -34,10 +34,6 @@
       </ul>
     </div>
     <div class="dv-side">
-      <span class="vz-kicker">Each method · paid per $1 of its value</span>
-      <ul class="dv-methods">
-        {% for m in d.methods %}<li class="{{ '' if m.counted else 'is-off' }}"><span>{{ m.label }}{% if not m.counted and not m.pending %} <small>({{ 'shown, not counted' if m.fair_fmt != '—' else 'not available' }})</small>{% endif %}</span><b class="{{ 'tone-' ~ m.tone if m.tone }}"{% if m.pending %} data-bp-loading{% endif %}>{{ 'Loading' if m.pending else m.cents_fmt }}{% if not m.pending and m.fair_fmt != '—' %} <small class="dv-fair">· value {{ m.fair_fmt }}</small>{% endif %}</b></li>{% endfor %}
-      </ul>
       <span class="vz-kicker">Each $1 earns, per year</span>
       <ul class="dv-methods">
         <li><span>Earnings</span><b>{{ d.yields.earnings.fmt }}</b></li>
@@ -51,17 +47,17 @@
 
   <div class="bp-grid">
     <div class="bp-col">
-      <span class="vz-kicker">Where to buy · tranches on real support</span>
+      <span class="vz-kicker">{% if bp.research_only %}Research levels · where tranches would sit (not buy signals){% else %}Where to buy · tranches on real support{% endif %}</span>
       <ol class="bp-steps">
         {% for s in bp.steps %}
         <li class="bp-step{% if s.support %} has-support{% endif %}">
-          <div class="bp-step__top"><b>{{ s.label }} <small>{{ s.weight_pct }}</small></b><strong>{{ s.range_fmt }}</strong><em>{{ s.pct_fmt }}</em></div>
+          <div class="bp-step__top"><b>{% if bp.research_only %}Level {{ loop.index }}{% else %}{{ s.label }} <small>{{ s.weight_pct }}</small>{% endif %}</b><strong>{{ s.range_fmt }}</strong><em>{{ s.pct_fmt }}</em></div>
           <p>{% if s.support %}<i class="bp-dots" title="Strength {{ s.strength }}">{% for _ in range([s.strength, 5]|min) %}●{% endfor %}</i>{% endif %}{{ s.why }}</p>
-          <button type="button" class="vz-bell tone-{{ 'load' if loop.last else 'accum' }}" data-alert-price="{{ '%.2f'|format(s.level) }}" data-alert-note="{{ bp.ticker }} buy price · {{ s.label }}" aria-label="Alert me at {{ s.range_fmt }}">🔔<span>Alert</span></button>
+          <button type="button" class="vz-bell tone-{{ 'load' if loop.last else 'accum' }}" data-alert-price="{{ '%.2f'|format(s.level) }}" data-alert-note="{{ bp.ticker }} {{ ('research level ' ~ loop.index) if bp.research_only else ('buy price · ' ~ s.label) }}" aria-label="Alert me at {{ s.range_fmt }}">🔔<span>Alert</span></button>
         </li>
         {% endfor %}
       </ol>
-      <p class="vz-note">Each tranche sits on the strongest support inside its value band (dots = how many kinds of evidence line up there: moving averages, swing lows, volume shelves, retracements, the 52-week low). Split 25 / 25 / 50, like the buy plan.</p>
+      <p class="vz-note">Each tranche sits on the strongest support inside its value band (dots = how many kinds of evidence line up there: moving averages, swing lows, volume shelves, retracements, the 52-week low). Split 25 / 25 / 50.{% if bp.research_only %} Research levels only while valuation confidence is Low.{% endif %}</p>
     </div>
 
     <div class="bp-col">

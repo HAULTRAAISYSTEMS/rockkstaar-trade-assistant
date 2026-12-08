@@ -40,7 +40,8 @@ def _wealth_zone(ticker, price):
     return z
 
 
-app.register_blueprint(create_wealth_blueprint(current_user=legacy.current_user, zone_lookup=_wealth_zone))
+app.register_blueprint(create_wealth_blueprint(current_user=legacy.current_user, zone_lookup=_wealth_zone,
+                                               live_lookup=lambda t: legacy._thesis_live_price(t, wait_s=1.0)))
 install_stock_research(app)
 
 @legacy.sock.route('/ws/live-research')

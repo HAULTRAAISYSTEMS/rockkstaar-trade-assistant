@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 QUARTERS_TTL = 24 * 3600          # quarter history refetched at most daily (or on an event)
 QUARTERS_KEEP = 12
-QUARTERS_SCHEMA = 2
+QUARTERS_SCHEMA = 3   # 3: stock-based pay per quarter
 BRIEF_MODEL = "claude-haiku-5-5"
 BRIEF_ESTIMATE = 0.02             # dollars, shown before a brief is written
 EVENT_KINDS = ("earnings.verified", "mcff.reassessed", "thesis.changed")

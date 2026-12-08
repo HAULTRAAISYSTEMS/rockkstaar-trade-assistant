@@ -46,7 +46,8 @@ def _num(v):
 
 
 def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None, broker_summary=None,
-                            fundamentals_lookup=None, zone_lookup=None, ai_draft=None, committee_ai=None):
+                            fundamentals_lookup=None, zone_lookup=None, ai_draft=None, committee_ai=None,
+                            live_lookup=None):
     bp = Blueprint("wealth", __name__)
     @bp.get("/api/wealth/financial-intelligence/<ticker>")
     def financial_intelligence_api(ticker):
@@ -2136,11 +2137,34 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         limits = [x for x in limits if x]
         return {"weight_pct": mv / total * 100 if total else None, "limit_pct": min(limits) if limits else None}
 
+    def _latest_report(fund):
+        """The newest reported period: the latest 10-Q quarter when the SEC
+        quarterly data has one, else the latest annual period."""
+        import mcff_history
+        ends = []
+        for rows in ((fund or {}).get("quarterly") or {}).values():
+            if isinstance(rows, list):
+                ends += [str(r.get("end"))[:10] for r in rows if isinstance(r, dict) and r.get("end") and not r.get("derived")]
+        ends = [e for e in ends if len(e) == 10 and e[4] == "-"]
+        annual = mcff_history.latest_filing(fund)
+        best = max(ends) if ends else None
+        return max(x for x in (best, annual) if x) if (best or annual) else None
+
     def buy_targets_for(user_id, ticker, position=False):
         import buy_price
         import buy_targets
         import report_card
         q = (price_lookup([ticker]) or {}).get(ticker) or {}
+        if not q.get("live") and live_lookup is not None and position is False:
+            # The research page shows the Terminal's live print; use the same
+            # one here so the page never shows two prices for one stock.
+            try:
+                lq = live_lookup(ticker)
+            except Exception as exc:
+                logger.debug("buy targets live price %s: %s", ticker, exc)
+                lq = None
+            if lq and lq.get("price"):
+                q = {"price": lq["price"], "source": lq.get("source") or "Live feed", "live": True}
         price = q.get("price")
         try:
             fund, _ = fundamentals_lookup(ticker)
@@ -2178,7 +2202,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             verified.append("shares from the SEC cover page")
         if (fund or {}).get("quarterly", {}).get("net_income"):
             verified.append("quarterly profit from SEC 10-Q/10-K")
-        facts = {"last_update": mcff_history.latest_filing(fund),
+        facts = {"last_update": _latest_report(fund),
                  "verification": ("SEC-verified: " + ", ".join(verified)) if verified else "Market data (not SEC-verified)",
                  "price_source": q.get("source"), "source": (zone or {}).get("basis") or ""}
         out = buy_targets.build(

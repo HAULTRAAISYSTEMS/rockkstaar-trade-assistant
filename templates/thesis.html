@@ -71,7 +71,7 @@
     <p class="vz-note">Loading buy targets — M.C.F.F. gates, valuation confidence and your position…</p>
   </section>
 
-  <section class="th-section wa-card dcf-slot" id="dcf-slot" data-ticker="{{ thesis.ticker }}" aria-live="polite">
+  <section class="th-section wa-card dcf-slot" id="dcf-slot" data-ticker="{{ thesis.ticker }}"{% if thesis.price %} data-price="{{ '%.4f'|format(thesis.price) }}"{% endif %} aria-live="polite">
     <p class="vz-note">The DCF and its sensitivity heatmap load when you scroll here.</p>
   </section>
 
@@ -170,7 +170,7 @@
   <div class="vz-moved" id="vz-moved" hidden><span></span><a href="">Refresh</a></div>
 
   <section class="th-section wa-card">
-    <div class="th-section__head"><div><span>01 · The price ladder</span><h2>What price do I buy at?</h2></div>
+    <div class="th-section__head"><div><span>01 · What the price assumes</span><h2>What price do I buy at?</h2></div>
       <div class="vz-basis" role="group" aria-label="Value it on">
         <small>Value it on</small>
         {% for key, label in (('earnings', 'Reported profit'), ('fcf', 'Cash earned')) %}{% if key in t.basis_options %}
@@ -178,33 +178,18 @@
       </div>
     </div>
     {% if v.anchor %}
-    <p class="vz-explain">These zones are <b>{{ thesis.ticker }} against its own history</b>: where its {{ v.anchor.label }} has been cheap, usual and rich over the last {{ v.anchor.years }} years, at today's {{ t.basis }}.{% if v.range %} It has traded between <b>{{ v.range.low_fmt }}</b> and <b>{{ v.range.high_fmt }}</b> over the last 52 weeks.{% endif %}</p>
+    <p class="vz-explain">The buy-target zones above are <b>{{ thesis.ticker }} against its own history</b>: where its {{ v.anchor.label }} has been cheap, usual and rich over the last {{ v.anchor.years }} years, at today's {{ t.basis }}.{% if v.range %} It has traded between <b>{{ v.range.low_fmt }}</b> and <b>{{ v.range.high_fmt }}</b> over the last 52 weeks.{% endif %}</p>
     <div class="vz-anchor"><p><b>Why not the value model?</b> {{ v.anchor.note }}</p>
       <p class="vz-anchor__model">Value model on {{ t.basis }}: base <b>{{ v.anchor.model_base_fmt }}</b>, bull {{ t.bull_fmt }}.{% if v.required_earnings %} Today's price needs {{ v.required_earnings.label }} of ${{ '%.2f'|format(v.required_earnings.per_share) }} a share (it makes ${{ '%.2f'|format(v.required_earnings.now) }}) at the model's top multiple — see "What today's price assumes".{% else %} Today's price needs {{ v.implied_growth_fmt }} growth a year under that model — see "What today's price assumes".{% endif %}</p></div>
     {% elif v.blend %}
-    <p class="vz-explain">These are <b>estimated values</b>, not prices {{ thesis.ticker }} has traded at: fair value is the <b>middle of two methods</b> — the cash-flow model and {{ thesis.ticker }}'s own usual {{ v.blend.label }} — split into buy and wait zones.{% if v.range %} It has actually traded between <b>{{ v.range.low_fmt }}</b> and <b>{{ v.range.high_fmt }}</b> over the last 52 weeks.{% endif %}</p>
+    <p class="vz-explain">These are <b>estimated values</b>, not prices {{ thesis.ticker }} has traded at: fair value is the <b>middle of two methods</b> — the cash-flow model and {{ thesis.ticker }}'s own usual {{ v.blend.label }} — the base the buy-target zones above are built on.{% if v.range %} It has actually traded between <b>{{ v.range.low_fmt }}</b> and <b>{{ v.range.high_fmt }}</b> over the last 52 weeks.{% endif %}</p>
     <div class="vz-anchor"><p><b>How fair value is set.</b> {{ v.blend.note }}</p>
       <p class="vz-anchor__model">Cash-flow model alone: base <b>{{ v.blend.model_base_fmt }}</b>, bull {{ t.bull_fmt }}. Own {{ v.blend.label }} history alone ({{ v.blend.years }} yrs): usual price <b>{{ v.blend.history_base_fmt }}</b>.</p></div>
     {% else %}
-    <p class="vz-explain">These are <b>estimated values</b>, not prices {{ thesis.ticker }} has traded at: what the model thinks it's worth, split into buy and wait zones.{% if v.range %} It has actually traded between <b>{{ v.range.low_fmt }}</b> and <b>{{ v.range.high_fmt }}</b> over the last 52 weeks.{% endif %}</p>
+    <p class="vz-explain">These are <b>estimated values</b>, not prices {{ thesis.ticker }} has traded at: what the model thinks it's worth — the base the buy-target zones above are built on.{% if v.range %} It has actually traded between <b>{{ v.range.low_fmt }}</b> and <b>{{ v.range.high_fmt }}</b> over the last 52 weeks.{% endif %}</p>
     {% endif %}
     {% if v.cautions %}<div class="vz-cautions">{% for c in v.cautions %}<p><b>⚠ Model caution</b> {{ c.text }}</p>{% endfor %}</div>{% endif %}
-    <div class="vz-grid">
-      <ol class="vz-ladder">
-        {% for r in z.rows %}
-        <li class="vz-rung tone-{{ r.tone }}{% if r.current %} is-here{% endif %}">
-          <i class="vz-rail" aria-hidden="true"></i>
-          <div class="vz-rung__body">
-            <div class="vz-rung__top"><b>{{ r.label }}</b><strong>{{ r.range_fmt }}</strong></div>
-            <p>{{ r.action }}</p>
-            {% if r.current or r.marks %}<div class="vz-marks">{% if r.current %}<span class="vz-here">● Today <b data-live-price>{{ thesis.price_fmt }}</b></span>{% endif %}{% for m in r.marks %}<span class="vz-mark is-{{ m.key }}">{{ '▲' if m.key == 'high' else '▼' }} {{ m.text }}</span>{% endfor %}</div>{% endif %}
-          </div>
-          {% if r.key in ('accumulate', 'load') %}
-          <button type="button" class="vz-bell" data-alert-price="{{ '%.2f'|format(r.hi) }}" data-alert-note="{{ thesis.ticker }} {{ r.label }} zone" aria-label="Alert me when {{ thesis.ticker }} reaches {{ r.label }}">🔔<span>Alert me</span></button>
-          {% endif %}
-        </li>
-        {% endfor %}
-      </ol>
+    <div class="vz-grid vz-grid--side">
       <div class="vz-side">
         <article class="vz-card">
           <span class="vz-kicker">What today's price assumes</span>
@@ -390,20 +375,6 @@
     {% else %}<p class="vz-note">Daily chart data is unavailable right now.</p>{% endif %}
   </section>
 
-  <section class="th-section wa-card">
-    <div class="th-section__head"><div><span>03 · Buy plan</span><h2>Scale in, don't guess the bottom</h2></div>
-      <label class="vz-account">Plan size <span>$</span><input id="vz-account" type="number" min="0" step="100" inputmode="decimal" placeholder="5000"></label></div>
-    <div class="vz-plan">
-      {% for st in v.plan %}
-      <article class="vz-step">
-        <span class="vz-step__n">{{ loop.index }}</span>
-        <div><b>{{ st.label }}</b><strong>{{ st.price_fmt }}</strong><em>{{ st.weight_pct }} of the plan<span class="vz-shares" data-weight="{{ st.weight }}" data-price="{{ '%.4f'|format(st.price) }}"></span></em></div>
-      </article>
-      {% endfor %}
-    </div>
-    <div class="vz-plan__foot"><p class="vz-note">Buying in three steps averages your cost down if it keeps falling and gets you in if it turns. Set all three alerts and the app will tell you when each level hits.</p>
-      <button type="button" class="vz-btn" id="vz-plan-alerts">🔔 Set all 3 alerts</button></div>
-  </section>
 
   <section class="th-section wa-card">
     <div class="th-section__head"><div><span>04 · What if</span><h2>Move the assumptions</h2></div><button type="button" class="vz-reset" id="vz-reset">Reset</button></div>

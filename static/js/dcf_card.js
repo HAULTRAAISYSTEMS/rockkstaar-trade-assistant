@@ -31,7 +31,8 @@
       slot.appendChild(el('p', 'vz-note', 'The DCF can’t value ' + ticker + ' yet. Missing: ' + ((inputs.missing || []).join('; ') || 'verified inputs') + '.'));
       return;
     }
-    var price = (m.quote || {}).price || null;
+    var pagePrice = parseFloat(slot.getAttribute('data-price'));
+    var price = pagePrice > 0 ? pagePrice : ((m.quote || {}).price || null);
     var sc = el('div', 'dcf-scen');
     ['bear', 'base', 'bull'].forEach(function (k) {
       var s = (m.scenarios || {})[k]; if (!s) return;
@@ -39,7 +40,7 @@
       var b = el('button', 'dcf-scen__item dcf-scen--' + k); b.type = 'button';
       b.appendChild(el('small', null, k.charAt(0).toUpperCase() + k.slice(1) + ' case'));
       b.appendChild(el('b', null, money(s.value)));
-      var up = s.market_comparison && s.market_comparison.upside;
+      var up = price && s.value != null ? s.value / price - 1 : (s.market_comparison && s.market_comparison.upside);
       b.appendChild(el('em', up != null && up > 0 ? 'is-pos' : 'is-neg', up == null ? '' : (up > 0 ? '+' : '') + pct(up, 0) + (up > 0 ? ' upside' : ' downside')));
       b.appendChild(el('span', 'dcf-scen__a', 'growth ' + pct(a.growth) + (a.margin != null ? ' · margin ' + pct(a.margin) : '') + ' · discount ' + pct(a.discount) + ' · terminal ' + pct(a.terminal) + ' · ' + a.years + ' yrs'));
       inspect(b, {title: k + ' case DCF value', formula: m.method === 'fcff'
@@ -82,8 +83,11 @@
       slot.appendChild(el('p', 'dcf-reverse tone-' + rc.tone, 'Reverse DCF: today’s price implies ' + pct(rc.implied) + ' a year over ' + rc.years +
         ' years. ' + rc.verdict + (rc.historical != null ? ' (median historical ' + pct(rc.historical) + ').' : '.')));
     }
-    var lim = (inputs.notes || []).concat(m.notes || []);
-    if (lim.length) slot.appendChild(el('p', 'vz-note', 'Model limits: ' + lim.join(' ')));
+    var lim = (inputs.notes || []).concat(m.notes || []).filter(function (n, i, a) { return n && a.indexOf(n) === i; });
+    // Notes come from the inputs and the model, and often repeat sentence for sentence.
+    var seen = {}, sentences = [];
+    lim.join(' ').split(/(?<=\.)\s+/).forEach(function (x) { var k = x.trim().toLowerCase(); if (k && !seen[k]) { seen[k] = 1; sentences.push(x.trim()); } });
+    if (sentences.length) slot.appendChild(el('p', 'vz-note', 'Model limits: ' + sentences.join(' ')));
   }
   function load() {
     slot.innerHTML = '<p class="vz-note">Running the DCF…</p>';

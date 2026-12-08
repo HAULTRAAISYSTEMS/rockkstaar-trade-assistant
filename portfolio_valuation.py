@@ -85,7 +85,8 @@ def row(h: dict, bt: dict | None, limit: float | None) -> dict:
             "fair": fair, "fair_fmt": _money(fair),
             "bear_fmt": (scen.get("bear") or {}).get("value_fmt", "—"), "bull_fmt": (scen.get("bull") or {}).get("value_fmt", "—"),
             "mos": (1 - price / fair) if price and fair else None,
-            "mos_fmt": f"{1 - price / fair:.0%}" if price and fair else "—",
+            "mos_fmt": ((f"{1 - price / fair:.0%}" if price <= fair else f"{price / fair - 1:.0%} premium")
+                        if price and fair else "—"),
             "entry_fmt": bt.get("entry_fmt") or "—",
             "zone_label": bt.get("zone_label") or "—", "zone": bt.get("zone") if fair else None,
             "confidence": conf or "insufficient",
