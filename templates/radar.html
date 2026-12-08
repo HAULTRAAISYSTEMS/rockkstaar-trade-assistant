@@ -2,6 +2,7 @@
 {% block title %}Radar — Small-Cap Momentum — Tradestaar Elite{% endblock %}
 {% block hx_content %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/radar.css') }}">
+<link rel="stylesheet" href="{{ url_for('static', filename='css/depth_panel.css') }}">
 <main class="rd" id="radar" data-focus="{{ focus }}">
   <header class="rd-head">
     <div class="rd-title">
@@ -46,7 +47,7 @@
       <div class="rd-table-wrap" tabindex="0" role="region" aria-label="Scanner results">
         <table class="rd-table">
           <thead><tr>
-            <th scope="col">Symbol <small class="rd-hint">tap for chart</small></th><th scope="col">Price</th><th scope="col">Gain</th><th scope="col">Rel vol</th>
+            <th scope="col">Symbol <small class="rd-hint">tap to trade view</small></th><th scope="col">Price</th><th scope="col">Gain</th><th scope="col">Rel vol</th>
             <th scope="col">Float</th><th scope="col">Catalyst</th><th scope="col">Pillars</th><th scope="col">Spread</th><th scope="col">Age</th>
           </tr></thead>
           <tbody id="rd-rows"><tr><td colspan="9" class="rd-empty">Loading the scan…</td></tr></tbody>
@@ -66,7 +67,36 @@
     </aside>
   </div>
 
+  <aside class="rp" id="rp" hidden aria-labelledby="rp-sym" tabindex="-1">
+    <header class="rp-head">
+      <div class="rp-id">
+        <b class="rp-sym" id="rp-sym">—</b>
+        <span class="rp-name" id="rp-name"></span>
+      </div>
+      <div class="rp-px"><b id="rp-price">—</b><span id="rp-gain"></span></div>
+      <button type="button" class="rp-x" id="rp-close" aria-label="Close panel">✕</button>
+    </header>
+    <div class="rp-actions">
+      <a class="rd-btn" id="rp-terminal" href="#">Open full Terminal ↗</a>
+      <span class="rp-keys" aria-hidden="true">↑ ↓ next stock · Esc close</span>
+    </div>
+    <div class="rp-badges" id="rp-badges" role="status"></div>
+    <section class="rp-chart-wrap" aria-label="1-minute chart">
+      <div class="rp-legend"><span>1m · premarket + regular</span><i class="lg-vwap">VWAP</i><i class="lg-e9">EMA 9</i><i class="lg-e20">EMA 20</i><span id="rp-chart-note"></span></div>
+      <div class="rp-chart" id="rp-chart"></div>
+    </section>
+    {% set dp_symbol = "" %}{% set dp_ptab = "" %}
+    {% include "_depth_panel.html" %}
+    <section class="rp-info">
+      <h3>Catalyst</h3><div id="rp-catalyst" class="rp-text">—</div>
+      <h3>Offerings &amp; dilution <small>SEC filings</small></h3><ul id="rp-dilution" class="rp-dil"><li class="rd-muted">Checking SEC filings…</li></ul>
+    </section>
+  </aside>
+
   <p class="rd-fine rd-foot">Data: Schwab real-time quotes polled in batches (the whole market about every 90 s, movers about every 10 s), ticker-tagged news, Nasdaq halts. Every row shows its age; when the feed goes stale the light turns red and alerts pause. Education and screening only — not a recommendation to buy or sell.</p>
 </main>
+<script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js" defer></script>
+<script src="{{ url_for('static', filename='js/depth_panel.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/radar.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/radar_panel.js') }}" defer></script>
 {% endblock %}

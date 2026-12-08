@@ -358,11 +358,16 @@ def _parse(ts) -> datetime | None:
 # Mover lists name a stock because it moved; they are not a reason it moved.
 # "Top US Stock Movers in Today's Session: Gainers and Losers" counted as
 # JLHL's catalyst on Dec 7, 2026. Such a headline never passes pillar 5.
+# Dec 7 follow-up: "Gap Movers: Stocks Gapping Higher and Lower..." and
+# "Unusual Volume Movers in US Stocks..." slipped past the first version, so
+# any headline built around "movers" or a list of gapping / unusual-volume
+# stocks counts as a list. Company news almost never says "movers".
 _ROUNDUP = re.compile(
-    r"\b(top|biggest|notable)\b.{0,40}\b(movers?|gainers|losers)\b"
-    r"|\bgainers and losers\b|\bmarket movers\b|\bstocks? (moving|to watch|making (the )?(biggest )?moves)\b"
-    r"|\b(pre-?market|mid-?day|after-?hours|post-?market) (market )?(movers|gainers|losers|stocks)\b"
-    r"|\b(movers|gainers|losers)\b.{0,20}\b(session|today|this week|on (mon|tues|wednes|thurs|fri)day)\b",
+    r"\bmovers\b|\bgainers\b.{0,15}\blosers\b|\b(top|biggest|notable)\b.{0,40}\b(gainers|losers)\b"
+    r"|\bstocks? (gapping|moving|to watch|making (the )?(biggest )?moves|on the move|trading (higher|lower))\b"
+    r"|\bgap(ping)? (up|down|higher|lower) (stocks|names)\b|\bunusual (volume|options|activity)\b"
+    r"|\b(pre-?market|mid-?day|after-?hours|post-?market) (market )?(gainers|losers|stocks)\b"
+    r"|\b\d+ stocks\b",
     re.I)
 ROUNDUP_MAX_TICKERS = 4
 
@@ -695,3 +700,79 @@ def start_background() -> None:
             return
         _thread = threading.Thread(target=loop, daemon=True, name="radar-scan")
         _thread.start()
+
+
+# ── dilution / offering check (SEC filing index) ────────────────────────────
+
+SHELF_FORMS = {"S-3", "S-3/A", "S-3ASR", "F-3", "F-3/A", "F-3ASR"}
+REG_FORMS = {"S-1", "S-1/A", "F-1", "F-1/A"}
+PROSPECTUS = re.compile(r"^424B[1-8]$")
+_dilution_cache: dict[str, tuple[float, dict]] = {}
+DILUTION_TTL = 6 * 3600
+
+
+def dilution_from_submissions(submissions: dict, *, cik: str = "", today=None) -> dict:
+    """Offering filings from SEC's filing index.
+
+    424B prospectus in the last 30 days  -> "danger": an offering likely priced
+    S-3 / F-3 shelf in the last 3 years   -> "watch": the company can sell shares
+    S-1 / F-1 registration in 180 days    -> "watch": registering shares to sell
+    Facts from the index only; the filing itself says what was sold."""
+    from datetime import date as _date
+    import filing_signals
+    today = today or _date.today()
+    rows = filing_signals._rows(((submissions or {}).get("filings") or {}).get("recent") or {})
+    if not rows:
+        return {"available": False, "level": None, "items": [], "reason": "no filing index"}
+    items = []
+    for r in rows:
+        d = filing_signals._as_date(r["filed"])
+        if not d or d > today:
+            continue
+        age = (today - d).days
+        form = r["form"].upper()
+        if PROSPECTUS.match(form) and age <= 30:
+            kind, level, why = "prospectus", "danger", "Prospectus filed — an offering has likely priced"
+        elif form in SHELF_FORMS and age <= 3 * 365:
+            kind, level, why = "shelf", "watch", "Shelf registration — the company can sell new shares"
+        elif form in REG_FORMS and age <= 180:
+            kind, level, why = "registration", "watch", "Registration to sell shares"
+        else:
+            continue
+        items.append({"form": r["form"], "filed": r["filed"], "days_ago": age, "kind": kind, "level": level,
+                      "why": why, "url": filing_signals._filing_url(cik, r["accn"], r["doc"]) if cik else ""})
+    items.sort(key=lambda x: x["filed"], reverse=True)
+    level = "danger" if any(i["level"] == "danger" for i in items) else ("watch" if items else "clear")
+    return {"available": True, "level": level, "items": items[:6]}
+
+
+def dilution_for(sym: str) -> dict:
+    """Never raises; cached 6 h per symbol."""
+    hit = _dilution_cache.get(sym)
+    if hit and time.time() - hit[0] < DILUTION_TTL:
+        return hit[1]
+    try:
+        import fundamentals_engine as fe
+        import filing_signals
+        cik, _name = fe._edgar_cik(sym)
+        if not cik:
+            out = {"available": False, "level": None, "items": [], "reason": "not found at SEC"}
+        else:
+            resp = fe._req_module.get(filing_signals._SUBMISSIONS_URL.format(cik=cik), timeout=10,
+                                      headers=fe._EDGAR_HEADERS)
+            out = (dilution_from_submissions(resp.json(), cik=cik) if resp.status_code == 200
+                   else {"available": False, "level": None, "items": [], "reason": f"SEC returned {resp.status_code}"})
+    except Exception as exc:
+        out = {"available": False, "level": None, "items": [], "reason": f"lookup failed ({type(exc).__name__})"}
+    _dilution_cache[sym] = (time.time(), out)
+    return out
+
+
+def detail(sym: str, crit: dict, snap: dict | None = None) -> dict:
+    """Everything the side panel shows for one symbol besides chart and depth."""
+    snap = snapshot() if snap is None else snap
+    halts = [h for h in (snap.get("halts") or []) if h.get("symbol") == sym]
+    active = {h["symbol"] for h in halts if h.get("active")}
+    row = next((r for r in snap.get("rows") or [] if r.get("symbol") == sym), None)
+    return {"symbol": sym, "row": score(row, crit, active) if row else None, "halts": halts,
+            "dilution": dilution_for(sym)}
