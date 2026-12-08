@@ -193,7 +193,9 @@
       : 'Starting ' + growthBasis + ' growth implied by the market price, holding the other assumptions constant.' +
         (available(model.reverse_revenue_cagr) ? ' That averages ' + percent(model.reverse_revenue_cagr) +
           ' annually over ' + base.assumptions.years + ' years.' : '') +
-        ' Uses the active base case’s ' + percent(base.assumptions.discount) + ' discount rate.');
+        ' Uses the active base case’s ' + percent(base.assumptions.discount) + ' discount rate.' +
+        (model.reverse_check ? ' ' + model.reverse_check.verdict +
+          (model.reverse_check.historical != null ? ' (median historical growth ' + percent(model.reverse_check.historical) + ').' : '.') : ''));
     const c = model.capital_cost;
     write('cost', (model.method === 'fcff' ? 'Estimated WACC ' + percent(c.wacc) : 'Cost of equity ' + percent(c.cost_of_equity))
       + ' · Risk-free rate ' + percent(c.risk_free) + ' · ' + c.risk_free_source
