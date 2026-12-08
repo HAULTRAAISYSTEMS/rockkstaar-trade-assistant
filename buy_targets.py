@@ -286,7 +286,7 @@ def build(*, price, fair, fair_source="", bear=None, methods=None, confidence=No
     inspect = {
         "price": _inspect("Price", "Latest quote", [f"{_money(price)}"], f.get("price_source") or "Live quote",
                           "Delayed or after-hours quotes can differ from the last trade."),
-        "fair": _inspect("Base-case fair value", fair_source or "Value ladder base",
+        "fair": _inspect("Base-case research estimate" if research_only else "Base-case fair value", fair_source or "Value ladder base",
                          [f"{_money(fair)}"] + [f"{m.get('label')}: {_money(m.get('fair'))}" + ("" if m.get("usable") else " (not counted)")
                                                 for m in methods or []],
                          f.get("source") or "", "An estimate from a model, not a price the stock must reach."),

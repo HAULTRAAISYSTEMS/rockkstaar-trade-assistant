@@ -15,9 +15,11 @@
   {% if bt.available %}
   <div class="bt-facts">
     <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.price|tojson }}'><small>Price</small><b>{{ bt.price_fmt }}</b>{% if bt.facts.price_source %}<em>{{ bt.facts.price_source }}</em>{% endif %}</button>
-    <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.fair|tojson }}'><small>Base-case fair value</small><b>{{ bt.fair_fmt }}</b>{% if bt.fair_source %}<em>{{ bt.fair_source }}</em>{% endif %}</button>
+    <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.fair|tojson }}'><small>{{ 'Base-case research estimate' if bt.research_only else 'Base-case fair value' }}</small><b>{{ bt.fair_fmt }}</b>{% if bt.fair_source %}<em>{{ bt.fair_source }}</em>{% endif %}</button>
+    {% if not bt.research_only %}
     <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.mos|tojson }}'>{% if bt.margin_of_safety >= 0 %}<small>Margin of safety</small><b class="is-pos">{{ '%.0f'|format(bt.margin_of_safety * 100) }}%</b><em>{{ bt.upside_fmt }} to fair value</em>{% else %}<small>Premium to fair value</small><b class="is-neg">{{ '%.0f'|format(-bt.margin_of_safety * 100) }}%</b><em>no margin of safety · {{ bt.upside_fmt }} to fair value</em>{% endif %}</button>
-    <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.entry|tojson }}'><small>{{ 'Model reference level' if bt.research_only else 'Maximum entry' }}</small><b>{{ bt.entry_fmt }}</b><em>{{ bt.entry_move_fmt }} from here · top of Accumulate</em></button>
+    <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.entry|tojson }}'><small>Maximum entry</small><b>{{ bt.entry_fmt }}</b><em>{{ bt.entry_move_fmt }} from here · top of Accumulate</em></button>
+    {% endif %}
   </div>
 
   {% if bt.scenarios %}
@@ -40,6 +42,7 @@
     {% if bt.facts.version %}<span>Model version {{ bt.facts.version }}</span>{% endif %}
   </p>
 
+  {% if not bt.research_only %}
   {% set L = bt.ladder %}
   <div class="bt-bar" role="img" aria-label="Price ladder: today {{ bt.price_fmt }} against the zones and the bear, base and bull values">
     <div class="bt-bar__track">
@@ -64,6 +67,7 @@
     </li>
     {% endfor %}
   </ol>
+  {% endif %}
   {% if bt.research_only %}<p class="vz-note bt-warn">Research levels only. Entry signals require verified inputs and all four M.C.F.F. gates.</p>{% endif %}
 
   <details class="bt-ltb"{% if not bt.intrinsic and bt.zone in ('load', 'strong') %} open{% endif %}>

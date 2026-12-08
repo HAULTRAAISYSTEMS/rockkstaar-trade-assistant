@@ -10,7 +10,7 @@
   </div>
   <div class="hm-wrap" tabindex="0" role="region" aria-label="Holdings against their valuations">
   <table class="hm-table pv-table">
-    <thead><tr><th scope="col">Holding</th><th scope="col">Avg cost</th><th scope="col">Price</th><th scope="col">Fair value · bear–bull</th>
+    <thead><tr><th scope="col">Holding</th><th scope="col">Avg cost</th><th scope="col">Price</th><th scope="col">Model estimate · bear–bull</th>
       <th scope="col">Margin of safety</th><th scope="col">Next entry</th><th scope="col">Weight</th><th scope="col">M.C.F.F. · thesis</th><th scope="col">New money</th></tr></thead>
     <tbody>
     {% for r in pv.rows %}
@@ -18,7 +18,7 @@
         <th scope="row"><a href="/thesis?ticker={{ r.ticker }}">{{ r.ticker }}</a><small>{{ r.shares_fmt }} sh · {{ r.zone_label }}</small></th>
         <td>{{ r.avg_cost_fmt }}{% if r.dividends_fmt %}<small>{{ r.adj_cost_fmt }} after {{ r.dividends_fmt }} dividends</small>{% endif %}</td>
         <td>{{ r.price_fmt }}<small>{{ r.gain_fmt }} vs cost</small></td>
-        <td>{{ r.fair_fmt }}<small>{{ r.bear_fmt }} – {{ r.bull_fmt }} · {{ r.confidence_label }} confidence</small></td>
+        <td>{{ r.fair_fmt }}<small>{{ r.bear_fmt }} – {{ r.bull_fmt }} · {{ r.confidence_label }} confidence{% if r.confidence in ('low', 'insufficient') %} · research only{% endif %}</small></td>
         <td class="{{ 'is-pos' if (r.mos or 0) > 0 else 'is-neg' if r.mos is not none else '' }}">{{ r.mos_fmt }}</td>
         <td>{{ r.entry_fmt }}</td>
         <td class="{{ 'is-neg' if r.over_limit else '' }}">{{ r.weight_fmt }}<small>limit {{ r.limit_fmt }}</small></td>
