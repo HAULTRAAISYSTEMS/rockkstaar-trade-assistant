@@ -449,3 +449,87 @@ def test_streamed_quotes_update_movers_between_scans(monkeypatch, tmp_path):
     # An older print never overwrites a newer one.
     assert not radar.apply_stream(r, {"last": 1.0, "trade_ms": int((old_epoch - 60) * 1000)}, datetime.now(timezone.utc))
     assert r["price"] == 7.6
+
+
+def _rrow(**kw):
+    base = {"symbol": "RUNR", "price": 3.0, "prev_close": 2.9, "gain_pct": 3.4, "high": 3.0, "volume": 1_000_000,
+            "avg10_volume": 390_000, "rvol": 2.0, "bid": 2.99, "ask": 3.01, "spread_pct": 0.67}
+    base.update(kw)
+    return base
+
+
+def test_detect_running_spike_hod_and_quiet():
+    now = 10_000.0
+    # +4% in 2 minutes; 1,000/min is normal (390k / 390) and 12,000 traded per minute → 12x.
+    trail = [(now - 120, 3.00, 1_000_000), (now - 60, 3.06, 1_012_000), (now, 3.12, 1_024_000)]
+    hit = radar.detect_running(trail, _rrow(price=3.12, volume=1_024_000, high=3.30), now)
+    assert hit["kind"] == "spike" and hit["pct"] == 4.0 and hit["vol_x"] == 12.0 and hit["minutes"] == 2.0
+    # +2% to a new high of day on 4x volume.
+    trail = [(now - 120, 3.00, 1_000_000), (now - 60, 3.03, 1_004_000), (now, 3.06, 1_008_000)]
+    hit = radar.detect_running(trail, _rrow(price=3.06, volume=1_008_000, high=3.06), now)
+    assert hit["kind"] == "hod" and hit["vol_x"] == 4.0
+    # Same move below the day's high: not a breakout, not big enough for a spike.
+    assert radar.detect_running(trail, _rrow(price=3.06, volume=1_008_000, high=3.50), now) is None
+    # Big move on thin volume, too little history, or a wide spread: nothing.
+    thin = [(now - 120, 3.00, 1_000_000), (now, 3.20, 1_000_500)]
+    assert radar.detect_running(thin, _rrow(price=3.20, volume=1_000_500), now) is None
+    assert radar.detect_running([(now - 20, 3.0, 1_000_000), (now, 3.3, 1_100_000)], _rrow(price=3.3, volume=1_100_000), now) is None
+    spike = [(now - 120, 3.00, 1_000_000), (now, 3.12, 1_024_000)]
+    assert radar.detect_running(spike, _rrow(price=3.12, volume=1_024_000, spread_pct=4.2), now) is None
+
+
+def test_scanner_flags_and_alerts_a_runner_once(monkeypatch):
+    _open(monkeypatch)
+    t = [10_000.0]
+    px = {"p": 3.0, "v": 1_000_000}
+    sc = _scanner(lambda: t[0], {}, halts="")
+    sc.quotes = lambda syms: {s: quote(px["p"], 2.9, px["v"], 390_000) for s in syms if s == "ABCD"}
+    added, pushed = [], []
+    sc.add = lambda kind, title, body, **kw: added.append((title, body, kw["key"])) or True
+    sc.push = lambda uid, p: pushed.append(p)
+    users = {1: radar.clean_criteria({})}
+    monkeypatch.setattr(radar, "alert_users", lambda: users)
+    sc.tick()                                       # full pass at t0
+    assert "ABCD" not in sc.running
+    for dt, p, v in ((60, 3.06, 1_012_000), (120, 3.12, 1_024_000)):
+        t[0] = 10_000.0 + dt
+        px.update(p=p, v=v)
+        sc.full_at = 0                              # force a re-quote each step
+        snap = sc.tick()
+    assert sc.running["ABCD"]["kind"] == "spike"
+    row = next(r for r in snap["rows"] if r["symbol"] == "ABCD")
+    assert row["running"]["kind"] == "spike"
+    v = radar.view(users[1], snap)
+    assert v["running"][0]["symbol"] == "ABCD" and v["rows"][0]["symbol"] == "ABCD"
+    runs = [a for a in added if a[0].startswith("⚡ ABCD")]
+    assert len(runs) == 1 and "+4.0% in 2 min on 12x normal volume" in runs[0][1]
+    t[0] += 5
+    sc.full_at = 0
+    sc.tick()
+    assert len([a for a in added if a[0].startswith("⚡ ABCD")]) == 1      # no repeat within 15 minutes
+    t[0] += radar.RUN["keep"] + 1
+    sc.full_at = 0
+    px.update(p=3.12, v=1_024_000)                  # flat since: the flag expires
+    sc.tick()
+    assert "ABCD" not in sc.running
+
+
+def test_halted_on_the_way_up_counts_as_running(monkeypatch):
+    _open(monkeypatch)
+    sc = _scanner(lambda: 5000.0, {"EFGH": quote(7.0, 5.0, 4e6, 5e5)}, halts="")
+    sc.full_pass()
+    sc.halts = [{"symbol": "EFGH", "active": True, "reason": "LUDP"}]
+    sc.track([])
+    assert sc.running["EFGH"]["kind"] == "halt_up" and sc.running["EFGH"]["pct"] == 40.0
+    sc.halts = [{"symbol": "EFGH", "active": True, "reason": "T1"}]      # news halt: not a momentum signal
+    sc.running.clear(); sc.track([])
+    assert "EFGH" not in sc.running
+
+
+def test_radar_page_has_the_running_lane(db):
+    import web_app
+    c = web_app.app.test_client()
+    with c.session_transaction() as s:
+        s["user_id"] = 1
+    page = c.get("/radar").get_data(as_text=True)
+    assert 'id="rd-run"' in page and "Running now" in page and 'id="rd-run-list"' in page

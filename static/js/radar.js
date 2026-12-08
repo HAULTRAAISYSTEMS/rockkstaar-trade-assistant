@@ -8,6 +8,7 @@
   var PILLARS = ['price', 'gain', 'rvol', 'float', 'catalyst'];
   var NAMES = {price: 'Price', gain: 'Gain', rvol: 'Relative volume', float: 'Float', catalyst: 'Catalyst'};
   var WORD = {pass: 'pass', fail: 'fail', nodata: 'no data'};
+  var RUNWORD = {spike: 'RUNNING', hod: 'NEW HIGH', halt_up: 'HALT UP'};
 
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -49,6 +50,7 @@
     a.title = 'Open ' + r.symbol + ' on the chart';
     sym.appendChild(a);
     if (r.halted) sym.appendChild(el('span', 'rd-tag rd-tag--halt', 'HALTED'));
+    else if (r.running) sym.appendChild(el('span', 'rd-tag rd-tag--run', '⚡ ' + RUNWORD[r.running.kind]));
     if (r.name) sym.title = r.name;
     tr.appendChild(sym);
     var prev = last[r.symbol];
@@ -93,6 +95,35 @@
     return tr;
   }
 
+  function renderRunning(list, now) {
+    var ul = $('rd-run-list');
+    if (!ul) return;
+    ul.textContent = '';
+    $('rd-run').classList.toggle('is-hot', list.length > 0);
+    if (!list.length) { ul.appendChild(el('li', 'rd-run-empty', 'Nothing running right now.')); return; }
+    list.forEach(function (x) {
+      var li = el('li', 'rd-run-item is-' + x.kind);
+      var b = el('button', 'rd-run-btn');
+      b.type = 'button';
+      b.appendChild(el('b', 'rd-run-sym', x.symbol));
+      b.appendChild(el('span', 'rd-run-kind', RUNWORD[x.kind] || 'RUNNING'));
+      b.appendChild(el('span', 'rd-run-px', money(x.price)));
+      if (x.kind === 'halt_up') {
+        b.appendChild(el('span', 'rd-run-move up', pct(x.pct) + ' today'));
+      } else {
+        b.appendChild(el('span', 'rd-run-move up', pct(x.pct) + ' in ' + Math.max(1, Math.round(x.minutes)) + 'm'));
+        b.appendChild(el('span', 'rd-run-vol', Math.round(x.vol_x) + 'x vol'));
+      }
+      b.appendChild(el('small', 'rd-run-age', age(now / 1000 - x.since) + ' ago'));
+      b.setAttribute('aria-label', x.symbol + ' ' + (RUNWORD[x.kind] || 'running') + ', ' + pct(x.pct) + '. Open panel.');
+      b.addEventListener('click', function () {
+        if (window.RadarPanel) window.RadarPanel.open(x.symbol); else location.href = chartUrl(x.symbol);
+      });
+      li.appendChild(b);
+      ul.appendChild(li);
+    });
+  }
+
   function render(d) {
     var now = Date.now();
     var s = d.session || {};
@@ -120,6 +151,7 @@
     var next = {};
     rows.forEach(function (r) { next[r.symbol] = r; });
     last = next;
+    renderRunning(d.running || [], now);
     var hl = $('rd-halts');
     hl.textContent = '';
     var halts = d.halts || [];

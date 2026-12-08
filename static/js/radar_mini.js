@@ -5,6 +5,7 @@
   var PILLARS = ['price', 'gain', 'rvol', 'float', 'catalyst'];
   var firstSeen = {};          // symbol -> ms first seen this session
   var matched = {};            // symbols already chimed for
+  var ran = {};                // runs already chimed for
   var booted = false;
   var NEW_MS = 2 * 60 * 1000;
   var soundOn = true;
@@ -63,6 +64,7 @@
     li.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); chart(r.symbol); } });
     var sym = el('b', 'rdm-sym', r.symbol);
     if (r.halted) sym.appendChild(el('span', 'rd-tag rd-tag--halt', 'HALT'));
+    else if (r.running) sym.appendChild(el('span', 'rd-tag rd-tag--run', '⚡'));
     else if (now - firstSeen[r.symbol] < NEW_MS) sym.appendChild(el('span', 'rd-tag rdm-new', 'NEW'));
     li.appendChild(sym);
     li.appendChild(el('span', 'rdm-px', '$' + Number(r.price).toFixed(r.price < 1 ? 4 : 2)));
@@ -90,6 +92,12 @@
         if (booted) fresh += 1;
       }
     });
+    // A new runner chimes too (once per run; a fresh run after it cools chimes again).
+    (d.running || []).forEach(function (x) {
+      var k = x.symbol + '|' + x.since;
+      if (!ran[k]) { ran[k] = true; if (booted) fresh += 1; }
+    });
+    rows.sort(function (a, b) { return (b.running ? 1 : 0) - (a.running ? 1 : 0); });
     if (fresh && f.level !== 'red') {
       chime();
       document.body.classList.remove('rdm-flash'); void document.body.offsetWidth; document.body.classList.add('rdm-flash');
