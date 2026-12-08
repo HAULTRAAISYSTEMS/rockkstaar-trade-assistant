@@ -318,7 +318,9 @@ def score(row: dict, crit: dict, halted: set[str] | None = None) -> dict:
     f = row.get("float_shares")
     pills["float"] = "nodata" if not f else ("pass" if f / 1e6 < c["float_max_m"] else "fail")
     cat = row.get("catalyst")
-    if cat is None:
+    if cat and cat.get("roundup_only"):
+        pills["catalyst"] = "fail"
+    elif cat is None:
         pills["catalyst"] = "nodata" if row.get("catalyst_checked") is None else "fail"
     else:
         ts = _parse(cat.get("published_at"))
@@ -353,6 +355,24 @@ def _parse(ts) -> datetime | None:
 
 # ── catalysts ───────────────────────────────────────────────────────────────
 
+# Mover lists name a stock because it moved; they are not a reason it moved.
+# "Top US Stock Movers in Today's Session: Gainers and Losers" counted as
+# JLHL's catalyst on Dec 7, 2026. Such a headline never passes pillar 5.
+_ROUNDUP = re.compile(
+    r"\b(top|biggest|notable)\b.{0,40}\b(movers?|gainers|losers)\b"
+    r"|\bgainers and losers\b|\bmarket movers\b|\bstocks? (moving|to watch|making (the )?(biggest )?moves)\b"
+    r"|\b(pre-?market|mid-?day|after-?hours|post-?market) (market )?(movers|gainers|losers|stocks)\b"
+    r"|\b(movers|gainers|losers)\b.{0,20}\b(session|today|this week|on (mon|tues|wednes|thurs|fri)day)\b",
+    re.I)
+ROUNDUP_MAX_TICKERS = 4
+
+
+def is_roundup(story: dict) -> bool:
+    """True for mover lists and multi-stock roundups."""
+    if _ROUNDUP.search(str(story.get("headline") or "")):
+        return True
+    return len({str(t).upper() for t in (story.get("tickers") or [])}) > ROUNDUP_MAX_TICKERS
+
 def catalyst_for(sym: str, *, news_for=None, now: datetime | None = None, hours: int = 72) -> dict | None:
     """Newest ticker-tagged headline in the last `hours`, or None. Cached 5 min."""
     hit = _news_cache.get(sym)
@@ -363,6 +383,7 @@ def catalyst_for(sym: str, *, news_for=None, now: datetime | None = None, hours:
         news_for = lambda t: intel_engine.fetch_ticker_news(t, limit=6)
     now = now or datetime.now(timezone.utc)
     best = None
+    roundups = 0
     try:
         for s in news_for(sym) or []:
             tags = {str(x).upper() for x in (s.get("tickers") or [])} | {str(s.get("ticker") or "").upper()}
@@ -371,12 +392,18 @@ def catalyst_for(sym: str, *, news_for=None, now: datetime | None = None, hours:
             ts = _parse(s.get("published_at"))
             if not ts or now - ts > timedelta(hours=hours) or ts - now > timedelta(minutes=10):
                 continue
+            if is_roundup(s):
+                roundups += 1
+                continue
             if best is None or ts > _parse(best["published_at"]):
                 best = {"headline": str(s.get("headline") or "")[:200], "source": s.get("source") or "",
                         "url": s.get("url") or "", "published_at": ts.isoformat()}
     except Exception as exc:
         logger.debug("radar news %s: %s", sym, exc)
         return None          # not cached: try again next pass
+    if best is None and roundups:
+        # Say why there is no catalyst: it only showed up in mover lists.
+        best = {"roundup_only": True, "count": roundups}
     _news_cache[sym] = (time.time(), best)
     return best
 

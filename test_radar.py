@@ -244,3 +244,46 @@ def test_routes(monkeypatch, db):
     assert r.status_code == 200 and r.get_json()["criteria"]["gain_min"] == 50
     assert c.get("/api/radar/scan").get_json()["matches"] == 0
     assert c.post("/api/radar/settings", json={"reset": True}).get_json()["criteria"]["gain_min"] == 10
+
+
+def test_mover_lists_are_not_catalysts():
+    """Dec 7 2026: 'Top US Stock Movers in Today's Session: Gainers and Losers'
+    counted as JLHL's catalyst."""
+    for h in ("Top US Stock Movers in Today's Session: Gainers and Losers",
+              "After-Hours Market Movers: USNA and FTHM Lead Postmarket Gainers and Losers",
+              "Top Stock Movers: U.S. Session on Dec. 7, 2026",
+              "12 Health Care Stocks Moving In Monday's After-Hours Session"):
+        assert radar.is_roundup({"headline": h}), h
+    for h in ("USANA Health Sciences Expects $180 Million in Proceeds from Sale of Built Brands Stake",
+              "Jlhl surges after FDA approval", "Abcd prices $20M registered direct offering"):
+        assert not radar.is_roundup({"headline": h}), h
+    assert radar.is_roundup({"headline": "Five names to own", "tickers": ["A", "B", "C", "D", "E"]})
+    now = datetime.now(timezone.utc)
+    lists_only = [{"headline": "Top US Stock Movers in Today's Session: Gainers and Losers", "ticker": "JLHL",
+                   "published_at": (now - timedelta(hours=4)).isoformat()}]
+    c = radar.catalyst_for("JLHL", news_for=lambda t: lists_only)
+    assert c == {"roundup_only": True, "count": 1}
+    s = radar.score(_row(symbol="JLHL", catalyst=c, catalyst_checked=1), radar.clean_criteria({}))
+    assert s["pillars"]["catalyst"] == "fail" and not s["full_match"]
+    radar._news_cache.clear()
+    mixed = lists_only + [{"headline": "Jlhl wins contract", "ticker": "JLHL", "published_at": (now - timedelta(hours=1)).isoformat()}]
+    assert radar.catalyst_for("JLHL", news_for=lambda t: mixed)["headline"] == "Jlhl wins contract"
+
+
+def test_rows_open_the_chart_and_the_mini_radar_pops_out(monkeypatch, db):
+    import web_app
+    js = open("static/js/radar.js", encoding="utf-8").read()
+    assert "'/terminal?ticker=' + encodeURIComponent(sym)" in js and "'/stock/' +" not in js
+    assert "documentPictureInPicture" in js and "/radar/mini" in js
+    mini_js = open("static/js/radar_mini.js", encoding="utf-8").read()
+    assert "window.open(url, 'tradestaar-main')" in mini_js
+    c = web_app.app.test_client()
+    with c.session_transaction() as s:
+        s["user_id"] = 1
+    page = c.get("/radar").get_data(as_text=True)
+    assert 'id="rd-popout"' in page and "tap for chart" in page
+    mini = c.get("/radar/mini?pip=1")
+    assert mini.status_code == 200
+    html = mini.get_data(as_text=True)
+    assert 'id="radar-mini"' in html and 'data-pip="1"' in html and "js/radar_mini.js" in html
+    assert "elite-navbar" not in html          # no app chrome in the floating window

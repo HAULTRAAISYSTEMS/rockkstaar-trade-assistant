@@ -15,6 +15,8 @@
     if (text !== undefined && text !== null) n.textContent = text;
     return n;
   }
+  function chartUrl(sym) { return '/terminal?ticker=' + encodeURIComponent(sym); }
+  window.RadarChartUrl = chartUrl;
   function money(v) { return v === null || v === undefined ? '—' : '$' + Number(v).toFixed(v < 1 ? 4 : 2); }
   function pct(v) { return v === null || v === undefined ? '—' : (v > 0 ? '+' : '') + Number(v).toFixed(1) + '%'; }
   function age(sec) {
@@ -30,10 +32,17 @@
   function row(r, now) {
     var tr = el('tr', 'rd-row' + (r.full_match ? ' is-match' : '') + (r.halted ? ' is-halted' : '') + (r.symbol === focus ? ' is-focus' : ''));
     tr.dataset.sym = r.symbol;
+    tr.addEventListener('click', function (e) {
+      if (e.target.closest('a')) return;            // headline links keep their own target
+      location.href = chartUrl(r.symbol);
+    });
     var sym = el('th', 'rd-sym');
     sym.scope = 'row';
+    // The Terminal chart opens any ticker; /stock/<sym> only knows stocks with
+    // saved data and redirected unknown small caps to the Setups board.
     var a = el('a', null, r.symbol);
-    a.href = '/stock/' + encodeURIComponent(r.symbol);
+    a.href = chartUrl(r.symbol);
+    a.title = 'Open ' + r.symbol + ' on the chart';
     sym.appendChild(a);
     if (r.halted) sym.appendChild(el('span', 'rd-tag rd-tag--halt', 'HALTED'));
     if (r.name) sym.title = r.name;
@@ -48,7 +57,9 @@
     tr.appendChild(rv);
     tr.appendChild(el('td', 'rd-num rd-muted', r.float_shares ? shares(r.float_shares) : 'no data'));
     var cat = el('td', 'rd-cat');
-    if (r.catalyst && r.catalyst.headline) {
+    if (r.catalyst && r.catalyst.roundup_only) {
+      cat.appendChild(el('span', 'rd-muted', 'only in mover lists — no company news'));
+    } else if (r.catalyst && r.catalyst.headline) {
       var link = el('a', null, r.catalyst.headline);
       if (r.catalyst.url) { link.href = r.catalyst.url; link.target = '_blank'; link.rel = 'noopener'; }
       cat.appendChild(link);
@@ -157,6 +168,29 @@
     });
   });
   $('rd-only').addEventListener('change', poll);
+
+  // Pop out: a mini Radar that floats over other apps. Chrome and Edge on a
+  // computer support an always-on-top window (Document Picture-in-Picture);
+  // elsewhere it opens as a small separate window.
+  var pop = $('rd-popout');
+  if (pop) pop.addEventListener('click', function () {
+    var url = '/radar/mini';
+    if ('documentPictureInPicture' in window) {
+      window.documentPictureInPicture.requestWindow({width: 380, height: 560}).then(function (w) {
+        var d = w.document;
+        d.title = 'Radar';
+        var css = d.createElement('style');
+        css.textContent = 'html,body{margin:0;height:100%;background:#050a14}iframe{border:0;width:100%;height:100%}';
+        d.head.appendChild(css);
+        var f = d.createElement('iframe');
+        f.src = url + '?pip=1';
+        f.title = 'Radar mini scanner';
+        d.body.appendChild(f);
+      }).catch(function () { window.open(url, 'tsradar', 'popup,width=400,height=640'); });
+    } else {
+      window.open(url, 'tsradar', 'popup,width=400,height=640');
+    }
+  });
 
   poll();
   setInterval(function () { if (!document.hidden) poll(); }, 3000);

@@ -13591,6 +13591,14 @@ def radar_page():
                            pillar_labels=radar.PILLAR_LABELS, focus=(request.args.get("focus") or "").upper()[:6])
 
 
+@app.route("/radar/mini")
+def radar_mini():
+    """The pop-out Radar: a compact list that floats over other apps."""
+    import radar
+    return render_template("radar_mini.html", criteria=radar.get_criteria(current_user_id()),
+                           pip=request.args.get("pip") == "1")
+
+
 @app.route("/api/radar/scan")
 def api_radar_scan():
     import radar
