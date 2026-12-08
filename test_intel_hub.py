@@ -381,6 +381,7 @@ def test_background_builds_run_one_at_a_time(monkeypatch):
     import time
     live, peak, done = [0], [0], []
     lock = threading.Lock()
+    monkeypatch.setattr(hub, "BUILD_PAUSE_S", 0.0)
 
     def fake(t, refresh=False, **kw):
         with lock:
