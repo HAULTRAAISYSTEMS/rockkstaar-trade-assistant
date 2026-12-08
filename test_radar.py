@@ -366,3 +366,59 @@ def test_panel_works_on_a_phone(db):
     assert "(hover:none) and (pointer:coarse)" in css
     js = open("static/js/radar_panel.js", encoding="utf-8").read()
     assert "https://www.webull.com/quote/" in js and "'NYSE American': 'amex'" in js
+
+
+def _open(monkeypatch):
+    import exchange_schedule
+    monkeypatch.setattr(exchange_schedule, "session_status", lambda now=None: {"session": "premarket", "label": "PREMARKET"})
+    monkeypatch.setattr(radar, "session_fraction", lambda now: 30 / 390)
+
+
+def test_movers_are_requoted_in_the_middle_of_a_whole_market_pass(monkeypatch):
+    """Dec 8 2026: 'movers 57s old' — the whole-market pass (~28 calls) used to
+    block the 10-second mover refresh until it finished."""
+    _open(monkeypatch)
+    t = [1000.0]
+    syms = [f"S{i:04d}" for i in range(1500)]          # 8 batches of 200
+    calls = []
+
+    def quotes(batch):
+        calls.append(list(batch))
+        return {s: quote(5.5, 5.0, 3e6, 5e5) if s == "S0001" else quote(3.0, 3.0, 1e5, 1e6) for s in batch}
+    sc = radar.Scanner(quotes=quotes, universe=lambda: [{"symbol": s, "name": s, "exchange": "NASDAQ"} for s in syms],
+                       news_for=lambda s: [], halts_fetch=lambda: "", clock=lambda: t[0], push=lambda *a: None)
+    sc.alert = lambda snap, users=None: 0
+    sc.tick()                                            # first piece: 6 batches
+    assert len(calls) == 6 and sc.cursor == 1200 and sc.full_at == 0.0
+    t[0] += 10
+    sc.tick()                                            # movers first, then the rest of the pass
+    assert calls[6] == ["S0001"] and len(calls) == 9     # 1 mover call + the last 2 batches
+    assert sc.cursor == 0 and sc.full_at == t[0] and sc.hot_at == t[0]
+
+
+def test_news_is_not_rechecked_every_pass_and_runs_off_the_quote_path(monkeypatch):
+    _open(monkeypatch)
+    t = [1000.0]
+    looked = []
+
+    def news(s):
+        looked.append(s)
+        time.sleep(0.4)
+        return []
+    sc = _scanner(lambda: t[0], {"EFGH": quote(7.0, 5.0, 4e6, 5e5)}, news)
+    sc.full_pass()
+    radar._news_cache.clear()
+    assert sc.check_news() == 1 and sc.check_news() == 0          # within NEWS_TTL: skipped
+    t[0] += radar.NEWS_TTL
+    radar._news_cache.clear()
+    assert sc.check_news() == 1 and looked == ["EFGH", "EFGH"]
+    t[0] += radar.NEWS_TTL
+    radar._news_cache.clear()
+    sc.news_async = True
+    sc.alert = lambda snap, users=None: 0
+    t[0] += radar.FULL_EVERY
+    start = time.time()
+    assert sc.tick() is not None
+    assert time.time() - start < 0.3                   # the slow lookup didn't hold up the quotes
+    sc._news_thread.join(2)
+    assert len(looked) == 3
