@@ -246,3 +246,11 @@ def test_push_without_a_second_inbox_record(monkeypatch):
     assert recorded == []
     browser_push.send_to_user(1, {"title": "t"}, conn=_C())
     assert len(recorded) == 1
+
+
+def test_strip_items_keep_their_width():
+    """Dec 7 2026: a site-wide max-width squeezed the crawl to the strip's width,
+    so long headlines overlapped the next story."""
+    css = open("static/css/breaking.css", encoding="utf-8").read()
+    assert ".ra-strip .ra-strip-track{display:flex;flex-wrap:nowrap;gap:2.2rem;width:max-content;max-width:none;min-width:max-content}" in css
+    assert ".ra-strip .ra-item{flex:none;max-width:none;}" in css

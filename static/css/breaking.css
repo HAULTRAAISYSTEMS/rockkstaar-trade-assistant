@@ -11,10 +11,13 @@
 @keyframes ra-glow{50%{box-shadow:0 0 0 3px rgba(255,80,80,.35),0 6px 28px rgba(220,30,40,.6)}}
 @keyframes ra-blink{to{visibility:hidden}}
 .ra-strip-view{flex:1;min-width:0;overflow:hidden;mask-image:linear-gradient(90deg,transparent,#000 2%,#000 96%,transparent)}
-.ra-strip-track{display:flex;gap:2.2rem;width:max-content}
+/* Site-wide max-width rules squeezed the track to the strip's width, so long
+   headlines spilled over the next story. Size the track and items to their text. */
+.ra-strip .ra-strip-track{display:flex;flex-wrap:nowrap;gap:2.2rem;width:max-content;max-width:none;min-width:max-content}
 .ra-strip-track.is-moving{animation:ra-crawl 55s linear infinite}
 .ra-strip:hover .ra-strip-track,.ra-strip:focus-within .ra-strip-track{animation-play-state:paused}
 @keyframes ra-crawl{to{transform:translateX(-50%)}}
+.ra-strip .ra-item{flex:none;max-width:none;}
 .ra-item{display:inline-flex;align-items:center;gap:.55rem;color:#fff;text-decoration:none;white-space:nowrap;font-size:.92rem;padding:.15rem .2rem;border-radius:6px}
 .ra-item:hover .ra-hl,.ra-item:focus-visible .ra-hl{text-decoration:underline}
 .ra-item:focus-visible{outline:2px solid #fff;outline-offset:2px}
