@@ -151,3 +151,10 @@
 .rp-dil li.is-watch{border-left:3px solid var(--rd-amber)}
 .rp-dil a{font-family:"IBM Plex Mono",monospace;font-weight:700;color:var(--rd-ink)}
 @media (max-width:640px){.rp{width:100vw;padding:.6rem}.rp-chart{height:220px}}
+.rp-wb{border-color:#ff8a3d;color:#ffb27a;font-size:.8rem}
+.rp-wb:hover,.rp-wb:focus-visible{background:#ff8a3d;color:#1a0a00}
+.rp-wb-auto{font-size:.78rem!important}
+.rp-actions{flex-wrap:wrap}
+.rp-wb-note{margin:-.2rem 0 .6rem;font-size:.8rem;color:var(--rd-up)}
+.rp-wb-note.is-bad{color:var(--rd-amber)}
+.rp-wb-note a{color:var(--rd-cyan)}

@@ -142,6 +142,28 @@
       .catch(function () {});
   }
 
+  // ── Webull (Tradestaar Link on the trader's Mac) ────────────────────────
+  var wbNote = $('rp-webull-note'), wbTimer = null, wbSent = '';
+  function wbSay(text, bad) {
+    if (!wbNote) return;
+    wbNote.hidden = false;
+    wbNote.textContent = '';
+    wbNote.className = 'rp-wb-note' + (bad ? ' is-bad' : '');
+    wbNote.appendChild(document.createTextNode(text + ' '));
+    if (bad) { var a = el('a', null, 'Set up Webull link'); a.href = '/radar/webull'; wbNote.appendChild(a); }
+    clearTimeout(wbTimer);
+    if (!bad) wbTimer = setTimeout(function () { wbNote.hidden = true; }, 2500);
+  }
+  function toWebull(s) {
+    if (!window.WebullLink || !s) return;
+    wbSent = s;
+    wbSay('Sending ' + s + ' to Webull…');
+    window.WebullLink.send(s).then(function (r) {
+      if (wbSent !== s) return;
+      if (r.ok) wbSay(s + ' is up in Webull.'); else wbSay(r.message || 'Couldn\u2019t reach Webull.', true);
+    });
+  }
+
   // ── open / close / step ────────────────────────────────────────────────
   function mark() {
     document.querySelectorAll('.rd-row').forEach(function (tr) { tr.classList.toggle('is-selected', tr.dataset.sym === sym); });
@@ -164,6 +186,7 @@
       loadDetail(s);
       loadChart(s, true);
       if (window.dpSetSymbol) window.dpSetSymbol(s);
+      if (window.WebullLink && window.WebullLink.auto()) toWebull(s);
     }
     clearInterval(chartTimer);
     chartTimer = setInterval(function () { if (!document.hidden && sym) loadChart(sym, false); }, 20000);
@@ -194,13 +217,25 @@
   }
 
   $('rp-close').addEventListener('click', close);
+  if ($('rp-webull')) $('rp-webull').addEventListener('click', function () { toWebull(sym); });
+  var wbAuto = $('rp-webull-auto');
+  if (wbAuto && window.WebullLink) {
+    wbAuto.checked = window.WebullLink.auto();
+    wbAuto.addEventListener('change', function () {
+      window.WebullLink.setAuto(wbAuto.checked);
+      if (wbAuto.checked && sym) toWebull(sym);
+    });
+  }
   document.addEventListener('keydown', function (e) {
     if (panel.hidden) return;
     var tag = (e.target.tagName || '').toLowerCase();
-    if (tag === 'input' || tag === 'select' || tag === 'textarea') return;
+    var typing = tag === 'select' || tag === 'textarea' ||
+      (tag === 'input' && !/^(checkbox|radio|button|submit)$/.test(e.target.type || ''));
+    if (typing) return;
     if (e.key === 'Escape') { e.preventDefault(); close(); }
     else if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); step(1); }
     else if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); step(-1); }
+    else if ((e.key === 'w' || e.key === 'W') && !e.metaKey && !e.ctrlKey && !e.altKey) { e.preventDefault(); toWebull(sym); }
   });
   // Live last price from the Schwab streamer (depth panel) updates the header.
   document.addEventListener('dp:quote', function (e) {

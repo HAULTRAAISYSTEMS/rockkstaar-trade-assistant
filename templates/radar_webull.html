@@ -1,0 +1,74 @@
+{% extends "hx_base.html" %}
+{% block title %}Webull link — Radar — Tradestaar Elite{% endblock %}
+{% block hx_content %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/radar.css') }}">
+<main class="rd wl" id="webull-link">
+  <header class="rd-head">
+    <div class="rd-title">
+    <span class="rd-badge">RADAR · WEBULL LINK</span>
+    <h1>Click a stock here, see it in Webull</h1>
+    <p class="rd-sub">A small helper on your Mac puts the ticker you pick in Radar into Webull Desktop's symbol search, so Webull's chart, Level 2 and ladder switch to it. It never places, changes or cancels orders and never reads your account.</p>
+    </div>
+    <a class="rd-btn" href="{{ url_for('radar_page') }}">← Back to Radar</a>
+  </header>
+
+  <section class="wl-card" aria-labelledby="wl-status-h">
+    <h2 id="wl-status-h">Status</h2>
+    <p class="wl-status" id="wl-status" data-state="checking" role="status">Checking this computer…</p>
+    <div class="wl-actions">
+      <button type="button" class="rd-btn" id="wl-calibrate">Point at Webull's search box</button>
+      <button type="button" class="rd-btn" id="wl-test">Test with SPY</button>
+      <label class="rd-check"><input type="checkbox" id="wl-auto"> Send every stock I open in Radar to Webull</label>
+    </div>
+    <p class="wl-note" id="wl-note" aria-live="polite"></p>
+  </section>
+
+  <section class="wl-card" aria-labelledby="wl-steps-h">
+    <h2 id="wl-steps-h">Set up (Mac, about 2 minutes)</h2>
+    <ol class="wl-steps">
+      <li><a class="rd-btn" href="{{ url_for('radar_webull_download') }}" download>Download Tradestaar Link</a> and open the zip.</li>
+      <li>Double-click <b>install.command</b>. The first time, macOS may block it: right-click it → <b>Open</b> → <b>Open</b>.</li>
+      <li>Allow it to click and type: <b>System Settings → Privacy &amp; Security → Accessibility → +</b>, press <b>Cmd+Shift+G</b>, paste the python3 path the installer printed, then <b>Add</b>. <span class="rd-muted" id="wl-python"></span></li>
+      <li>Open Webull Desktop. Click <b>Point at Webull's search box</b> above, then within 4 seconds rest your mouse on Webull's symbol search box (the box at the top that says “Search…”) and keep it still.</li>
+      <li>Click <b>Test with SPY</b>. Webull should switch to SPY and you'll come back here.</li>
+    </ol>
+    <p class="rd-muted">Use Chrome. The first time, Chrome may ask to let this site reach devices on your local network: choose Allow (the helper only listens on this Mac). If you move Webull's search box to a different spot in its window, run step 4 again. To remove it, double-click <b>uninstall.command</b>.</p>
+  </section>
+</main>
+<style>
+.wl{max-width:900px}
+.wl-card{border:1px solid var(--rd-line);border-radius:16px;background:var(--rd-panel);padding:1rem 1.2rem;margin-bottom:1rem}
+.wl-card h2{font:700 .9rem Rajdhani,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:var(--rd-cyan);margin:0 0 .6rem}
+.wl-status{font:600 1rem "IBM Plex Mono",monospace;margin:.2rem 0 .8rem}
+.wl-status[data-state=ok]{color:var(--rd-up)}.wl-status[data-state=warn]{color:var(--rd-amber)}.wl-status[data-state=off]{color:var(--rd-down)}
+.wl-actions{display:flex;flex-wrap:wrap;gap:.6rem;align-items:center}
+.wl-note{min-height:1.2em;margin:.7rem 0 0;color:var(--rd-ink)}
+.wl-steps{line-height:1.7;padding-left:1.2rem}.wl-steps li{margin-bottom:.5rem}
+</style>
+<script src="{{ url_for('static', filename='js/webull_link.js') }}" defer></script>
+<script defer>
+document.addEventListener('DOMContentLoaded', function () {
+  var L = window.WebullLink, st = document.getElementById('wl-status'), note = document.getElementById('wl-note');
+  var auto = document.getElementById('wl-auto');
+  auto.checked = L.auto();
+  auto.addEventListener('change', function () { L.setAuto(auto.checked); });
+  function refresh() {
+    L.status().then(function (s) {
+      if (!s.ok) { st.dataset.state = 'off'; st.textContent = 'Not connected: install Tradestaar Link below.'; return; }
+      document.getElementById('wl-python').textContent = s.python ? 'Path: ' + s.python : '';
+      st.dataset.state = s.calibrated ? 'ok' : 'warn';
+      st.textContent = s.calibrated ? 'Connected · ready to send to ' + s.app : 'Connected · step 4 left: point at Webull’s search box';
+    });
+  }
+  document.getElementById('wl-calibrate').addEventListener('click', function () {
+    note.textContent = 'Move your mouse onto Webull’s search box now and hold still…';
+    L.calibrate(4).then(function (r) { note.textContent = r.ok ? 'Saved. Now try Test with SPY.' : (r.message || 'Setup failed.'); refresh(); });
+  });
+  document.getElementById('wl-test').addEventListener('click', function () {
+    note.textContent = 'Sending SPY to Webull…';
+    L.send('SPY').then(function (r) { note.textContent = r.ok ? 'Sent SPY. Did Webull switch to it?' : (r.message || 'Send failed.'); });
+  });
+  refresh();
+});
+</script>
+{% endblock %}

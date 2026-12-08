@@ -13599,6 +13599,43 @@ def radar_mini():
                            pip=request.args.get("pip") == "1")
 
 
+@app.route("/radar/webull")
+def radar_webull():
+    """Setup page for Tradestaar Link (puts Radar's ticker into Webull Desktop)."""
+    return render_template("radar_webull.html")
+
+
+def _site_origin() -> str:
+    proto = (request.headers.get("X-Forwarded-Proto") or request.scheme or "https").split(",")[0].strip()
+    return f"{proto}://{request.host}"
+
+
+@app.route("/radar/webull/tradestaar-link.zip")
+def radar_webull_download():
+    """The Mac helper, with this site's address baked into its allow-list."""
+    import io
+    import zipfile
+    origin = _site_origin()
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), "tools", "webull_link")
+    cfg = {"origins": [origin], "app": "Webull Desktop", "offset": None, "return_focus": True,
+           "setup_url": origin + url_for("radar_webull")}
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for name in ("tradestaar_link.py", "install.command", "uninstall.command", "README.txt"):
+            info = zipfile.ZipInfo("Tradestaar Link/" + name, date_time=(2026, 12, 7, 0, 0, 0))
+            info.external_attr = (0o100755 if name.endswith(".command") else 0o100644) << 16
+            info.compress_type = zipfile.ZIP_DEFLATED
+            with open(os.path.join(folder, name), "rb") as fh:
+                z.writestr(info, fh.read())
+        info = zipfile.ZipInfo("Tradestaar Link/config.json", date_time=(2026, 12, 7, 0, 0, 0))
+        info.external_attr = 0o100644 << 16
+        z.writestr(info, _json.dumps(cfg, indent=2))
+    resp = Response(buf.getvalue(), mimetype="application/zip")
+    resp.headers["Content-Disposition"] = "attachment; filename=tradestaar-link.zip"
+    resp.headers["Cache-Control"] = "no-store"
+    return resp
+
+
 @app.route("/api/radar/scan")
 def api_radar_scan():
     import radar

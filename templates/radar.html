@@ -16,6 +16,7 @@
       <span class="rd-chip" id="rd-source">Schwab quotes (polled)</span>
       <span class="rd-chip" id="rd-count">— stocks</span>
       <span class="rd-chip rd-chip--hot" id="rd-matches">0 full matches</span>
+      <a class="rd-btn rd-btn--pop" href="{{ url_for('radar_webull') }}" title="Click a stock here and see it in Webull Desktop">↗ Webull link</a>
       <button type="button" class="rd-btn rd-btn--pop" id="rd-popout" title="Float a mini Radar over your other apps">⧉ Pop out</button>
     </div>
   </header>
@@ -78,8 +79,11 @@
     </header>
     <div class="rp-actions">
       <a class="rd-btn" id="rp-terminal" href="#">Open full Terminal ↗</a>
-      <span class="rp-keys" aria-hidden="true">↑ ↓ next stock · Esc close</span>
+      <button type="button" class="rd-btn rp-wb" id="rp-webull" title="Show this stock in Webull Desktop (W)">→ Webull</button>
+      <label class="rd-check rp-wb-auto" title="Every stock you open here also opens in Webull"><input type="checkbox" id="rp-webull-auto"> Auto</label>
+      <span class="rp-keys" aria-hidden="true">↑ ↓ next · W Webull · Esc close</span>
     </div>
+    <p class="rp-wb-note" id="rp-webull-note" aria-live="polite" hidden></p>
     <div class="rp-badges" id="rp-badges" role="status"></div>
     <section class="rp-chart-wrap" aria-label="1-minute chart">
       <div class="rp-legend"><span>1m · premarket + regular</span><i class="lg-vwap">VWAP</i><i class="lg-e9">EMA 9</i><i class="lg-e20">EMA 20</i><span id="rp-chart-note"></span></div>
@@ -98,5 +102,6 @@
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js" defer></script>
 <script src="{{ url_for('static', filename='js/depth_panel.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/radar.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/webull_link.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/radar_panel.js') }}" defer></script>
 {% endblock %}
