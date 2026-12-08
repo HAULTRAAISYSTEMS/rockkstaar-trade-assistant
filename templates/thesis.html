@@ -71,6 +71,10 @@
     <p class="vz-note">Loading buy targets — M.C.F.F. gates, valuation confidence and your position…</p>
   </section>
 
+  <section class="th-section wa-card dcf-slot" id="dcf-slot" data-ticker="{{ thesis.ticker }}" aria-live="polite">
+    <p class="vz-note">The DCF and its sensitivity heatmap load when you scroll here.</p>
+  </section>
+
   {% if bp and bp.available %}{% include "_buy_price.html" %}{% endif %}
 
   {% set pm = v.map %}
@@ -258,7 +262,7 @@
         {% for r in hm.rows %}{% set w5 = r.windows[1] %}
           <tr>
             <th scope="row">{{ r.label }}</th>
-            <td class="hm-today">{{ r.today_fmt }}</td>
+            <td class="hm-today"><button type="button" class="hm-ins" data-inspect='{{ {"title": r.label ~ " today", "formula": {"pe": "market cap ÷ net income", "pfcf": "market cap ÷ (operating cash flow − capex)", "ev_ebitda": "(market cap + debt − cash) ÷ (operating income + D&A)", "ev_ebit": "(market cap + debt − cash) ÷ operating income", "ev_sales": "(market cap + debt − cash) ÷ revenue", "fcf_yield": "free cash flow ÷ market cap"}[r.key], "inputs": ["today: " ~ r.today_fmt] + (r.windows|selectattr("available")|map(attribute="median_fmt")|map("string")|list), "source": hm.today_basis, "limits": "Relative to its own history, not intrinsic value. Excluded months: " ~ r.excluded ~ ((" — " ~ r.why_excluded) if r.excluded else "")}|tojson }}'>{{ r.today_fmt }}</button></td>
             {% for w in r.windows %}<td>{% if w.available %}{{ w.median_fmt }} <small>({{ w.low_fmt }}–{{ w.high_fmt }})</small>{% else %}<small class="hm-na">not enough history</small>{% endif %}</td>{% endfor %}
             <td>{% if w5.available and w5.rank is not none %}<b class="hm-rank hm-rank--{{ 'cheap' if w5.rank <= 0.4 else 'dear' if w5.rank > 0.6 else 'usual' }}">{{ w5.rank_fmt }}</b> <small>{{ w5.word }}</small>{% else %}—{% endif %}</td>
           </tr>
@@ -434,6 +438,8 @@
 <script id="vz-model" type="application/json">{{ {"ticker": thesis.ticker, "price": thesis.value.model.price, "power": thesis.value.model.power, "shares": thesis.value.model.shares, "growth": thesis.value.model.growth, "sales": thesis.value.model.sales_based, "mos": thesis.value.model.mos, "pe": thesis.value.model.pe, "drift": thesis.value.model.drift, "cash_ps": thesis.value.model.cash_ps, "zone": thesis.value.model.zone, "accum_top": thesis.value.model.accum_top, "load_top": thesis.value.model.load_top, "bull": thesis.value.model.bull, "plan": thesis.value.plan|map(attribute="price")|list}|tojson }}</script>
 <script src="{{ url_for('static', filename='js/thesis.js') }}"></script>
 <script src="{{ url_for('static', filename='js/buy_targets.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/inspect.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/dcf_card.js') }}" defer></script>
 <script>window.__plTicker = {{ thesis.ticker|tojson }};</script>
 <script src="{{ url_for('static', filename='js/pro_lens.js') }}"></script>
 {% endif %}

@@ -2171,9 +2171,20 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         else:
             thesis = {"status": "ok", "detail": f"All {len(checks)} thesis checks hold"
                       + (f" (as of {checks[0].get('period_end')})" if checks[0].get("period_end") else "")}
+        import mcff_history
+        val = (fund or {}).get("valuation") or {}
+        verified = []
+        if (fund or {}).get("shares_outstanding"):
+            verified.append("shares from the SEC cover page")
+        if (fund or {}).get("quarterly", {}).get("net_income"):
+            verified.append("quarterly profit from SEC 10-Q/10-K")
+        facts = {"last_update": mcff_history.latest_filing(fund),
+                 "verification": ("SEC-verified: " + ", ".join(verified)) if verified else "Market data (not SEC-verified)",
+                 "price_source": q.get("source"), "source": (zone or {}).get("basis") or ""}
         return buy_targets.build(
             price=(zone or {}).get("price") or price, fair=(zone or {}).get("accum_top"),
             fair_source=(zone or {}).get("basis") or "", bear=(zone or {}).get("bear"),
+            bull=(zone or {}).get("bull"), facts=facts,
             methods=methods or [], confidence=conf, mcff=m.get("evaluation"), data_issues=issues,
             thesis=thesis, position=_bt_position(user_id, ticker), settings=_bt_settings(user_id))
 

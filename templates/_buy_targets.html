@@ -14,10 +14,35 @@
 
   {% if bt.available %}
   <div class="bt-facts">
-    <div><small>Price</small><b>{{ bt.price_fmt }}</b></div>
-    <div><small>Base-case fair value</small><b>{{ bt.fair_fmt }}</b>{% if bt.fair_source %}<em>{{ bt.fair_source }}</em>{% endif %}</div>
-    <div><small>Margin of safety</small><b class="{{ 'is-pos' if bt.margin_of_safety > 0 else 'is-neg' }}">{{ '%.0f'|format(bt.margin_of_safety * 100) }}%</b><em>{{ bt.upside_fmt }} to fair value</em></div>
-    <div><small>Bear case</small><b>{{ bt.bear_fmt }}</b></div>
+    <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.price|tojson }}'><small>Price</small><b>{{ bt.price_fmt }}</b>{% if bt.facts.price_source %}<em>{{ bt.facts.price_source }}</em>{% endif %}</button>
+    <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.fair|tojson }}'><small>Base-case fair value</small><b>{{ bt.fair_fmt }}</b>{% if bt.fair_source %}<em>{{ bt.fair_source }}</em>{% endif %}</button>
+    <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.mos|tojson }}'><small>Margin of safety</small><b class="{{ 'is-pos' if bt.margin_of_safety > 0 else 'is-neg' }}">{{ '%.0f'|format(bt.margin_of_safety * 100) }}%</b><em>{{ bt.upside_fmt }} to fair value</em></button>
+    <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.entry|tojson }}'><small>Research entry</small><b>{{ bt.entry_fmt }}</b><em>{{ bt.entry_move_fmt }} from here · top of Accumulate</em></button>
+  </div>
+
+  {% if bt.scenarios %}
+  <div class="bt-scen" aria-label="Bear, base and bull values">
+    {% for x in bt.scenarios %}
+    <button type="button" class="bt-scen__item bt-scen--{{ x.key }}" data-inspect='{{ bt.inspect[x.key]|tojson }}'>
+      <small>{{ x.label }} case</small><b>{{ x.value_fmt }}</b><em class="{{ 'is-pos' if x.move > 0 else 'is-neg' }}">{{ x.move_fmt }} {{ 'upside' if x.move > 0 else 'downside' }}</em>
+    </button>
+    {% endfor %}
+  </div>
+  {% endif %}
+
+  <p class="bt-meta">
+    <span>M.C.F.F.: <b>{% if bt.mcff_known %}{{ bt.mcff_pass }} of 4 pass{% else %}not researched{% endif %}</b></span>
+    <span>Last financial update: <b>{{ bt.facts.last_update or 'unknown' }}</b></span>
+    <span>Data: <b>{{ bt.facts.verification }}</b></span>
+  </p>
+
+  {% set L = bt.ladder %}
+  <div class="bt-bar" role="img" aria-label="Price ladder: today {{ bt.price_fmt }} against the zones and the bear, base and bull values">
+    <div class="bt-bar__track">
+      {% for g in L.segments %}<i class="bt-bar__seg bt-bar__seg--{{ g.key }}" style="left:{{ g.left }}%;width:{{ g.width }}%" title="{{ g.label }}"></i>{% endfor %}
+      {% for m in L.marks %}<span class="bt-bar__mark bt-bar__mark--{{ m.key }}{{ " is-end" if m.at > 80 else (" is-start" if m.at < 20 else "") }}" style="left:{{ m.at }}%"><b>{{ m.label }}</b></span>{% endfor %}
+    </div>
+    <div class="bt-bar__ends"><span>{{ L.lo_fmt }}</span><span>{{ L.hi_fmt }}</span></div>
   </div>
 
   <ol class="bt-ladder{% if bt.research_only %} is-research{% endif %}" aria-label="Research price zones for {{ ticker }}">
@@ -49,6 +74,11 @@
     </ul>
     <p class="vz-note">All seven must pass, plus a price under {{ '%.0f'|format(bt.settings.strong_low * 100) }}% of fair value. A low price on its own never qualifies.</p>
   </details>
+
+  <details class="bt-study">
+    <summary>📖 Study mode · how {{ ticker }} is valued</summary>
+    <ol>{% for l in bt.study %}<li><b>{{ l.title }}</b><p>{{ l.text }}</p></li>{% endfor %}</ol>
+  </details>
   {% endif %}
 
   {% if bt.confidence.reasons %}
@@ -69,5 +99,5 @@
       {% for n in bt.notes %}<p class="vz-note bt-warn">{{ n }}</p>{% endfor %}
     </form>
   </details>
-  <p class="vz-note">Fundamental targets only — chart support and timing are in the buy-price card. Your personal return goal is not used as a discount rate. Not investment advice.</p>
+  <p class="vz-note">Tap any number to see its formula, inputs and source. Fundamental targets only — chart support and timing are in the buy-price card. Your personal return goal is not used as a discount rate. Not investment advice.</p>
 </div>
