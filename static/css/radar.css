@@ -174,3 +174,26 @@
   .rp-x{width:2.6rem;height:2.6rem;font-size:1.1rem}
 }
 @media (max-width:640px){.rp-head{margin:0 -.6rem;padding-left:.6rem;padding-right:.6rem}.rp-name{max-width:150px}}
+
+/* ⚡ Running now lane */
+.rd-run{border:1px solid var(--rd-line);border-radius:16px;background:var(--rd-panel);padding:.7rem 1rem;margin-bottom:1rem}
+.rd-run.is-hot{border-color:#ffb020;box-shadow:0 0 0 1px rgba(255,176,32,.35),0 0 28px rgba(255,176,32,.12)}
+.rd-run-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:.4rem 1rem}
+.rd-run-head h2{font:700 .95rem Rajdhani,sans-serif;letter-spacing:.12em;text-transform:uppercase;color:#ffc048;margin:0}
+.rd-run-rule{font-size:.75rem}
+.rd-run-list{list-style:none;margin:.55rem 0 0;padding:0;display:flex;flex-wrap:wrap;gap:.5rem}
+.rd-run-empty{color:var(--rd-mute);font-size:.85rem}
+.rd-run-btn{display:flex;align-items:center;gap:.55rem;border:1px solid rgba(255,176,32,.55);background:rgba(255,176,32,.08);
+  color:var(--rd-ink);border-radius:12px;padding:.45rem .7rem;font:600 .85rem "IBM Plex Mono",monospace;cursor:pointer}
+.rd-run-btn:hover,.rd-run-btn:focus-visible{background:rgba(255,176,32,.2);outline:2px solid #ffc048;outline-offset:1px}
+.rd-run-item.is-halt_up .rd-run-btn{border-color:var(--rd-down);background:rgba(255,107,122,.12)}
+.rd-run-sym{font-size:1rem;color:#fff}
+.rd-run-kind{font-size:.68rem;letter-spacing:.08em;color:#ffc048}
+.rd-run-move.up{color:var(--rd-up)}
+.rd-run-vol,.rd-run-age{color:var(--rd-mute)}
+.rd-tag--run{background:rgba(255,176,32,.18);color:#ffc048;border:1px solid rgba(255,176,32,.5)}
+@media (prefers-reduced-motion:no-preference){.rd-run.is-hot .rd-run-head h2{animation:rd-run-pulse 1.6s ease-in-out infinite}}
+@keyframes rd-run-pulse{50%{opacity:.55}}
+.rd-run-btn{flex-wrap:wrap;row-gap:.2rem}
+.rd-run-btn>*{white-space:nowrap}
+@media (max-width:640px){.rd-run-item,.rd-run-btn{width:100%}.rd-run-age{margin-left:auto}}

@@ -54,6 +54,20 @@ STREAM_LABEL = "Schwab live stream + polled scan"
 STREAM_MAX = 150                    # movers streamed tick-by-tick (shared Schwab connection)
 STREAM_FRESH = 5                    # seconds: older streamed quotes are ignored
 
+# "Running now": a move caught while it happens, before the day's gain gets big.
+RUN = {
+    "window": 120,          # look back this many seconds
+    "min_span": 45,         # need at least this much history to judge a move
+    "spike_pct": 3.0,       # spike: up this much in the window …
+    "spike_vol_x": 5.0,     # … on this multiple of a normal minute's volume
+    "hod_pct": 1.5,         # new high of day: up this much in the window …
+    "hod_vol_x": 3.0,       # … on this volume multiple
+    "keep": 180,            # a running flag stays this long after the last hit
+    "alert_every": 900,     # one alert per stock per kind per 15 minutes
+    "max_spread": 3.0,      # wider spreads aren't tradable moves
+}
+TRAIL_KEEP = 300            # seconds of price/volume history kept per symbol
+
 FULL_EVERY = 90                     # seconds between whole-market passes
 HOT_EVERY = 10                      # seconds between passes over movers
 HOT_MAX = 200                       # one Schwab call
@@ -343,6 +357,40 @@ def apply_stream(row: dict, q: dict, now: datetime) -> bool:
     return True
 
 
+def detect_running(trail: list[tuple[float, float, int]], row: dict, now: float) -> dict | None:
+    """Is this stock moving right now? `trail` is [(t, price, volume)], oldest first.
+
+    spike: +3% in ~2 minutes on 5x a normal minute's volume.
+    hod:   a new high of day, +1.5% in ~2 minutes on 3x volume.
+    A normal minute is the 10-day average volume / 390 (a regular-session
+    minute), so premarket readings are conservative."""
+    price, avg10 = row.get("price"), row.get("avg10_volume")
+    if not price or not avg10 or not trail:
+        return None
+    if (row.get("spread_pct") or 0) > RUN["max_spread"]:
+        return None
+    base = next((pt for pt in trail if now - pt[0] <= RUN["window"] + 30), None)
+    if not base or now - base[0] < RUN["min_span"] or base[1] <= 0:
+        return None
+    span_min = (now - base[0]) / 60
+    pct = (price / base[1] - 1) * 100
+    vol = row.get("volume") or trail[-1][2] or 0
+    vol_x = (max(vol - base[2], 0) / span_min) / (avg10 / 390)
+    out = {"pct": round(pct, 2), "minutes": round(span_min, 1), "vol_x": round(vol_x, 1), "price": price}
+    if pct >= RUN["spike_pct"] and vol_x >= RUN["spike_vol_x"]:
+        return dict(out, kind="spike")
+    older = [pt[1] for pt in trail if now - pt[0] >= 30]
+    high = row.get("high") or 0
+    if (pct >= RUN["hod_pct"] and vol_x >= RUN["hod_vol_x"] and high and price >= high * 0.999
+            and older and price > max(older)):
+        return dict(out, kind="hod")
+    return None
+
+
+def _loose_price(row: dict) -> bool:
+    return 0.5 <= (row.get("price") or 0) <= 100
+
+
 def _loose(row: dict) -> bool:
     """Wide net for what the snapshot keeps; each viewer's criteria narrow it."""
     p, g = row.get("price") or 0, row.get("gain_pct") or 0
@@ -550,10 +598,10 @@ def view(crit: dict, snap: dict | None = None, *, only_matches: bool = False, li
     halts = snap.get("halts") or []
     active = {h["symbol"] for h in halts if h.get("active")}
     rows = [score(r, crit, active) for r in snap.get("rows") or []]
-    rows = [r for r in rows if r["score"] >= 2 or r["halted"]]
+    rows = [r for r in rows if r["score"] >= 2 or r["halted"] or r.get("running")]
     if only_matches:
         rows = [r for r in rows if r["full_match"]]
-    rows.sort(key=lambda r: (not r["full_match"], -r["score"], -(r.get("gain_pct") or 0)))
+    rows.sort(key=lambda r: (not r["full_match"], not r.get("running"), -r["score"], -(r.get("gain_pct") or 0)))
     from exchange_schedule import session_status
     return {
         "mode": snap.get("mode") or MODE, "source": snap.get("source") or SOURCE_LABEL,
@@ -564,6 +612,8 @@ def view(crit: dict, snap: dict | None = None, *, only_matches: bool = False, li
         "criteria": crit, "rows": rows[:limit], "matches": sum(1 for r in rows if r["full_match"]),
         "halts": sorted(halts, key=lambda h: h.get("halted_at") or "", reverse=True)[:30],
         "float_source": snap.get("float_source"),
+        "running": [x for x in snap.get("running") or []
+                    if x.get("price") is not None and crit["price_min"] <= x["price"] <= crit["price_max"]][:12],
     }
 
 
@@ -595,6 +645,10 @@ class Scanner:
         self.streaming = news_async          # live loop only: share the Schwab streamer
         self.stream_at = 0.0
         self._depth_kick = 0.0
+        self.trail: dict[str, list[tuple[float, float, int]]] = {}
+        self.running: dict[str, dict] = {}
+        self._touched: set[str] = set()
+        self.run_alerted: dict[str, float] = {}
         self._news_thread: threading.Thread | None = None
         self.halts: list[dict] = []
         self.status = "starting"
@@ -617,6 +671,7 @@ class Scanner:
                     if old:      # keep the catalyst found earlier
                         row["catalyst"], row["catalyst_checked"] = old.get("catalyst"), old.get("catalyst_checked")
                     self.rows[sym] = row
+                    self._touched.add(sym)
                     n += 1
         return n
 
@@ -698,10 +753,43 @@ class Scanner:
         d = market_depth.radar_quotes(STREAM_FRESH)
         quotes = d.get("quotes") or {}
         now = datetime.now(timezone.utc)
-        n = sum(1 for sym, q in quotes.items() if sym in self.rows and apply_stream(self.rows[sym], q, now))
+        hits = [sym for sym, q in quotes.items() if sym in self.rows and apply_stream(self.rows[sym], q, now)]
+        self._touched.update(hits)
+        n = len(hits)
         if quotes:
             self.stream_at = float(d.get("at") or 0)
         return n
+
+    def track(self, syms) -> None:
+        """Add the latest price/volume of `syms` to their trails; flag runners."""
+        now = self.clock()
+        for sym in syms:
+            row = self.rows.get(sym)
+            if not row or not row.get("price") or not _loose_price(row):
+                continue
+            tr = self.trail.setdefault(sym, [])
+            if tr and now - tr[-1][0] < 1:
+                tr[-1] = (now, row["price"], int(row.get("volume") or 0))
+            else:
+                tr.append((now, row["price"], int(row.get("volume") or 0)))
+            while tr and now - tr[0][0] > TRAIL_KEEP:
+                tr.pop(0)
+            hit = detect_running(tr, row, now)
+            if hit:
+                prev = self.running.get(sym)
+                hit["since"] = prev["since"] if prev and now - prev["at"] <= RUN["keep"] else now
+                hit["at"] = now
+                self.running[sym] = hit
+        for h in self.halts:
+            row = self.rows.get(h.get("symbol"))
+            if (h.get("active") and str(h.get("reason") or "").upper().startswith("LUD") and row
+                    and (row.get("gain_pct") or 0) >= 5 and _loose_price(row)):
+                prev = self.running.get(row["symbol"])
+                self.running[row["symbol"]] = {"kind": "halt_up", "pct": row.get("gain_pct"), "minutes": None,
+                                               "vol_x": None, "price": row.get("price"),
+                                               "since": prev["since"] if prev else now, "at": now}
+        for sym in [k for k, v in self.running.items() if now - v["at"] > RUN["keep"]]:
+            del self.running[sym]
 
     def kick_news(self) -> None:
         """News lookups off the quote path: in the background when running live."""
@@ -729,14 +817,16 @@ class Scanner:
             logger.debug("radar halts: %s", exc)
 
     def write(self) -> dict:
-        keep = sorted((r for r in self.rows.values() if _loose(r)),
+        keep = sorted((r for r in self.rows.values() if _loose(r) or r["symbol"] in self.running),
                       key=lambda r: -(r.get("gain_pct") or 0))[:SNAPSHOT_KEEP]
+        keep = [dict(r, running=self.running.get(r["symbol"])) if r["symbol"] in self.running else r for r in keep]
         live = self.stream_at and self.clock() - self.stream_at <= STREAM_FRESH
         hot_at = max(self.hot_at, self.stream_at) if live else self.hot_at
         snap = {"mode": MODE, "source": STREAM_LABEL if live else SOURCE_LABEL, "full_at": self.full_at or None,
                 "hot_at": hot_at or None, "streaming": bool(live), "universe_count": len(self.meta),
                 "quoted_count": len(self.rows), "status": self.status, "rows": keep,
-                "halts": self.halts, "float_source": None, "written_at": self.clock()}
+                "halts": self.halts, "float_source": None, "written_at": self.clock(),
+                "running": [dict(v, symbol=k) for k, v in sorted(self.running.items(), key=lambda kv: -kv[1]["at"])]}
         _write(DIR / SNAPSHOT, snap)
         return snap
 
@@ -771,6 +861,38 @@ class Scanner:
                                    "url": f"/radar?focus={r['symbol']}", "tag": f"radar-{r['symbol']}"})
                     except Exception as exc:
                         logger.debug("radar push: %s", exc)
+            sent += self._alert_running(uid, crit, snap, add)
+        return sent
+
+    def _alert_running(self, uid, crit, snap, add) -> int:
+        """⚡ alerts for stocks moving right now (at most one per stock per kind per 15 min)."""
+        import notify_inbox
+        sent = 0
+        now = self.clock()
+        bucket = int(now // RUN["alert_every"])
+        for x in view(crit, snap)["running"]:
+            sym, kind = x["symbol"], x["kind"]
+            if now - (self.run_alerted.get(f"{uid}|{sym}|{kind}") or 0) < RUN["alert_every"]:
+                continue
+            if kind == "halt_up":
+                what = f"halted on the way up (volatility pause) · {x['pct']:+.1f}% today"
+            else:
+                what = (f"{x['pct']:+.1f}% in {x['minutes']:.0f} min on {x['vol_x']:.0f}x normal volume"
+                        + (" · new high of day" if kind == "hod" else ""))
+            title = f"⚡ {sym} running · ${x['price']:.2f}"
+            key = f"radar-run|{sym}|{kind}|{notify_inbox._et_day(datetime.now(timezone.utc))}|{bucket}"
+            if add("radar", title, what[:1].upper() + what[1:], url=f"/radar?focus={sym}", ticker=sym,
+                   severity="watch", user_id=uid, key=key):
+                self.run_alerted[f"{uid}|{sym}|{kind}"] = now
+                sent += 1
+                try:
+                    push = self.push
+                    if push is None:
+                        import browser_push
+                        push = lambda u, p: browser_push.send_to_user(int(u), p, record=False)
+                    push(uid, {"title": title, "body": what, "url": f"/radar?focus={sym}", "tag": f"radar-run-{sym}"})
+                except Exception as exc:
+                    logger.debug("radar push: %s", exc)
         return sent
 
     def tick(self) -> dict | None:
@@ -808,6 +930,8 @@ class Scanner:
         if not did:
             return None
         self.poll_halts()
+        self.track(self._touched)
+        self._touched = set()
         self.kick_news()
         snap = self.write()
         try:
