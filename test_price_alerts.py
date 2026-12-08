@@ -73,3 +73,59 @@ def test_chart_has_alert_controls():
     js = open("static/js/chart_tools.js", encoding="utf-8").read()
     assert "data-ct-cmd=\"alert\"" in js and "function ctAlertFromSelected()" in js
     assert "ctDrawAlerts(ctx, dim, axisLabels)" in js and "KeyW" in js
+
+
+def test_valuation_level_follows_new_evidence_and_respects_confidence(client, db, monkeypatch):
+    import intrinsic_research as ir
+    import price_alert_engine as pae
+    import notify_inbox
+    from datetime import datetime, timezone
+
+    state = {"value": 100, "price": 90, "bear": 80, "bull": 120, "as_of": "2026-09-30",
+             "current": True, "decision_current": True, "financial_current": True, "confidence": {"level": "medium"},
+             "evidence": "model-a", "financial_revision": "filing-a"}
+    monkeypatch.setattr(ir, "cached", lambda *a, **kw: {"TSLA": dict(state)})
+    monkeypatch.setattr(ir, "saved_quality", lambda *a, **kw: {"TSLA": ("Qualifies", 36)})
+    changes, fired = [], []
+    monkeypatch.setattr(notify_inbox, "add", lambda *a, **kw: changes.append(a))
+    monkeypatch.setattr(pae, "_deliver", lambda r, p, conn: fired.append((r["target_price"], p)))
+    url = "/api/wealth/intrinsic/TSLA/dollar-value"
+    assert client.get(url).get_json()["ladder"][2]["price"] == 80
+    assert client.post(url, json={"discount_bps": 2000, "expected_price": 81}).status_code == 409
+    assert client.post(url, json={"discount_bps": 2000, "expected_price": 80}).status_code == 201
+    assert client.post(url, json={"discount_bps": 2000, "expected_price": 80}).status_code == 409
+    now = datetime(2026, 12, 8, 21, tzinfo=timezone.utc)
+    quote = {"TSLA": {"price": 91, "as_of": now.isoformat()}}
+    assert not pae.check_once(quotes=quote, now=now)["fired"]
+    assert not changes
+    state.update(value=105, evidence="model-b")  # capital-cost evidence, same filing
+    assert not pae.check_once(quotes=quote, now=now)["fired"]
+    assert db.get_price_alerts(1)[0]["target_price"] == 84 and not changes
+    state.update(value=110, evidence="model-c", financial_revision="filing-b",
+                 confidence={"level": "low"})
+    quote["TSLA"]["price"] = 80
+    assert not pae.check_once(quotes=quote, now=now)["fired"]
+    assert client.post(url, json={"discount_bps": 4000, "expected_price": 66}).status_code == 409
+    assert db.get_price_alerts(1)[0]["target_price"] == 84 and not changes
+    state.update(confidence={"level": "medium"}, current=False, decision_current=False)
+    # The financial change is recorded even when the live feed has no fresh print.
+    assert not pae.check_once(quotes={}, now=now)["fired"]
+    assert "$84.00 to $88.00" in changes[0][2]
+    quote["TSLA"]["as_of"] = "2026-12-07T21:00:00Z"
+    assert not pae.check_once(quotes=quote, now=now)["fired"]
+    quote["TSLA"]["as_of"] = now.isoformat()
+    assert pae.check_once(quotes=quote, now=now)["fired"]
+    assert fired == [(88, 80)] and len(changes) == 1
+    assert not pae.check_once(quotes=quote, now=now)["fired"]
+
+
+def test_distinct_discount_levels_can_share_a_rounded_alert_price(client, monkeypatch):
+    import intrinsic_research as ir
+
+    point = {"value": 1.01, "price": 1.30, "current": True, "decision_current": True,
+             "confidence": {"level": "medium"}, "evidence": "model", "financial_revision": "filings"}
+    monkeypatch.setattr(ir, "cached", lambda *a, **kw: {"FIX": dict(point)})
+    monkeypatch.setattr(ir, "saved_quality", lambda *a, **kw: {"FIX": ("Qualifies", 36)})
+    url = "/api/wealth/intrinsic/FIX/dollar-value"
+    for discount in (2000, 2001):
+        assert client.post(url, json={"discount_bps": discount, "expected_price": .80}).status_code == 201

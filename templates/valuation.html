@@ -32,5 +32,6 @@
 {% block scripts %}
 <script defer src="{{ url_for('static', filename='js/business_overview.js') }}"></script>
 <script defer src="{{ url_for('static', filename='js/valuation.js') }}"></script>
+{% include "_dollar_assets.html" %}
 <script defer src="{{ url_for('static', filename='js/intrinsic_value.js') }}"></script>
 {% endblock %}

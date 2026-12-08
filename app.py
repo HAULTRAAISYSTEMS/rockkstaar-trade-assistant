@@ -5355,7 +5355,7 @@ def watchlists_page():
         current = quote.get("current_price")
         alert["current_price"] = current
         alert["triggered"] = bool(alert.get("triggered_at")) or bool(
-            alert["enabled"] and current is not None and
+            alert["enabled"] and alert.get("discount_bps") is None and current is not None and
             ((alert["direction"] == "above" and current >= alert["target_price"]) or
              (alert["direction"] == "below" and current <= alert["target_price"]))
         )

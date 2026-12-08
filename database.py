@@ -594,7 +594,9 @@ def init_db():
     # Chart alerts (price_alert_engine): when it fired, at what price, the
     # note shown in the notification and which drawing it came from.
     for col, col_type in (("triggered_at", "TEXT"), ("triggered_price", "REAL"),
-                          ("note", "TEXT"), ("source", "TEXT"), ("drawing_id", "TEXT")):
+                          ("note", "TEXT"), ("source", "TEXT"), ("drawing_id", "TEXT"),
+                          ("discount_bps", "INTEGER"), ("valuation_target", "REAL"),
+                          ("valuation_evidence", "TEXT")):
         if _USE_POSTGRES:
             cursor.execute(f"ALTER TABLE price_alerts ADD COLUMN IF NOT EXISTS {col} {col_type}")
         else:
@@ -602,6 +604,9 @@ def init_db():
                 cursor.execute(f"ALTER TABLE price_alerts ADD COLUMN {col} {col_type}")
             except sqlite3.OperationalError:
                 pass
+
+    cursor.execute("CREATE UNIQUE INDEX IF NOT EXISTS price_alerts_discount_level "
+                   "ON price_alerts (user_id, ticker, discount_bps)")
 
     # Dashboard-only SEC Form 4 match rules. These preferences do not imply a
     # background poller or push delivery; they highlight matching verified
@@ -3382,8 +3387,9 @@ def get_price_alerts(user_id: int) -> list:
     """Return only alerts owned by the signed-in user."""
     conn = get_db()
     rows = conn.execute(
-        "SELECT id, ticker, direction, target_price, enabled, created_at, "
-        "triggered_at, triggered_price, note, source "
+        "SELECT id, ticker, CASE WHEN discount_bps IS NOT NULL THEN 'below' ELSE direction END AS direction, "
+        "COALESCE(valuation_target, target_price) AS target_price, enabled, created_at, "
+        "triggered_at, triggered_price, note, source, discount_bps "
         "FROM price_alerts WHERE user_id = ? ORDER BY enabled DESC, id DESC",
         (user_id,),
     ).fetchall()

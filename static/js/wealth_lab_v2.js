@@ -58,26 +58,36 @@ function compare(r){
  box.innerHTML=cards.join('');
  alternatives.forEach(async x=>{try{const r=await WA.api('/api/wealth/lab/compare?ticker='+encodeURIComponent(x.ticker));if(!r.ok)return;const card=[...box.children].find(el=>el.querySelector('b')?.textContent===x.ticker);if(!card)return;const note=document.createElement('p');const ev=r.evaluation||{};note.textContent='M.C.F.F. research: '+(ev.verdict||ev.rating||ev.status||'Open research for full assessment')+' · Sector: '+(r.sector||'unavailable');card.appendChild(note)}catch(e){}});
 }
-let valuationTicker;
+let valuationTicker, valuation;
+function purchaseValue() {
+ const box = $('lab-dollar-purchase');
+ const price = numeric('purchase_price');
+ box.textContent = valuation?.measures?.cents_paid != null && price > 0 ?
+   'At your simulated purchase price: ' + window.DollarValue.cents(price / valuation.value * 100) +
+   ' paid per $1 of estimated business value.' : '';
+}
 async function updateValuation(raw) {
- const ticker=(raw||'').trim().toUpperCase(), box=$('lab-valuation');
- if(!box||ticker===valuationTicker)return;
- valuationTicker=ticker;
- box.textContent='';
- if(!/^[A-Z][A-Z0-9.-]{0,11}$/.test(ticker))return;
- try{
-  const d=await WA.api('/api/wealth/lab/compare?ticker='+encodeURIComponent(ticker));
-  if(ticker!==valuationTicker)return;
-  const v=d.intrinsic||{}, confidence=(v.confidence||{}).level;
-  box.textContent=v.value==null?'Intrinsic valuation unavailable.':
-    'Base intrinsic value '+money(v.value)+(confidence?' · '+confidence+' confidence':'')+
-    (d.maximum_entry!=null?' · maximum entry '+money(d.maximum_entry):' · research only')+
-    (v.price_as_of?' · quote '+v.price_as_of:'');
- }catch(e){if(ticker===valuationTicker)box.textContent='Valuation unavailable.'}
+ const ticker = (raw || '').trim().toUpperCase(), box = $('lab-valuation');
+ if (!box || ticker === valuationTicker) return;
+ valuationTicker = ticker;
+ valuation = null;
+ box.textContent = '';
+ if (!/^[A-Z][A-Z0-9.-]{0,9}$/.test(ticker)) return;
+ try {
+  const data = await window.DollarValue.read('/api/wealth/intrinsic/' + encodeURIComponent(ticker) + '/dollar-value');
+  if (ticker !== valuationTicker) return;
+  valuation = data;
+  box.textContent = (data.value == null ? 'Intrinsic valuation unavailable.' :
+   'Base estimate ' + money(data.value) + ' · ' + window.DollarValue.comparison(data));
+  purchaseValue();
+ } catch (error) {
+  if (ticker === valuationTicker) box.textContent = 'Valuation unavailable.';
+ }
 }
 async function run(){
  const d=Object.fromEntries(new FormData(form));d.fractional=form.elements.fractional.checked;
  updateValuation(d.ticker);
+ purchaseValue();
  if(!d.purchase_price||!d.invest_amount||!d.ticker){out.textContent='Select a holding, enter a buy price and an investment amount to begin.';last=null;$('lab-kpis').replaceChildren();$('lab-chart-wrap').replaceChildren();$('lab-scenarios').replaceChildren();return}
  if(Number(d.existing_shares)>0&&(!d.existing_avg_cost||Number(d.existing_avg_cost)<=0)){out.textContent='Average cost is unavailable for this position. Enter your verified Schwab average cost before modeling existing-position profit and loss.';$('lab-kpis').replaceChildren();$('lab-chart-wrap').replaceChildren();$('lab-scenarios').replaceChildren();$('lab-brief').textContent='Brokerage positions are read-only; missing cost basis cannot be assumed to be zero.';return}
  if(Number(d.purchase_price)<=0||Number(d.invest_amount)<=0){out.textContent='Enter a positive purchase price and investment amount.';return}

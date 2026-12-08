@@ -2,6 +2,7 @@
 {% block title %}Watchlists — Tradestaar Elite{% endblock %}
 
 {% block hx_content %}
+{% include "_dollar_assets.html" %}
 {% set nexturl = url_for('watchlists_page') %}
 
 <style>
@@ -289,17 +290,26 @@
       <button class="btn btn-primary btn-sm" type="submit">Add</button>
     </form>
   </div>
+    {% if active_tickers %}
+    <details class="dvi" data-dollar-ranking-url="{{ url_for('wealth.dollar_value_ranking', symbols=active_tickers|join(',')) }}">
+      <summary>Best Value Per Dollar</summary>
+      <p class="dv-meta">Ranks qualified businesses by M.C.F.F. score, confidence, and margin of safety adjusted for your portfolio weight.</p>
+      <div data-ranking-results aria-live="polite">Loading ranking…</div>
+    </details>
+    {% endif %}
     {% if intrinsic_points %}
     <details class="te-list-guide" style="display:block">
       <summary>Primary valuations for this list</summary>
       <div class="tbl-wrap" style="display:block;overflow:auto">
         <table class="tbl">
-          <thead><tr><th>Symbol</th><th>Market price</th><th>Base estimate</th><th>Bear / bull</th><th>Margin of safety</th><th>Valuation</th><th>M.C.F.F.</th></tr></thead>
+          <thead><tr><th>Symbol</th><th>Market price</th><th>Base estimate</th><th>Bear / bull</th><th>Value per dollar</th><th>Margin of safety</th><th>Valuation</th><th>M.C.F.F.</th></tr></thead>
           <tbody>{% for t, iv in intrinsic_points|dictsort %}<tr>
             <td><a href="{{ url_for('wealth.valuation_page', ticker=t, _anchor='intrinsic-value') }}">{{ t }}</a></td>
             <td>{{ '$%.2f'|format(iv.price) if iv.price is not none else '—' }}{% if iv.price_as_of %}<br><small>{{ iv.price_as_of }}</small>{% endif %}</td>
             <td>{{ '$%.2f'|format(iv.value) if iv.value is not none else '—' }}<br><small>{{ iv.method_label }}</small></td>
             <td>{% if iv.bear is not none and iv.bull is not none %}{{ '$%.2f / $%.2f'|format(iv.bear, iv.bull) }}{% else %}—{% endif %}</td>
+            {% set dv = iv.dollar_value %}
+            <td>{% if dv and dv.measures %}{{ '%.1f¢'|format(dv.measures.cents_paid) }} paid · {{ '$%.2f'|format(dv.measures.value_received) }} received{% elif dv %}Research only{% else %}—{% endif %}</td>
             <td>{{ '%+.1f%%'|format(iv.margin_of_safety * 100) if iv.margin_of_safety is not none else '—' }}</td>
             <td>{{ iv.class or 'Pending current evidence' }}{% if iv.class and not iv.actionable %} · research only{% endif %}{% if iv.as_of %} · {{ iv.as_of }}{% endif %}</td>
             <td>{{ iv.quality }}</td>
@@ -578,7 +588,7 @@
             {% else %}<span class="badge badge-info">MONITORING</span>{% endif %}
           </div>
           <div style="font-size:13px;margin-top:5px">Notify when price is <b>{{ a.direction }}</b> <b>${{ '%.2f'|format(a.target_price) }}</b></div>
-          {% if a.note %}<div class="faint" style="font-size:11px;margin-top:2px">{{ a.note }}{% if a.source == 'chart' %} · from chart{% endif %}</div>{% endif %}
+          {% if a.note %}<div class="faint" style="font-size:11px;margin-top:2px">{{ a.note }}{% if a.source == 'chart' %} · from chart{% elif a.source == 'intrinsic' %} · follows the institutional valuation{% endif %}</div>{% endif %}
           <div class="faint" style="font-size:11px;margin-top:3px">Latest: {{ ('$%.2f'|format(a.current_price)) if a.current_price is not none else 'quote pending' }}{%
             if a.current_price is not none and a.quote %} · {{ a.quote.source_name }}{% if a.quote.as_of %} · {{ a.quote.as_of }}{% else %} · time unknown{% endif %}{%
             endif %}</div>

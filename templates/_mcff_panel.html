@@ -1,6 +1,7 @@
 {# M.C.F.F. workbench: the fourth tab of the Fundamentals Analyzer.
    Moved here from /wealth/research/<T> so the gates sit beside the numbers they score. #}
 {% import "_wealth_macros.html" as wa with context %}
+{% include "_dollar_assets.html" %}
 <div id="tab-mcff" class="tab-pane wa fa-mcff" {% if request.args.get('tab') != 'mcff' %}style="display:none"{% endif %}>
   {% if ticker %}
   <div id="mc" aria-live="polite"><section class="wa-card"><p class="wa-note">Loading {{ ticker }}: the first look at a company reads its filings and can take a few seconds.</p></section></div>
@@ -285,11 +286,10 @@
         '<button type="button" class="wa-btn" data-research>✦ Run AI research</button><span class="wa-note" data-budget></span></div>' : '') +
       (ev.draft_preview ? '<button type="button" class="wa-btn is-gold" data-confirm-all=\'' + JSON.stringify(ev.draft_preview.gates) + '\'>Confirm ' + ev.draft_preview.gates.length + ' draft' + (ev.draft_preview.gates.length > 1 ? 's' : '') + ' → ' + WA.esc(ev.draft_preview.status) + '</button>' : '') + '</div>';
     h += v2Card();
-    const V = M.intrinsic;
-    h += '<section class="wa-card"><h2>Intrinsic valuation</h2><p class="wa-note">Company quality comes from the four gates below. '
-      + (V && V.value != null ? WA.esc(V.method_label) + ' base estimate ' + WA.money(V.value) + ' per share · ' + WA.esc(V.class || 'Price comparison pending') + '. '
-        : 'Open the DCF workbench to view the latest valuation inputs. ')
-      + '<a href="' + WA.esc(valuationLink) + '">Review primary valuation →</a></p></section>';
+    h += '<section class="dvi" id="dollar-value" data-dollar-url="' +
+      WA.esc('/api/wealth/intrinsic/' + encodeURIComponent(T) + '/dollar-value') +
+      '" data-workbench="' + WA.esc(valuationLink.split('#')[0]) + '"><h3>Dollar Value</h3><p><a href="' +
+      WA.esc(valuationLink) + '">Review primary valuation</a></p></section>';
     h += '<form id="mf"><div class="wa-gates">' + judged('moat', 1) + judged('ceo', 2) + fin() + judged('future', 4) + '</div>';
     h += '<div class="wa-two" style="margin-top:12px"><section class="wa-card"><h2>Buy zone <small>yours overrides the app\'s value zone</small></h2>' +
       '<div class="wa-form" style="grid-template-columns:1fr 1fr"><label>Buy up to<input name="buy_high" inputmode="decimal" value="' + (r.buy_high || '') + '" placeholder="e.g. 130"></label><label>Floor (re-check below)<input name="buy_low" inputmode="decimal" value="' + (r.buy_low || '') + '" placeholder="optional"></label></div>' +
@@ -305,6 +305,8 @@
       '<p class="wa-note">Price in N years = EPS now × (1 + growth)<sup>N</sup> × exit P/E. EPS now = price ÷ trailing P/E (' + (M.pe ? (+M.pe).toFixed(1) + '×' : 'not available') + '). Blank fields use the starting points: ' + WA.esc(M.defaults.derived_from) + ' These are assumptions, not forecasts.</p></section></div>';
     h += '<div style="display:flex;gap:10px;align-items:center;margin-top:12px"><button class="wa-btn is-gold" type="submit">Save research</button><span class="wa-msg" id="mmsg"></span></div></form>';
     root.innerHTML = h;
+    window.DollarValue?.render(root.querySelector('#dollar-value'), M.intrinsic?.dollar_value ||
+      {research_only: true, confidence: 'insufficient'});
     bindV2();
     root.querySelectorAll('.wa-gate input[type=range]').forEach(rg => rg.addEventListener('input', () => { rg.closest('.wa-gate').querySelector('[data-score-out]').textContent = (+rg.value).toFixed(1); rg.dataset.touched = '1'; }));
     root.querySelectorAll('[data-draft]').forEach(b => b.addEventListener('click', () => {

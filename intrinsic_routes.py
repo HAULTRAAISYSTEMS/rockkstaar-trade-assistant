@@ -10,6 +10,7 @@ from itsdangerous import BadData, URLSafeTimedSerializer
 from database import get_db
 import intel_hub as hub
 import business_overview
+import dollar_value
 import intrinsic_research as research
 import intrinsic_value as iv
 
@@ -121,6 +122,20 @@ def _brief_inputs(ticker, model, update):
     return {**brief, "valuation": quality}
 
 
+def _dollar_model(model, *, hypothetical=False, pending=False):
+    quote, data = model["quote"], model["inputs"]
+    ready = (quote["current"] and iv.recent(quote["as_of"], _today(), research.ACTION_QUOTE_MAX_AGE)
+             and iv.recent(data["period_end"], _today(), research.ACTION_FILING_MAX_AGE)
+             and not data["missing"] and not pending)
+    return dollar_value.describe({
+        "value": model["scenarios"]["base"]["value"], "bear": model["scenarios"]["bear"]["value"],
+        "bull": model["scenarios"]["bull"]["value"], "price": quote["price"], "price_as_of": quote["as_of"],
+        "as_of": data["period_end"], "quote_current": quote["current"],
+        "current": quote["current"] and not pending, "decision_current": ready,
+        "confidence": model["confidence"],
+    }, hypothetical=hypothetical)
+
+
 def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for, intel_routes):
     def market_bars(ticker):
         try:
@@ -170,6 +185,52 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
 
     hub.register("quarters.updated", on_filing, name="intrinsic_filing")
 
+    @bp.route("/api/wealth/intrinsic/<ticker>/dollar-value", methods=["GET", "POST"])
+    def dollar_value_api(ticker):
+        ticker = _ticker(ticker)
+        user = uid()
+        conn = get_db()
+        try:
+            quotes = _quotes([ticker], price_lookup)
+            points = research.apply_quality(conn, user, research.cached(conn, [ticker], quotes, today=_today()))
+            point = points.get(ticker, {})
+            quote = research.market(quotes.get(ticker), _today())
+            view = point.get("dollar_value") or dollar_value.describe({
+                "price": quote["price"], "price_as_of": quote["as_of"], "quote_current": quote["current"],
+            })
+            if request.method == "GET":
+                return jsonify(ok=True, **view)
+            body = request.get_json(silent=True)
+            if not isinstance(body, dict):
+                return jsonify(ok=False, error="Choose a discount level."), 400
+            discount = body.get("discount_bps")
+            price = dollar_value.target(point.get("value"), discount)
+            revision = dollar_value.target_revision(point)
+            if not view["can_alert"] or not revision:
+                return jsonify(ok=False, error="Alerts require verified valuation evidence and all four M.C.F.F. gates."), 409
+            if not price or price >= 10_000_000:
+                return jsonify(ok=False, error="This discount has no valid price threshold."), 400
+            if body.get("expected_price") != price:
+                return jsonify(ok=False, error="The target changed. Refresh the valuation before setting an alert."), 409
+            from price_alert_engine import MAX_PER_USER
+            count = conn.execute("SELECT COUNT(*) AS n FROM price_alerts WHERE user_id = ? AND enabled = 1",
+                                 (user,)).fetchone()["n"]
+            if count >= MAX_PER_USER:
+                return jsonify(ok=False, error="Active alert limit reached. Delete or pause an alert to continue."), 400
+            note = f"{(10000 - discount) / 100:g}¢ per dollar of intrinsic value"
+            cur = conn.execute(
+                "INSERT INTO price_alerts (user_id,ticker,direction,target_price,valuation_target,enabled,created_at,"
+                "note,source,discount_bps,valuation_evidence) VALUES (?,?,?,?,?,1,?,?, 'intrinsic',?,?) "
+                "ON CONFLICT DO NOTHING",
+                (user, ticker, f"valuation_below:{discount}", price, price, datetime.now(timezone.utc).isoformat(),
+                 note, discount, revision))
+            conn.commit()
+            if not cur.rowcount:
+                return jsonify(ok=False, error="An alert already exists for this discount. Manage it in Watchlists."), 409
+            return jsonify(ok=True, price=price), 201
+        finally:
+            conn.close()
+
     @bp.route("/api/wealth/intrinsic/<ticker>", methods=["GET", "POST"])
     def intrinsic_api(ticker):
         ticker = _ticker(ticker)
@@ -201,6 +262,8 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
                                           baseline=row["assumptions"], costs=row["capital_cost"],
                                           release_pending=row["release"].get("pending", False))
                 updated["model_as_of"] = row["created_at"]
+                updated["dollar_value"] = _dollar_model(updated, hypothetical=True,
+                                                        pending=row["release"].get("pending", False))
                 if body.get("save_zones") is True:
                     research.save_zones(user, updated["zones"])
                 return jsonify(ok=True, model=updated)
@@ -235,6 +298,8 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
             business = {"description": business_overview.profile_summary(profile),
                         "history": business_overview.annual(fund),
                         "notes": business_overview.notes(mcff.get("research"), mcff.get("drafts"))}
+            saved = research.apply_quality(conn, user, research.cached(conn, [ticker], {ticker: quote}, today=_today()))
+            model["dollar_value"] = (saved.get(ticker) or {}).get("dollar_value") or _dollar_model(model)
             return jsonify(ok=True, model=model, earnings=update, thesis=thesis, mcff=qualification(qual),
                            business=business, cash_flow_cross_check=check,
                            history=snapshots, chart=_chart(bars, points, rels, model["inputs"]["shares"]),
