@@ -347,7 +347,7 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     return {"method": method, "method_label": METHOD_NAMES[method], "currency": currency,
             "cycle": cycle, "sales_mix": mix, "fcff": owner_fcff, "fcff_before_sbc": fcff_before_sbc,
             "filed_basis": filed_basis, "share_basis_verified": bool(cover),
-            "debt_basis": latest.get("debt_basis"),
+            "debt_basis": latest.get("debt_basis"), "quarter_schema": quarters.get("schema"),
             "short_term_investments": reported_investments, "bridge_investments": excess_investments,
             "after_tax_investment_interest": interest_exclusion,
             "finance_lease_debt": finance_leases, "minority_claims": minority,
@@ -411,6 +411,9 @@ def model_confidence(data, values, *, pending=False, version=iv.VERSION):
         reasons.append("Saved valuation uses an older model version")
     if pending:
         reasons.append("New earnings have not been reconciled with the model")
+    schema = data.get("quarter_schema")
+    if schema is not None and schema < hub.QUARTERS_SCHEMA:
+        reasons.append("Cached filings need a refresh for the current cash and debt breakdown")
     if not data.get("filed_basis"):
         reasons.append("Four consecutive quarters lack original filing provenance")
     if not data.get("share_basis_verified"):
@@ -495,7 +498,7 @@ def record(conn, ticker, model, *, release=None, now=None):
                                     "debt", "cash", "shares", "tax_rate", "beta", "earnings", "equity",
                                     "dividends", "guide_growth", "revenue_growths", "equity_growths")}
     evidence = hub.digest([iv.VERSION, control, data.get("cycle"), data.get("sales_mix"), data.get("filed_basis"), data.get("share_basis_verified"),
-                           {k: data.get(k) for k in ("sbc", "debt_basis", "bridge_investments", "short_term_investments",
+                           {k: data.get(k) for k in ("sbc", "debt_basis", "quarter_schema", "bridge_investments", "short_term_investments",
                                                        "after_tax_investment_interest", "finance_lease_debt", "minority_claims")},
                            data["missing"],
                            release.get("event_id"), release.get("pending")])

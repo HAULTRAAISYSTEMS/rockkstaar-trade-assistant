@@ -27,7 +27,7 @@
   <div class="bt-scen" aria-label="Bear, base and bull values">
     {% for x in bt.scenarios %}
     <button type="button" class="bt-scen__item bt-scen--{{ x.key }}" data-inspect='{{ bt.inspect[x.key]|tojson }}'>
-      <small>{{ x.label }} case</small><b>{{ x.value_fmt }}</b><em class="{{ 'is-pos' if x.move > 0 else 'is-neg' }}">{{ x.move_fmt }} {{ 'upside' if x.move > 0 else 'downside' }}</em>
+      <small>{{ x.label }} case</small><b>{{ x.value_fmt }}</b>{% if not bt.research_only %}<em class="{{ 'is-pos' if x.move > 0 else 'is-neg' }}">{{ x.move_fmt }} {{ 'upside' if x.move > 0 else 'downside' }}</em>{% endif %}
     </button>
     {% endfor %}
   </div>

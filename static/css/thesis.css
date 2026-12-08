@@ -603,3 +603,5 @@ dialog.ins::backdrop{background:rgba(0,0,0,.6)}
 .dcf-head .vz-btn{align-self:flex-start;height:auto;min-height:0;line-height:1.2;padding:8px 14px}
 .vz-grid--side{grid-template-columns:minmax(0,1fr)}
 .vz-grid--side .vz-side{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
+
+.dcf-heat td.heat-na button{color:var(--text, #e4ecf6)}

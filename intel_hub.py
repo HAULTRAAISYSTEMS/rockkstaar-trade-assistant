@@ -578,7 +578,7 @@ QUEUE_MAX = 40
 
 
 def quarters(ticker: str, *, conn=None, refresh: bool = False, background: bool = False,
-             valuation: bool = False, fetch=None, now: datetime | None = None) -> dict | None:
+             valuation: bool = False, upgrade_schema: bool = False, fetch=None, now: datetime | None = None) -> dict | None:
     """Cached quarter history: {quarters, sources, as_of, confidence, age_hours}.
 
     With ``background`` a cold ticker is built on a thread and None is
@@ -590,7 +590,8 @@ def quarters(ticker: str, *, conn=None, refresh: bool = False, background: bool 
         snap = get_snapshot(conn, t, "quarters", "latest")
         fresh = bool(snap) and (now or _now()).timestamp() - snap["created_ts"] < QUARTERS_TTL
         if valuation and not refresh:
-            obsolete = not snap or (snap["data"].get("schema") or 0) < MIN_QUARTERS_SCHEMA
+            required_schema = QUARTERS_SCHEMA if upgrade_schema else MIN_QUARTERS_SCHEMA
+            obsolete = not snap or (snap["data"].get("schema") or 0) < required_schema
             if obsolete or not fresh:
                 _spawn(t)
                 return {**(_shape_q(snap, now) if snap else {}), "valuation_refresh_pending": True}
@@ -604,7 +605,7 @@ def quarters(ticker: str, *, conn=None, refresh: bool = False, background: bool 
             _spawn(t)
             return _shape_q(snap, now) if snap else None
         qs, sources, conf = (fetch or _fetch_quarters)(t)
-        if not qs and snap:
+        if snap and (not qs or (snap["confidence"] == "high" and conf != "high")):
             return _shape_q(snap, now)
         latest = (qs[-1]["filed"] if qs else None)
         snap = put_snapshot(conn, t, "quarters", "latest", {"quarters": qs, "schema": QUARTERS_SCHEMA}, sources=sources, as_of=latest,
@@ -622,6 +623,7 @@ def _shape_q(snap: dict, now: datetime | None = None) -> dict:
     age = ((now or _now()).timestamp() - snap["created_ts"]) / 3600
     return {"quarters": (snap["data"] or {}).get("quarters") or [], "sources": snap["sources"],
             "as_of": snap["as_of"], "confidence": snap["confidence"], "fetched_at": snap["created_at"],
+            "schema": (snap["data"] or {}).get("schema"),
             "age_hours": round(age, 1)}
 
 

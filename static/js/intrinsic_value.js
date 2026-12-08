@@ -185,8 +185,10 @@
       const s = model.scenarios[name];
       const card = elem('article');
       card.append(elem('small', labelOf(name)), elem('strong', money(s.value)),
-        elem('small', percent(s.market_comparison.upside) + ' implied move'),
         elem('small', s.assumptions.years + ' years · ' + percent(s.assumptions.discount) + ' discount'));
+      if (!researchOnly && s.market_comparison.upside != null) {
+        card.append(elem('small', percent(s.market_comparison.upside) + ' implied move'));
+      }
       if (available(s.revenue_cagr)) {
         card.append(elem('small', 'Revenue growth · ' + percent(s.forecast[0].growth) + ' in year 1 · ' +
           percent(s.revenue_cagr) + ' annualized over ' + s.assumptions.years + ' years'));
@@ -212,8 +214,11 @@
       model.sensitivity.rows.map(row => [percent(row.discount), ...row.values.map(money)]), true);
     const ranges = get('ranges');
     ranges.replaceChildren();
-    comparison.ranges.forEach(r => definition(ranges, r.label, r.to == null ? 'Above ' + money(r.from) : money(r.from) + ' – ' + money(r.to)));
-    if (!comparison.ranges.length) definition(ranges, 'Intrinsic ranges', 'Unavailable');
+    if (researchOnly || !comparison.ranges.length) {
+      definition(ranges, 'Entry ranges', researchOnly ? 'Withheld while valuation is research only' : 'Unavailable');
+    } else {
+      comparison.ranges.forEach(r => definition(ranges, r.label, r.to == null ? 'Above ' + money(r.from) : money(r.from) + ' – ' + money(r.to)));
+    }
     write('sources', (d.sources.map(s => s.name).join(' · ') || 'Source unavailable') +
       ' · Report period ' + (d.period_end || '—') + ' · Filed ' + (d.filed || '—') +
       ' · Model saved ' + (model.model_as_of?.slice(0, 10) || '—') + ' · Quote ' + (model.quote.source || 'unavailable'));
@@ -509,8 +514,8 @@
       action('ai').hidden = !state.ai.enabled;
       if (state.ai.enabled) action('ai').textContent = 'Generate AI brief · ~' + money(state.ai.estimate);
       get('results').hidden = false;
-      status.hidden = state.model.available;
-      if (!state.model.available) {
+      status.hidden = state.model.available && !state.refreshing_financials;
+      if (!status.hidden) {
         status.textContent = state.refreshing_financials
           ? 'Refreshing the financial inputs. The valuation will update when the filing data arrives.'
           : 'Pending valuation inputs. ' + state.model.inputs.missing.join(' · ') + '.';
