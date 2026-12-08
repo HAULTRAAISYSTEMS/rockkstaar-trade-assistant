@@ -240,6 +240,8 @@ TAGS = {
     "pretax": ["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
                "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"],
     "dividends": ["PaymentsOfDividendsCommonStock"],
+    # Stock pay is added back in operating cash flow; the DCF takes it out again.
+    "sbc": ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"],
 }
 EPS_TAGS = ["EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted"]
 DEBT_TAGS = ["LongTermDebt", "LongTermDebtNoncurrent", "DebtInstrumentCarryingAmount"]
@@ -376,6 +378,7 @@ def build_quarters(facts: dict, cik: str | None = None, limit: int = QUARTERS_KE
             "debt": total_debt, "cash": (c or {}).get("value"), "cash_tag": (c or {}).get("tag"),
             "currency": "USD", "equity": (_near(equity, end, 3) or {}).get("value"),
             **{k: v[k] for k in ("cash_interest", "interest_expense", "tax_expense", "pretax", "dividends")},
+            "sbc": abs(v["sbc"]) if v.get("sbc") is not None else None,
             "gross_margin": _ratio(gp, r["value"]), "operating_margin": _ratio(v["operating_income"], r["value"]),
             "net_margin": _ratio(v["net_income"], r["value"]), "fcf_margin": _ratio(fcf, r["value"]),
             "derived": derived,
@@ -413,6 +416,8 @@ def from_fmp_rows(inc: list, cf: list, bal: list, limit: int = QUARTERS_KEEP) ->
                     "currency": r.get("reportedCurrency"), "equity": f(b, "totalStockholdersEquity"),
                     "interest_expense": f(r, "interestExpense"), "cash_interest": None,
                     "tax_expense": f(r, "incomeTaxExpense"), "pretax": f(r, "incomeBeforeTax"),
+                    "sbc": (abs(c["stockBasedCompensation"])
+                            if isinstance((c or {}).get("stockBasedCompensation"), (int, float)) else None),
                     "dividends": (abs(c["commonDividendsPaid"])
                                   if isinstance((c or {}).get("commonDividendsPaid"), (int, float)) else None),
                     "gross_margin": _ratio(gp, rv), "operating_margin": _ratio(oi, rv), "net_margin": _ratio(ni, rv),

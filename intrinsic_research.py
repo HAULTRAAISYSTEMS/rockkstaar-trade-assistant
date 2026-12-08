@@ -262,7 +262,14 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     tax_source = "Reported trailing effective rate"
     if tax is None or not 0 <= tax <= .40:
         tax, tax_source = .25, "25% model assumption"
-    levered_adjustment = fcf + interest * (1 - tax) if fcf is not None and interest is not None else None
+    # Stock pay is a real cost to owners: operating cash flow adds it back as
+    # "non-cash", so free cash flow overstates what owners keep. The DCF takes
+    # it out again, and therefore does not also dilute the share count (that
+    # would count the same cost twice).
+    sbc = _total(tail, "sbc")
+    sbc_ok = sbc is not None and sbc >= 0
+    levered_adjustment = (fcf + interest * (1 - tax) - (sbc if sbc_ok else 0)
+                          if fcf is not None and interest is not None else None)
     # SEC US-GAAP cash-flow classification includes cash interest in CFO.
     # FMP's mixed filing regimes do not establish that classification.
     if method == "fcff":
@@ -277,6 +284,12 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
             notes.append("Negative starting FCFF. Positive terminal margins imply a turnaround; inspect the cash-flow projection.")
         if interest is not None and interest_source == "Interest expense proxy":
             notes.append("Interest expense approximates the cash interest in operating cash flow.")
+        if sbc_ok:
+            notes.append(f"Stock-based pay ({sbc / 1e9:,.2f}B over the last four quarters) is subtracted from free cash flow "
+                         "as a real cost; the share count is not diluted again on top.")
+        else:
+            notes.append("Stock-based pay isn't in the filings read, so free cash flow is not reduced for it — "
+                         "the value may be overstated for companies that pay heavily in stock.")
     dividends, earnings = (_total(tail, k) for k in ("dividends", "net_income"))
     roe = iv.ratio(earnings, equity)
     if method == "residual_income" and (not iv.positive(roe) or roe > .50 or dividends is None or dividends < 0):
@@ -312,6 +325,7 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
             "financial_verdict": fund.get("verdict"), "financial_risks": list(fund.get("red_flags") or [])[:6],
             "cash": cash, "debt": debt, "equity": equity, "historical": historical,
             "revenue": revenue, "cfo": cfo, "capex": capex, "fcf": fcf, "interest": interest,
+            "sbc": sbc if sbc_ok else None,
             "interest_source": interest_source if interest is not None else None,
             "fcf_margin": iv.ratio(fcf, revenue),
             "fcf_growth": iv.growth(fcf, _total(past_tail, "fcf")),

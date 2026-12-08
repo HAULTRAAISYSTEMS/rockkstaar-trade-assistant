@@ -471,3 +471,17 @@
 .dv-methods li small{color:#8d97a3;font:500 10.5px var(--font-ui)}
 .dv-methods li b .dv-fair{color:#8d97a3;font:600 10.5px var(--font-mono);margin-left:4px}
 .vz-note.vz-method{opacity:.75;font-size:11px}
+/* Relative valuation: against its own history */
+.hm-wrap{overflow-x:auto;-webkit-overflow-scrolling:touch;border-radius:12px;border:1px solid rgba(255,255,255,.06)}
+.hm-table{width:100%;border-collapse:collapse;font:500 12.5px var(--font-ui);color:#cfd6de;min-width:640px}
+.hm-table th,.hm-table td{padding:9px 12px;text-align:right;border-bottom:1px solid rgba(255,255,255,.05);white-space:nowrap}
+.hm-table thead th{font:700 10.5px var(--font-mono);letter-spacing:.08em;text-transform:uppercase;color:#8d97a3;background:rgba(255,255,255,.02)}
+.hm-table thead th small{text-transform:none;letter-spacing:0;font-weight:500}
+.hm-table tbody th{text-align:left;color:#f1efe9;font-weight:700}
+.hm-table td small{color:#8d97a3;font-size:11px}
+.hm-today{color:#f1efe9;font:800 13px var(--font-mono)}
+.hm-na{font-style:italic}
+.hm-rank{font:800 12.5px var(--font-mono)}
+.hm-rank--cheap{color:#46e39a}.hm-rank--usual{color:#ffc048}.hm-rank--dear{color:#ff6b7a}
+.hm-table tbody th:first-child{position:sticky;left:0;background:#0b111c}
+@media (max-width:640px){.hm .th-section__head small{display:none}.hm-table{font-size:12px}.hm-table th,.hm-table td{padding:8px 9px}}

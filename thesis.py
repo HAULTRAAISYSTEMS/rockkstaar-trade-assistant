@@ -1302,9 +1302,16 @@ def build_thesis(data: dict, ticker: str, basis: str = "auto", bars: dict | None
             "bars_through": last_bar,
             "shares": (_cover_shares(data) or (None, "Finnhub shares outstanding"))[1],
         }
+        try:
+            import historical_multiples
+            hist_mult = historical_multiples.build(data, ath_bars or bars, price)
+        except Exception:
+            logger.debug("historical multiples failed for %s", ticker, exc_info=True)
+            hist_mult = {"available": False, "reason": "Couldn't build the history right now."}
         return {
             "ticker": ticker,
             "company_name": data.get("company_name") or ticker,
+            "historical_multiples": hist_mult,
             "sources": sources,
             "sector": data.get("sector") or "",
             "industry": data.get("industry") or "",

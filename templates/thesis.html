@@ -243,6 +243,33 @@
     </div>
   </section>
 
+  {% set hm = thesis.historical_multiples %}
+  <section class="th-section wa-card hm" id="hm">
+    <div class="th-section__head"><div><span>Relative valuation</span><h2>Against its own history</h2></div><small>{{ hm.label if hm.available else 'Not available' }}</small></div>
+    {% if hm.available %}
+    <div class="hm-wrap" tabindex="0" role="region" aria-label="{{ thesis.ticker }} valuation multiples against its own history">
+      <table class="hm-table">
+        <thead><tr><th scope="col">Multiple</th><th scope="col">Today</th>{% for w in hm.rows[0].windows %}<th scope="col">{{ w.years }}-yr median <small>(usual range)</small></th>{% endfor %}<th scope="col">Today's rank, 5 yrs</th></tr></thead>
+        <tbody>
+        {% for r in hm.rows %}{% set w5 = r.windows[1] %}
+          <tr>
+            <th scope="row">{{ r.label }}</th>
+            <td class="hm-today">{{ r.today_fmt }}</td>
+            {% for w in r.windows %}<td>{% if w.available %}{{ w.median_fmt }} <small>({{ w.low_fmt }}–{{ w.high_fmt }})</small>{% else %}<small class="hm-na">not enough history</small>{% endif %}</td>{% endfor %}
+            <td>{% if w5.available and w5.rank is not none %}<b class="hm-rank hm-rank--{{ 'cheap' if w5.rank <= 0.4 else 'dear' if w5.rank > 0.6 else 'usual' }}">{{ w5.rank_fmt }}</b> <small>{{ w5.word }}</small>{% else %}—{% endif %}</td>
+          </tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    </div>
+    <p class="vz-note">How to read it: a low rank means cheaper than usual for <i>this</i> company (for free cash flow yield, a high yield ranks as cheap). It can't tell you whether the company was always over- or under-priced — use the value models for that. {{ hm.basis|capitalize }}; {{ hm.today_basis }}. Usual range = 15th–85th percentile.</p>
+    {% set ex = hm.rows|selectattr('excluded')|list %}
+    {% if ex %}<p class="vz-note hm-excluded">Left out, not forced into a number: {% for r in ex %}{{ r.label }} — {{ r.excluded }} month{{ '' if r.excluded == 1 else 's' }} ({{ r.why_excluded }}){{ '; ' if not loop.last else '.' }}{% endfor %} Forward P/E history isn't shown: the app has no point-in-time record of past analyst estimates.</p>{% endif %}
+    {% else %}
+    <p class="vz-note">{{ hm.reason }}</p>
+    {% endif %}
+  </section>
+
   {% set tk = v.track %}
   <section class="th-section wa-card">
     <div class="th-section__head"><div><span>Track record</span><h2>Have these zones worked for {{ thesis.ticker }}?</h2></div><small>Next-12-month return by zone{% if tk.available %} · {{ tk.first }} to {{ tk.last }}{% endif %}</small></div>

@@ -980,8 +980,19 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
     _debt_long = dict(_annual_dated(["LongTermDebt", "LongTermDebtAndCapitalLeaseObligation",
                                      "LongTermDebtAndCapitalLeaseObligations", "LongTermDebtNoncurrent",
                                      "Borrowings", "LongtermBorrowings"], n=20))
+    # For enterprise-value multiples (EV/EBIT, EV/EBITDA) over a decade.
+    _oi_long = dict(_annual_dated(["OperatingIncomeLoss", "ProfitLossFromOperatingActivities", "OperatingProfit"],
+                                  n=20, merge=True, keep_stale=True))
+    _da_long = dict(_annual_dated(["DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
+                                   "DepreciationAmortizationAndAccretionNet"], n=20, merge=True, keep_stale=True))
+    _cash_long = dict(_annual_dated(["CashAndCashEquivalentsAtCarryingValue",
+                                     "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"], n=20))
+    _sbc_long = dict(_annual_dated(["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"],
+                                   n=20, merge=True, keep_stale=True))
     result["business_history"] = [
         {"period_end": end, "revenue": revenue, "cfo": long_cfo.get(end),
+         "operating_income": _oi_long.get(end), "da": _da_long.get(end), "cash": _cash_long.get(end),
+         "sbc": _sbc_long.get(end),
          "capex": long_capex.get(end), "diluted_shares": _long_shares.get(end),
          "net_income": _ni_long.get(end), "gross_profit": _gp_long.get(end),
          "receivables": _ar_long.get(end), "debt": _debt_long.get(end),

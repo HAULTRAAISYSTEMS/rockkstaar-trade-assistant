@@ -270,6 +270,25 @@ def reverse(price, data, assumptions):
     return (lo + hi) / 2
 
 
+def reverse_plausibility(implied, historical, years):
+    """Is the growth today's price implies believable next to what the company
+    has delivered? A judgement aid, stated with its inputs — not a forecast."""
+    if implied is None:
+        return None
+    hist = median(historical) if historical else None
+    if hist is None:
+        verdict, tone = "No growth history to compare with", "neutral"
+    elif implied <= hist + .02:
+        verdict, tone = "Plausible — about what it has delivered or less", "pos"
+    elif implied <= hist + .10 and implied <= .25:
+        verdict, tone = "A stretch — faster than it has grown", "warn"
+    else:
+        verdict, tone = "Hard to believe — far faster than it has grown", "neg"
+    if implied > .30 and years >= 10:
+        verdict, tone = "Hard to believe — few companies grow 30%+ a year for a decade", "neg"
+    return {"implied": implied, "historical": hist, "years": years, "verdict": verdict, "tone": tone}
+
+
 def calculate(data, price, *, assumptions=None, zone_settings=None, baseline=None, costs=None):
     costs = capital_cost(data, price) if costs is None else costs
     baseline = defaults(data, costs) if baseline is None else baseline
@@ -297,4 +316,8 @@ def calculate(data, price, *, assumptions=None, zone_settings=None, baseline=Non
             "scenarios": estimates, "defaults": baseline, "capital_cost": costs,
             "zones": bands, "sensitivity": {"terminal": terminal_rates, "rows": sensitivity},
             "discount_zone_changes": discount_zone_changes(data, s, price, bands, base["value"]),
-            "reverse_growth": implied_growth, "reverse_revenue_cagr": implied.get("revenue_cagr") if implied else None}
+            "reverse_growth": implied_growth, "reverse_revenue_cagr": implied.get("revenue_cagr") if implied else None,
+            "reverse_check": reverse_plausibility(
+                (implied.get("revenue_cagr") if implied and data["method"] == "fcff" else implied_growth),
+                data.get("revenue_growths") if data["method"] == "fcff" else data.get("equity_growths"),
+                s["years"])}

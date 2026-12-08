@@ -396,3 +396,61 @@ def test_dcf_queues_old_quarter_cache_even_if_fresh(db, monkeypatch):
     hub.quarters("KLAC", conn=db, refresh=True, fetch=lambda _: (quarters(), [], "high"))
     updated = hub.quarters("KLAC", conn=db, valuation=True)
     assert "valuation_refresh_pending" not in updated and queued == ["KLAC"]
+
+
+# ── Hand-calculated references (Valuation audit, Dec 2026) ─────────────────
+import intrinsic_value as _iv
+
+
+def _fcff_ref(**kw):
+    d = {"method": "fcff", "missing": [], "revenue": 100.0, "initial_margin": 0.10, "cash": 20.0, "debt": 47.5,
+         "shares": 10.0, "equity": None, "earnings": None, "dividends": None, "roe": None}
+    d.update(kw)
+    return d
+
+
+def test_fcff_dcf_matches_a_growing_perpetuity_by_hand():
+    """Constant 2% growth, 10% margin on $100 revenue, 10% WACC:
+    EV = 10 × 1.02 / (0.10 − 0.02) = 127.5 exactly, forecast + terminal.
+    Equity = EV + cash 20 − debt 47.5 = 100 → $10.00 a share on 10 shares."""
+    s = {"growth": 0.02, "margin": 0.10, "discount": 0.10, "terminal": 0.02, "years": 5}
+    r = _iv.project(_fcff_ref(), s)
+    assert abs(r["enterprise_value"] - 127.5) < 1e-9
+    assert abs(r["equity_value"] - 100.0) < 1e-9 and abs(r["value"] - 10.0) < 1e-9
+    pv5 = sum(10 * 1.02 ** t / 1.1 ** t for t in range(1, 6))
+    assert abs(r["forecast_pv"] - pv5) < 1e-9 and abs(r["terminal_pv"] - (127.5 - pv5)) < 1e-9
+    # Ten years changes the split between forecast and terminal, not the total.
+    r10 = _iv.project(_fcff_ref(), dict(s, years=10))
+    assert abs(r10["enterprise_value"] - 127.5) < 1e-9 and r10["terminal_share"] < r["terminal_share"]
+
+
+def test_net_debt_bridges_enterprise_to_equity_only_for_fcff():
+    s = {"growth": 0.02, "margin": 0.10, "discount": 0.10, "terminal": 0.02, "years": 5}
+    rich = _iv.project(_fcff_ref(cash=60.0, debt=0.0), s)
+    assert abs(rich["equity_value"] - 187.5) < 1e-9          # 127.5 + 60 cash
+    broke = _iv.project(_fcff_ref(cash=0.0, debt=200.0), s)
+    assert broke["equity_value"] < 0 and broke["value"] == 0  # debt above EV: no negative share price
+
+
+def test_residual_income_matches_by_hand():
+    """Book $100, ROE 15%, cost of equity 10%, growth 2% with retention set so
+    book grows 2%: RI₁ = 100 × (0.15 − 0.10) = 5, PV = 5 / 0.08 = 62.5.
+    Equity = book 100 + 62.5 = 162.5 → $16.25 on 10 shares. No debt bridge."""
+    d = {"method": "residual_income", "missing": [], "equity": 100.0, "roe": 0.15, "earnings": 15.0,
+         "dividends": 15.0 * (1 - 0.02 / 0.15), "shares": 10.0, "cash": 999.0, "debt": 999.0}
+    r = _iv.project(d, {"growth": 0.02, "margin": None, "discount": 0.10, "terminal": 0.02, "years": 5})
+    assert abs(r["equity_value"] - 162.5) < 1e-9 and abs(r["value"] - 16.25) < 1e-9 and r["enterprise_value"] is None
+
+
+def test_reverse_dcf_recovers_the_growth_behind_a_price():
+    s = {"growth": 0.10, "margin": 0.10, "discount": 0.10, "terminal": 0.02, "years": 5}
+    g = _iv.reverse(10.0, _fcff_ref(), s)
+    assert abs(g - 0.02) < 1e-6                     # $10 is exactly the 2%-growth value above
+    assert _iv.reverse(10_000.0, _fcff_ref(), s) is None    # beyond the modeled bounds: no number at all
+
+
+def test_reverse_dcf_says_whether_the_implied_growth_is_believable():
+    assert _iv.reverse_plausibility(0.06, [0.05, 0.07, 0.08], 10)["tone"] == "pos"
+    assert _iv.reverse_plausibility(0.15, [0.05, 0.07, 0.08], 10)["verdict"].startswith("A stretch")
+    assert _iv.reverse_plausibility(0.35, [0.30, 0.40], 10)["verdict"].startswith("Hard to believe — few companies")
+    assert _iv.reverse_plausibility(0.20, [], 5)["tone"] == "neutral" and _iv.reverse_plausibility(None, [0.1], 5) is None
