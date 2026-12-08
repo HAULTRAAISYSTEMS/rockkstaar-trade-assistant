@@ -1,0 +1,203 @@
+"""Institutional Buy Target Engine — research entry zones for a 10–20 year hold.
+
+Fundamental targets only: where the price sits against a supported base-case
+fair value, and whether a deep discount qualifies as "load the boat". Chart
+support and timing live in the buy-price card; they are kept apart on purpose.
+
+Zones (relative to base-case fair value, every boundary customizable):
+
+    PRICEY            above 110%
+    FAIR VALUE        90% – 110%
+    ACCUMULATE        75% – 90%
+    STRONG BUY ZONE   60% – 75%
+    LOAD THE BOAT     below 60%, and only when all seven conditions pass:
+        1. all four M.C.F.F. categories pass
+        2. valuation confidence is at least Moderate
+        3. at least two independent kinds of valuation evidence show the discount
+        4. no unresolved critical data discrepancy
+        5. no material deterioration in the investment thesis
+        6. position size within the investor's concentration limit
+        7. a margin of safety under conservative (bear-case) assumptions
+
+Below 60% without all seven, the stock reads "Strong buy zone — load the boat
+not qualified", with the failing conditions named. A fall in price alone never
+produces a buy signal: with Low confidence the zones are research levels only,
+and with insufficient data no targets are shown at all.
+
+The investor's personal return goal is not a discount rate and is not used here.
+"""
+from __future__ import annotations
+
+DEFAULTS = {"pricey": 1.10, "fair_low": 0.90, "accumulate_low": 0.75, "strong_low": 0.60}
+LIMITS = (0.20, 1.60)
+DEFAULT_POSITION_LIMIT = 15.0      # % of the portfolio, when the investor hasn't set one
+FAMILY = {"model": "today", "history": "today", "peers": "today", "forward": "forward"}
+CONFIDENCE_LABEL = {"high": "High", "medium": "Moderate", "low": "Low", "insufficient": "Insufficient data"}
+
+ZONES = (
+    ("pricey", "Pricey", "Above fair value. Wait — the business may be great, but this price isn't a research entry."),
+    ("fair", "Fair value", "Around fair value. Hold; a starter only if conviction is high and the thesis is fresh."),
+    ("accumulate", "Accumulate", "10–25% under fair value. A research entry for a qualified business."),
+    ("strong", "Strong buy zone", "25–40% under fair value. A meaningful margin of safety if the value estimate holds."),
+    ("load", "Load the boat", "Over 40% under fair value — only with all seven qualifications below."),
+)
+
+
+def clean_settings(raw: dict | None) -> tuple[dict, list[str]]:
+    """Customized boundaries, validated; anything invalid falls back with a note."""
+    out, notes = dict(DEFAULTS), []
+    for k, default in DEFAULTS.items():
+        v = (raw or {}).get(k)
+        if v is None or v == "":
+            continue
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            notes.append(f"{k} isn't a number; using {default:.0%}.")
+            continue
+        if v > 3:                      # entered as a percent
+            v /= 100
+        if not LIMITS[0] <= v <= LIMITS[1]:
+            notes.append(f"{k} must be between {LIMITS[0]:.0%} and {LIMITS[1]:.0%}; using {default:.0%}.")
+            continue
+        out[k] = round(v, 4)
+    if not out["strong_low"] < out["accumulate_low"] < out["fair_low"] < 1.0 < out["pricey"]:
+        notes.append("Boundaries must run load < strong < accumulate < fair < 100% < pricey; using the defaults.")
+        out = dict(DEFAULTS)
+    return out, notes
+
+
+def _money(v):
+    return f"${v:,.2f}" if isinstance(v, (int, float)) else "—"
+
+
+def bands(fair: float, s: dict) -> list[dict]:
+    """The five zones as price ranges, highest first."""
+    cuts = {"pricey": (fair * s["pricey"], None), "fair": (fair * s["fair_low"], fair * s["pricey"]),
+            "accumulate": (fair * s["accumulate_low"], fair * s["fair_low"]),
+            "strong": (fair * s["strong_low"], fair * s["accumulate_low"]), "load": (None, fair * s["strong_low"])}
+    pct = {"pricey": f"above {s['pricey']:.0%}", "fair": f"{s['fair_low']:.0%}–{s['pricey']:.0%}",
+           "accumulate": f"{s['accumulate_low']:.0%}–{s['fair_low']:.0%}",
+           "strong": f"{s['strong_low']:.0%}–{s['accumulate_low']:.0%}", "load": f"below {s['strong_low']:.0%}"}
+    out = []
+    for key, label, text in ZONES:
+        lo, hi = cuts[key]
+        rng = (f"Above {_money(lo)}" if hi is None else f"Under {_money(hi)}" if lo is None
+               else f"{_money(lo)} – {_money(hi)}")
+        out.append({"key": key, "label": label, "text": text, "lo": lo, "hi": hi, "range_fmt": rng,
+                    "pct_of_fair": pct[key] + " of fair value"})
+    return out
+
+
+def zone_for(price: float, fair: float, s: dict) -> str:
+    r = price / fair
+    if r > s["pricey"]:
+        return "pricey"
+    if r >= s["fair_low"]:
+        return "fair"
+    if r >= s["accumulate_low"]:
+        return "accumulate"
+    if r >= s["strong_low"]:
+        return "strong"
+    return "load"
+
+
+def _check(key, label, ok, detail):
+    return {"key": key, "label": label, "ok": ok, "detail": detail}
+
+
+def qualifications(*, price, fair, bear, methods, confidence, mcff, data_issues, thesis, position, s) -> list[dict]:
+    """The seven load-the-boat conditions, each pass / fail / unknown (None) with why."""
+    out = []
+    gates = (mcff or {}).get("gates") or {}
+    passed = [g for g in ("moat", "ceo", "financials", "future") if (gates.get(g) or {}).get("passed") is True]
+    failed = [g for g in ("moat", "ceo", "financials", "future") if (gates.get(g) or {}).get("passed") is False]
+    if not gates:
+        out.append(_check("mcff", "All four M.C.F.F. categories pass", None, "Not researched yet — score Moat, CEO and Future."))
+    else:
+        out.append(_check("mcff", "All four M.C.F.F. categories pass", len(passed) == 4 and not failed,
+                          f"{len(passed)} of 4 pass" + (f"; fails {', '.join(g.upper() for g in failed)}" if failed else "")))
+    level = (confidence or {}).get("level")
+    out.append(_check("confidence", "Valuation confidence at least Moderate", level in ("high", "medium"),
+                      CONFIDENCE_LABEL.get(level, "Unknown") + (f" — {confidence['reasons'][0]}" if (confidence or {}).get("reasons") else "")))
+    deep = [m for m in methods or [] if m.get("usable") and (m.get("fair") or 0) > 0 and price <= m["fair"] * s["accumulate_low"]]
+    fams = sorted({FAMILY.get(m["key"], m["key"]) for m in deep})
+    out.append(_check("independent", "Two independent kinds of evidence show the discount", len(fams) >= 2,
+                      (f"{len(deep)} method{'s' if len(deep) != 1 else ''} ({', '.join(m.get('label') or m['key'] for m in deep)}) "
+                       f"put the price {1 - s['accumulate_low']:.0%}+ under value; {len(fams)} independent kind{'s' if len(fams) != 1 else ''}")
+                      if deep else "No method puts the price 25%+ under its value"))
+    issues = [i for i in data_issues or [] if i]
+    out.append(_check("data", "No unresolved critical data discrepancy", not issues,
+                      "; ".join(issues) if issues else "None found in the inputs checked"))
+    t = (thesis or {}).get("status")
+    out.append(_check("thesis", "No material deterioration in the thesis",
+                      True if t == "ok" else False if t == "deteriorated" else None,
+                      (thesis or {}).get("detail") or "Add thesis checks in M.C.F.F. so this can be verified."))
+    w, limit = (position or {}).get("weight_pct"), (position or {}).get("limit_pct") or DEFAULT_POSITION_LIMIT
+    if w is None:
+        out.append(_check("position", "Position within your concentration limit", None,
+                          "No portfolio weight available for this stock."))
+    else:
+        out.append(_check("position", "Position within your concentration limit", w < limit,
+                          f"{w:.1f}% of the portfolio vs a {limit:g}% limit"))
+    if isinstance(bear, (int, float)) and bear > 0:
+        out.append(_check("bear", "Margin of safety under conservative assumptions", price <= bear,
+                          f"Bear-case value {_money(bear)} vs price {_money(price)}"
+                          + (f" — {1 - price / bear:.0%} under even the bear case" if price <= bear else " — above the bear case")))
+    else:
+        out.append(_check("bear", "Margin of safety under conservative assumptions", None, "No bear-case value available."))
+    return out
+
+
+def build(*, price, fair, fair_source="", bear=None, methods=None, confidence=None, mcff=None,
+          data_issues=None, thesis=None, position=None, settings=None) -> dict:
+    """Everything the Buy targets card shows. Never raises on missing inputs."""
+    s, notes = clean_settings(settings)
+    conf = dict(confidence or {})
+    level = conf.get("level") or "insufficient"
+    if not isinstance(fair, (int, float)) or fair <= 0 or not isinstance(price, (int, float)) or price <= 0:
+        level = "insufficient"
+    if level == "insufficient":
+        missing = [r for r in conf.get("reasons") or []] or ["no supported base-case fair value"]
+        return {"available": False, "status": "Insufficient data", "tone": "none",
+                "confidence": {"level": "insufficient", "label": CONFIDENCE_LABEL["insufficient"], "reasons": missing},
+                "text": "No buy targets: " + "; ".join(missing) + ".", "settings": s, "notes": notes}
+    zone = zone_for(price, fair, s)
+    rows = bands(fair, s)
+    for r in rows:
+        r["current"] = r["key"] == zone
+    checks = qualifications(price=price, fair=fair, bear=bear, methods=methods, confidence=conf, mcff=mcff,
+                            data_issues=data_issues, thesis=thesis, position=position, s=s)
+    met = sum(1 for c in checks if c["ok"] is True)
+    qualified = met == len(checks)
+    research_only = level == "low"
+    label = dict((k, lbl) for k, lbl, _ in ZONES)[zone]
+    if research_only:
+        status, tone = "Watchlist — confidence too low for an entry signal", "wait"
+        text = (f"The price sits in the {label.lower()} band, but valuation confidence is Low, so these levels "
+                "are for research only. " + ("; ".join(conf.get("reasons") or [])[:400]))
+    elif zone == "load" and qualified:
+        status, tone, text = "Load the boat — all seven qualifications pass", "load", (
+            "Deep discount to a well-supported fair value, a qualified business, and every safeguard passes.")
+    elif zone == "load":
+        status, tone = "Strong buy zone — load the boat not qualified", "strong"
+        fails = [c["label"] for c in checks if c["ok"] is not True]
+        text = f"Over {1 - s['strong_low']:.0%} under fair value, but {len(fails)} of 7 conditions don't pass yet: " + "; ".join(fails) + "."
+    elif zone in ("strong", "accumulate"):
+        gate_ok = next(c for c in checks if c["key"] == "mcff")["ok"] is True
+        status, tone = (label if gate_ok else f"{label} — research the business first"), ("strong" if zone == "strong" else "accum")
+        text = (("A research entry for a qualified business. " if gate_ok else
+                 "The price is in range, but the M.C.F.F. gates haven't all passed — a low price isn't a reason on its own. ")
+                + f"Margin of safety {1 - price / fair:.0%} to the base-case fair value.")
+    else:
+        status, tone = label, ("fair" if zone == "fair" else "pricey")
+        nxt = fair * s["fair_low"]
+        text = f"First research entry under {_money(nxt)} ({nxt / price - 1:+.0%} from here)."
+    return {"available": True, "price": price, "price_fmt": _money(price), "fair": fair, "fair_fmt": _money(fair),
+            "fair_source": fair_source, "bear": bear, "bear_fmt": _money(bear),
+            "zone": zone, "zone_label": label, "rows": rows, "status": status, "tone": tone, "text": text,
+            "research_only": research_only, "margin_of_safety": 1 - price / fair,
+            "mos_fmt": f"{1 - price / fair:+.0%}".replace("+", ""), "upside_fmt": f"{fair / price - 1:+.0%}",
+            "confidence": {"level": level, "label": CONFIDENCE_LABEL[level], "reasons": conf.get("reasons") or []},
+            "checks": checks, "met": met, "qualified": qualified and zone == "load" and not research_only,
+            "settings": s, "notes": notes}

@@ -713,7 +713,7 @@ def tranches(price: float, accum_top: float, load_top: float, zones: list[dict])
                                            "strength": z["strength"] if z else 0, "pct_fmt": _pct(z["mid"] if z else lv, price)}
         return [mk("Starter", TRANCHE_WEIGHTS[0], None, price, "Today's price — already in the load zone"),
                 mk("Add", TRANCHE_WEIGHTS[1], s2, price * 0.92, "8% under today — no chart support here yet"),
-                mk("Load the boat", TRANCHE_WEIGHTS[2], s3, price * 0.85, "15% under today — no chart support here yet")]
+                mk("Third buy", TRANCHE_WEIGHTS[2], s3, price * 0.85, "15% under today — no chart support here yet")]
     top = min(price, accum_top)
     lt = min(load_top, top)
     starter = best(lt, top)
@@ -733,7 +733,7 @@ def tranches(price: float, accum_top: float, load_top: float, zones: list[dict])
                    if in_zone else "Top of the buy zone — no chart support here yet; set an alert")
     return [step("Starter", TRANCHE_WEIGHTS[0], starter, top, starter_why),
             step("Add", TRANCHE_WEIGHTS[1], add, (top + lt) / 2, "Halfway to the load zone — no chart support here yet"),
-            step("Load the boat", TRANCHE_WEIGHTS[2], load, lt,
+            step("Third buy", TRANCHE_WEIGHTS[2], load, lt,
                  "Load-zone level — no chart support here yet; set an alert" if lt < price else
                  "Today's price — already in the load zone")]
 
@@ -830,7 +830,7 @@ def _build(th_out, data, bars, long_bars, estimates, peers, gate):
         text = ((v.get("signal") or {}).get("text") or
                 "The valuation methods disagree badly, so the discount is uncertain.")
     elif zone == "load" and met == 4:
-        tone, title = "load", "Load the boat"
+        tone, title = "load", "All four timing checks pass"
         text = "Deep in the load zone, cheap on several methods, at support, chart turning, market OK. All four checks pass."
     elif zone in ("load", "accumulate") and ok["confirm"] and ok["value"]:
         tone, title = "accum", "Buy"
@@ -842,7 +842,7 @@ def _build(th_out, data, bars, long_bars, estimates, peers, gate):
         tone, title = ("fair" if zone == "fair" else "pricey"), f"Wait — first buy {s1['range_fmt']}"
         text = f"Above the buy zone. The first buy is {s1['range_fmt']} ({s1['pct_fmt']} from here){'' if s1['support'] else ', where no chart support has formed yet'}."
     first = f"Buy now {s1['range_fmt']}" if abs(s1["level"] / price - 1) < 0.001 else f"Buy {s1['range_fmt']}"
-    answer = f"{first} · add {steps[1]['range_fmt']} · load the boat {steps[2]['range_fmt']}"
+    answer = f"{first} · add {steps[1]['range_fmt']} · third buy {steps[2]['range_fmt']}"
     if not (estimates is None or peers is None):
         remember_methods(th_out["ticker"], methods, card)
     import dollar_value
