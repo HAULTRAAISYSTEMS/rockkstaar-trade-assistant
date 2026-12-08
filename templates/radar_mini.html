@@ -23,6 +23,7 @@
   <ol class="rdm-list" id="rdm-list" aria-live="polite"><li class="rd-empty">Loading…</li></ol>
   <p class="rdm-foot" id="rdm-foot">Tap a stock to open its chart in the main window. ${{ '%g'|format(criteria.price_min) }}–${{ '%g'|format(criteria.price_max) }} · +{{ '%g'|format(criteria.gain_min) }}% · {{ '%g'|format(criteria.rvol_min) }}x vol</p>
 </main>
+<script src="{{ url_for('static', filename='js/webull_link.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/radar_mini.js') }}" defer></script>
 </body>
 </html>

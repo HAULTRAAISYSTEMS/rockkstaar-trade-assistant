@@ -17,6 +17,14 @@
     return n;
   }
   function chart(sym) {
+    // Webull link on: the floating Radar drives Webull Desktop instead of a tab.
+    if (window.WebullLink && window.WebullLink.auto()) {
+      var foot = $('rdm-foot');
+      window.WebullLink.send(sym).then(function (r) {
+        if (foot) foot.textContent = r.ok ? sym + ' sent to Webull.' : (r.message || 'Couldn\u2019t reach Webull.');
+      });
+      return;
+    }
     var url = '/terminal?ticker=' + encodeURIComponent(sym);
     // One named tab for charts: reused on every tap instead of piling up tabs.
     var w = window.open(url, 'tradestaar-main');
