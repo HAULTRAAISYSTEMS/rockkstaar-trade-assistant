@@ -58,7 +58,7 @@ def test_clean_validates_shape_and_drops_invented_citations():
 def test_outcome_shows_the_split_and_never_averages():
     d = dossier()
     raw = {k: view(s, 4) for k, s in zip(ic.ROLE_KEYS, ("buy", "accumulate", "buy", "avoid", "hold", "avoid", "hold"))}
-    s = ic.session(raw, d, "HOLD", model="m", cost=0.01, at="2026-11-30T19:00", depth="quick")
+    s = ic.session(raw, d, "BUY ZONE", model="m", cost=0.01, at="2026-11-30T19:00", depth="quick")
     o = s["outcome"]
     assert o["shape"] == "Split" and o["sides"] == {"for": 3, "against": 2, "wait": 2}
     assert o["clashes"] and all(c["for"] in ("quality", "financials", "growth") for c in o["clashes"])

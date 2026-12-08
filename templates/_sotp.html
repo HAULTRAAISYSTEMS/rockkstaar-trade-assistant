@@ -1,18 +1,22 @@
 <div class="sotp" data-ticker="{{ ticker }}">
   <div class="dcf-head">
     <div><span class="vz-kicker">Sum of the parts{% if s.form %} · {{ s.form }} filed {{ s.filed }}{% endif %}</span>
-      <h3 class="dcf-title">What each business is worth</h3></div>
+      <h3 class="dcf-title">Segment and opportunity research</h3></div>
   </div>
   {% if not s.available %}
     {% if s.pending %}<p class="vz-note">Reading the latest annual report for segment revenue… this card refreshes in a moment.</p>
     {% else %}<p class="vz-note">Sum of the parts isn't available for {{ ticker }}. Missing: {{ s.missing|join('; ') }}.{% if s.segments_note %} {{ s.segments_note }}{% endif %}</p>{% endif %}
   {% else %}
   <div class="bt-facts sotp-facts">
-    <button type="button" class="bt-fact" data-inspect='{{ s.inspect_total|tojson }}'><small>Parts per share</small><b>{{ s.per_share_fmt }}</b><em>{{ s.vs_price_fmt }} vs today</em></button>
+    <button type="button" class="bt-fact" data-inspect='{{ s.inspect_total|tojson }}'><small>{{ 'Segment scenario per share' if s.edited else 'Market-implied segments per share' }}</small><b>{{ s.per_share_fmt }}</b><em>{{ s.vs_price_fmt }} vs today</em></button>
     <button type="button" class="bt-fact" data-inspect='{{ {"title": "Enterprise value today", "formula": "price × shares + debt − cash", "inputs": ["debt " ~ s.debt_fmt, "cash " ~ s.cash_fmt], "source": "Live quote and SEC balance sheet", "limits": "Debt is total borrowings; leases and preferred stock are not added."}|tojson }}'><small>Enterprise value</small><b>{{ s.ev_fmt }}</b><em>{{ s.ev_sales_fmt }} sales</em></button>
-    <button type="button" class="bt-fact" data-inspect='{{ s.inspect_implied|tojson }}'><small>Priced in beyond segments</small><b class="{{ 'is-neg' if s.implied_options > 0 else 'is-pos' }}">{{ s.implied_options_fmt }}</b><em>{% if s.edited %}{{ '%.0f'|format((s.implied_share or 0) * 100) }}% of EV{% else %}set segment multiples to see it{% endif %}</em></button>
-    <button type="button" class="bt-fact" data-inspect='{{ {"title": "Probability-weighted options", "formula": "Σ value × probability ÷ (1+discount)^years", "inputs": [s.spec_fmt, "discount " ~ ("%.0f"|format(s.settings.discount * 100)) ~ "%"], "source": "Your assumptions", "limits": "Not filed figures."}|tojson }}'><small>Options (your estimates)</small><b>{{ s.spec_fmt }}</b><em>{{ s.options|length }} entered</em></button>
+    <button type="button" class="bt-fact" data-inspect='{{ s.inspect_implied|tojson }}'><small>Priced in beyond segments</small><b class="{{ 'is-neg' if (s.implied_options or 0) > 0 else 'is-pos' }}">{{ s.implied_options_fmt }}</b><em>{% if s.edited %}{{ '%.0f'|format((s.implied_share or 0) * 100) }}% of EV{% else %}set segment multiples to see it{% endif %}</em></button>
+
   </div>
+  {% if s.business_coverage %}<details class="bt-study">
+    <summary>Business and reporting coverage</summary>
+    <dl>{% for business, detail in s.business_coverage.items() %}<dt>{{ business }}</dt><dd>{{ detail }}</dd>{% endfor %}</dl>
+  </details>{% endif %}
   <form class="sotp-form" data-ticker="{{ ticker }}">
     <div class="hm-wrap" tabindex="0" role="region" aria-label="{{ ticker }} reported segments">
     <table class="hm-table sotp-table">
@@ -20,7 +24,7 @@
       <tbody>
       {% for r in s.rows %}
         <tr><th scope="row">{{ r.name }}</th><td>{{ r.revenue_fmt }}</td><td>{{ r.share_fmt }}</td><td>{{ r.yoy_fmt }}</td>
-          <td><input class="sotp-in" type="number" step="0.01" min="0" max="100" name="m:{{ r.name }}" value="{{ '%.2f'|format(r.multiple) }}" aria-label="EV to sales multiple for {{ r.name }}"{% if not r.edited %} data-default="1"{% endif %}></td>
+          <td><input class="sotp-in" type="number" step="0.01" min="0" max="100" name="m:{{ r.name }}" value="{{ '%.2f'|format(r.multiple) if r.multiple is not none else '' }}" aria-label="EV to sales multiple for {{ r.name }}"{% if not r.edited %} data-default="1"{% endif %}></td>
           <td><button type="button" class="hm-ins" data-inspect='{{ r.inspect|tojson }}'>{{ r.value_fmt }}</button></td></tr>
       {% endfor %}
       <tr class="sotp-sum"><th scope="row">Reported segments</th><td colspan="4"></td><td>{{ s.reported_fmt }}</td></tr>
@@ -28,7 +32,7 @@
     </table>
     </div>
     <p class="vz-note">Every segment starts at the company's own EV / sales today ({{ s.ev_sales_fmt }}), so the parts equal the market value until you change a multiple. No peer multiples are invented.</p>
-    <span class="vz-kicker">Speculative businesses · value if it works × probability, discounted back</span>
+    <span class="vz-kicker">Speculative opportunities · standalone probability-weighted values</span>
     <div class="sotp-opts">
       {% set opts = s.options or [] %}
       {% set names = opts|map(attribute='name')|list %}
@@ -55,6 +59,7 @@
     <label class="sotp-disc">Discount rate % <input name="discount" type="number" min="3" max="30" step="0.5" value="{{ '%g'|format(s.settings.discount * 100) }}"></label>
     <div class="sotp-actions"><button type="submit" class="vz-btn">Recalculate</button><button type="button" class="vz-btn vz-btn--ghost sotp-reset">Reset</button><span class="sotp-msg" role="status"></span></div>
   </form>
+  <p class="vz-note">Option values stay separate from the segment estimate. Overlapping cash flows and shared assets need a joint scenario before the pieces can be combined.</p>
   <p class="vz-note">Segment revenue: {{ s.segments_note }} Option values are your estimates, not filed figures. Not investment advice.</p>
   {% endif %}
 </div>

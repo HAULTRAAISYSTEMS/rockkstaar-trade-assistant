@@ -5,7 +5,7 @@
 {% block title %}Portfolio Performance Command Center — Tradestaar Elite{% endblock %}
 {% block workspace_chrome %}{% endblock %}
 {% block body_class %}performance-page{% endblock %}
-{% block late_css %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wealth_performance.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/wealth_outlook.css') }}">{% endblock %}
+{% block late_css %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wealth_performance.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/wealth_outlook.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/thesis.css') }}">{% endblock %}
 {% macro panel_title(icon, label) %}
 <h2><span class="pc-icon" aria-hidden="true">{{ rm_icon(icon) }}</span>{{ label }}</h2>
 {% endmacro %}
@@ -340,6 +340,7 @@
   {{ back_to_contents() }}
   </details>
 
+  {% include "_portfolio_valuation_slot.html" %}
   <dialog id="pc-goals-dialog" aria-labelledby="pc-goals-title">
     <form id="pc-goals-form">
       <h2 id="pc-goals-title">Annual goals</h2>

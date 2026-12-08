@@ -895,15 +895,20 @@ def quadrant(g: dict, zone: dict | None, data: dict | None = None, methods: list
         return {"available": False, "text": "Needs a quality grade first."}
     if not zone or not zone.get("available"):
         return {"available": False, "text": "Price zone unavailable right now."}
+    if "actionable" in zone and not zone["actionable"]:
+        return {"available": True, "title": "Valuation research only", "tone": "wait",
+                "quality": g["tier"], "price": "unclear", "zone_label": zone.get("zone_label"),
+                "confidence": zone.get("confidence") or {"level": "insufficient", "reasons": []},
+                "text": "An actionable entry requires verified intrinsic valuation and all four M.C.F.F. gates."}
     z = zone.get("zone")
     price_tier = "good" if z in ("load", "accumulate") else "fair" if z == "fair" else "high"
-    p_, f_ = _num(zone.get("price")), _num(zone.get("accum_top"))
+    p_, f_ = _num(zone.get("price")), _num(zone.get("value", zone.get("accum_top")))
     if price_tier == "good" and p_ and f_ and p_ / f_ > 0.95:
         price_tier = "fair"          # a 1-5% discount is fair value, not a bargain
     tier = g["tier"]
     table = {
         ("great", "good"): ("Great company at a good price", "The combination long-term investors wait for. Check the buy price card for levels.", "best"),
-        ("great", "fair"): ("Great company at a fair price", "Quality you'd want to own; not a bargain. Starter position or wait for the buy zone.", "good"),
+        ("great", "fair"): ("Great company at a fair price", "Quality you'd want to own; not a bargain. See the intrinsic model and configured margin of safety.", "good"),
         ("great", "high"): ("Great company, expensive price", "Worth owning, not at any price. Wait for the buy zone.", "wait"),
         ("okay", "good"): ("Average company at a good price", "Cheap for a reason? Check the red flags before buying.", "mid"),
         ("okay", "fair"): ("Average company at a fair price", "Nothing special either way.", "mid"),
@@ -913,7 +918,7 @@ def quadrant(g: dict, zone: dict | None, data: dict | None = None, methods: list
         ("weak", "high"): ("Weak company, expensive price", "The market expects a turnaround that the filings don't show yet.", "avoid"),
     }
     title, text, tone = table[(tier, price_tier)]
-    conf = price_confidence(zone, data, g, methods)
+    conf = zone.get("confidence") or price_confidence(zone, data, g, methods)
     if conf["level"] == "low" and price_tier == "good":
         # A shaky "cheap" is the costly mistake for a 10-20 year hold: never
         # call it a good price on low confidence.

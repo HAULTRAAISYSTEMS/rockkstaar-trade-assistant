@@ -23,11 +23,11 @@
       var sig = z.signal || {}, hot = sig.key === 'load' || sig.key === 'buy';
       el.hidden = false;
       el.className = 'vz-badge tone-' + z.zone + (hot ? ' is-signal' : '');
-      el.textContent = (hot ? '⚓ ' : '') + SHORT[z.zone];
+      el.textContent = z.actionable === true ? (hot ? '⚓ ' : '') + SHORT[z.zone] : 'Research';
       var lv = function (label, v) { return v != null && isFinite(v) ? ' · ' + label + ' $' + Number(v).toFixed(2) : ''; };
       el.title = z.zone_label + (z.source && z.zone_label.indexOf(z.source) < 0 ? ' · ' + z.source : '') +
-        lv('buy under', z.accum_top) + lv('strong buy under', z.load_top) + (sig.title ? ' · ' + sig.title : '');
-      if (el.tagName === 'A') el.href = '/thesis?ticker=' + encodeURIComponent(z.ticker);
+        (z.actionable === true ? lv('entry up to', z.accum_top) + lv('strong buy up to', z.load_top) : '') + (sig.title ? ' · ' + sig.title : '');
+      if (el.tagName === 'A') el.href = '/wealth/valuation?ticker=' + encodeURIComponent(z.ticker);
     });
   }
   function load(tickers, tries) {

@@ -1735,7 +1735,10 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         if not _TICKER.fullmatch(ticker):
             return jsonify({"ok": False, "error": "Invalid ticker"}), 400
         data = mcff_for(user_id, ticker)
+        point = data["intrinsic"] or {}
         return jsonify({"ok": True, "ticker": ticker, "price": data["price"],
+                        "intrinsic": {k: point.get(k) for k in ("value", "price_as_of", "confidence", "model_version")},
+                        "maximum_entry": data["evaluation"]["valuation"].get("buy_high"),
                         "sector": data["sector"], "evaluation": data["evaluation"],
                         "value_zone": data["value_zone"], "price_as_of": data["price_as_of"]})
 
@@ -1778,32 +1781,17 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         price = q.get("price")
         import intrinsic_research
         modeled = intrinsic_research.portfolio_view([ticker], user_id, quotes={ticker: q}).get(ticker)
-        zone = None
-        if modeled and modeled["class"]:
-            classification = modeled["class"]
-            automatic = {"Deeply undervalued": "load", "Undervalued": "accumulate"}
-            zone = {"zone": automatic.get(classification, classification), "zone_label": classification,
-                    "source_label": "Intrinsic value model",
-                    "accum_top": next((r["to"] for r in modeled["ranges"] if r["label"] == "Accumulation zone"), None)}
-        elif (engine := __import__("valuation_view").from_engine(ticker, wealth_store.valuation_zone(user_id, ticker))):
-            # Same order as every other page (valuation_view): the saved
-            # Valuation Intelligence zone before the older value zone.
-            zone = {"zone": {"load": "load", "accumulate": "accumulate"}.get(engine["badge"], engine["badge"]),
-                    "zone_label": engine["class"], "source_label": "Valuation Intelligence", "accum_top": None}
-        elif zone_lookup is not None:
-            try:                    # no current intrinsic model yet: the app's value zone
-                zone = zone_lookup(ticker, price)
-                if zone:
-                    zone = {**zone, "source_label": "App value zone (no current intrinsic model)"}
-            except Exception as exc:
-                logger.debug("mcff zone %s: %s", ticker, exc)
-        if zone and modeled and modeled["class"] and not research.get("buy_high"):
+        import valuation_view
+        answer = valuation_view.from_intrinsic(ticker, modeled)
+        zone = valuation_view.as_badge_zone(answer) if answer else None
+        if modeled and modeled.get("price") is not None:
             price = modeled["price"]
             q = {"source": modeled["price_source"], "as_of": modeled["price_as_of"]}
         fin = wealth_mcff.financials_gate(fund, fetched_at=fetched)
         import mcff_drafts
         drafts = mcff_drafts.drafts(fund)
         ev = wealth_mcff.evaluate(research, fin, price=price, value_zone=zone, drafts=drafts)
+        ev = valuation_view.decision_zone(modeled, ev)
         pe = ((fund or {}).get("valuation") or {}).get("pe")
         defaults = wealth_mcff.default_assumptions(fund, pe)
         assumptions = research.get("assumptions") or {}
@@ -2113,14 +2101,6 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
     BT_SETTINGS = "buy_targets_zones"
     from database import get_user_setting, set_user_setting
 
-    def _bt_settings(user_id):
-        import json as _json
-        try:
-            raw = get_user_setting(user_id, BT_SETTINGS)
-            return _json.loads(raw) if raw else None
-        except Exception:
-            return None
-
     def _bt_position(user_id, ticker):
         """This stock's share of the whole portfolio and the investor's limit."""
         try:
@@ -2137,113 +2117,62 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         limits = [x for x in limits if x]
         return {"weight_pct": mv / total * 100 if total else None, "limit_pct": min(limits) if limits else None}
 
-    def _latest_report(fund):
-        """The newest reported period: the latest 10-Q quarter when the SEC
-        quarterly data has one, else the latest annual period."""
-        import mcff_history
-        ends = []
-        for rows in ((fund or {}).get("quarterly") or {}).values():
-            if isinstance(rows, list):
-                ends += [str(r.get("end"))[:10] for r in rows if isinstance(r, dict) and r.get("end") and not r.get("derived")]
-        ends = [e for e in ends if len(e) == 10 and e[4] == "-"]
-        annual = mcff_history.latest_filing(fund)
-        best = max(ends) if ends else None
-        return max(x for x in (best, annual) if x) if (best or annual) else None
-
     def buy_targets_for(user_id, ticker, position=False):
         import buy_price
         import buy_targets
-        import report_card
-        q = (price_lookup([ticker]) or {}).get(ticker) or {}
-        if not q.get("live") and live_lookup is not None and position is False:
-            # The research page shows the Terminal's live print; use the same
-            # one here so the page never shows two prices for one stock.
-            try:
-                lq = live_lookup(ticker)
-            except Exception as exc:
-                logger.debug("buy targets live price %s: %s", ticker, exc)
-                lq = None
-            if lq and lq.get("price"):
-                q = {"price": lq["price"], "source": lq.get("source") or "Live feed", "live": True}
-        price = q.get("price")
-        try:
-            fund, _ = fundamentals_lookup(ticker)
-        except Exception:
-            fund = None
-        zone = None
-        if zone_lookup is not None:
-            try:
-                zone = zone_lookup(ticker, price)
-            except Exception as exc:
-                logger.debug("buy targets zone %s: %s", ticker, exc)
-        methods = buy_price.cached_methods(ticker)
-        conf = report_card.price_confidence(zone, fund, None, methods) if zone else \
-            {"level": "insufficient", "reasons": ["no value zone for this stock yet"]}
-        issues = [r for r in conf.get("reasons") or []
-                  if "check the inputs" in r or "figures are in" in r or "no SEC annual filings" in r]
+        import intrinsic_research
+        import intrinsic_value
+
         try:
             m = mcff_for(user_id, ticker)
         except Exception as exc:
-            logger.debug("buy targets mcff %s: %s", ticker, exc)
+            logger.debug("Buy targets M.C.F.F. %s: %s", ticker, exc)
             m = {}
-        checks = ((m.get("v2") or {}).get("checks")) or []
-        if not checks:
-            thesis = {"status": "unknown"}
-        elif any(c.get("ok") is False for c in checks):
-            bad = [c["rule"] for c in checks if c.get("ok") is False]
-            thesis = {"status": "deteriorated", "detail": "Failing thesis checks: " + "; ".join(bad)}
-        else:
-            thesis = {"status": "ok", "detail": f"All {len(checks)} thesis checks hold"
-                      + (f" (as of {checks[0].get('period_end')})" if checks[0].get("period_end") else "")}
-        import mcff_history
-        val = (fund or {}).get("valuation") or {}
-        verified = []
-        if (fund or {}).get("shares_outstanding"):
-            verified.append("shares from the SEC cover page")
-        if (fund or {}).get("quarterly", {}).get("net_income"):
-            verified.append("quarterly profit from SEC 10-Q/10-K")
-        facts = {"last_update": _latest_report(fund),
-                 "verification": ("SEC-verified: " + ", ".join(verified)) if verified else "Market data (not SEC-verified)",
-                 "price_source": q.get("source"), "source": (zone or {}).get("basis") or ""}
+        point = m.get("intrinsic") or {}
+        methods = buy_price.cached_methods(ticker) or []
+        settings = intrinsic_research.zone_settings(user_id)
+        strong = 1 - settings["strong"]
+        ladder = {"pricey": 1 + settings["fair"], "fair_low": 1 - settings["accumulate"],
+                  "accumulate_low": strong, "strong_low": strong}
+        evaluation = m.get("evaluation") or {}
+        checks = (m.get("v2") or {}).get("checks") or []
+        failed = [c["rule"] for c in checks if c.get("ok") is False]
+        thesis = ({"status": "deteriorated", "detail": ", ".join(failed)} if failed else
+                  {"status": "ok"} if checks and all(c.get("ok") is True for c in checks) else {})
+        conf = point.get("confidence") or {"level": "insufficient", "reasons": ["No filed intrinsic model is available"]}
+        issues = []
+        if not point.get("decision_current"):
+            issues.append("The model or timestamped quote requires a refresh")
+        if evaluation.get("status") in ("DO NOT BUY", "INSUFFICIENT EVIDENCE"):
+            issues.append("M.C.F.F. qualification evidence is incomplete")
         out = buy_targets.build(
-            price=(zone or {}).get("price") or price, fair=(zone or {}).get("accum_top"),
-            fair_source=(zone or {}).get("basis") or "", bear=(zone or {}).get("bear"),
-            bull=(zone or {}).get("bull"), facts=facts,
-            methods=methods or [], confidence=conf, mcff=m.get("evaluation"), data_issues=issues,
-            thesis=thesis, position=_bt_position(user_id, ticker) if position is False else position,
-            settings=_bt_settings(user_id))
-        _record_valuation(ticker, fund, out)
+            price=point.get("price"), fair=point.get("value"), bear=point.get("bear"), bull=point.get("bull"),
+            fair_source=point.get("method_label") or "", confidence=conf, mcff=evaluation, data_issues=issues,
+            thesis=thesis, position=_bt_position(user_id, ticker) if position is False and point.get("decision_current") else
+            position if position is not False else None,
+            settings=ladder, intrinsic=True,
+            facts={"last_update": point.get("as_of"), "price_source": point.get("price_source"),
+                   "price_as_of": point.get("price_as_of"), "source": point.get("filing_url"),
+                   "verification": "Verified model inputs" if conf["level"] in ("medium", "high") else "Review required",
+                   "version": point.get("model_version")})
+        out["intrinsic"] = True
+        out["reconciliation"] = [
+            {"label": method.get("label"), "value": intrinsic_value.number(method.get("fair")),
+             "note": method.get("note") or "", "source": method.get("source") or "",
+             "formula": method.get("detail") or "",
+             "confidence": "Comparison only" if method.get("usable") else "Insufficient comparison data",
+             "reason": "Relative valuation based on earnings, estimates or multiples. Excluded from intrinsic targets."}
+            for method in methods
+        ]
         return out
-
-    def _record_valuation(ticker, fund, bt):
-        """One valuation snapshot per earnings report; attach the history."""
-        import valuation_snapshots as vs
-        try:
-            from database import get_db
-            import thesis as _th
-            conn = get_db()
-            try:
-                ttm = _th.sec_ttm(fund or {}, date.today()) if fund else None
-                if bt.get("available") and bt["facts"].get("last_update"):
-                    vs.record(conn, ticker, vs.snapshot(
-                        period_end=bt["facts"]["last_update"], price=bt.get("price"), fair=bt.get("fair"),
-                        bear=bt.get("bear"), bull=next((x["value"] for x in bt.get("scenarios") or [] if x["key"] == "bull"), None),
-                        zone=bt.get("zone"), zone_label=bt.get("zone_label"),
-                        confidence=(bt.get("confidence") or {}).get("level"),
-                        eps=(ttm or {}).get("eps"), basis=bt.get("fair_source")))
-                bt["history"] = vs.build(vs.load(conn, ticker))
-            finally:
-                conn.close()
-        except Exception as exc:
-            logger.debug("valuation snapshot %s: %s", ticker, exc)
-            bt["history"] = {"available": False, "rows": []}
 
     @bp.get("/api/wealth/buy-targets/<ticker>")
     def buy_targets_api(ticker):
         user_id = uid()
         t = _tk(ticker)
         bt = buy_targets_for(user_id, t)
-        return jsonify({"ok": True, "ticker": t, "status": bt.get("status"),
+        return jsonify({"ok": True, "ticker": t, "status": bt.get("status"), "actionable": bt.get("actionable", False),
+                        "maximum_entry": bt.get("entry_target"),
                         "html": render_template("_buy_targets.html", bt=bt, ticker=t)})
 
     @bp.post("/api/wealth/buy-targets/settings")
@@ -2724,8 +2653,8 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                 age = (datetime.now(timezone.utc).date() - date.fromisoformat(price_date)).days
             except (ValueError, TypeError):
                 age = None
-            valuation_verified = bool(m["evaluation"].get("valuation", {}).get("zone_source") == "investor" and price_date and age is not None and 0 <= age <= 7)
-            modeled = dict(saved[t], quality=intrinsic_routes.qualification(m["evaluation"])) if t in saved else None
+            modeled = m.get("intrinsic")
+            valuation_verified = m["evaluation"].get("valuation", {}).get("zone_source") == "intrinsic"
             return {"ticker": t, "price": m["price"], "company": m["company"],
                     "sector": sector, "sector_verified": bool(sector and sector != "Unclassified" and not state["unknown_sectors"]),
                     "valuation_verified": valuation_verified, "valuation_as_of": price_date,

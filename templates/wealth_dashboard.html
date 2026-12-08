@@ -110,27 +110,8 @@
   </div>
   <p class="wa-note">Schwab provides current shares and values for linked accounts. Manual portfolios use their ledger and the latest available prices. Tap a stock to open it in the Fundamentals Analyzer. Under each stock: thesis status (tap it for the evidence), M.C.F.F. now and before, revenue trend, valuation zone and latest verified results, from SEC filings and your own M.C.F.F. record.</p>
 </section>
-<section class="wa-card pv-slot" id="pv-slot" aria-labelledby="pv-h" data-url="{{ url_for('wealth.portfolio_valuation_api', p=current.id if current else None) }}">
-  <h2 id="pv-h">Holdings vs. valuation <small>cost · fair value · margin of safety · next entry · what new money should do</small></h2>
-  <div class="pv-body" aria-live="polite"><p class="wa-note">Valuing your holdings…</p></div>
-</section>
+{% include "_portfolio_valuation_slot.html" %}
 <script src="{{ url_for('static', filename='js/inspect.js') }}" defer></script>
-<script>
-(function () {
-  var slot = document.getElementById('pv-slot'); if (!slot) return;
-  var body = slot.querySelector('.pv-body');
-  function load() {
-    fetch(slot.getAttribute('data-url'), {credentials: 'same-origin', headers: {Accept: 'application/json'}})
-      .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (d) { body.innerHTML = d && d.ok ? d.html : '<p class="wa-note">Valuations are unavailable right now.</p>'; })
-      .catch(function () { body.innerHTML = '<p class="wa-note">Valuations are unavailable right now.</p>'; });
-  }
-  if ('IntersectionObserver' in window) {
-    var io = new IntersectionObserver(function (es) { if (es.some(function (e) { return e.isIntersecting; })) { io.disconnect(); load(); } }, {rootMargin: '400px'});
-    io.observe(slot);
-  } else load();
-})();
-</script>
 {% else %}
 <section class="wa-card ov-holdings" id="wa-holdings" aria-label="Holdings">
   <h2>Holdings</h2>

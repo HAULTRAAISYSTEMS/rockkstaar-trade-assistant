@@ -5,7 +5,7 @@ from datetime import date
 from math import isfinite
 from statistics import median
 
-VERSION = 2
+VERSION = 3
 SCENARIOS = ("bear", "base", "bull")
 ZONE_DEFAULTS = {"strong": .35, "accumulate": .20, "fair": .10, "premium": .35}
 
@@ -64,7 +64,11 @@ def capital_cost(data, price):
     debt_weight = ratio(debt, equity + debt) if equity is not None and debt is not None and debt >= 0 else None
     wacc = (equity_rate * (1 - debt_weight) + cost_debt * (1 - tax) * debt_weight
             if debt_weight is not None else None)
-    return {"risk_free": rf, "risk_free_source": treasury.get("source", "4.25% USD reference assumption"),
+    # Use a disclosed target capital structure for intrinsic valuation. The
+    # market-weighted WACC below is a diagnostic that can move with the quote.
+    target_weight = 0.0 if debt == 0 else .10
+    model_discount = equity_rate * (1 - target_weight) + cost_debt * (1 - tax) * target_weight
+    return {"model_discount": model_discount, "target_debt_weight": target_weight, "risk_free": rf, "risk_free_source": treasury.get("source", "4.25% USD reference assumption"),
             "risk_free_as_of": treasury.get("as_of"),
             "equity_risk_premium": erp, "beta": beta,
             "beta_source": "Finnhub beta (bounded to 0.25–3.00)" if data["beta"] is not None else "Model assumption",
@@ -82,7 +86,7 @@ def defaults(data, costs):
     margin = data.get("initial_margin")
     cycle = data.get("cycle") if method == "fcff" else None
     mix = data.get("sales_mix") if cycle else None
-    discount = costs["wacc"] if method == "fcff" else costs["cost_of_equity"]
+    discount = costs.get("model_discount", costs["wacc"]) if method == "fcff" else costs["cost_of_equity"]
     # When the market cap is missing, an explicit required return can still value
     # cash flows. The estimated WACC stays unavailable.
     discount = clamp(discount if discount is not None else .10, .045, .30)
@@ -123,8 +127,8 @@ def parameters(raw, baseline):
         for field, value in override.items():
             v = number(value)
             if field == "years":
-                if v not in (5, 10):
-                    raise ValueError("Choose a 5- or 10-year forecast.")
+                if v not in (5, 10, 20):
+                    raise ValueError("Choose a 5-, 10- or 20-year forecast.")
                 s[field] = int(v)
                 continue
             if field == "margin" and s["margin"] is None:
@@ -194,7 +198,7 @@ def project(data, s):
     method = data["method"]
     unavailable = {"value": None, "enterprise_value": None, "equity_value": None,
                    "terminal_share": None, "forecast": [], "assumptions": s}
-    if data["missing"]:
+    if data["missing"] or method not in {"fcff", "residual_income", "ddm"}:
         return unavailable
     years, discount, terminal = s["years"], s["discount"], s["terminal"]
     rev, book, earnings, dividends = (data.get(k) for k in ("revenue", "equity", "earnings", "dividends"))
@@ -245,8 +249,15 @@ def project(data, s):
     forecast_pv = sum(row["present_value"] for row in flows)
     pv = forecast_pv + pv_terminal
     enterprise = pv if method == "fcff" else None
-    equity = (pv + data["cash"] - data["debt"] if method == "fcff" else
-              pv + data["equity"] if method == "residual_income" else pv)
+    if method == "fcff":
+        equity = pv + data["cash"] - data["debt"]
+        if data.get("bridge_investments") is not None:
+            equity += data["bridge_investments"]
+        for claim in ("finance_lease_debt", "minority_claims"):
+            if data.get(claim) is not None:
+                equity -= data[claim]
+    else:
+        equity = pv + data["equity"] if method == "residual_income" else pv
     revenue_cagr = (rev / data["revenue"])**(1 / years) - 1 if method == "fcff" else None
     return {"value": max(0, equity) / data["shares"], "enterprise_value": enterprise, "equity_value": equity,
             "revenue_cagr": revenue_cagr, "forecast_pv": forecast_pv,
@@ -307,7 +318,7 @@ def calculate(data, price, *, assumptions=None, zone_settings=None, baseline=Non
         for offset in (-.02, -.01, 0, .01, .02):
             rate = s["discount"] + offset
             values = [project(data, {**s, "discount": rate, "terminal": t})["value"]
-                      if rate >= .025 and rate - t >= .005 - 1e-10
+                      if .025 <= rate <= .40 and -.03 <= t <= .06 and rate - t >= .005 - 1e-10
                       and (data["method"] != "residual_income" or t <= data["roe"]) else None for t in terminal_rates]
             sensitivity.append({"discount": rate, "values": values})
     implied_growth = reverse(price, data, s)

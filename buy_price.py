@@ -267,7 +267,9 @@ def forward_method(est: dict | None, price: float, now: datetime | None = None) 
         g = fy2["revenue"] / fy1["revenue"] - 1
     elif fy1["eps"] > 0:
         g = fy2["eps"] / fy1["eps"] - 1
-    g = max(th._GROWTH_MIN, min(th._GROWTH_MAX, g if g is not None else 0.0))
+    if g is None:
+        return _method("forward", note="Comparable revenue or positive earnings estimates are missing.")
+    g = max(th._GROWTH_MIN, min(th._GROWTH_MAX, g))
     mult = th._base_multiple(g)
     fair = fy2["eps"] * mult / (1 + DISCOUNT_RATE)
     load = fair * (1 - th.MARGIN_OF_SAFETY)
@@ -753,7 +755,9 @@ def remember_methods(ticker: str, methods: list[dict], card: dict | None = None)
     """Save each method's fair value so the report card's confidence reads the
     same methods this card shows (it used to count two and say "only one")."""
     keep = [{"key": m["key"], "label": m["label"], "fair": m["fair"],
-             "usable": bool(m["usable"] and _trusted(m, card or {})), "note": m.get("note") or ""}
+             "usable": bool(m["usable"] and _trusted(m, card or {})), "note": m.get("note") or "",
+             "detail": m.get("detail"), "source": ("FMP analyst consensus" if m["key"] == "forward" else
+                 "Peer multiples" if m["key"] == "peers" else "Historical prices and filing-based fundamentals")}
             for m in methods if not m.get("pending")]
     _store_put(f"bp_methods:{ticker}", keep)
 

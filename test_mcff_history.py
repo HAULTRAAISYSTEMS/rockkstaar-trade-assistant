@@ -124,7 +124,7 @@ def test_routes_record_history_keep_checks_and_flag_alerts(env):
     saved = a.post("/api/wealth/mcff/KLAC", json={"moat": weak, "ceo": g, "future": g, "buy_high": 1500}).get_json()
     assert saved["research"]["thesis_checks"][0]["value"] == 99
     hist = saved["v2"]["history"]
-    assert [h["status"] for h in hist] == ["BUY ZONE", "DO NOT BUY"] and hist[-1]["source"] == "save"
+    assert [h["status"] for h in hist] == ["HOLD", "DO NOT BUY"] and hist[-1]["source"] == "save"
     assert any("Moat now fails" in x["text"] for x in saved["v2"]["alerts"])
     row = a.get("/api/wealth/mcff-status").get_json()["rows"][0]
     assert row["ticker"] == "KLAC" and any(x["kind"] == "gate" for x in row["alerts"])

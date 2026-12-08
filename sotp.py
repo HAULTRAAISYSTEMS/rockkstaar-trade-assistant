@@ -23,6 +23,15 @@ import json
 MAX_OPTIONS = 8
 DEFAULT_DISCOUNT = 0.10
 SUGGESTED_OPTIONS = {"TSLA": ["Full Self-Driving (FSD)", "Robotaxi", "Optimus"]}
+BUSINESS_COVERAGE = {"TSLA": {
+    "Automotive": "Established. Use reported automotive figures.",
+    "Energy storage": "Established. Filed within energy generation and storage.",
+    "Charging": "Established. Reported within services and other. Standalone cash flow is unavailable.",
+    "FSD": "Existing activity is included in reported automotive figures. Only incremental future cash flows belong in an option.",
+    "Robotaxi": "Model separately as an uncertain incremental opportunity. Exclude revenue or assets already in automotive.",
+    "Optimus": "Model separately as an uncertain opportunity with assumptions for commercialization and investment.",
+}}
+
 
 
 def _num(x):
@@ -86,6 +95,10 @@ def clean_settings(raw) -> tuple[dict, list[str]]:
             notes.append(f"{name}: probability must be 0–100%."); prob = None
         if yrs is not None and not 0 <= yrs <= 30:
             notes.append(f"{name}: years must be 0–30."); yrs = None
+        key = " ".join(name.casefold().split())
+        if key in {" ".join(item["name"].casefold().split()) for item in opts}:
+            notes.append(f"{name}: duplicate option.")
+            continue
         opts.append({"name": name, "value_b": val, "probability": prob, "years": yrs if yrs is not None else 5.0})
     return {"multiples": mult, "options": opts, "discount": disc}, notes
 
@@ -102,13 +115,15 @@ def build(*, ticker: str, segments: dict | None, price, shares, cash, debt, sett
     t = (ticker or "").upper()
     s, notes = clean_settings(settings)
     price, shares, cash, debt = _num(price), _num(shares), _num(cash), _num(debt)
-    missing = [m for m, v in (("price", price), ("shares", shares), ("cash", cash), ("debt", debt)) if v is None]
+    missing = [label for label, value in (("price", price), ("shares", shares),
+                                              ("cash", cash), ("debt", debt))
+               if value is None or value < 0 or (label in ("price", "shares") and value == 0)]
     axis, year = _segment_axis(segments)
     seg_note = (segments or {}).get("note") or ""
     base = {"ticker": t, "settings": s, "notes": notes, "segments_note": seg_note,
             "source": (segments or {}).get("source"), "filed": (segments or {}).get("filed"),
             "form": (segments or {}).get("form"), "pending": bool((segments or {}).get("pending")),
-            "suggested": SUGGESTED_OPTIONS.get(t, [])}
+            "suggested": SUGGESTED_OPTIONS.get(t, []), "business_coverage": BUSINESS_COVERAGE.get(t, {})}
     if missing or not year:
         return {**base, "available": False,
                 "missing": missing + ([] if year else ["a segment breakdown in the annual report that adds up to revenue"])}
@@ -122,15 +137,16 @@ def build(*, ticker: str, segments: dict | None, price, shares, cash, debt, sett
         x = s["multiples"].get(m["name"])
         edited = x is not None
         if x is None:
-            x = ev_sales if ev_sales and ev_sales > 0 else 0.0
-        val = m["value"] * x
-        reported += val
+            x = ev_sales if ev_sales and ev_sales > 0 else None
+        val = m["value"] * x if x is not None else None
+        if val is not None:
+            reported += val
         rows.append({"name": m["name"], "revenue": m["value"], "revenue_fmt": _money(m["value"]),
                      "share_fmt": f"{m['share']:.0%}", "yoy_fmt": f"{m['yoy']:+.0%}" if m.get("yoy") is not None else "—",
-                     "multiple": x, "multiple_fmt": f"{x:.2f}x", "edited": edited, "value": val, "value_fmt": _money(val),
+                     "multiple": x, "multiple_fmt": f"{x:.2f}x" if x is not None else "—", "edited": edited, "value": val, "value_fmt": _money(val),
                      "inspect": {"title": f"{m['name']} — segment value", "formula": "segment revenue × EV/sales",
                                  "inputs": [f"revenue {_money(m['value'])} (FY ending {year['period_end']})",
-                                            f"EV/sales {x:.2f}x" + (" (your input)" if edited else " (company's own EV/sales today)")],
+                                            (f"EV/sales {x:.2f}x" if x is not None else "EV/sales unavailable") + (" (your input)" if edited else " (company's own EV/sales today)")],
                                  "source": f"SEC {base['form'] or 'annual report'} filed {base['filed'] or '—'}",
                                  "limits": "Revenue only: segment profitability differs and a sales multiple ignores it."}})
     opts = []
@@ -148,25 +164,28 @@ def build(*, ticker: str, segments: dict | None, price, shares, cash, debt, sett
                                  "inputs": [f"{_money(o['value_b'] * 1e9)} × {o['probability']:.0%} ÷ "
                                             f"{1 + s['discount']:.2f}^{o['years']:g}"],
                                  "source": "Your assumptions", "limits": "Not a filed figure — entirely your estimate."}})
-    total_ev = reported + spec
-    equity = total_ev - debt + cash
-    per_share = equity / shares
-    implied_options = ev - reported
+    # Options are shown individually. Different outcomes may use the same
+    # assets or cash flows, and neither consolidated filings nor the users'
+    # input fields establish independence or a joint probability.
+    segment_coverage = all(row["value"] is not None for row in rows)
+    total_ev = reported if segment_coverage else None
+    per_share = (total_ev - debt + cash) / shares if total_ev is not None else None
+    implied_options = (ev - total_ev) if total_ev is not None else None
     return {**base, "available": True, "axis": axis, "period_end": year["period_end"],
             "rows": rows, "options": opts,
             "reported": reported, "reported_fmt": _money(reported), "spec": spec, "spec_fmt": _money(spec),
             "ev": ev, "ev_fmt": _money(ev), "ev_sales": ev_sales, "ev_sales_fmt": f"{ev_sales:.2f}x" if ev_sales else "—",
             "cash_fmt": _money(cash), "debt_fmt": _money(debt),
             "total_fmt": _money(total_ev), "per_share": per_share, "per_share_fmt": _money(per_share),
-            "vs_price_fmt": f"{per_share / price - 1:+.0%}",
+            "vs_price_fmt": f"{per_share / price - 1:+.0%}" if per_share is not None else "—",
             "implied_options": implied_options, "implied_options_fmt": _money(implied_options),
-            "implied_share": implied_options / ev if ev > 0 else None,
+            "implied_share": implied_options / ev if ev > 0 and implied_options is not None else None,
             "edited": any(r["edited"] for r in rows),
             "inspect_total": {"title": "Sum-of-the-parts value per share",
-                              "formula": "(Σ reported segments + Σ probability-weighted options − debt + cash) ÷ shares",
-                              "inputs": [f"reported segments {_money(reported)}", f"options {_money(spec)}",
+                              "formula": "(Σ reported segments − debt + cash) ÷ shares",
+                              "inputs": [f"reported segments {_money(reported)}",
                                          f"debt {_money(debt)}", f"cash {_money(cash)}", f"shares {shares:,.0f}"],
-                              "source": "SEC annual report segments, your multiples and option estimates",
+                              "source": "SEC annual report segments and your multiples",
                               "limits": "Until you change a multiple, reported segments add up to today's EV by construction."},
             "inspect_implied": {"title": "What the market pays beyond the reported segments",
                                 "formula": "today's enterprise value − Σ reported segments at your multiples",

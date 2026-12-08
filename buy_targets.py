@@ -211,12 +211,14 @@ def ladder(price, rows, scen):
 
 
 def build(*, price, fair, fair_source="", bear=None, methods=None, confidence=None, mcff=None,
-          data_issues=None, thesis=None, position=None, settings=None, bull=None, facts=None) -> dict:
+          data_issues=None, thesis=None, position=None, settings=None, bull=None, facts=None, intrinsic=False) -> dict:
     """Everything the Buy targets card shows. Never raises on missing inputs."""
-    s, notes = clean_settings(settings)
+    s, notes = (settings, []) if intrinsic else clean_settings(settings)
     conf = dict(confidence or {})
     level = conf.get("level") or "insufficient"
     if not isinstance(fair, (int, float)) or fair <= 0 or not isinstance(price, (int, float)) or price <= 0:
+        level = "insufficient"
+    if level not in CONFIDENCE_LABEL:
         level = "insufficient"
     if level == "insufficient":
         missing = [r for r in conf.get("reasons") or []] or ["no supported base-case fair value"]
@@ -225,6 +227,13 @@ def build(*, price, fair, fair_source="", bear=None, methods=None, confidence=No
                 "text": "No buy targets: " + "; ".join(missing) + ".", "settings": s, "notes": notes}
     zone = zone_for(price, fair, s)
     rows = bands(fair, s)
+    if intrinsic:
+        zone = ("pricey" if price > fair * s["pricey"] else "fair" if price > fair * s["fair_low"] else
+                "accumulate" if price > fair * s["accumulate_low"] else "strong")
+        rows = [r for r in rows if r["key"] != "load"]
+        strong = rows[-1]
+        strong.update(lo=0, range_fmt=f"Up to {_money(strong['hi'])}",
+                      pct_of_fair=f"up to {s['accumulate_low']:.0%} of base intrinsic value")
     for r in rows:
         r["current"] = r["key"] == zone
     checks = qualifications(price=price, fair=fair, bear=bear, methods=methods, confidence=conf, mcff=mcff,
@@ -254,6 +263,21 @@ def build(*, price, fair, fair_source="", bear=None, methods=None, confidence=No
         status, tone = label, ("fair" if zone == "fair" else "pricey")
         nxt = fair * s["fair_low"]
         text = f"First research entry under {_money(nxt)} ({nxt / price - 1:+.0%} from here)."
+    if intrinsic and (not all(c["ok"] is True for c in checks if c["key"] in ("mcff", "confidence", "data"))
+                      or any(c["ok"] is False for c in checks if c["key"] in ("thesis", "position"))):
+        research_only = True
+        status, tone = "Research only", "wait"
+        text = "An entry requires reliable valuation data and all four M.C.F.F. gates."
+    if intrinsic and research_only:
+        labels = {"accumulate": "Discount band", "strong": "Large discount band", "load": "Deep discount band"}
+        label = labels.get(zone, label)
+        for row in rows:
+            row["label"] = labels.get(row["key"], row["label"])
+        status, tone = "Research only · entry withheld", "wait"
+        text = "Entry requires reliable financial inputs, a current quote and all four M.C.F.F. gates."
+    if intrinsic:
+        for row in rows:
+            row["text"] = row["pct_of_fair"]
     f = facts or {}
     scen = scenarios(price, bear, fair, bull)
     entry = fair * s["fair_low"]
@@ -274,7 +298,7 @@ def build(*, price, fair, fair_source="", bear=None, methods=None, confidence=No
                           "A research level, not a buy signal on its own — the business must qualify too."),
     }
     for x in scen:
-        inspect[x["key"]] = _inspect(f"{x['label']} case", x["what"], [x["value_fmt"], f"{x['move_fmt']} from {_money(price)}"],
+        inspect[x["key"]] = _inspect(f"{x['label']} case", ("Discounted scenario cash flows" if intrinsic else x["what"]), [x["value_fmt"], f"{x['move_fmt']} from {_money(price)}"],
                                      fair_source or "", "Scenario values depend on the growth and multiple assumed.")
     return {"available": True, "price": price, "price_fmt": _money(price), "fair": fair, "fair_fmt": _money(fair),
             "scenarios": scen, "entry": entry, "entry_fmt": _money(entry), "entry_move_fmt": f"{entry / price - 1:+.0%}",
@@ -282,7 +306,8 @@ def build(*, price, fair, fair_source="", bear=None, methods=None, confidence=No
             "ladder": ladder(price, rows, scen), "study": study(methods, fair_source, s),
             "fair_source": fair_source, "bear": bear, "bear_fmt": _money(bear),
             "zone": zone, "zone_label": label, "rows": rows, "status": status, "tone": tone, "text": text,
-            "research_only": research_only, "margin_of_safety": 1 - price / fair,
+            "research_only": research_only, "actionable": intrinsic and not research_only,
+            "entry_target": entry if intrinsic and not research_only else None, "intrinsic": intrinsic, "margin_of_safety": 1 - price / fair,
             "mos_fmt": f"{1 - price / fair:+.0%}".replace("+", ""), "upside_fmt": f"{fair / price - 1:+.0%}",
             "confidence": {"level": level, "label": CONFIDENCE_LABEL[level], "reasons": conf.get("reasons") or []},
             "checks": checks, "met": met, "qualified": qualified and zone == "load" and not research_only,

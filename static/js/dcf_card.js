@@ -31,8 +31,11 @@
       slot.appendChild(el('p', 'vz-note', 'The DCF can’t value ' + ticker + ' yet. Missing: ' + ((inputs.missing || []).join('; ') || 'verified inputs') + '.'));
       return;
     }
-    var pagePrice = parseFloat(slot.getAttribute('data-price'));
-    var price = pagePrice > 0 ? pagePrice : ((m.quote || {}).price || null);
+    var quote = m.quote || {};
+    var price = quote.current ? quote.price : null;
+    var confidence = m.confidence || {};
+    slot.appendChild(el('p', 'vz-note', 'Model ' + (m.version || '—') + ' · ' + (confidence.level || 'unknown') +
+      ' confidence' + (quote.as_of ? ' · quote ' + quote.as_of : '')));
     var sc = el('div', 'dcf-scen');
     ['bear', 'base', 'bull'].forEach(function (k) {
       var s = (m.scenarios || {})[k]; if (!s) return;
@@ -40,7 +43,7 @@
       var b = el('button', 'dcf-scen__item dcf-scen--' + k); b.type = 'button';
       b.appendChild(el('small', null, k.charAt(0).toUpperCase() + k.slice(1) + ' case'));
       b.appendChild(el('b', null, money(s.value)));
-      var up = price && s.value != null ? s.value / price - 1 : (s.market_comparison && s.market_comparison.upside);
+      var up = price && s.value != null ? s.value / price - 1 : null;
       b.appendChild(el('em', up != null && up > 0 ? 'is-pos' : 'is-neg', up == null ? '' : (up > 0 ? '+' : '') + pct(up, 0) + (up > 0 ? ' upside' : ' downside')));
       b.appendChild(el('span', 'dcf-scen__a', 'growth ' + pct(a.growth) + (a.margin != null ? ' · margin ' + pct(a.margin) : '') + ' · discount ' + pct(a.discount) + ' · terminal ' + pct(a.terminal) + ' · ' + a.years + ' yrs'));
       inspect(b, {title: k + ' case DCF value', formula: m.method === 'fcff'
@@ -69,7 +72,7 @@
           var td = el('td', 'heat-' + tone(v, price));
           var b = el('button', null, money(v)); b.type = 'button';
           inspect(b, {title: 'Base case at ' + pct(r.discount) + ' discount, ' + pct(sens.terminal[i]) + ' terminal growth',
-                      formula: 'Same base-case cash flows, re-discounted', inputs: ['value ' + money(v), price ? (v / price - 1 > 0 ? '+' : '') + pct(v / price - 1, 0) + ' vs today' : ''],
+                      formula: 'Base assumptions with the selected discount rate and terminal growth', inputs: ['value ' + money(v), price && v != null ? (v / price - 1 > 0 ? '+' : '') + pct(v / price - 1, 0) + ' vs today' : ''],
                       limits: 'Small changes in the discount rate or terminal growth move the value a lot — that is the point of this table.'});
           td.appendChild(b); row.appendChild(td);
         });
@@ -93,7 +96,7 @@
     slot.innerHTML = '<p class="vz-note">Running the DCF…</p>';
     fetch('/api/wealth/intrinsic/' + encodeURIComponent(ticker), {credentials: 'same-origin', headers: {Accept: 'application/json'}})
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (d) { if (d && d.ok) render(d); else slot.innerHTML = '<p class="vz-note">The DCF is unavailable right now.</p>'; })
+      .then(function (d) { if (d && d.ok) { render(d); document.dispatchEvent(new Event('tradestaar:intrinsic-ready')); } else slot.innerHTML = '<p class="vz-note">The DCF is unavailable right now.</p>'; })
       .catch(function () { slot.innerHTML = '<p class="vz-note">The DCF is unavailable right now.</p>'; });
   }
   if ('IntersectionObserver' in window) {

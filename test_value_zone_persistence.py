@@ -86,6 +86,7 @@ def test_zone_preload_restates_at_the_stored_price(legacy):
     legacy._store["MRVL"] = (time.time(), Z)
     out = legacy._zone_preload(["MRVL", "NEWT"], {"MRVL": {"price": 50.0}})
     assert set(out) == {"MRVL"} and out["MRVL"]["zone"] == "load"
+    assert not out["MRVL"]["actionable"] and out["MRVL"]["signal"] is None
 
 
 def test_watchlists_uses_primary_estimate_instead_of_legacy_badges():

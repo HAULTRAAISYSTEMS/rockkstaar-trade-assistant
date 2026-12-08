@@ -43,7 +43,9 @@ def from_intrinsic(t: str, m: dict) -> dict | None:
     return {"ticker": t, "class": m["class"], "badge": BADGE.get(m["class"]), "value": m.get("value"),
             "price": m.get("price"), "margin_of_safety": m.get("margin_of_safety"),
             "accum_top": _range_top(ranges, "Accumulation zone"), "load_top": _range_top(ranges, "Strong accumulation zone"),
-            "as_of": m.get("as_of"), "price_as_of": m.get("price_as_of"), "source": SOURCE_INTRINSIC}
+            "as_of": m.get("as_of"), "price_as_of": m.get("price_as_of"), "source": SOURCE_INTRINSIC,
+            "actionable": m.get("actionable") is True, "confidence": m.get("confidence"),
+            "model_version": m.get("model_version"), "model_id": m.get("model_id")}
 
 
 def from_engine(t: str, zone: dict | None) -> dict | None:
@@ -55,7 +57,7 @@ def from_engine(t: str, zone: dict | None) -> dict | None:
     return {"ticker": t, "class": cls, "badge": BADGE.get(cls), "value": fair, "price": price,
             "margin_of_safety": (1 - price / fair) if fair and price else None,
             "accum_top": None, "load_top": None, "as_of": cur.get("date"), "price_as_of": cur.get("date"),
-            "source": SOURCE_ENGINE}
+            "source": SOURCE_ENGINE, "actionable": False}
 
 
 def resolve(user_id: int | None, tickers: list[str], quotes: dict | None = None) -> dict:
@@ -87,10 +89,42 @@ def as_badge_zone(a: dict, previous: dict | None = None) -> dict:
     Keeps the old zone's signal (anchor) only when it agrees."""
     z = dict(previous or {})
     z.update({"ticker": a["ticker"], "available": True, "zone": a["badge"],
-              "price": a.get("price") if a.get("price") is not None else z.get("price"),
+              "price": a.get("price"), "value": a.get("value"),
               "zone_label": f"{a['class']} ({a['source']})", "source": a["source"],
-              "accum_top": a.get("accum_top") or z.get("accum_top"),
-              "load_top": a.get("load_top") or z.get("load_top")})
-    if (previous or {}).get("zone") != a["badge"]:
-        z["signal"] = None
+              "accum_top": a.get("accum_top"), "load_top": a.get("load_top"),
+              "actionable": a.get("actionable") is True, "confidence": a.get("confidence"),
+              "model_version": a.get("model_version"), "as_of": a.get("price_as_of"),
+              "signal": None})
     return z
+
+
+def research_zone(zone):
+    """Present legacy calculations as comparisons without emitting buy signals."""
+    return {**zone, "source": SOURCE_ZONE, "actionable": False, "signal": None}
+
+
+def decision_zone(point, evaluation):
+    """Project the authoritative decision into the M.C.F.F. and capital tools."""
+    import intrinsic_research
+
+    qual = intrinsic_research.qualification({
+        k: v.get("passed") for k, v in (evaluation.get("gates") or {}).items()
+    })
+    decision = dict(evaluation.get("valuation") or {})
+    ready = (intrinsic_research.entry_ready(point, quality=qual) and
+             evaluation["status"] not in ("DO NOT BUY", "INSUFFICIENT EVIDENCE"))
+    zone = from_intrinsic("", point) if ready else None
+    if zone:
+        inside = zone["badge"] in ("load", "accumulate")
+        decision.update(price=zone["price"], in_zone=inside, zone_text="Intrinsic value model: " + zone["class"],
+                        zone_source="intrinsic", buy_high=zone["accum_top"], value_zone=zone["badge"])
+    else:
+        decision.update(in_zone=None, zone_source=None, buy_high=None, value_zone=None,
+                        zone_text="Research only · verified intrinsic entry unavailable")
+        inside = False
+    status = evaluation["status"]
+    reasons = evaluation.get("reasons") or []
+    if status not in ("DO NOT BUY", "INSUFFICIENT EVIDENCE"):
+        status = "BUY ZONE" if ready and inside else "HOLD"
+        reasons = [decision["zone_text"]]
+    return {**evaluation, "status": status, "valuation": decision, "reasons": reasons}

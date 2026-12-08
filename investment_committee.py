@@ -161,7 +161,7 @@ Rules:
   dossier, say it is not known — do not fill it from memory.
 - Each analyst argues from their own role. Disagree when the facts point different ways; do not converge for harmony.
 - stance is one of: buy, accumulate, hold, avoid, insufficient. Use "insufficient" when the dossier cannot support a view.
-- The M.C.F.F. status is a hard rule: if it is DO NOT BUY or INSUFFICIENT EVIDENCE, no analyst may recommend buy or accumulate;
+- Recommend buy or accumulate only with BUY ZONE status, which requires all four M.C.F.F. gates and a verified intrinsic entry;
   they may say what would need to change.
 - What the investor paid is not in the dossier and must not be used.
 - Plain English for a non-professional. Short sentences.
@@ -290,7 +290,7 @@ def outcome(views: dict, mcff_status: str | None) -> dict:
         shape = "Split"
     else:
         shape = "Leaning " + ("for" if sides["for"] else "against" if sides["against"] else "wait")
-    blocked = mcff_status in BLOCKING
+    blocked = mcff_status != "BUY ZONE"
     if blocked:
         gate = (f"M.C.F.F. says {mcff_status}. The committee cannot override it: whatever the votes, "
                 "this is not a buy until the gates pass with evidence.")
@@ -309,7 +309,7 @@ def session(raw: dict | None, d: dict, mcff_status: str | None, *, model: str, c
             depth: str) -> dict:
     c = clean(raw, d)
     # The hard rule, enforced after the model: a blocked company can't carry a buy vote.
-    if mcff_status in BLOCKING:
+    if mcff_status != "BUY ZONE":
         for v in c["views"].values():
             if v and v["stance"] in POSITIVE:
                 v["overruled"] = True

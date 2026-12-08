@@ -301,7 +301,7 @@
             <td>{{ '$%.2f'|format(iv.value) if iv.value is not none else '—' }}<br><small>{{ iv.method_label }}</small></td>
             <td>{% if iv.bear is not none and iv.bull is not none %}{{ '$%.2f / $%.2f'|format(iv.bear, iv.bull) }}{% else %}—{% endif %}</td>
             <td>{{ '%+.1f%%'|format(iv.margin_of_safety * 100) if iv.margin_of_safety is not none else '—' }}</td>
-            <td>{{ iv.class or 'Pending current evidence' }}{% if iv.as_of %} · {{ iv.as_of }}{% endif %}</td>
+            <td>{{ iv.class or 'Pending current evidence' }}{% if iv.class and not iv.actionable %} · research only{% endif %}{% if iv.as_of %} · {{ iv.as_of }}{% endif %}</td>
             <td>{{ iv.quality }}</td>
           </tr>{% endfor %}</tbody>
         </table>

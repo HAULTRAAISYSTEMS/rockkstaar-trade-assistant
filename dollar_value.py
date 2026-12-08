@@ -91,7 +91,7 @@ def from_zone(zone: dict | None) -> dict | None:
     z = zone or {}
     if not z.get("available"):
         return None
-    return per_dollar(z.get("price"), z.get("accum_top"))
+    return per_dollar(z.get("price"), z.get("value") if "value" in z else z.get("accum_top"))
 
 
 def scan_rows(tickers, zone_for, fund_for, grade_for) -> list[dict]:

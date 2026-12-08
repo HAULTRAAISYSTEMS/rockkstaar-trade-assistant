@@ -5299,28 +5299,24 @@ def _scanner_rows(tickers, quotes):
 
 
 def _zone_preload(tickers, quotes) -> dict:
-    """Value-zone badges already known for these tickers, written into the
-    page so they show with it instead of after a round trip. Which zone a
-    ticker sits in is restated from the stored price here; the page's own
-    fetch then restates it from the live price. Unknown tickers start
-    building now, so they are ready sooner."""
-    out = {}
-    try:
-        _load_value_zones(list(tickers or []))
-        from thesis import restate_zone
-    except Exception:
-        return out
-    for t in tickers or []:
-        try:
-            z = _value_zones_cached(t)
-            if not z or not z.get("available"):
-                continue
-            px = (quotes.get(t) or {}).get("price")
-            if isinstance(px, (int, float)) and px > 0:
-                z = restate_zone(z, float(px))
-            out[t] = z
-        except Exception:
+    """Use shared intrinsic badges and retain legacy research context during loading."""
+    from flask import has_request_context
+    from thesis import restate_zone
+    import valuation_view
+    tickers = list(tickers or [])
+    user_id = current_user_id() if has_request_context() else None
+    answers = valuation_view.resolve(user_id, tickers, quotes)
+    out = {t: valuation_view.as_badge_zone(a) for t, a in answers.items() if a.get("badge")}
+    missing = [t for t in tickers if t not in out]
+    _load_value_zones(missing)
+    for t in missing:
+        zone = _value_zones_cached(t)
+        if not (zone or {}).get("available"):
             continue
+        price = (quotes.get(t) or {}).get("price")
+        if isinstance(price, (int, float)) and price > 0:
+            zone = restate_zone(zone, float(price))
+        out[t] = valuation_view.research_zone(zone)
     return out
 
 
@@ -12749,7 +12745,7 @@ def api_value_zones():
             from thesis import restate_zone
             z = restate_zone(z, float(px))
         if z.get("available"):
-            z = {**z, "source": "App value zone"}
+            z = valuation_view.research_zone(z)
         zones[t] = z
     return jsonify({"ok": True, "zones": zones, "pending": pending})
 
@@ -12893,6 +12889,7 @@ def api_thesis_buy_price(ticker):
         bp = buy_price.build(th_out, data, bars, ath, estimates=est, peers=peers, gate=gate)
         if not bp.get("available"):
             return jsonify({"ok": False, "error": bp.get("reason") or "unavailable"})
+        bp = dict(bp, research_only=True, answer="Historical and relative valuation")
         html = render_template("_buy_price.html", bp=bp, bp_basis=basis)
         return jsonify({"ok": True, "ticker": ticker, "html": html,
                         "answer": bp["answer"], "met": bp["met"],
@@ -13533,7 +13530,10 @@ def discount_scanner():
         g = c.get("grade") or {}
         return g.get("letter") if c.get("available") and g.get("available") else None
 
-    rows = dollar_value.scan_rows(tickers, lambda t: _value_zones_cached(t, start=True), fund, grade)
+    import valuation_view
+    answers = valuation_view.resolve(uid, tickers)
+    zones = {t: valuation_view.as_badge_zone(a) for t, a in answers.items() if a.get("actionable")}
+    rows = dollar_value.scan_rows(tickers, zones.get, fund, grade)
     shown = [r for r in rows if show == "all" or r["quality"]]
     alert = get_user_setting(uid, "discount_alert_cents") or dollar_value.ALERT_DEFAULT
     return render_template("discounts.html", rows=shown, total=len(rows), show=show,
@@ -13722,12 +13722,9 @@ def _report_card_full(ticker: str, with_peers: bool = True) -> dict:
     from thesis import zone_summary, fetch_peers
     from finnhub_ttm import fetch_finnhub_metrics
     data = get_fundamentals(ticker)
-    zone = None
-    try:
-        bars = _thesis_daily_bars(ticker)
-        zone = zone_summary(_with_live_price(data, _thesis_live_price(ticker)), ticker, bars)
-    except Exception:
-        logger.info("report card: zone unavailable for %s", ticker, exc_info=True)
+    import valuation_view
+    answer = valuation_view.resolve(current_user_id(), [ticker]).get(ticker)
+    zone = valuation_view.as_badge_zone(answer) if answer else None
     peers = None
     if with_peers:
         hit = _THESIS_PEERS.get(ticker)
