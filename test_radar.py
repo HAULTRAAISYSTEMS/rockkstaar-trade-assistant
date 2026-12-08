@@ -220,7 +220,23 @@ def test_closed_market_does_not_scan(monkeypatch):
     calls = []
     sc = _scanner(time.time, {})
     sc.quotes = lambda syms: calls.append(syms) or {}
-    assert sc.tick() is None and calls == []
+    assert sc.tick() is None and len(calls) == 1          # one closing-board try after a restart
+    assert sc.tick() is None and len(calls) == 1          # not again for 10 minutes
+
+
+def test_closed_market_builds_the_board_once_after_a_restart(monkeypatch):
+    import exchange_schedule
+    monkeypatch.setattr(exchange_schedule, "session_status", lambda now=None: {"session": "closed", "label": "MARKET CLOSED"})
+    quotes = {"EFGH": quote(7.0, 5.0, 4e6, 5e5)}
+    calls = []
+    sc = _scanner(time.time, quotes)
+    real = sc.quotes
+    sc.quotes = lambda syms: calls.append(len(syms)) or real(syms)
+    sent = []
+    sc.alert = lambda snap, users=None: sent.append(1)
+    snap = sc.tick()
+    assert [r["symbol"] for r in snap["rows"]] == ["EFGH"] and snap["status"].startswith("market closed · board from ")
+    assert sc.tick()["rows"] and len(calls) == 1 and sent == []          # holds the board, no rescans, no alerts
 
 
 def test_routes(monkeypatch, db):
