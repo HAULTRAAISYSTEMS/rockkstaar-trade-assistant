@@ -91,8 +91,17 @@
   }
 
   // ── header, badges, catalyst, dilution ─────────────────────────────────
+  // Webull's public quote pages use an exchange prefix; on iPhone a webull.com
+  // link can hand off to the Webull app if it's installed.
+  var WB_EXCH = {'NASDAQ': 'nasdaq', 'NYSE': 'nyse', 'NYSE American': 'amex', 'NYSE Arca': 'nysearca'};
+  function webullUrl(s, exch) {
+    var pre = WB_EXCH[exch || ''];
+    return pre ? 'https://www.webull.com/quote/' + pre + '-' + s.toLowerCase()
+               : 'https://www.webull.com/quote/nasdaq-' + s.toLowerCase();
+  }
   function fillRow(r) {
     if (!r) return;
+    if ($('rp-webull-phone') && r.symbol) $('rp-webull-phone').href = webullUrl(r.symbol, r.exchange);
     $('rp-name').textContent = r.name || '';
     $('rp-price').textContent = money(r.price);
     var g = $('rp-gain');
@@ -178,6 +187,7 @@
     document.body.classList.add('rp-open');
     $('rp-sym').textContent = s;
     $('rp-terminal').href = '/terminal?ticker=' + encodeURIComponent(s);
+    if ($('rp-webull-phone')) $('rp-webull-phone').href = webullUrl(s, '');
     var row = (window.RadarRows || []).find(function (r) { return r.symbol === s; });
     fillRow(row);
     if (changed) {
@@ -217,6 +227,8 @@
   }
 
   $('rp-close').addEventListener('click', close);
+  if ($('rp-prev')) $('rp-prev').addEventListener('click', function () { step(-1); });
+  if ($('rp-next')) $('rp-next').addEventListener('click', function () { step(1); });
   if ($('rp-webull')) $('rp-webull').addEventListener('click', function () { toWebull(sym); });
   var wbAuto = $('rp-webull-auto');
   if (wbAuto && window.WebullLink) {

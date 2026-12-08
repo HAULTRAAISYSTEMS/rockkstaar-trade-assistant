@@ -352,3 +352,17 @@ def test_side_panel_detail_route_and_page(monkeypatch, db):
     assert term.count('id="dp"') == 1
     js = open("static/js/radar_panel.js", encoding="utf-8").read()
     assert "window.RadarPanel" in js and "ArrowDown" in js and "Escape" in js and "dpStop" in js
+
+
+def test_panel_works_on_a_phone(db):
+    import web_app
+    c = web_app.app.test_client()
+    with c.session_transaction() as s:
+        s["user_id"] = 1
+    page = c.get("/radar").get_data(as_text=True)
+    assert 'id="rp-prev"' in page and 'id="rp-next"' in page and 'id="rp-webull-phone"' in page
+    css = open("static/css/radar.css", encoding="utf-8").read()
+    assert "env(safe-area-inset-top" in css and ".rp-head{position:sticky" in css
+    assert "(hover:none) and (pointer:coarse)" in css
+    js = open("static/js/radar_panel.js", encoding="utf-8").read()
+    assert "https://www.webull.com/quote/" in js and "'NYSE American': 'amex'" in js
