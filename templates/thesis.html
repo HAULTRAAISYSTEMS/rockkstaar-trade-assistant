@@ -278,6 +278,34 @@
     {% endif %}
   </section>
 
+  {% set im = thesis.industry_model %}
+  {% if im and not im.standard %}
+  <section class="th-section wa-card im" id="im">
+    <div class="th-section__head"><div><span>Industry model · {{ im.kind_label }}</span><h2>{{ im.model }}</h2></div>
+      <small>{{ im.why }}</small></div>
+    {% if im.available %}
+    <div class="bt-facts">
+      <button type="button" class="bt-fact" data-inspect='{{ {"title": im.model ~ " fair value", "formula": im.formula, "inputs": im.metrics|map(attribute="label")|list, "source": "SEC annual filings, month-end prices", "limits": im.limitations|join(" ")}|tojson }}'>
+        <small>Industry-model value</small><b>{{ im.fair_fmt }}</b><em>{{ im.vs_price_fmt }} vs today{% if im.cycle %} · margins {{ im.cycle }} cycle median{% endif %}</em></button>
+    </div>
+    {% elif im.insufficient %}
+    <p class="im-insufficient">Valuation confidence: Insufficient — no fair value is shown.</p>
+    {% else %}
+    <p class="vz-note">No industry-model value: missing {{ im.missing|join('; ') }}.</p>
+    {% endif %}
+    {% if im.metrics %}
+    <div class="im-metrics">
+      {% for m in im.metrics %}<button type="button" class="im-metric" data-inspect='{{ m.inspect|tojson }}'><small>{{ m.label }}</small><b>{{ m.value_fmt }}</b></button>{% endfor %}
+    </div>{% endif %}
+    {% if im.assumptions %}<p class="vz-note">Assumptions: {{ im.assumptions|join('; ') }}.</p>{% endif %}
+    {% for l in im.limitations %}<p class="vz-note">{{ l }}</p>{% endfor %}
+  </section>
+  {% endif %}
+
+  <section class="th-section wa-card sotp-slot" id="sotp-slot" data-ticker="{{ thesis.ticker }}" aria-live="polite">
+    <p class="vz-note">Sum of the parts loads when you scroll here.</p>
+  </section>
+
   {% set tk = v.track %}
   <section class="th-section wa-card">
     <div class="th-section__head"><div><span>Track record</span><h2>Have these zones worked for {{ thesis.ticker }}?</h2></div><small>Next-12-month return by zone{% if tk.available %} · {{ tk.first }} to {{ tk.last }}{% endif %}</small></div>
@@ -440,6 +468,7 @@
 <script src="{{ url_for('static', filename='js/buy_targets.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/inspect.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/dcf_card.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/sotp.js') }}" defer></script>
 <script>window.__plTicker = {{ thesis.ticker|tojson }};</script>
 <script src="{{ url_for('static', filename='js/pro_lens.js') }}"></script>
 {% endif %}

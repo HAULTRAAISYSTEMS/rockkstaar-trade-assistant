@@ -577,3 +577,24 @@ dialog.ins::backdrop{background:rgba(0,0,0,.6)}
 @media (max-width:720px){.bt-scen,.dcf-scen{grid-template-columns:1fr}.bt-bar__mark b{font-size:9.5px}}
 .bt-bar__mark.is-end b{left:auto;right:0;transform:none}.bt-bar__mark.is-start b{left:0;transform:none}
 .dcf-heat td button{text-align:center}
+/* Industry model + sum of the parts */
+.im-metrics{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:8px;margin:12px 0}
+.im-metric{all:unset;box-sizing:border-box;cursor:pointer;border:1px solid rgba(255,255,255,.07);border-radius:10px;padding:8px 10px;background:rgba(255,255,255,.02)}
+.im-metric:hover,.im-metric:focus-visible{border-color:rgba(53,224,255,.5)}
+.im-metric small{display:block;color:#8d97a3;font:600 10px var(--font-mono);letter-spacing:.05em;text-transform:uppercase}
+.im-metric b{font:800 14.5px var(--font-mono);color:#f1efe9}
+.im-insufficient{color:#ffc048;font:700 13px var(--font-ui)}
+.sotp-facts{grid-template-columns:repeat(4,minmax(0,1fr))}
+.sotp-in{width:76px;background:#0b111c;color:#e6ebf0;border:1px solid rgba(255,255,255,.15);border-radius:6px;padding:4px 6px;font:600 12px var(--font-mono)}
+.sotp-sum th,.sotp-sum td{font-weight:800;color:#f1efe9;border-top:1px solid rgba(255,255,255,.15)}
+.sotp-opts{display:grid;gap:8px;margin:8px 0 12px}
+.sotp-opt{display:grid;grid-template-columns:minmax(140px,1.4fr) repeat(3,minmax(90px,.7fr)) minmax(120px,1fr);gap:8px;align-items:end}
+.sotp-opt input{width:100%;box-sizing:border-box;background:#0b111c;color:#e6ebf0;border:1px solid rgba(255,255,255,.15);border-radius:6px;padding:6px 8px;font:500 12.5px var(--font-ui)}
+.sotp-opt label{display:grid;gap:3px;color:#8d97a3;font:600 10px var(--font-mono);text-transform:uppercase;letter-spacing:.04em}
+.sotp-disc{display:inline-flex;gap:8px;align-items:center;color:#9aa4b0;font:600 12px var(--font-ui)}
+.sotp-disc input{width:70px;background:#0b111c;color:#e6ebf0;border:1px solid rgba(255,255,255,.15);border-radius:6px;padding:4px 6px}
+.sotp-actions{display:flex;gap:10px;align-items:center;margin:12px 0;flex-wrap:wrap}.sotp-msg{color:#ffc048;font-size:12px}
+@media (max-width:900px){.sotp-facts{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:720px){.sotp-opt{grid-template-columns:1fr 1fr}.sotp-opt input[name="o:name"]{grid-column:1/-1}}
+.vz-btn--ghost{background:transparent!important;border:1px solid rgba(255,255,255,.2)!important;color:#e6ebf0!important}
+.sotp .vz-note{margin:8px 0 12px}.sotp-table th[scope=row]{text-transform:none;letter-spacing:0;font:700 12.5px var(--font-ui)}

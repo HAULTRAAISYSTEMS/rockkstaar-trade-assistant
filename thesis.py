@@ -1309,10 +1309,18 @@ def build_thesis(data: dict, ticker: str, basis: str = "auto", bars: dict | None
         except Exception:
             logger.debug("historical multiples failed for %s", ticker, exc_info=True)
             hist_mult = {"available": False, "reason": "Couldn't build the history right now."}
+        try:
+            import industry_models
+            ind_model = industry_models.build(data, ticker, price, ath_bars or bars,
+                                              shares=(_cover_shares(data) or (None, ""))[0])
+        except Exception:
+            logger.debug("industry model failed for %s", ticker, exc_info=True)
+            ind_model = {"available": False, "kind": "standard", "metrics": [], "limitations": [], "missing": []}
         return {
             "ticker": ticker,
             "company_name": data.get("company_name") or ticker,
             "historical_multiples": hist_mult,
+            "industry_model": ind_model,
             "sources": sources,
             "sector": data.get("sector") or "",
             "industry": data.get("industry") or "",
