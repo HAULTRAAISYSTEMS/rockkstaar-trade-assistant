@@ -198,4 +198,7 @@ def test_card_uses_the_live_quote_and_latest_quarter(db, monkeypatch):
     html = c.get("/api/wealth/buy-targets/TSLA").get_json()["html"]
     assert "$356.45" in html and "$368.12" not in html and "Schwab" in html
     assert "2026-09-30" in html
-    assert "Premium to fair value" in html and "256%" in html          # 356.45 / 100 − 1
+    assert "Base-case research estimate" in html
+    assert "Base-case fair value" not in html
+    assert "Premium to fair value" not in html
+    assert "Maximum entry" not in html and 'class="bt-ladder' not in html

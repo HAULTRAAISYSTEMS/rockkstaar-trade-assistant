@@ -132,7 +132,10 @@
     const d = model.inputs;
     const base = model.scenarios.base;
     const comparison = base.market_comparison;
+    const confidence = model.confidence || {};
+    const researchOnly = !['medium', 'high'].includes(confidence.level);
     write('method', d.method_label);
+    write('value-label', researchOnly ? 'Research estimate per share' : 'Base estimate per share');
     write('value', money(base.value));
     write('quote', model.quote.price == null ? 'Quote unavailable' :
       (model.quote.current ? 'Market ' : 'Last known ') + money(model.quote.price) + ' · ' + (model.quote.as_of || 'timestamp unavailable'));
@@ -142,31 +145,30 @@
     const zoneNote = get('zone-note');
     const nearFair = comparison.class === 'Fairly valued' || sensitivity.some(row => row.zone === 'Fairly valued');
     zoneNote.replaceChildren();
-    zoneNote.hidden = !sensitivity.length;
-    if (sensitivity.length) {
+    zoneNote.hidden = researchOnly || !sensitivity.length;
+    if (!zoneNote.hidden) {
       zoneNote.append(elem('b', nearFair ? 'Near fair value under some assumptions.' : 'The price zone is sensitive to the discount rate.'));
       zoneNote.append(' Holding other inputs fixed, ' + sensitivity.map(row =>
         percent(row.discount) + ' gives ' + money(row.value) + ' (' + row.zone.toLowerCase() + ')').join(' and ') + '.');
     }
     root.dispatchEvent(new CustomEvent('primary-valuation', {bubbles: true, detail: {
       label: d.method_label, value: base.value, assumptions: base.assumptions,
-      cashFlowCheck: state.cash_flow_cross_check, method: model.method,
+      cashFlowCheck: state.cash_flow_cross_check, method: model.method, researchOnly,
       basis: {fcff: 'Enterprise cash flow, adjusted for cash and debt',
         ddm: 'Common dividends', residual_income: 'Book equity and residual earnings'}[model.method] || 'Model inputs unavailable'
     }}));
     renderCashFlowBridge(d, base);
     renderCycle(d);
-    const confidence = model.confidence || {};
-    const researchOnly = !['medium', 'high'].includes(confidence.level);
-    write('zone', comparison.class ? comparison.class + (researchOnly ? ' · research' : '') : 'Comparison pending');
+    write('zone', researchOnly ? 'Research only' : (comparison.class || 'Comparison pending'));
     const measures = [];
-    if (comparison.margin_of_safety != null) measures.push(percent(comparison.margin_of_safety) + ' margin of safety');
-    if (comparison.upside != null) measures.push(percent(comparison.upside) + ' implied move');
+    if (researchOnly && confidence.reasons?.length) measures.push(confidence.reasons[0]);
+    if (!researchOnly && comparison.margin_of_safety != null) measures.push(percent(comparison.margin_of_safety) + ' margin of safety');
+    if (!researchOnly && comparison.upside != null) measures.push(percent(comparison.upside) + ' implied move');
     if (state.earnings.financials_pending) measures.push('Latest release pending financial inputs');
     write('safety', measures.join(' · ') || 'Comparison unavailable');
     const gauge = get('gauge');
     gauge.replaceChildren();
-    if (comparison.class && base.value > 0) {
+    if (!researchOnly && comparison.class && base.value > 0) {
       const meter = elem('meter');
       meter.min = 0;
       meter.max = Math.max(2, model.quote.price / base.value);
@@ -183,8 +185,10 @@
       const s = model.scenarios[name];
       const card = elem('article');
       card.append(elem('small', labelOf(name)), elem('strong', money(s.value)),
-        elem('small', percent(s.market_comparison.upside) + ' implied move'),
         elem('small', s.assumptions.years + ' years · ' + percent(s.assumptions.discount) + ' discount'));
+      if (!researchOnly && s.market_comparison.upside != null) {
+        card.append(elem('small', percent(s.market_comparison.upside) + ' implied move'));
+      }
       if (available(s.revenue_cagr)) {
         card.append(elem('small', 'Revenue growth · ' + percent(s.forecast[0].growth) + ' in year 1 · ' +
           percent(s.revenue_cagr) + ' annualized over ' + s.assumptions.years + ' years'));
@@ -210,8 +214,11 @@
       model.sensitivity.rows.map(row => [percent(row.discount), ...row.values.map(money)]), true);
     const ranges = get('ranges');
     ranges.replaceChildren();
-    comparison.ranges.forEach(r => definition(ranges, r.label, r.to == null ? 'Above ' + money(r.from) : money(r.from) + ' – ' + money(r.to)));
-    if (!comparison.ranges.length) definition(ranges, 'Intrinsic ranges', 'Unavailable');
+    if (researchOnly || !comparison.ranges.length) {
+      definition(ranges, 'Entry ranges', researchOnly ? 'Withheld while valuation is research only' : 'Unavailable');
+    } else {
+      comparison.ranges.forEach(r => definition(ranges, r.label, r.to == null ? 'Above ' + money(r.from) : money(r.from) + ' – ' + money(r.to)));
+    }
     write('sources', (d.sources.map(s => s.name).join(' · ') || 'Source unavailable') +
       ' · Report period ' + (d.period_end || '—') + ' · Filed ' + (d.filed || '—') +
       ' · Model saved ' + (model.model_as_of?.slice(0, 10) || '—') + ' · Quote ' + (model.quote.source || 'unavailable'));
@@ -507,8 +514,8 @@
       action('ai').hidden = !state.ai.enabled;
       if (state.ai.enabled) action('ai').textContent = 'Generate AI brief · ~' + money(state.ai.estimate);
       get('results').hidden = false;
-      status.hidden = state.model.available;
-      if (!state.model.available) {
+      status.hidden = state.model.available && !state.refreshing_financials;
+      if (!status.hidden) {
         status.textContent = state.refreshing_financials
           ? 'Refreshing the financial inputs. The valuation will update when the filing data arrives.'
           : 'Pending valuation inputs. ' + state.model.inputs.missing.join(' · ') + '.';

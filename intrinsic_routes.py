@@ -131,7 +131,7 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
     def compute(conn, ticker, *, fetch_quarters=True, bars=None):
         fund = _fundamentals(ticker, fundamentals_lookup)
         if fetch_quarters:
-            q = hub.quarters(ticker, conn=conn, valuation=True) or {}
+            q = hub.quarters(ticker, conn=conn, valuation=True, upgrade_schema=True) or {}
         else:
             snap = hub.get_snapshot(conn, ticker, "quarters", "latest")
             q = hub._shape_q(snap) if snap else {}
@@ -178,7 +178,7 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
         try:
             if request.method == "GET" and request.args.get("coverage") == "1":
                 snap = hub.get_snapshot(conn, ticker, "quarters", "latest")
-                return jsonify(ok=True, refreshed=bool(snap and (snap["data"].get("schema") or 0) >= hub.MIN_QUARTERS_SCHEMA
+                return jsonify(ok=True, refreshed=bool(snap and (snap["data"].get("schema") or 0) >= hub.QUARTERS_SCHEMA
                                                        and (hub._now().timestamp() - snap["created_ts"]) < hub.QUARTERS_TTL))
             if request.method == "POST":
                 if request.content_length and request.content_length > 8192:

@@ -51,7 +51,7 @@
       const inputs = [pct(a.growth) + ' starting growth', pct(a.discount) + ' discount',
         pct(a.terminal) + ' terminal growth', a.years + ' years'];
       if (a.margin != null) inputs.push(pct(a.margin) + ' terminal FCFF margin');
-      add('Primary · ' + label, value, basis, inputs.join(' · '));
+      add((primary.researchOnly ? 'Research estimate · ' : 'Primary · ') + label, value, basis, inputs.join(' · '));
     }
     if (!legacy) return;
     const methods = legacy.methods || [];

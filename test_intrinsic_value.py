@@ -466,3 +466,21 @@ def test_reverse_dcf_says_whether_the_implied_growth_is_believable():
     assert _iv.reverse_plausibility(0.15, [0.05, 0.07, 0.08], 10)["verdict"].startswith("A stretch")
     assert _iv.reverse_plausibility(0.35, [0.30, 0.40], 10)["verdict"].startswith("Hard to believe — few companies")
     assert _iv.reverse_plausibility(0.20, [], 5)["tone"] == "neutral" and _iv.reverse_plausibility(None, [0.1], 5) is None
+
+
+def test_open_valuation_upgrades_only_the_requested_filing_snapshot(db, monkeypatch):
+    requested = []
+    monkeypatch.setattr(hub, "_spawn", requested.append)
+    for ticker in ("TSLA", "DELL"):
+        hub.put_snapshot(db, ticker, "quarters", "latest",
+                         {"quarters": quarters(), "schema": hub.QUARTERS_SCHEMA - 1},
+                         sources=[], as_of="2026-10-31", confidence="high")
+    old = hub.quarters("TSLA", conn=db, valuation=True, upgrade_schema=True)
+    assert old["valuation_refresh_pending"] and old["schema"] == hub.QUARTERS_SCHEMA - 1
+    assert requested == ["TSLA"]
+    assert not hub.quarters("DELL", conn=db, valuation=True).get("valuation_refresh_pending")
+    low = hub.quarters("TSLA", conn=db, refresh=True, fetch=lambda _: (quarters(source="FMP"), [], "medium"))
+    assert low["quarters"][0]["source"] == "SEC XBRL" and low["schema"] == old["schema"]
+    new = hub.quarters("TSLA", conn=db, refresh=True, fetch=lambda _: (quarters(), [], "high"))
+    assert new["schema"] == hub.QUARTERS_SCHEMA
+    assert not hub.quarters("TSLA", conn=db, valuation=True, upgrade_schema=True).get("valuation_refresh_pending")
