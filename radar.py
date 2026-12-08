@@ -56,7 +56,8 @@ HOT_EVERY = 10                      # seconds between passes over movers
 HOT_MAX = 200                       # one Schwab call
 BATCH = 200
 QUOTE_FIELDS = "quote,fundamental,extended,regular"
-HALTS_EVERY = 60
+HALTS_EVERY = 15                    # LULD pauses are an early "it's moving" signal
+FULL_STEP = 6                       # whole-market batches per tick, so movers never wait a full pass
 UNIVERSE_TTL = 20 * 3600
 NEWS_TTL = 300
 NEWS_PER_PASS = 15
@@ -532,7 +533,7 @@ class Scanner:
     """Holds the latest row per symbol between passes."""
 
     def __init__(self, *, quotes=None, universe=None, news_for=None, halts_fetch=None, clock=time.time,
-                 add=None, push=None, pace: float | None = None):
+                 add=None, push=None, pace: float | None = None, news_async: bool = False):
         import schwab
         self.quotes = quotes or (lambda syms: schwab.fetch_quotes(syms, fields=QUOTE_FIELDS))
         self.universe = universe or load_universe
@@ -544,6 +545,11 @@ class Scanner:
         self.meta: dict[str, dict] = {}
         self.full_at = self.hot_at = self.halts_at = 0.0
         self.closed_try = 0.0
+        self.cursor = 0                     # where the whole-market pass resumes
+        self.full_syms: list[str] = []
+        self.full_got = 0
+        self.news_async = news_async
+        self._news_thread: threading.Thread | None = None
         self.halts: list[dict] = []
         self.status = "starting"
         # A short gap between Schwab batches keeps a whole-market pass (~28
@@ -569,13 +575,41 @@ class Scanner:
         return n
 
     def full_pass(self) -> int:
-        uni = self.universe()
-        self.meta = {u["symbol"]: u for u in uni}
-        n = self._quote([u["symbol"] for u in uni], datetime.now(timezone.utc))
-        if n:
+        """The whole market in one go (closed-market board, tests)."""
+        self.cursor, self.full_syms = 0, []
+        n = 0
+        while True:
+            got, done = self.full_step(10 ** 6)
+            n += got
+            if done or not got:
+                return n
+
+    def full_step(self, max_batches: int = FULL_STEP) -> tuple[int, bool]:
+        """Up to `max_batches` Schwab calls of the whole-market pass.
+
+        Returns (rows quoted, pass finished). Splitting the pass lets the movers
+        be re-quoted between pieces instead of waiting ~30 s for all of it."""
+        if self.cursor == 0 or not self.full_syms:
+            uni = self.universe()
+            self.meta = {u["symbol"]: u for u in uni}
+            self.full_syms = [u["symbol"] for u in uni]
+            self.cursor, self.full_got = 0, 0
+            if not uni:
+                self.status = "no symbol list yet"
+                return 0, False
+        chunk = self.full_syms[self.cursor:self.cursor + BATCH * max_batches]
+        n = self._quote(chunk, datetime.now(timezone.utc))
+        if not n:
+            self.status = "Schwab quotes unavailable"
+            return 0, False
+        self.cursor += len(chunk)
+        self.full_got += n
+        if self.cursor >= len(self.full_syms):
+            self.cursor = 0
             self.full_at = self.clock()
-        self.status = "ok" if n else ("no symbol list yet" if not uni else "Schwab quotes unavailable")
-        return n
+            self.status = "ok"
+            return n, True
+        return n, False
 
     def hot_pass(self) -> int:
         hot = sorted((r for r in self.rows.values() if _loose(r)),
@@ -591,15 +625,36 @@ class Scanner:
     def check_news(self, crit: dict | None = None) -> int:
         """Catalyst lookups for movers that already pass price, gain and volume."""
         crit = crit or DEFAULTS
-        todo = [r for r in self.rows.values()
-                if score(r, crit)["pillars"]["price"] == "pass" and (r.get("gain_pct") or 0) >= crit["gain_min"] / 2]
+        now = self.clock()
+        # Only stocks never checked or checked more than NEWS_TTL ago: each lookup
+        # is a network call, and re-checking all of them every pass slowed Radar.
+        todo = [r for r in list(self.rows.values())
+                if score(r, crit)["pillars"]["price"] == "pass" and (r.get("gain_pct") or 0) >= crit["gain_min"] / 2
+                and now - (r.get("catalyst_checked") or 0) >= NEWS_TTL]
         todo.sort(key=lambda r: -(r.get("gain_pct") or 0))
         n = 0
         for r in todo[:NEWS_PER_PASS]:
-            r["catalyst"] = catalyst_for(r["symbol"], news_for=self.news_for)
-            r["catalyst_checked"] = self.clock()
+            cat = catalyst_for(r["symbol"], news_for=self.news_for)
+            live = self.rows.get(r["symbol"], r)      # a quote pass may have replaced the row meanwhile
+            live["catalyst"], live["catalyst_checked"] = cat, self.clock()
             n += 1
         return n
+
+    def kick_news(self) -> None:
+        """News lookups off the quote path: in the background when running live."""
+        if not self.news_async:
+            self.check_news()
+            return
+        if self._news_thread and self._news_thread.is_alive():
+            return
+
+        def run():
+            try:
+                self.check_news()
+            except Exception as exc:
+                logger.debug("radar news: %s", exc)
+        self._news_thread = threading.Thread(target=run, name="radar-news", daemon=True)
+        self._news_thread.start()
 
     def poll_halts(self) -> None:
         if self.clock() - self.halts_at < HALTS_EVERY:
@@ -670,14 +725,18 @@ class Scanner:
                 self.status = "market closed · board from " + at + " ET" if at else "market closed"
                 return self.write()
             return None
-        if now - self.full_at >= FULL_EVERY:
-            self.full_pass()
-        elif now - self.hot_at >= HOT_EVERY:
+        did = False
+        # Movers first, every HOT_EVERY seconds, even in the middle of a whole-market pass.
+        if self.rows and now - self.hot_at >= HOT_EVERY:
             self.hot_pass()
-        else:
+            did = True
+        if self.cursor or now - self.full_at >= FULL_EVERY:
+            self.full_step()
+            did = True
+        if not did:
             return None
         self.poll_halts()
-        self.check_news()
+        self.kick_news()
         snap = self.write()
         try:
             self.alert(snap)
@@ -696,13 +755,13 @@ def loop() -> None:
             break
         except OSError:
             time.sleep(30)
-    scanner = Scanner()
+    scanner = Scanner(news_async=True)
     while True:
         try:
             scanner.tick()
         except Exception as exc:
             logger.warning("radar loop: %s", exc)
-        time.sleep(2)
+        time.sleep(1)
 
 
 def start_background() -> None:
