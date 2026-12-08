@@ -42,8 +42,17 @@ GAP_RESET_MS = 10_000  # a trade this long after the last one only re-baselines 
 STATUS_EVERY = 3       # leader heartbeat, so the panel can tell "quiet" from "stalled"
 BOOK_LEVELS = 15
 _SYM = re.compile(r"^[A-Z][A-Z0-9.\-]{0,9}$")
-_L1_FIELDS = "0,1,2,3,4,5,8,9,12,16,29,34,35"   # … prevclose lastid regular-session last, quote/trade ms
+_L1_FIELDS = "0,1,2,3,4,5,8,9,10,12,16,29,34,35"   # … high, prevclose lastid regular-session last, quote/trade ms
 _BOOKS = ("NASDAQ_BOOK", "NYSE_BOOK")
+
+# Radar shares this connection (Schwab allows one per account): its leader
+# writes the movers it wants streamed to RADAR_HOT; this leader adds them to
+# the level-one subscription (no books) and writes their quotes to RADAR_L1.
+RADAR_HOT = "radar_hot.json"
+RADAR_L1 = "radar_l1.json"
+RADAR_HOT_TTL = 30     # seconds a Radar hot list stays valid without a refresh
+RADAR_MAX = 150
+RADAR_FLUSH_EVERY = 1.0
 
 _thread: threading.Thread | None = None
 _thread_lock = threading.Lock()
@@ -89,6 +98,35 @@ def wanted_symbols(now: float | None = None) -> list[str]:
     except FileNotFoundError:
         return []
     return [s for _t, s in sorted(out, reverse=True)[:MAX_SYMBOLS]]
+
+
+def radar_symbols(now: float | None = None) -> list[str]:
+    """The movers Radar asked to stream, if its list is fresh."""
+    now = now or time.time()
+    d = _read_json(DIR / RADAR_HOT) or {}
+    if now - float(d.get("at") or 0) > RADAR_HOT_TTL:
+        return []
+    out = []
+    for s in d.get("symbols") or []:
+        c = clean_symbol(s)
+        if c and c not in out:
+            out.append(c)
+    return out[:RADAR_MAX]
+
+
+def publish_radar_hot(symbols: list[str]) -> None:
+    """Called by Radar's leader with the movers to stream (any worker)."""
+    DIR.mkdir(parents=True, exist_ok=True)
+    _write_json(DIR / RADAR_HOT, {"at": time.time(), "symbols": list(symbols)[:RADAR_MAX]})
+
+
+def radar_quotes(max_age: float = 5.0, now: float | None = None) -> dict:
+    """Latest streamed level-one quotes for Radar's movers, or {} if stale."""
+    now = now or time.time()
+    d = _read_json(DIR / RADAR_L1) or {}
+    if now - float(d.get("at") or 0) > max_age:
+        return {}
+    return d
 
 
 def set_status(state: str, msg: str = "") -> None:
@@ -155,7 +193,7 @@ class SymbolState:
     def on_level_one(self, c: dict) -> None:
         prev_vol, prev_t = self.q.get("volume"), self.q.get("trade_ms")
         for f, name in (("1", "bid"), ("2", "ask"), ("3", "last"), ("4", "bid_size"), ("5", "ask_size"),
-                        ("8", "volume"), ("9", "last_size"), ("12", "prev_close"), ("16", "last_id"),
+                        ("8", "volume"), ("9", "last_size"), ("10", "high"), ("12", "prev_close"), ("16", "last_id"),
                         ("29", "regular_close"), ("35", "trade_ms")):
             if f in c and c[f] is not None:
                 self.q[name] = c[f]
@@ -229,8 +267,10 @@ class _Streamer:
         self.ws = None
         self.info: dict = {}
         self.req = 0
-        self.subs: list[str] = []
+        self.subs: list[str] = []          # depth symbols: level one + books
+        self.l1_subs: list[str] = []       # level-one keys (depth + Radar movers)
         self.states: dict[str, SymbolState] = {}
+        self.radar: list[str] = []
 
     def _send(self, service, command, params=None):
         self.req += 1
@@ -273,7 +313,7 @@ class _Streamer:
                 if r.get("command") == "LOGIN":
                     code = (r.get("content") or {}).get("code")
                     if code == 0:
-                        self.subs = []
+                        self.subs, self.l1_subs = [], []
                         for st in self.states.values():
                             st.rebaseline()
                         return
@@ -287,22 +327,33 @@ class _Streamer:
                 self.ws.close()
         except Exception:
             pass
-        self.ws, self.subs = None, []
+        self.ws, self.subs, self.l1_subs = None, [], []
 
-    def subscribe(self, syms: list[str]):
-        if syms == self.subs:
-            return
-        if syms:
-            keys = ",".join(syms)
-            self._send("LEVELONE_EQUITIES", "SUBS", {"keys": keys, "fields": _L1_FIELDS})
-            for svc in _BOOKS:
-                self._send(svc, "SUBS", {"keys": keys, "fields": "0,1,2,3"})
-        else:
-            for svc in ("LEVELONE_EQUITIES",) + _BOOKS:
-                self._send(svc, "UNSUBS", {"keys": ",".join(self.subs)})
-        for s in syms:
-            self.states.setdefault(s, SymbolState(s))
-        self.subs = list(syms)
+    def subscribe(self, syms: list[str], radar: list[str] | None = None):
+        """Depth symbols get level one + books; Radar movers get level one only.
+        SUBS replaces a service's whole key list, so each list is sent whole."""
+        radar = list(radar or [])
+        l1 = list(dict.fromkeys(list(syms) + radar))
+        if l1 != self.l1_subs:
+            if l1:
+                self._send("LEVELONE_EQUITIES", "SUBS", {"keys": ",".join(l1), "fields": _L1_FIELDS})
+            elif self.l1_subs:
+                self._send("LEVELONE_EQUITIES", "UNSUBS", {"keys": ",".join(self.l1_subs)})
+            for s in l1:
+                self.states.setdefault(s, SymbolState(s))
+            # Drop state for symbols no one streams any more (keeps memory flat).
+            for s in [k for k in self.states if k not in l1]:
+                del self.states[s]
+            self.l1_subs = l1
+        if syms != self.subs:
+            if syms:
+                for svc in _BOOKS:
+                    self._send(svc, "SUBS", {"keys": ",".join(syms), "fields": "0,1,2,3"})
+            elif self.subs:
+                for svc in _BOOKS:
+                    self._send(svc, "UNSUBS", {"keys": ",".join(self.subs)})
+            self.subs = list(syms)
+        self.radar = radar
 
     def pump(self, timeout=0.25):
         msg = self.ws.receive(timeout=timeout)
@@ -331,16 +382,26 @@ class _Streamer:
                 _write_json(DIR / f"{s}.json", st.to_json())
                 st.dirty = False
 
+    def flush_radar(self):
+        quotes = {}
+        for s in self.radar:
+            st = self.states.get(s)
+            if st and st.q.get("last") is not None:
+                quotes[s] = {k: st.q.get(k) for k in ("last", "bid", "ask", "volume", "high", "prev_close", "trade_ms")}
+        _write_json(DIR / RADAR_L1, {"at": time.time(), "quotes": quotes})
+
 
 def _leader_loop(lock_fh):
     import schwab
     user_id = schwab.quotes_user_id()
     stream, idle_since, backoff, last_flush, last_beat = _Streamer(user_id), None, 2, 0.0, 0.0
+    last_radar = 0.0
     set_status("idle", "Waiting for a symbol")
     while True:
         try:
             want = wanted_symbols()
-            if not want:
+            hot = radar_symbols()
+            if not want and not hot:
                 idle_since = idle_since or time.time()
                 if stream.ws and time.time() - idle_since > IDLE_CLOSE:
                     stream.close()
@@ -355,11 +416,14 @@ def _leader_loop(lock_fh):
                 stream.connect()
                 set_status("live", "Schwab streamer connected")
                 backoff = 2
-            stream.subscribe(want)
+            stream.subscribe(want, hot)
             stream.pump()
             if time.time() - last_flush >= FLUSH_EVERY:
                 stream.flush()
                 last_flush = time.time()
+            if stream.radar and time.time() - last_radar >= RADAR_FLUSH_EVERY:
+                stream.flush_radar()
+                last_radar = time.time()
             if time.time() - last_beat >= STATUS_EVERY:
                 set_status("live", "Schwab streamer connected")
                 last_beat = time.time()

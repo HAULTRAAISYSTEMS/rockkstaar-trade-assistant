@@ -107,3 +107,36 @@ def test_terminal_shares_the_streamer_quote():
     assert "document.addEventListener('dp:quote'" in term and "twLiveApply({ticker:t, quote:q})" in term
     assert 'id="tw-ot-nbbo"' in term and "document.addEventListener('dp:price'" in term
     assert "twSetSpyChip((d.last - d.prev_close) / d.prev_close * 100, true)" in term
+
+
+def test_radar_movers_share_the_one_connection(tmp_path, monkeypatch):
+    """Schwab allows one streamer per account: Radar's movers ride along on
+    level one (no books) and come back through radar_l1.json."""
+    monkeypatch.setattr(md, "DIR", tmp_path)
+    ws = _FakeWS([])
+    s = md._Streamer(1)
+    s.ws = ws
+    s.subscribe(["NVDA"], ["POAS", "NVDA", "CRE"])
+    subs = {r["service"]: r["parameters"]["keys"] for r in ws.sent}
+    assert subs["LEVELONE_EQUITIES"] == "NVDA,POAS,CRE"
+    assert subs["NASDAQ_BOOK"] == "NVDA" and subs["NYSE_BOOK"] == "NVDA"
+    n = len(ws.sent)
+    s.subscribe(["NVDA"], ["POAS", "NVDA", "CRE"])                # same lists: nothing re-sent
+    assert len(ws.sent) == n
+    s.states["POAS"].on_level_one({"key": "POAS", "1": 2.37, "2": 2.39, "3": 2.38, "8": 4_100_000, "10": 2.55,
+                                   "12": 1.46, "35": 1_765_200_000_000})
+    s.flush_radar()
+    assert md.radar_quotes()["quotes"]["POAS"] == {"last": 2.38, "bid": 2.37, "ask": 2.39, "volume": 4_100_000,
+                                                   "high": 2.55, "prev_close": 1.46, "trade_ms": 1_765_200_000_000}
+    s.subscribe([], ["CRE"])                                       # panel closed, one mover left
+    last = {r["service"]: (r["command"], r["parameters"]["keys"]) for r in ws.sent[n:]}
+    assert last["LEVELONE_EQUITIES"] == ("SUBS", "CRE")
+    assert last["NASDAQ_BOOK"] == ("UNSUBS", "NVDA") and set(s.states) == {"CRE"}
+
+
+def test_radar_hot_list_expires(tmp_path, monkeypatch):
+    monkeypatch.setattr(md, "DIR", tmp_path)
+    md.publish_radar_hot(["poas", "CRE", "bad sym!", "CRE"])
+    assert md.radar_symbols() == ["POAS", "CRE"]
+    assert md.radar_symbols(now=time.time() + md.RADAR_HOT_TTL + 1) == []
+    assert md.radar_quotes(now=time.time() + 60) == {}

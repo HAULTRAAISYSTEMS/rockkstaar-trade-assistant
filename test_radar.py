@@ -422,3 +422,30 @@ def test_news_is_not_rechecked_every_pass_and_runs_off_the_quote_path(monkeypatc
     assert time.time() - start < 0.3                   # the slow lookup didn't hold up the quotes
     sc._news_thread.join(2)
     assert len(looked) == 3
+
+
+def test_streamed_quotes_update_movers_between_scans(monkeypatch, tmp_path):
+    import market_depth
+    _open(monkeypatch)
+    monkeypatch.setattr(market_depth, "DIR", tmp_path)
+    monkeypatch.setattr(market_depth, "ensure_started", lambda: None)
+    t = [time.time()]
+    sc = _scanner(lambda: t[0], {"EFGH": quote(7.0, 5.0, 4e6, 5e5), "FLAT": quote(3.0, 3.0, 1e5, 1e6)})
+    sc.alert = lambda snap, users=None: 0
+    sc.streaming = True
+    sc.tick()                                               # full pass; publishes the hot list
+    assert market_depth.radar_symbols() == ["EFGH"]
+    row = sc.rows["EFGH"]
+    old_epoch = row["quote_epoch"]
+    market_depth._write_json(tmp_path / market_depth.RADAR_L1, {"at": time.time(), "quotes": {
+        "EFGH": {"last": 7.6, "bid": 7.58, "ask": 7.62, "volume": 6_000_000, "high": 7.7, "prev_close": 5.0,
+                 "trade_ms": int((old_epoch + 5) * 1000)}}})
+    t[0] += 1
+    snap = sc.tick()                                        # nothing polled is due; the stream alone updates
+    r = next(x for x in snap["rows"] if x["symbol"] == "EFGH")
+    assert r["price"] == 7.6 and r["gain_pct"] == 52.0 and r["high"] == 7.7 and r["streamed"]
+    assert r["rvol"] == round(6_000_000 / 5e5 / (30 / 390), 2) and r["spread_pct"] == 0.53
+    assert snap["streaming"] and snap["source"] == radar.STREAM_LABEL and snap["hot_at"] >= t[0] - 1
+    # An older print never overwrites a newer one.
+    assert not radar.apply_stream(r, {"last": 1.0, "trade_ms": int((old_epoch - 60) * 1000)}, datetime.now(timezone.utc))
+    assert r["price"] == 7.6

@@ -50,6 +50,9 @@ DIR = Path(os.environ.get("RADAR_DIR", "/tmp/radar"))
 SNAPSHOT = "scan.json"
 MODE = "free"                       # "free" = Schwab polling; a paid stream later
 SOURCE_LABEL = "Schwab quotes (polled)"
+STREAM_LABEL = "Schwab live stream + polled scan"
+STREAM_MAX = 150                    # movers streamed tick-by-tick (shared Schwab connection)
+STREAM_FRESH = 5                    # seconds: older streamed quotes are ignored
 
 FULL_EVERY = 90                     # seconds between whole-market passes
 HOT_EVERY = 10                      # seconds between passes over movers
@@ -298,6 +301,46 @@ def row_from_quote(sym: str, entry: dict, now: datetime, meta: dict | None = Non
         "quote_epoch": q.get("epoch"), "status": status,
         "float_shares": None, "catalyst": None,
     }
+
+
+def apply_stream(row: dict, q: dict, now: datetime) -> bool:
+    """Update a scan row from a streamed level-one quote. Returns True if it changed.
+
+    The day's reference (previous close, 10-day volume) stays from the REST
+    scan; the stream moves price, bid/ask, volume, high and the derived gain,
+    relative volume and spread."""
+    try:
+        last = float(q.get("last"))
+    except (TypeError, ValueError):
+        return False
+    if last <= 0:
+        return False
+    t = q.get("trade_ms")
+    old_t = (row.get("quote_epoch") or 0)
+    if t and old_t and t / 1000 < old_t - 1:      # never step back to an older print
+        return False
+    prev = row.get("prev_close")
+    row["price"] = last
+    if prev:
+        row["gain_pct"] = round((last / prev - 1) * 100, 2)
+    for k in ("bid", "ask"):
+        if q.get(k):
+            row[k] = float(q[k])
+    if q.get("high"):
+        row["high"] = max(float(q["high"]), row.get("high") or 0)
+    if q.get("volume"):
+        row["volume"] = int(q["volume"])
+        avg10 = row.get("avg10_volume")
+        if avg10:
+            frac = session_fraction(now)
+            rv = row["volume"] / avg10
+            row["rvol"] = round(rv / frac if frac else rv, 2)
+    bid, ask = row.get("bid"), row.get("ask")
+    row["spread_pct"] = round((ask - bid) / ((ask + bid) / 2) * 100, 2) if bid and ask and ask >= bid else None
+    if t:
+        row["quote_epoch"] = t / 1000
+    row["streamed"] = True
+    return True
 
 
 def _loose(row: dict) -> bool:
@@ -549,6 +592,9 @@ class Scanner:
         self.full_syms: list[str] = []
         self.full_got = 0
         self.news_async = news_async
+        self.streaming = news_async          # live loop only: share the Schwab streamer
+        self.stream_at = 0.0
+        self._depth_kick = 0.0
         self._news_thread: threading.Thread | None = None
         self.halts: list[dict] = []
         self.status = "starting"
@@ -640,6 +686,23 @@ class Scanner:
             n += 1
         return n
 
+    def stream_hot(self) -> int:
+        """Hand the movers to the shared streamer; fold its quotes into the rows."""
+        import market_depth
+        hot = sorted((r for r in self.rows.values() if _loose(r)),
+                     key=lambda r: -(r.get("gain_pct") or 0))[:STREAM_MAX]
+        market_depth.publish_radar_hot([r["symbol"] for r in hot])
+        if self.clock() - self._depth_kick > 30:      # starts the streamer if no worker runs it
+            self._depth_kick = self.clock()
+            market_depth.ensure_started()
+        d = market_depth.radar_quotes(STREAM_FRESH)
+        quotes = d.get("quotes") or {}
+        now = datetime.now(timezone.utc)
+        n = sum(1 for sym, q in quotes.items() if sym in self.rows and apply_stream(self.rows[sym], q, now))
+        if quotes:
+            self.stream_at = float(d.get("at") or 0)
+        return n
+
     def kick_news(self) -> None:
         """News lookups off the quote path: in the background when running live."""
         if not self.news_async:
@@ -668,8 +731,10 @@ class Scanner:
     def write(self) -> dict:
         keep = sorted((r for r in self.rows.values() if _loose(r)),
                       key=lambda r: -(r.get("gain_pct") or 0))[:SNAPSHOT_KEEP]
-        snap = {"mode": MODE, "source": SOURCE_LABEL, "full_at": self.full_at or None,
-                "hot_at": self.hot_at or None, "universe_count": len(self.meta),
+        live = self.stream_at and self.clock() - self.stream_at <= STREAM_FRESH
+        hot_at = max(self.hot_at, self.stream_at) if live else self.hot_at
+        snap = {"mode": MODE, "source": STREAM_LABEL if live else SOURCE_LABEL, "full_at": self.full_at or None,
+                "hot_at": hot_at or None, "streaming": bool(live), "universe_count": len(self.meta),
                 "quoted_count": len(self.rows), "status": self.status, "rows": keep,
                 "halts": self.halts, "float_source": None, "written_at": self.clock()}
         _write(DIR / SNAPSHOT, snap)
@@ -733,6 +798,13 @@ class Scanner:
         if self.cursor or now - self.full_at >= FULL_EVERY:
             self.full_step()
             did = True
+        # Streamed quotes last, so a polled quote never overwrites a newer streamed print.
+        if self.streaming and self.rows:
+            try:
+                if self.stream_hot():
+                    did = True
+            except Exception as exc:
+                logger.debug("radar stream: %s", exc)
         if not did:
             return None
         self.poll_halts()
