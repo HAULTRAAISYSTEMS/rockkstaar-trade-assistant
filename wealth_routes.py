@@ -2164,7 +2164,9 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                    "version": point.get("model_version")})
         out["intrinsic"] = True
         from dollar_value import describe
-        out["dollar_value"] = point.get("dollar_value") or describe(None)
+        out["dollar_value"] = point.get("dollar_value") or describe({
+            "price": m.get("price"), "price_as_of": m.get("price_as_of"),
+        })
         out["reconciliation"] = [
             {"label": method.get("label"), "value": intrinsic_value.number(method.get("fair")),
              "note": method.get("note") or "", "source": method.get("source") or "",

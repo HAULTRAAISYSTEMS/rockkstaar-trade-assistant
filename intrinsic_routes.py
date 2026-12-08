@@ -194,7 +194,10 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
             quotes = _quotes([ticker], price_lookup)
             points = research.apply_quality(conn, user, research.cached(conn, [ticker], quotes, today=_today()))
             point = points.get(ticker, {})
-            view = point.get("dollar_value") or dollar_value.describe(None)
+            quote = research.market(quotes.get(ticker), _today())
+            view = point.get("dollar_value") or dollar_value.describe({
+                "price": quote["price"], "price_as_of": quote["as_of"], "quote_current": quote["current"],
+            })
             if request.method == "GET":
                 return jsonify(ok=True, **view)
             body = request.get_json(silent=True)
@@ -217,12 +220,13 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
             note = f"{(10000 - discount) / 100:g}¢ per dollar of intrinsic value"
             cur = conn.execute(
                 "INSERT INTO price_alerts (user_id,ticker,direction,target_price,valuation_target,enabled,created_at,"
-                "note,source,discount_bps,valuation_evidence) VALUES (?,?, 'valuation_below',?,?,1,?,?, 'intrinsic',?,?) "
+                "note,source,discount_bps,valuation_evidence) VALUES (?,?,?,?,?,1,?,?, 'intrinsic',?,?) "
                 "ON CONFLICT DO NOTHING",
-                (user, ticker, price, price, datetime.now(timezone.utc).isoformat(), note, discount, revision))
+                (user, ticker, f"valuation_below:{discount}", price, price, datetime.now(timezone.utc).isoformat(),
+                 note, discount, revision))
             conn.commit()
             if not cur.rowcount:
-                return jsonify(ok=False, error="An alert already exists for this level or share price. Manage it in Watchlists."), 409
+                return jsonify(ok=False, error="An alert already exists for this discount. Manage it in Watchlists."), 409
             return jsonify(ok=True, price=price), 201
         finally:
             conn.close()

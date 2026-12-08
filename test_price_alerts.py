@@ -117,3 +117,15 @@ def test_valuation_level_follows_new_evidence_and_respects_confidence(client, db
     assert pae.check_once(quotes=quote, now=now)["fired"]
     assert fired == [(88, 80)] and len(changes) == 1
     assert not pae.check_once(quotes=quote, now=now)["fired"]
+
+
+def test_distinct_discount_levels_can_share_a_rounded_alert_price(client, monkeypatch):
+    import intrinsic_research as ir
+
+    point = {"value": 1.01, "price": 1.30, "current": True, "decision_current": True,
+             "confidence": {"level": "medium"}, "evidence": "model", "financial_revision": "filings"}
+    monkeypatch.setattr(ir, "cached", lambda *a, **kw: {"FIX": dict(point)})
+    monkeypatch.setattr(ir, "saved_quality", lambda *a, **kw: {"FIX": ("Qualifies", 36)})
+    url = "/api/wealth/intrinsic/FIX/dollar-value"
+    for discount in (2000, 2001):
+        assert client.post(url, json={"discount_bps": discount, "expected_price": .80}).status_code == 201
