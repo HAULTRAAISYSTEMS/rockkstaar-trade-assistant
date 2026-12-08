@@ -746,6 +746,22 @@ def _trusted(method: dict, card: dict) -> bool:
     return True
 
 
+METHODS_STORE_AGE = 2 * 86400
+
+
+def remember_methods(ticker: str, methods: list[dict], card: dict | None = None) -> None:
+    """Save each method's fair value so the report card's confidence reads the
+    same methods this card shows (it used to count two and say "only one")."""
+    keep = [{"key": m["key"], "label": m["label"], "fair": m["fair"],
+             "usable": bool(m["usable"] and _trusted(m, card or {})), "note": m.get("note") or ""}
+            for m in methods if not m.get("pending")]
+    _store_put(f"bp_methods:{ticker}", keep)
+
+
+def cached_methods(ticker: str) -> list[dict] | None:
+    return _store_get(f"bp_methods:{ticker}", METHODS_STORE_AGE)
+
+
 def checklist(price, zone, methods, zones, trend, gate, card) -> list[dict]:
     voters = [m for m in methods if m["usable"] and _trusted(m, card)]
     cheap = [m for m in voters if price <= m["fair"]]
@@ -827,6 +843,8 @@ def _build(th_out, data, bars, long_bars, estimates, peers, gate):
         text = f"Above the buy zone. The first buy is {s1['range_fmt']} ({s1['pct_fmt']} from here){'' if s1['support'] else ', where no chart support has formed yet'}."
     first = f"Buy now {s1['range_fmt']}" if abs(s1["level"] / price - 1) < 0.001 else f"Buy {s1['range_fmt']}"
     answer = f"{first} · add {steps[1]['range_fmt']} · load the boat {steps[2]['range_fmt']}"
+    if not (estimates is None or peers is None):
+        remember_methods(th_out["ticker"], methods, card)
     import dollar_value
     dollar = dollar_value.card(price, accum_top, methods, (data or {}).get("valuation"),
                                (gate or {}).get("treasury_10y"))

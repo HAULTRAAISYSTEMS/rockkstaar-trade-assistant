@@ -192,7 +192,10 @@ def build(*, price, shares, growth, net_income, fcf, revenue=None, net_margins=N
                        "tone": "pos" if fcf_yield >= 0.05 else "warn" if fcf_yield >= 0.025 else "neg"})
     ig, dg = _f(implied_growth), _f(delivered_growth)
     if ig is not None and dg is not None:
-        checks.append({"label": "Price needs vs delivered", "value": f"{ig * 100:+.0f}% vs {dg * 100:+.0f}%/yr",
+        # Over +100% in a year means today's earnings are too small for the
+        # model (TSLA: "+1450%"); the number itself says nothing more.
+        need = f"{ig * 100:+.0f}%" if ig <= 1.0 else "over +100% (earnings too low for this model)"
+        checks.append({"label": "Price needs vs delivered", "value": f"{need} vs {dg * 100:+.0f}%/yr",
                        "tone": "neg" if ig > dg + 0.10 else "warn" if ig > dg else "pos"})
     if cyc:
         checks.append({"label": "Cycle", "value": "cyclical — valued on average margins" if basis_note else "cyclical",

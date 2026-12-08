@@ -280,6 +280,88 @@ def cycle_peak(history: list[dict]) -> dict | None:
     return {"latest": latest, "median": med, "factor": med / latest}
 
 
+# SEC quarters older than this (days since the newest quarter ended) are stale.
+SEC_TTM_MAX_AGE = 135
+
+
+def sec_ttm(data: dict | None, today=None) -> dict | None:
+    """Trailing-twelve-month net income and diluted EPS from SEC filings.
+
+    The last four single quarters (10-Q / 10-K, Q4 derived from the annual
+    figure) over the newest diluted weighted share count. Market-data P/E
+    disagreed with the filings: TSLA's Finnhub P/E of 488x at $356.45 implied
+    $0.73 a share; its last four 10-Q/10-K quarters sum to ~$3.2B, ~$0.85.
+    None unless four back-to-back quarters exist and the newest is recent."""
+    from datetime import date, datetime as _dt
+    d = data or {}
+    qs = ((d.get("quarterly") or {}).get("net_income") or [])[:4]
+    if len(qs) < 4 or any(not isinstance(q.get("val"), (int, float)) for q in qs):
+        return None
+    try:
+        ends = [_dt.strptime(str(q["end"])[:10], "%Y-%m-%d").date() for q in qs]
+    except ValueError:
+        return None
+    if any(not 80 <= (a - b).days <= 100 for a, b in zip(ends, ends[1:])):
+        return None
+    today = today or date.today()
+    if (today - ends[0]).days > SEC_TTM_MAX_AGE:
+        return None
+    shares = (d.get("business_ttm") or {}).get("diluted_shares")
+    src = "diluted weighted shares, newest 10-Q"
+    if not isinstance(shares, (int, float)) or shares <= 0:
+        cover = d.get("shares_outstanding") or {}
+        shares, src = cover.get("value"), "cover-page shares"
+    if not isinstance(shares, (int, float)) or shares <= 0:
+        return None
+    ni = sum(q["val"] for q in qs)
+    return {"net_income": ni, "eps": ni / shares, "shares": shares, "period_end": str(qs[0]["end"])[:10],
+            "derived_q4": any(q.get("derived") for q in qs),
+            "source": f"SEC filings: 4 quarters to {str(qs[0]['end'])[:10]}, {src}"}
+
+
+def apply_sec_ttm(valuation: dict, data: dict | None) -> dict:
+    """Replace the market-data trailing P/E with one from SEC quarters at the
+    valuation's price, keeping the original for reference. Loss-makers get no
+    P/E rather than a market-data one."""
+    val = dict(valuation or {})
+    t = sec_ttm(data)
+    price = val.get("price")
+    if not t or not isinstance(price, (int, float)) or price <= 0 or (data or {}).get("currency", "USD") != "USD":
+        return val
+    val["pe_market_data"] = val.get("pe")
+    val["pe"] = price / t["eps"] if t["eps"] > 0 else None
+    val["pe_source"] = t["source"]
+    val["ttm_eps_sec"] = t["eps"]
+    return val
+
+
+# Earnings this far under their usual level are a trough, not a run-rate.
+TROUGH_RATIO = 0.5
+
+
+def earnings_trough(history: list[dict], power: float | None, basis_key: str) -> dict | None:
+    """Today's earnings (or free cash flow) far below the company's usual level.
+
+    Every method that multiplies today's earnings — the fair-multiple model,
+    its own P/E history, peers' P/E — then reads an exaggerated premium, and
+    "growth needed" explodes (TSLA, Dec 2026: 488x P/E, "+1,450%/yr"). Usual =
+    the median of the last five positive annual figures; needs three."""
+    if basis_key not in ("earnings", "fcf") or not power or power <= 0:
+        return None
+    key = "net_income" if basis_key == "earnings" else "fcf"
+    vals = [h[key] for h in (history or [])[:5] if isinstance(h.get(key), (int, float)) and h[key] > 0]
+    if len(vals) < 3:
+        return None
+    usual = sorted(vals)[len(vals) // 2] if len(vals) % 2 else sum(sorted(vals)[len(vals) // 2 - 1:len(vals) // 2 + 1]) / 2
+    if power >= usual * TROUGH_RATIO:
+        return None
+    label = "earnings" if basis_key == "earnings" else "free cash flow"
+    return {"latest": power, "usual": usual, "ratio": power / usual, "label": label,
+            "text": (f"Today's {label} ({_fmt_money(power)}) is {power / usual:.0%} of its usual level "
+                     f"({_fmt_money(usual)}, median of the last {len(vals)} years). Methods that value today's "
+                     f"{label} overstate how expensive the stock is if it recovers, and understate it if it doesn't.")}
+
+
 NORMAL_TAX_RATE = 0.21
 
 
@@ -347,8 +429,35 @@ def _ttm_values(ticker: str) -> dict:
     return out
 
 
+# A cover-page count older than this (days) is stale; market data is used instead.
+_COVER_MAX_AGE = 200
+
+
+def _cover_shares(data: dict | None) -> tuple[float, str] | None:
+    """Shares outstanding from the newest SEC filing's cover page, if fresh.
+
+    The report card's market cap and share section already use this count;
+    per-share values used Finnhub's, so one page showed two market caps (TSLA:
+    $1.4T and "about $1.6T") and divided value by a different count than it
+    displayed. Foreign filers (ADS prices over home shares) are left to market data."""
+    d = data or {}
+    cover = d.get("shares_outstanding") or {}
+    v, as_of = cover.get("value"), str(cover.get("as_of") or "")
+    if (d.get("currency") or "USD").upper() != "USD" or not isinstance(v, (int, float)) or v <= 0:
+        return None
+    try:
+        from datetime import datetime, timezone
+        age = (datetime.now(timezone.utc).date() - datetime.strptime(as_of[:10], "%Y-%m-%d").date()).days
+    except ValueError:
+        return None
+    if age > _COVER_MAX_AGE:
+        return None
+    return float(v), f"SEC cover page, {as_of[:10]}"
+
+
 def _shares_outstanding(ticker: str, price: float | None) -> float | None:
-    """Share count for per-share targets. Never fatal — the model degrades."""
+    """Market-data share count (fallback when the SEC cover page isn't fresh).
+    Never fatal — the model degrades."""
     try:
         from finnhub_ttm import fetch_finnhub_metrics
         metrics = fetch_finnhub_metrics(ticker) or {}
@@ -457,6 +566,13 @@ def build_targets(data: dict, ticker: str, basis: str = "auto") -> dict:
     price = float(price) if isinstance(price, (int, float)) and price > 0 else None
 
     ttm = _ttm_values(ticker)
+    sec = sec_ttm(data) if (data.get("currency") or "USD") == "USD" else None
+    if sec and sec["net_income"] > 0:
+        # Trailing profit from the filings, not market data (see sec_ttm).
+        factor = (ttm.get("tax_benefit") or {}).get("factor")
+        ttm["net_income"] = sec["net_income"] * (factor or 1.0)
+        if ttm.get("tax_benefit"):
+            ttm["tax_benefit"] = dict(ttm["tax_benefit"], reported=sec["net_income"])
     tax_adj = ttm.get("tax_benefit")
     surge = fcf_surge(history, ttm)
     if surge:
@@ -472,7 +588,7 @@ def build_targets(data: dict, ticker: str, basis: str = "auto") -> dict:
     fcf_check = _fcf_power(history, g0) or (ttm.get("fcf") if g0 >= 0 else None)
     basis_options = [k for k, ok in (("earnings", ni_check[1] == "net income" or bool(g0 >= 0 and ttm.get("net_income"))),
                                      ("fcf", bool(fcf_check))) if ok]
-    shares = _shares_outstanding(ticker, price) if power else None
+    shares = ((_cover_shares(data) or (None,))[0] or _shares_outstanding(ticker, price)) if power else None
 
     if power is None or not shares:
         note = ("Not enough history to model targets." if power is None
@@ -571,6 +687,7 @@ def build_targets(data: dict, ticker: str, basis: str = "auto") -> dict:
         "sales_based": sales_based,
         "base_multiple": base_mult,
         "scenarios": scenario_rows,
+        "earnings_trough": earnings_trough(history, power, basis_key),
         "fcf_surge": surge,
         "cyclical_note": cyclical_note,
         "tax_adjusted": bool(tax_adj),
@@ -593,7 +710,7 @@ MARGIN_OF_SAFETY = 0.25
 
 ZONE_META = {
     "load":       {"label": "Load the boat", "short": "LOAD", "tone": "load",
-                   "action": "25%+ under base value. Buy with size."},
+                   "action": "25%+ under base value. Size up only when every load-the-boat check passes — a low price alone isn't enough."},
     "accumulate": {"label": "Accumulate", "short": "ACCUM", "tone": "accum",
                    "action": "Under base value. Start or add to a position."},
     "fair":       {"label": "Fair", "short": "FAIR", "tone": "fair",
@@ -668,6 +785,33 @@ def implied_growth(price: float | None, power: float | None, shares: float | Non
         else:
             hi = mid
     return (lo + hi) / 2
+
+
+# One-year growth above this means today's earnings are too small for the
+# model to explain the price; the number itself stops meaning anything.
+IMPLIED_GROWTH_SANE = 1.0
+
+
+def required_earnings(price: float | None, targets: dict) -> dict | None:
+    """What today's price assumes, stated as earnings rather than a growth rate:
+    the earnings per share the price equals at the model's top fair multiple.
+
+    Used when the one-year implied growth is meaningless (TSLA, Dec 2026:
+    "+1,450% a year" from a trough in earnings)."""
+    if not price or targets.get("sales_based") or not targets.get("power") or not targets.get("shares"):
+        return None
+    top = _base_multiple(_GROWTH_MAX)
+    cash_ps = targets.get("net_cash_ps") or 0.0
+    need = max(price - cash_ps, 0.0) / top
+    now = targets["power"] / targets["shares"]
+    if now <= 0:
+        return None
+    label = "earnings" if targets.get("basis_key") == "earnings" else "free cash flow"
+    return {"per_share": need, "now": now, "times": need / now, "multiple": top, "label": label,
+            "text": (f"At {_fmt_price(price)}, the price equals {label} of {_fmt_price(need)} a share at {top:.0f}x — "
+                     f"the highest fair multiple this model gives any company — {need / now:.1f}× the "
+                     f"{_fmt_price(now)} a share it makes now. The one-year growth figure isn't meaningful here: "
+                     f"today's {label} {'is' if label == 'free cash flow' else 'are'} too small for this model to explain the price.")}
 
 
 def buy_plan(base: float, load_top: float | None = None) -> list[dict]:
@@ -834,7 +978,7 @@ HISTORY_PCT = {"load": 0.15, "accum": 0.50, "bull": 0.85}
 
 HISTORY_ZONE_META = {
     "load":       {"label": "Load the boat", "short": "LOAD", "tone": "load",
-                   "action": "As cheap as it has been on 15% of days in its own history. Buy with size."},
+                   "action": "As cheap as it has been on 15% of days in its own history. Size up only when every load-the-boat check passes — a low price alone isn't enough."},
     "accumulate": {"label": "Accumulate", "short": "ACCUM", "tone": "accum",
                    "action": "Cheaper than its usual (median) valuation. Start or add to a position."},
     "fair":       {"label": "Fair", "short": "FAIR", "tone": "fair",
@@ -1034,6 +1178,7 @@ def zone_summary(data: dict, ticker: str, bars: dict | None = None) -> dict:
                       else lv["basis_text"] if lv else t["basis"]),
             "signal": sig, "trend": trend if bars else None, "fcf_surge": t.get("fcf_surge"),
             "tax_adjusted": t.get("tax_adjusted"), "cyclical": bool(t.get("cyclical_note")),
+            "earnings_trough": t.get("earnings_trough"),
             # Each method's own fair value, so a reader can see whether they agree.
             "model_base": round(t["base"], 2) if t.get("base") else None,
             "history_base": (lv.get("history_base") if lv and lv.get("method") == "blend"
@@ -1111,7 +1256,12 @@ def build_thesis(data: dict, ticker: str, basis: str = "auto", bars: dict | None
                 "blend": blend,
                 "zones": zones,
                 "implied_growth": ig,
-                "implied_growth_fmt": (f"{ig * 100:+.0f}%" if ig is not None else "—"),
+                "implied_growth_fmt": ("Not meaningful" if ig is not None and (ig > IMPLIED_GROWTH_SANE or targets.get("earnings_trough"))
+                                       else f"{ig * 100:+.0f}%" if ig is not None else "—"),
+                "implied_growth_raw_fmt": (f"{ig * 100:+.0f}%" if ig is not None else "—"),
+                "required_earnings": (required_earnings(price, targets)
+                                      if ig is not None and (ig > IMPLIED_GROWTH_SANE or targets.get("earnings_trough")) else None),
+                "earnings_trough": targets.get("earnings_trough"),
                 "history_growth_fmt": (f"{_revenue_cagr_raw(_history_series(data)) * 100:+.0f}%"
                                        if (_revenue_cagr_raw(_history_series(data)) or 0) > _GROWTH_MAX
                                        else targets["growth_pct"]),
@@ -1150,7 +1300,7 @@ def build_thesis(data: dict, ticker: str, basis: str = "auto", bars: dict | None
             "uses_ttm": bool(targets.get("uses_ttm")),
             "basis": targets.get("basis") or "",
             "bars_through": last_bar,
-            "shares": "Finnhub shares outstanding",
+            "shares": (_cover_shares(data) or (None, "Finnhub shares outstanding"))[1],
         }
         return {
             "ticker": ticker,

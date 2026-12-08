@@ -468,3 +468,6 @@
 .dv-read li{color:#8f9aa6;font:500 12px/1.45 var(--font-ui)}
 .dv-read b{color:#d7dde3}
 #buy-price{scroll-margin-top:140px}
+.dv-methods li small{color:#8d97a3;font:500 10.5px var(--font-ui)}
+.dv-methods li b .dv-fair{color:#8d97a3;font:600 10.5px var(--font-mono);margin-left:4px}
+.vz-note.vz-method{opacity:.75;font-size:11px}

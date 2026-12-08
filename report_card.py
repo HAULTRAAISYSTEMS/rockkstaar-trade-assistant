@@ -341,25 +341,28 @@ NEW_SHARES_FLAG = 0.03   # outstanding today vs last year's diluted count
 
 
 def new_shares_since_annual(data: dict, ys: dict) -> dict | None:
-    """Shares outstanding on the newest filing's cover vs the last annual
-    report's diluted count. Diluted already includes options, so today's
-    basic count running well above it means shares were issued since —
-    Tesla 2026: 3.53B diluted in FY2025, 3.95B outstanding by October after the
-    CEO award shares (+12%), which a yearly check can't see until next year."""
+    """Shares outstanding on the newest filing's cover vs the annual report's
+    own cover page — like for like.
+
+    It used to compare today's cover count with the year's weighted-average
+    *diluted* shares (Tesla: 3.95B outstanding vs 3.53B diluted, "+12%"). Those
+    are different measures: a weighted average lags issuance through the year,
+    and unvested award shares can be outstanding before they count as diluted.
+    Without the annual cover page there is no flag rather than a wrong one."""
     cover = (data or {}).get("shares_outstanding") or {}
+    annual = cover.get("annual") or {}
     now, as_of = _num(cover.get("value")), str(cover.get("as_of") or "")
-    series = [(e, v) for e, v in ys.get("shares") or [] if v]
-    if not now or not series or not as_of[:4].isdigit():
-        return None
-    end, base = series[-1]
-    if as_of[:10] <= str(end)[:10] or base <= 0:
+    base, base_as_of = _num(annual.get("value")), str(annual.get("as_of") or "")
+    if not now or not base or base <= 0 or not as_of[:4].isdigit() or as_of[:10] <= base_as_of[:10]:
         return None
     g = now / base - 1
     if g <= NEW_SHARES_FLAG:
         return None
-    return {"change": g, "now": now, "base": base, "as_of": as_of[:10], "year": _year(end),
-            "text": f"{_count(now)} shares outstanding as of {as_of[:10]} vs {_count(base)} diluted in FY{_year(end)} "
-                    f"({_pct(g, digits=1)}). New shares were issued after the annual report — stock awards, "
+    series = [(e, v) for e, v in (ys or {}).get("shares") or [] if v]
+    year = _year(series[-1][0]) if series else base_as_of[:4]
+    return {"change": g, "now": now, "base": base, "as_of": as_of[:10], "base_as_of": base_as_of[:10], "year": year,
+            "text": f"{_count(now)} shares outstanding as of {as_of[:10]} vs {_count(base)} on the annual report's "
+                    f"cover ({base_as_of[:10]}), {_pct(g, digits=1)}. New shares were issued since — stock awards, "
                     "option exercises or a share sale — so each share owns less of the company."}
 
 
@@ -803,32 +806,58 @@ EXTREME_DISCOUNT = 0.40     # cheaper than this on one model is more often a dat
 EXTREME_PREMIUM = 0.80
 
 
-def price_confidence(zone: dict, data: dict | None = None, g: dict | None = None) -> dict:
+# Methods that multiply the same input aren't independent confirmation: the
+# fair-multiple model, the company's own P/E history and peers' P/E all start
+# from today's earnings; analysts' forward estimates are a separate input.
+METHOD_FAMILY = {"model": "today", "history": "today", "peers": "today", "forward": "forward"}
+FAMILY_TEXT = {"today": "today's earnings", "forward": "analysts' forward estimates"}
+
+
+def price_confidence(zone: dict, data: dict | None = None, g: dict | None = None,
+                     methods: list[dict] | None = None) -> dict:
     """How far to trust the price verdict. A long-term buy rests on it, so
     every reason for doubt is listed rather than hidden behind one number.
 
-    High   — two independent methods agree and nothing below applies.
-    Medium — one method only, or one caution.
+    `methods` are the buy-price card's methods ({key, label, fair, usable});
+    without them the zone's own two (model, own history) are used.
+
+    High   — two independent kinds of evidence agree and nothing below applies.
+    Medium — one kind of evidence only, or one caution.
     Low    — the methods disagree, the gap is extreme, or two+ cautions."""
     data = data or {}
     price = _num(zone.get("price"))
-    bases = [("cash-flow model", _num(zone.get("model_base"))), ("own valuation history", _num(zone.get("history_base")))]
-    used = zone.get("methods_used") or []
-    votes = [(n, b) for (n, b), k in zip(bases, ("model", "history")) if b and b > 0 and (not used or k in used)]
+    if methods:
+        votes = [(m.get("label") or m["key"], _num(m.get("fair")), m["key"]) for m in methods
+                 if m.get("usable") and (_num(m.get("fair")) or 0) > 0]
+    else:
+        bases = [("cash-flow model", _num(zone.get("model_base")), "model"),
+                 ("own valuation history", _num(zone.get("history_base")), "history")]
+        used = zone.get("methods_used") or []
+        votes = [(n, b, k) for n, b, k in bases if b and b > 0 and (not used or k in used)]
+    families = sorted({METHOD_FAMILY.get(k, k) for _, _, k in votes})
     reasons = []
     disagree = False
     if price and len(votes) >= 2:
         # Within 3% of a method's value is "about fair", not a vote either way:
         # AVGO at $345 vs its own-history $350 isn't "cheap".
-        sides = {(b > price * 1.03) - (b < price * 0.97) for _, b in votes} - {0}
-        spread = max(b for _, b in votes) / min(b for _, b in votes) - 1
+        sides = {(b > price * 1.03) - (b < price * 0.97) for _, b, _ in votes} - {0}
+        spread = max(b for _, b, _ in votes) / min(b for _, b, _ in votes) - 1
         if len(sides) > 1:
             disagree = True
-            reasons.append("the two valuation methods disagree — one says cheap, the other expensive")
+            reasons.append("the valuation methods disagree — some say cheap, others expensive")
         elif spread > 0.6:
-            reasons.append(f"the two methods are {spread:.0%} apart")
-    elif len(votes) < 2:
+            reasons.append(f"the methods are {spread:.0%} apart")
+    if not votes:
+        reasons.append("no valuation method could be used")
+    elif len(votes) == 1:
         reasons.append("only one valuation method could be used")
+    elif len(families) == 1:
+        reasons.append(f"all {len(votes)} methods start from {FAMILY_TEXT.get(families[0], families[0])}, "
+                       "so they are one kind of evidence, not independent checks")
+    trough = zone.get("earnings_trough")
+    if trough:
+        reasons.append(f"{trough['label']} are at {trough['ratio']:.0%} of their usual level — a low point "
+                       "makes every earnings-based value unreliable")
     fair = _num(zone.get("accum_top"))
     extreme = False
     if price and fair:
@@ -851,15 +880,17 @@ def price_confidence(zone: dict, data: dict | None = None, g: dict | None = None
         reasons.append("no SEC annual filings yet — yearly figures come from Yahoo Finance")
     if g and g.get("available") and g.get("used") is not None and g["used"] < 5:
         reasons.append(f"the quality grade rests on only {g['used']} checks")
-    cautions = len(reasons) - (1 if len(votes) < 2 else 0)
-    level = ("low" if disagree or extreme or cautions >= 2 else
+    thin = len(votes) < 2 or len(families) < 2
+    cautions = len(reasons) - (1 if thin else 0)
+    level = ("low" if disagree or extreme or trough or cautions >= 2 else
              "medium" if reasons else "high")
     return {"level": level, "label": {"high": "High confidence", "medium": "Medium confidence",
                                       "low": "Low confidence"}[level],
-            "reasons": reasons, "methods": [{"name": n, "fair": b, "fair_fmt": f"${b:,.2f}"} for n, b in votes]}
+            "reasons": reasons, "independent": len(families),
+            "methods": [{"name": n, "fair": b, "fair_fmt": f"${b:,.2f}"} for n, b, _ in votes]}
 
 
-def quadrant(g: dict, zone: dict | None, data: dict | None = None) -> dict:
+def quadrant(g: dict, zone: dict | None, data: dict | None = None, methods: list[dict] | None = None) -> dict:
     if not g.get("available"):
         return {"available": False, "text": "Needs a quality grade first."}
     if not zone or not zone.get("available"):
@@ -882,7 +913,7 @@ def quadrant(g: dict, zone: dict | None, data: dict | None = None) -> dict:
         ("weak", "high"): ("Weak company, expensive price", "The market expects a turnaround that the filings don't show yet.", "avoid"),
     }
     title, text, tone = table[(tier, price_tier)]
-    conf = price_confidence(zone, data, g)
+    conf = price_confidence(zone, data, g, methods)
     if conf["level"] == "low" and price_tier == "good":
         # A shaky "cheap" is the costly mistake for a 10-20 year hold: never
         # call it a good price on low confidence.
@@ -1006,7 +1037,8 @@ def _cash_hint(data: dict, m: dict) -> float | None:
     return cps * sh if cps and sh else None
 
 
-def build(data: dict, zone: dict | None = None, peers: dict | None = None, metric: dict | None = None) -> dict:
+def build(data: dict, zone: dict | None = None, peers: dict | None = None, metric: dict | None = None,
+          methods: list[dict] | None = None) -> dict:
     try:
         ys = yearly_series(data or {})
         growth = {"revenue": streak(ys["revenue"]), "eps": streak(ys["eps"]), "fcf_ps": streak(ys["fcf_ps"])}
@@ -1057,7 +1089,7 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
                 "partial": ("Showing the last five years only — the 20-year SEC history didn't load this time. "
                             "Press Refresh data to try again.") if short and not (data or {}).get("data_source_note") else None,
                 "shares": _with_market_cap(shares_block(_with_market_shares(data or {}, metric), ys), data, zone), "growth": growth, "dots": dots, "checks": checks, "grade": g, "flags": flags,
-                "quadrant": quadrant(g, zone, data), "peers": peers, "learn": LEARN,
+                "quadrant": quadrant(g, zone, data, methods), "peers": peers, "learn": LEARN,
                 "labels": labels}
     except Exception as exc:
         logger.exception("report card failed")

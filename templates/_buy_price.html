@@ -34,9 +34,9 @@
       </ul>
     </div>
     <div class="dv-side">
-      <span class="vz-kicker">Each method</span>
+      <span class="vz-kicker">Each method · paid per $1 of its value</span>
       <ul class="dv-methods">
-        {% for m in d.methods %}<li class="{{ '' if m.counted else 'is-off' }}"><span>{{ m.label }}</span><b class="{{ 'tone-' ~ m.tone if m.tone }}"{% if m.pending %} data-bp-loading{% endif %}>{{ 'Loading' if m.pending else m.cents_fmt }}</b></li>{% endfor %}
+        {% for m in d.methods %}<li class="{{ '' if m.counted else 'is-off' }}"><span>{{ m.label }}{% if not m.counted and not m.pending %} <small>({{ 'shown, not counted' if m.fair_fmt != '—' else 'not available' }})</small>{% endif %}</span><b class="{{ 'tone-' ~ m.tone if m.tone }}"{% if m.pending %} data-bp-loading{% endif %}>{{ 'Loading' if m.pending else m.cents_fmt }}{% if not m.pending and m.fair_fmt != '—' %} <small class="dv-fair">· value {{ m.fair_fmt }}</small>{% endif %}</b></li>{% endfor %}
       </ul>
       <span class="vz-kicker">Each $1 earns, per year</span>
       <ul class="dv-methods">
