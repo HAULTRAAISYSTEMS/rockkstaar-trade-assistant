@@ -1,0 +1,28 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Radar</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/radar.css') }}">
+</head>
+<body class="rdm-body">
+<main class="rd rdm" id="radar-mini" data-pip="{{ '1' if pip else '' }}">
+  <header class="rdm-head">
+    <span class="rdm-logo" aria-hidden="true">📡</span>
+    <strong>RADAR</strong>
+    <span class="rd-fresh rdm-fresh" id="rdm-fresh" data-level="red" title="Data freshness"><span class="rd-dot" aria-hidden="true"></span></span>
+    <span class="rdm-session" id="rdm-session"></span>
+    <span class="rdm-count" id="rdm-count">0 ★</span>
+  </header>
+  <div class="rdm-tools">
+    <label class="rd-check"><input type="checkbox" id="rdm-only"> Matches only</label>
+    <button type="button" class="rdm-btn" id="rdm-sound" aria-pressed="true" title="Chime when a new full match appears">🔔 Chime on</button>
+    <a class="rdm-btn" href="/radar" target="tradestaar-main" rel="opener">Full Radar ↗</a>
+  </div>
+  <ol class="rdm-list" id="rdm-list" aria-live="polite"><li class="rd-empty">Loading…</li></ol>
+  <p class="rdm-foot" id="rdm-foot">Tap a stock to open its chart in the main window. ${{ '%g'|format(criteria.price_min) }}–${{ '%g'|format(criteria.price_max) }} · +{{ '%g'|format(criteria.gain_min) }}% · {{ '%g'|format(criteria.rvol_min) }}x vol</p>
+</main>
+<script src="{{ url_for('static', filename='js/radar_mini.js') }}" defer></script>
+</body>
+</html>
