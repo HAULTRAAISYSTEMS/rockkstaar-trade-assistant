@@ -426,12 +426,15 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             observed_at = stamp.astimezone(ZoneInfo("America/New_York")).strftime("%b %d · %I:%M %p ET")
         import intrinsic_research
         points = intrinsic_research.portfolio_view([r["ticker"] for r in rows], user_id)
+        import dollar_value
+        limit = position_limit([current] if current else portfolios)
+        value_ranking = dollar_value.rank(points, {row["ticker"]: row.get("weight_pct") for row in rows}, limit)
         valuation_exposure = intrinsic_research.exposure({r["ticker"]: r["market_value"] for r in rows}, points)
         return render_template("wealth_dashboard.html", portfolios=wealth_store.visible_portfolio_tabs(user_id, portfolios), current=current,
                                s=s, rows=rows, balance=position, balance_source=balance_source_label(scope, sync),
                                share_gaps=share_gaps, unrecorded=unrecorded, ledger_sectors=ledger_sectors,
                                broker_subtotal=subtotal,
-                               intrinsic_points=points, intrinsic_exposure=valuation_exposure,
+                               intrinsic_points=points, intrinsic_exposure=valuation_exposure, value_ranking=value_ranking,
                                broker_as_of=observed_at, schwab_in_scope=bool(scope["schwab"]),
                                ring=sector_ring((s or {}).get("sectors") or []),
                                kinds=wealth_store.KIND_LABELS, quick_start=QUICK_START)
@@ -1821,6 +1824,10 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                 hist, moved = mcff_history.append(hist, mcff_history.snapshot(ev, source=record, fund=fund), force=force)
                 if moved:
                     wealth_store.save_mcff_history(user_id, ticker, hist)
+                    if modeled:
+                        modeled = intrinsic_research.portfolio_view([ticker], user_id, quotes={ticker: {
+                            "price": modeled["price"], "source": modeled["price_source"], "as_of": modeled["price_as_of"],
+                        }}).get(ticker) or modeled
         except Exception as exc:
             logger.debug("mcff history %s: %s", ticker, exc)
             hist = []
@@ -2156,6 +2163,8 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                    "verification": "Verified model inputs" if conf["level"] in ("medium", "high") else "Review required",
                    "version": point.get("model_version")})
         out["intrinsic"] = True
+        from dollar_value import describe
+        out["dollar_value"] = point.get("dollar_value") or describe(None)
         out["reconciliation"] = [
             {"label": method.get("label"), "value": intrinsic_value.number(method.get("fair")),
              "note": method.get("note") or "", "source": method.get("source") or "",
@@ -2172,7 +2181,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         t = _tk(ticker)
         bt = buy_targets_for(user_id, t)
         return jsonify({"ok": True, "ticker": t, "status": bt.get("status"), "actionable": bt.get("actionable", False),
-                        "maximum_entry": bt.get("entry_target"),
+                        "maximum_entry": bt.get("entry_target"), "dollar_value": bt["dollar_value"],
                         "html": render_template("_buy_targets.html", bt=bt, ticker=t)})
 
     @bp.post("/api/wealth/buy-targets/settings")
@@ -2216,6 +2225,29 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         out = portfolio_valuation.build({"holdings": holdings}, targets, limit)
         out["skipped"] = max(0, len(holdings) - 40)
         return out
+
+    def position_limit(portfolios):
+        return min((limit for p in portfolios if (limit := _num(p.get("max_position_pct"))) and limit > 0),
+                   default=None)
+
+    @bp.get("/api/wealth/dollar-value/ranking")
+    def dollar_value_ranking():
+        user_id = uid()
+        tickers = [t for t in request.args.get("symbols", "").split(",")[:200] if _TICKER.fullmatch(t)]
+        import dollar_value
+        import intrinsic_research
+
+        balance = performance_payload(user_id, None, "all", balance_only=True)
+        position = balance["position"]
+        eligible_scope = any(balance["account_scope"].values())
+        weights = {}
+        if eligible_scope and (position.get("value") or 0) > 0:
+            # New candidates start at zero weight only when the combined book is priced.
+            weights = dict.fromkeys(tickers, 0)
+            weights.update({h["ticker"]: h.get("weight_pct") for h in position["holdings"]})
+        points = intrinsic_research.portfolio_view(tickers, user_id, quotes=price_lookup(tickers) if tickers else {})
+        return jsonify(ok=True, ranking=dollar_value.rank(
+            points, weights, position_limit(wealth_store.list_portfolios(user_id))))
 
     @bp.get("/api/wealth/portfolio-valuation")
     def portfolio_valuation_api():
@@ -2585,7 +2617,8 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         def one(t):
             m = mcff_for(user_id, t, researched.get(t) or {}, fair=False)
             return {"ticker": t, "price": m["price"], "sector": m["sector"] or (wealth_store.sectors_for([t]).get(t) or (None,))[0],
-                    "evaluation": m["evaluation"], "scenarios": m["scenarios"], "company": m["company"]}
+                    "evaluation": m["evaluation"], "scenarios": m["scenarios"], "company": m["company"],
+                    "dollar_value": (m.get("intrinsic") or {}).get("dollar_value")}
         with ThreadPoolExecutor(max_workers=6) as pool:
             cands = list(pool.map(one, tickers))
         intel = intel_routes.evidence(user_id, tickers)
@@ -2596,6 +2629,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         out["cash_available"] = s["cash"]
         out["over_cash"] = amount > (s["cash"] or 0) + 0.005
         out["scenarios"] = {c["ticker"]: c["scenarios"] for c in cands}
+        out["dollar_value"] = {c["ticker"]: c["dollar_value"] for c in cands}
         return jsonify({"ok": True, **out})
 
     # ── Capital Deployment: read-only balanced investment decisions ───────

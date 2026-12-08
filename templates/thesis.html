@@ -51,6 +51,7 @@
     </div>
   </section>
 
+  {% with ticker=thesis.ticker, dollar_embedded=true %}{% include "_dollar_value_slot.html" %}{% endwith %}
   <section class="th-section wa-card bt-slot" id="bt-slot" data-ticker="{{ thesis.ticker }}" aria-live="polite">
     <p class="vz-note">Loading buy targets — M.C.F.F. gates, valuation confidence and your position…</p>
   </section>
@@ -446,6 +447,7 @@
 <script src="{{ url_for('static', filename='js/thesis.js') }}"></script>
 {% endif %}
 {% if thesis %}
+{% include "_dollar_assets.html" %}
 <script src="{{ url_for('static', filename='js/buy_targets.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/inspect.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/dcf_card.js') }}" defer></script>

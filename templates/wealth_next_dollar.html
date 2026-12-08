@@ -86,6 +86,7 @@
 </div>
 {{ wa.common_js() }}
 {% if current %}
+{% include "_dollar_assets.html" %}
 <script>
 (function () {
   const PID = {{ current.id }};
@@ -107,11 +108,13 @@
     let h = '<h2>Ranking <small>' + WA.money(d.amount) + '</small></h2><div class="wa-callout" style="margin:0 0 12px"><b>' + WA.esc(d.verdict) + '</b>' +
       (d.over_cash ? '<br>Note: ' + WA.money(d.amount) + ' is more than the ' + WA.money(d.cash_available) + ' cash this portfolio holds.' : '') + '</div><div class="wa-rank">';
     d.rows.forEach((r, i) => {
+      const dollar = d.dollar_value?.[r.ticker];
       const cash = r.ticker === 'CASH';
       h += '<article class="' + (i === 0 ? 'top' : '') + '"><span class="rk">' + r.rank + '</span><div><div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">' +
         (cash ? '<b style="font:800 15px var(--font-mono)">Hold cash</b>' : '<a class="wa-tk" style="font:800 15px var(--font-mono)" href="/fundamentals?tab=mcff&ticker=' + encodeURIComponent(r.ticker) + '">' + WA.esc(r.ticker) + '</a>') +
         '<span class="wa-chip ' + (CLS[r.status] || 'NONE') + '">' + WA.esc(r.status) + '</span>' +
         (!cash && r.price ? '<span class="muted" style="font:600 11px var(--font-mono)">' + WA.money(r.price) + (r.shares ? ' · ' + (+r.shares).toFixed(4).replace(/\.?0+$/, '') + ' sh' : '') + '</span>' : '') + '</div>' +
+        (dollar && window.DollarValue ? '<p class="wa-note">' + WA.esc(window.DollarValue.comparison(dollar)) + '</p>' : '') +
         (r.why.length ? '<ul>' + r.why.map(x => '<li>' + WA.esc(x) + '</li>').join('') + '</ul>' : '') +
         (r.blocks.length ? '<ul class="blocks">' + r.blocks.map(x => '<li>' + WA.esc(x) + '</li>').join('') + '</ul>' : '') +
         ((r.evidence || []).length ? '<div class="ix-ev"><b>Evidence</b><ul>' + r.evidence.map(x => '<li>' + WA.esc(x) + '</li>').join('') + '</ul></div>' : '') +

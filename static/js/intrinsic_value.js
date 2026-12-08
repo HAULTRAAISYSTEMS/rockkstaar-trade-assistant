@@ -129,6 +129,12 @@
   }
 
   function renderModel(model) {
+    const dollarSlot = root.querySelector('#dollar-value');
+    window.DollarValue?.render(dollarSlot, model.dollar_value);
+    dollarSlot?.querySelector('[href="#valuation-assumptions"]')?.addEventListener('click', () => {
+      const disclosure = document.getElementById('valuation-assumptions');
+      if (disclosure) disclosure.open = true;
+    });
     const d = model.inputs;
     const base = model.scenarios.base;
     const comparison = base.market_comparison;
@@ -294,6 +300,8 @@
   function edit(saveZones = false) {
     if (pending) pending.abort();
     clearTimeout(timer);
+    const dollarSlot = root.querySelector('#dollar-value');
+    for (const button of dollarSlot?.querySelectorAll('button') || []) button.disabled = true;
     timer = setTimeout(async () => {
       const form = get('controls');
       const assumptions = Object.fromEntries(cases.map(name => [name, Object.fromEntries(
@@ -310,7 +318,10 @@
         if (saveZones) state.model.zones = result.model.zones;
         write('edit-status', saveZones ? 'Price-zone rules saved for this account.' : 'Custom assumptions applied to the current workbench.');
       } catch (error) {
-        if (error.name !== 'AbortError') write('edit-status', error.message);
+        if (error.name !== 'AbortError') {
+          dollarSlot?.replaceChildren(elem('p', 'Refresh or reset the model to restore Dollar Value.'));
+          write('edit-status', error.message);
+        }
       }
     }, 160);
   }

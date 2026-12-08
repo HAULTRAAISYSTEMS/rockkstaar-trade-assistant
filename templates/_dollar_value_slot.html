@@ -1,0 +1,7 @@
+<section class="dvi" id="dollar-value"
+         data-dollar-url="{{ url_for('wealth.dollar_value_api', ticker=ticker) }}"
+         data-workbench="{{ url_for('wealth.valuation_page', ticker=ticker) }}"
+         {% if dollar_workbench %}data-model-editor="#valuation-assumptions"{% elif not dollar_embedded %}data-dollar-autoload{% endif %}>
+  <h3>Dollar Value</h3>
+  <p class="dv-meta" role="status">Loading the institutional valuation…</p>
+</section>

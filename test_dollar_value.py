@@ -147,3 +147,64 @@ def test_report_card_quadrant_shows_cents_per_dollar():
 def test_buy_price_card_template_has_reading_guide():
     html = open("templates/_buy_price.html").read()
     assert "What $1 buys" in html and "75¢ or less" in html and "10-year Treasury" in html
+
+
+def _institutional_point(**overrides):
+    return {"value": 100, "price": 75, "bear": 60, "bull": 125, "current": True,
+            "decision_current": True, "confidence": {"level": "medium"}, "actionable": True,
+            "quality": "Qualifies", "quality_score": 36, **overrides}
+
+
+def test_institutional_dollar_math_and_exact_ladder():
+    view = dv.describe(_institutional_point())
+    assert view["measures"] == pytest.approx({"cents_paid": 75, "value_received": 4 / 3,
+                                             "margin_of_safety": .25, "upside": 1 / 3})
+    assert [row["price"] for row in view["ladder"]] == [100, 90, 80, 75, 70, 60, 50, 40]
+    assert view["scenarios"][0]["margin_of_safety"] == pytest.approx(-.25)
+    assert view["scenarios"][2]["cents_paid"] == pytest.approx(60)
+    assert dv.target(95.99, 2500) == 71.99
+    assert dv.target(100, 1234) == 87.66
+    assert dv.target(0.01, 4000) is None
+    for bad in (None, False, 2000.0, -1, 10000, "2000"):
+        assert dv.target(100, bad) is None
+
+
+@pytest.mark.parametrize("changes", [
+    {"confidence": {"level": "low"}}, {"decision_current": False},
+    {"value": float("nan")}, {"value": -100}, {"current": False, "decision_current": False},
+])
+def test_uncertain_snapshot_displays_research_scenarios_without_targets(changes):
+    view = dv.describe(_institutional_point(**changes))
+    assert view["research_only"] and not view["can_alert"]
+    assert view["ladder"] == [] and view["measures"] == {}
+    assert view["scenarios"][0]["value"] == 60
+    assert not dv.describe(_institutional_point(**changes), hypothetical=True)["ladder"]
+
+
+def test_hypothetical_assumptions_preview_but_cannot_arm_alerts():
+    view = dv.describe(_institutional_point(value=120), hypothetical=True)
+    assert view["research_only"] and not view["can_alert"]
+    assert view["ladder"][2]["price"] == 96
+
+
+def test_ranking_quality_precedes_cheapness_and_concentration_breaks_ties():
+    points = {
+        "CHEAP": _institutional_point(price=40, quality_score=30),
+        "STRONG": _institutional_point(price=70),
+        "TIED": _institutional_point(price=70),
+        "LIMIT": _institutional_point(price=30, quality_score=40),
+        "UNK": _institutional_point(price=30, quality_score=40),
+        "GATE": _institutional_point(price=30, quality_score=40, actionable=False),
+    }
+    for p in points.values():
+        p["dollar_value"] = dv.describe(p)
+    weights = {"CHEAP": 5, "STRONG": 5, "TIED": 12, "LIMIT": 15, "GATE": 0}
+    assert [r["ticker"] for r in dv.rank(points, weights, 15)] == ["STRONG", "TIED", "CHEAP"]
+
+
+def test_market_price_changes_dollar_measure_but_not_the_filing_target():
+    first = dv.describe(_institutional_point())
+    later = dv.describe(_institutional_point(price=92))
+    assert first["measures"]["cents_paid"] == 75
+    assert later["measures"]["cents_paid"] == 92
+    assert later["ladder"] == first["ladder"]

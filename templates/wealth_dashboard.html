@@ -1,7 +1,8 @@
 {% extends "base.html" %}
 {% import "_wealth_macros.html" as wa with context %}
 {% block title %}Wealth Overview · Wealth Architect — Tradestaar Elite{% endblock %}
-{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/wealth.css') }}">{% endblock %}
+{% block head_extra %}
+<link rel="stylesheet" href="{{ url_for('static', filename='css/dollar_value.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/wealth.css') }}">{% endblock %}
 {% block body_class %}wealth-overview-page{% endblock %}
 {% block content %}
 {% set has_ledger = s and s.transaction_count %}
@@ -77,6 +78,17 @@
   {% if intrinsic_exposure.covered_pct %}
     <p class="wa-note">{{ wa.pct(100 * intrinsic_exposure.overvalued_pct, False, 1) }} of priced holdings are potentially overvalued · valuations cover {{ wa.pct(100 * intrinsic_exposure.covered_pct, False, 1) }} by market value.</p>
   {% endif %}
+  <details class="dvi">
+    <summary>Best Value Per Dollar</summary>
+    <p class="dv-meta">Ranks qualified holdings by M.C.F.F. score, confidence, and margin of safety adjusted for portfolio weight.</p>
+    {% if value_ranking %}
+    <ol class="dv-ranking">{% for r in value_ranking %}
+      <li><a href="{{ url_for('wealth.valuation_page', ticker=r.ticker, _anchor='dollar-value') }}">{{ r.ticker }}</a>
+          <b>{{ '%.1f¢'|format(r.cents_paid) }} on the dollar</b>
+          <small>{{ '%.1f'|format(r.score) }}/40 M.C.F.F. · {{ '%.1f%%'|format(r.weight) }} weight</small></li>
+    {% endfor %}</ol>
+    {% else %}<p>No holdings currently meet the valuation, M.C.F.F. and position criteria.</p>{% endif %}
+  </details>
   <div class="wa-scroll">
   <table class="wa-table ov-table">
     <thead><tr><th>Stock</th><th class="hide-sm">Shares</th><th class="hide-sm">Avg cost</th><th>Value</th><th>Unrealized</th><th class="hide-sm">Weight</th><th class="hide-sm" aria-label="Analyze"></th></tr></thead>
@@ -88,6 +100,9 @@
         <span class="ov-src is-{{ h.source }}">{{ {'schwab': 'Schwab', 'ledger': 'Manual ledger', 'mixed': 'Schwab + manual'}[h.source] }}</span>
         <span class="wa-sub" data-position-shares>{{ wa.qty(h.shares) }} sh{% if h.weight_pct is not none %} · {{ wa.pct(h.weight_pct, False, 1) }}{% endif %}{% if ledger_sectors.get(h.ticker) %} · {{ ledger_sectors[h.ticker] }}{% endif %}</span>
         {% set iv = intrinsic_points.get(h.ticker) %}
+        {% if iv and iv.dollar_value and iv.dollar_value.measures %}
+        <a class="wa-sub" href="{{ url_for('wealth.valuation_page', ticker=h.ticker, _anchor='dollar-value') }}">{{ '%.1f¢'|format(iv.dollar_value.measures.cents_paid) }} paid per $1 of estimated business value</a>
+        {% endif %}
         <a class="wa-sub" href="{{ url_for('wealth.valuation_page', ticker=h.ticker, _anchor='intrinsic-value') }}">{% if iv and iv.value is not none %}Base estimate {{ wa.money(iv.value) }}{% if iv.bear is not none and iv.bull is not none %} · Bear / bull {{ wa.money(iv.bear) }} / {{ wa.money(iv.bull) }}{% endif %} · Market {{ wa.money(iv.price) }}{% if iv.price_as_of %} ({{ iv.price_as_of }}){% endif %} · {{ iv.class or 'Comparison pending' }}{% if iv.margin_of_safety is not none %} · {{ wa.pct(100 * iv.margin_of_safety) }} margin of safety{% endif %} · M.C.F.F. {{ iv.quality|lower }}{% else %}Open intrinsic valuation{% endif %}</a>
         {% set gaps = share_gaps.get(h.ticker, []) %}
         {% if gaps %}

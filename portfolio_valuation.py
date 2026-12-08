@@ -89,7 +89,7 @@ def row(h: dict, bt: dict | None, limit: float | None) -> dict:
                         if price and fair else "—"),
             "entry_fmt": bt.get("entry_fmt") if not bt.get("intrinsic") or bt.get("actionable") else "—",
             "zone_label": bt.get("zone_label") or "—", "zone": bt.get("zone") if fair else None,
-            "confidence": conf or "insufficient",
+            "confidence": conf or "insufficient", "dollar_value": bt.get("dollar_value") or {},
             "confidence_label": ((bt.get("confidence") or {}).get("label") or "Insufficient") if bt else "Insufficient",
             "weight": weight, "weight_fmt": f"{weight:.1f}%" if weight is not None else "—",
             "limit_fmt": f"{limit:g}%" if limit else "none set",

@@ -24,6 +24,7 @@ logger = logging.getLogger(__name__)
 ET = ZoneInfo("America/New_York")
 MAX_PER_USER = 200
 CHECK_EVERY_S = 10
+VALUATION_PRINT_MAX_SECONDS = 20 * 60
 _STATE = {"last_run": 0.0, "last_error": "", "fired": 0, "checked": 0}
 _LOCK = threading.Lock()
 
@@ -88,6 +89,56 @@ def _telegram(alert: dict, title: str, body: str) -> None:
         logger.debug("price alert telegram: %s", exc)
 
 
+def _valuation_points(conn, rows, quotes, now):
+    import intrinsic_research
+    groups = {}
+    for row in rows:
+        if row.get("discount_bps") is not None:
+            groups.setdefault(row["user_id"], set()).add(row["ticker"])
+    if not groups:
+        return {}
+    tickers = {ticker for group in groups.values() for ticker in group}
+    models = intrinsic_research.cached(conn, tickers, quotes, today=now.date())
+    return {user: intrinsic_research.apply_quality(conn, user, {t: dict(models[t]) for t in names if t in models})
+            for user, names in groups.items()}
+
+
+def _update_valuation_target(conn, alert, point):
+    """Follow the approved model revision and log a filing-driven target change."""
+    from dollar_value import target, target_revision
+    import notify_inbox
+
+    if (not point or not point.get("financial_current") or point["quality"] != "Qualifies"
+            or point["confidence"]["level"] not in ("medium", "high")):
+        return None
+    discount = alert["discount_bps"]
+    price = target(point["value"], discount)
+    if price is None:
+        return None
+    prior = alert["valuation_target"]
+    evidence = target_revision(point)
+    old_evidence = alert["valuation_evidence"] or ""
+    if not evidence:
+        return None
+    if evidence == old_evidence:
+        return prior
+    if prior != price and evidence.split(":")[-1] != old_evidence.split(":")[-1]:
+        ticker = alert["ticker"]
+        level = (10000 - discount) / 100
+        notify_inbox.add(
+            "price", f"{ticker} dollar-value target changed",
+            f"Updated valuation evidence ({point['as_of']}) moved your {level:g}¢-on-the-dollar target "
+            f"from ${prior:,.2f} to ${price:,.2f}. This alert follows the intrinsic estimate.",
+            url=f"/wealth/valuation?ticker={ticker}#dollar-value", ticker=ticker, user_id=alert["user_id"],
+            key=f"valuation-target:{alert['id']}:{evidence}", conn=conn,
+        )
+    conn.execute("UPDATE price_alerts SET valuation_target = ?, valuation_evidence = ? "
+                 "WHERE id = ? AND valuation_evidence = ? AND enabled = 1",
+                 (price, evidence, alert["id"], alert["valuation_evidence"]))
+    conn.commit()
+    return price
+
+
 def check_once(conn=None, quotes: dict | None = None, now: datetime | None = None) -> dict:
     """Fire every enabled alert whose target the live price has reached."""
     from database import get_db
@@ -96,13 +147,16 @@ def check_once(conn=None, quotes: dict | None = None, now: datetime | None = Non
     fired = []
     try:
         rows = [dict(r) for r in conn.execute(
-            "SELECT id, user_id, ticker, direction, target_price, note FROM price_alerts "
+            "SELECT id, user_id, ticker, direction, target_price, note, discount_bps, valuation_target, "
+            "valuation_evidence FROM price_alerts "
             "WHERE enabled = 1 AND triggered_at IS NULL").fetchall()]
         if not rows:
             return {"checked": 0, "fired": []}
         tickers = sorted({r["ticker"] for r in rows})
         quotes = _quotes(tickers) if quotes is None else quotes
-        stamp = (now or datetime.now(ET)).isoformat()
+        now = now or datetime.now(ET)
+        stamp = now.isoformat()
+        points = _valuation_points(conn, rows, quotes, now)
         for r in rows:
             q = quotes.get(r["ticker"]) or {}
             price = q.get("price")
@@ -110,12 +164,20 @@ def check_once(conn=None, quotes: dict | None = None, now: datetime | None = Non
                 price = float(price) if price is not None else None
             except (TypeError, ValueError):
                 price = None
+            if r["discount_bps"] is not None:
+                from intrinsic_research import _quote_time, market
+                target = _update_valuation_target(conn, r, (points.get(r["user_id"]) or {}).get(r["ticker"]))
+                market_quote = market(q, now.date())
+                print_age = (now.astimezone(ET) - _quote_time(market_quote)).total_seconds()
+                if target is None or not market_quote["current"] or not -60 <= print_age <= VALUATION_PRINT_MAX_SECONDS:
+                    continue
+                r.update(target_price=target, direction="below")
             if not crossed(r["direction"], float(r["target_price"]), price):
                 continue
             # Claim it first so a second worker or a retry never sends twice.
             cur = conn.execute(
                 "UPDATE price_alerts SET enabled = 0, triggered_at = ?, triggered_price = ? "
-                "WHERE id = ? AND triggered_at IS NULL", (stamp, price, r["id"]))
+                "WHERE id = ? AND enabled = 1 AND triggered_at IS NULL", (stamp, price, r["id"]))
             conn.commit()
             if getattr(cur, "rowcount", 1) == 0:
                 continue

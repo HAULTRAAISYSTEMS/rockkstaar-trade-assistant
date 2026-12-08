@@ -14,6 +14,10 @@ alerts look at quality (report card grade A or B) together with the discount.
 """
 from __future__ import annotations
 
+from decimal import Decimal, ROUND_DOWN, localcontext
+
+from intrinsic_value import number, positive
+
 GAUGE_LO, GAUGE_HI = 50.0, 150.0          # cents shown on the gauge
 ALERT_CHOICES = ("off", "90", "80", "75", "70")
 ALERT_DEFAULT = "80"
@@ -32,11 +36,13 @@ def band(cents: float) -> dict:
 
 def per_dollar(price: float | None, fair: float | None) -> dict | None:
     """Cents paid for each $1 of fair value."""
-    if not isinstance(price, (int, float)) or not isinstance(fair, (int, float)) or price <= 0 or fair <= 0:
+    result = measures(price, fair)
+    if not result:
         return None
-    cents = price / fair * 100
+    fair = positive(fair)
+    cents = result["cents_paid"]
     b = band(cents)
-    off = 1 - price / fair
+    off = result["margin_of_safety"]
     return {"cents": cents, "cents_fmt": _cents(cents), "fair": fair, "fair_fmt": f"${fair:,.2f}",
             "discount": off, "discount_fmt": (f"{off * 100:.0f}% discount" if off > 0.005 else
                                               f"{-off * 100:.0f}% premium" if off < -0.005 else "at fair value"),
@@ -138,3 +144,79 @@ def alert_hits(user_threshold: str | None, zones: dict, grades: dict, last: dict
             lines.append(f"💲 {t} at {pd['cents_fmt']} per $1 of fair value — grade {grades[t]} "
                          f"(${z['price']:,.2f} vs fair {pd['fair_fmt']})")
     return lines, state
+
+
+LEVELS = (0, 1000, 2000, 2500, 3000, 4000, 5000, 6000)
+
+
+def target(value, discount_bps):
+    """The highest cent price that still meets the requested discount."""
+    if type(discount_bps) is not int or not 0 <= discount_bps < 10000:
+        return None
+    value = positive(value)
+    if value is None:
+        return None
+    with localcontext() as ctx:
+        ctx.prec = 50
+        amount = (Decimal(str(value)) * (10000 - discount_bps) / 10000).quantize(
+            Decimal(".01"), rounding=ROUND_DOWN)
+    return float(amount) if amount >= Decimal(".01") else None
+
+
+def measures(price, value):
+    price, value = positive(price), positive(value)
+    if price is None or value is None:
+        return {}
+    cost = number(price / value)
+    received = number(value / price)
+    if cost is None or received is None:
+        return {}
+    return {"cents_paid": cost * 100, "value_received": received,
+            "margin_of_safety": 1 - cost, "upside": received - 1}
+
+
+def describe(point, *, hypothetical=False):
+    point = point or {}
+    base = positive(point.get("value"))
+    price = positive(point.get("price"))
+    confidence = (point.get("confidence") or {}).get("level", "insufficient")
+    supported = confidence in ("medium", "high") and bool(base and price and point.get("current") and point.get("decision_current"))
+    actionable = supported and point.get("actionable") is True and not hypothetical
+    return {
+        "price": price, "value": base, "confidence": confidence,
+        "quote_as_of": point.get("price_as_of"), "financials_as_of": point.get("as_of"),
+        "quote_current": bool(point.get("quote_current", point.get("current"))),
+        "quality": point.get("quality"), "research_only": not supported or hypothetical,
+        "measures": measures(price, base) if supported else {},
+        "scenarios": [
+            {"name": name, "value": value, **measures(price if point.get("current") else None, value)}
+            for name, value in (("Bear", positive(point.get("bear"))),
+                                ("Base", base), ("Bull", positive(point.get("bull"))))
+        ],
+        "can_alert": actionable,
+        "ladder": [{"discount_bps": bps, "price": target(base, bps)} for bps in LEVELS]
+        if actionable or (supported and hypothetical) else [],
+    }
+
+
+def rank(points, weights, limit=None):
+    """Business quality leads the sort. Discount and room matter within a quality score."""
+    rows = []
+    for ticker, point in points.items():
+        view = point.get("dollar_value") or describe(point)
+        score = number(point.get("quality_score"))
+        weight = number(weights.get(ticker))
+        margin = view["measures"].get("margin_of_safety")
+        if (not view["can_alert"] or score is None or weight is None or margin is None
+                or margin <= 0 or (limit and weight >= limit)):
+            continue
+        rows.append({"ticker": ticker, "score": score, "weight": weight,
+                     **view["measures"], "confidence": view["confidence"], "value": view["value"]})
+    return sorted(rows, key=lambda row: (-row["score"], row["confidence"] != "high",
+                                        -(row["margin_of_safety"] * (1 - min(row["weight"], 100) / 100)),
+                                        row["ticker"]))
+
+
+def target_revision(point):
+    evidence, financials = point.get("evidence"), point.get("financial_revision")
+    return f"{evidence}:{financials}" if evidence and financials else None

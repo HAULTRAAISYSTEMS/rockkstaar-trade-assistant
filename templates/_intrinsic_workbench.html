@@ -12,6 +12,7 @@
       <div><span>Bear / bull per share</span><strong data-iv="range">—</strong><small data-iv="model-date"></small></div>
       <p class="iv-zone-note" data-iv="zone-note" hidden></p>
     </div>
+    {% with dollar_workbench=true %}{% include "_dollar_value_slot.html" %}{% endwith %}
     <details class="iv-card iv-business business-disclosure" data-iv="business-card" hidden>
       <summary>Company overview</summary>
       <a class="vx-btn" href="{{ url_for('fundamentals_page', ticker=ticker, tab='mcff') }}" data-iv="quality">M.C.F.F. evidence</a>
@@ -37,7 +38,7 @@
       <div class="iv-card"><h3>Market expectations</h3><strong class="iv-number" data-iv="reverse">—</strong>
         <p data-iv="reverse-note"></p><p data-iv="cost"></p></div>
     </div>
-    <details class="iv-card">
+    <details class="iv-card" id="valuation-assumptions">
       <summary>Model assumptions</summary>
       <form data-iv="controls" hidden>
         <fieldset data-iv="cases"><legend>Edit each scenario</legend></fieldset>

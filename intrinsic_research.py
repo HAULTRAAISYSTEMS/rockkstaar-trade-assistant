@@ -10,6 +10,7 @@ from statistics import median, quantiles
 import business_type
 import intel_hub as hub
 import intrinsic_value as iv
+import dollar_value
 from valuation_history import split_since_filing
 
 KIND = "intrinsic"
@@ -601,15 +602,22 @@ def cached(conn, tickers, quotes=None, *, today=None, zone_settings=None):
         z = iv.classify(q["price"] if q["current"] and current else None, value, bands)
         confidence = model_confidence(data, point["values"], pending=point["release"].get("pending"),
                                       version=point.get("version"))
-        decision_current = (current and point.get("version") == iv.VERSION
-                            and iv.recent(q["as_of"], today, ACTION_QUOTE_MAX_AGE)
-                            and iv.recent(data["period_end"], today, ACTION_FILING_MAX_AGE))
+        financial_current = (current and point.get("version") == iv.VERSION
+                             and iv.recent(data["period_end"], today, ACTION_FILING_MAX_AGE))
+        decision_current = financial_current and iv.recent(q["as_of"], today, ACTION_QUOTE_MAX_AGE)
         out[ticker] = {"value": value, "price": q["price"], "price_as_of": q["as_of"], "as_of": data["period_end"],
                        "price_source": q["source"], "model_as_of": point["created_at"],
                        "bear": point["values"]["bear"], "bull": point["values"]["bull"], "ranges": z["ranges"],
                        "current": current and q["current"], "decision_current": decision_current,
+                       "financial_current": financial_current, "quote_current": q["current"],
                        "confidence": confidence, "model_version": point.get("version"), "model_id": point["id"],
                        "filing_url": data.get("filing_url"), "assumptions": point["assumptions"],
+                       "evidence": point.get("evidence"),
+                       "financial_revision": hub.digest({k: data.get(k) for k in (
+                           "method", "period_end", "filed", "revenue", "fcf", "initial_margin", "fcff",
+                           "debt", "cash", "shares", "sbc", "tax_rate", "earnings", "equity", "dividends",
+                           "guide_growth", "revenue_growths", "equity_growths", "cycle", "bridge_investments",
+                           "after_tax_investment_interest", "finance_lease_debt", "minority_claims")}),
                        "class": z["class"], "margin_of_safety": z["margin_of_safety"],
                        "method": point["method"], "method_label": data["method_label"],
                        "accumulation": z["class"] in ("Deeply undervalued", "Undervalued"),
@@ -638,7 +646,7 @@ def qualification(gates):
     return "Qualifies" if all(value is True for value in four) else "Insufficient evidence"
 
 
-def saved_quality(conn, user, tickers):
+def saved_quality(conn, user, tickers, *, include_scores=False):
     if not tickers:
         return {}
     from wealth_store import MCFF_HISTORY_KEY
@@ -655,9 +663,23 @@ def saved_quality(conn, user, tickers):
                     entry = history[-1]
                     out[ticker] = ("Insufficient evidence" if entry.get("status") == "INSUFFICIENT EVIDENCE"
                                    else qualification(entry.get("passed") or {}))
+                    if include_scores:
+                        scores = [iv.number((entry.get("scores") or {}).get(g))
+                                  for g in ("moat", "ceo", "financials", "future")]
+                        out[ticker] = (out[ticker], sum(scores) if all(x is not None for x in scores) else None)
             except (ValueError, TypeError, KeyError):
                 continue
     return out
+
+
+def apply_quality(conn, user, points):
+    quality = saved_quality(conn, user, points, include_scores=True)
+    for ticker, point in points.items():
+        point["quality"], point["quality_score"] = quality.get(ticker, ("Insufficient evidence", None))
+        point["actionable"] = entry_ready(point)
+        point["accumulation"] = bool(point.get("accumulation")) and point["actionable"]
+        point["dollar_value"] = dollar_value.describe(point)
+    return points
 
 
 def portfolio_view(tickers, user, *, quotes=None):
@@ -667,11 +689,7 @@ def portfolio_view(tickers, user, *, quotes=None):
     conn = get_db()
     try:
         out = cached(conn, tickers, quotes, zone_settings=zone_settings(user))
-        quality = saved_quality(conn, user, out)
-        for ticker in out:
-            out[ticker]["quality"] = quality.get(ticker, "Insufficient evidence")
-            out[ticker]["actionable"] = entry_ready(out[ticker])
-            out[ticker]["accumulation"] &= out[ticker]["actionable"]
+        apply_quality(conn, user, out)
         return out
     except Exception as exc:
         logger.warning("Cached intrinsic valuation unavailable: %s", exc)

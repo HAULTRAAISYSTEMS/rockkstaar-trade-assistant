@@ -12,6 +12,7 @@
       .then(function (d) {
         if (!d || !d.html) { slot.innerHTML = '<p class="vz-note">Buy targets are unavailable right now.</p>'; return; }
         slot.innerHTML = d.html;
+        window.DollarValue?.render(document.getElementById('dollar-value'), d.dollar_value);
         wire();
       })
       .catch(function () { slot.innerHTML = '<p class="vz-note">Buy targets are unavailable right now.</p>'; });
