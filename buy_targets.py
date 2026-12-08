@@ -149,8 +149,69 @@ def qualifications(*, price, fair, bear, methods, confidence, mcff, data_issues,
     return out
 
 
+def _inspect(title, formula, inputs, source="", limits=""):
+    """What a tap on a number shows: formula, inputs, source, limitations."""
+    return {"title": title, "formula": formula, "inputs": [i for i in inputs if i], "source": source, "limits": limits}
+
+
+def scenarios(price, bear, fair, bull):
+    out = []
+    for key, label, v, what in (("bear", "Bear", bear, "slower growth, a lower multiple"),
+                                ("base", "Base", fair, "the supported base case the zones use"),
+                                ("bull", "Bull", bull, "strong execution, a higher multiple")):
+        if isinstance(v, (int, float)) and v > 0:
+            out.append({"key": key, "label": label, "value": v, "value_fmt": _money(v),
+                        "move": v / price - 1, "move_fmt": f"{v / price - 1:+.0%}", "what": what})
+    return out
+
+
+def study(methods, fair_source, s):
+    """Study mode: how each method arrives at its number for this company."""
+    lines = [{"title": "Where the base-case fair value comes from",
+              "text": f"The zones use {fair_source or 'the app’s value ladder'}. Each zone is a percentage of it: "
+                      f"accumulate starts at {s['fair_low']:.0%}, the strong buy zone at {s['accumulate_low']:.0%}, "
+                      f"load the boat under {s['strong_low']:.0%} — and only with all seven qualifications."}]
+    names = {"model": "Cash-flow model", "history": "Its own history", "forward": "Forward earnings", "peers": "Peers"}
+    teach = {"model": "Takes today's earnings (or cash flow) and applies a fair multiple for the growth the "
+                      "company has shown — a quick earnings-power valuation, not a full DCF.",
+             "history": "Asks what the stock usually trades at: its median P/E (or P/FCF) over the last years, "
+                        "applied to today's earnings. Cheap or dear by its own standards, not by the business's worth.",
+             "forward": "Uses analysts' consensus EPS two fiscal years out, a fair multiple for the growth they "
+                        "expect, and brings it back a year at 10%. Depends on the estimates being right.",
+             "peers": "Applies the median multiple of comparable companies, adjusted for growth differences. "
+                      "Only as good as the peer group."}
+    for m in methods or []:
+        k = m.get("key")
+        if k not in names:
+            continue
+        val = f" Here: {_money(m.get('fair'))}." if m.get("fair") else ""
+        lines.append({"title": names[k] + ("" if m.get("usable") else " (shown, not counted)"),
+                      "text": teach[k] + val + (f" {m['note']}" if m.get("note") else "")})
+    lines.append({"title": "Why some methods count once",
+                  "text": "The cash-flow model, its own history and peers all multiply today's earnings, so when "
+                          "earnings are unusually low or high they move together. They count as one kind of "
+                          "evidence; analysts' forward estimates are a second, independent kind."})
+    return lines
+
+
+def ladder(price, rows, scen):
+    """Geometry for the price ladder bar: zone segments and markers, 0–100%."""
+    pts = [price] + [r["lo"] for r in rows if r["lo"]] + [r["hi"] for r in rows if r["hi"]] + [x["value"] for x in scen]
+    lo, hi = min(pts) * 0.9, max(pts) * 1.06
+    span = hi - lo or 1.0
+    pos = lambda v: round(max(0.0, min(100.0, (v - lo) / span * 100)), 2)
+    segs = []
+    for r in rows:
+        a = pos(r["lo"]) if r["lo"] else 0.0
+        b = pos(r["hi"]) if r["hi"] else 100.0
+        segs.append({"key": r["key"], "left": a, "width": round(b - a, 2), "label": r["label"]})
+    marks = [{"key": x["key"], "label": f"{x['label']} {x['value_fmt']}", "at": pos(x["value"])} for x in scen]
+    marks.append({"key": "price", "label": f"Today {_money(price)}", "at": pos(price)})
+    return {"segments": segs, "marks": sorted(marks, key=lambda m: m["at"]), "lo_fmt": _money(lo), "hi_fmt": _money(hi)}
+
+
 def build(*, price, fair, fair_source="", bear=None, methods=None, confidence=None, mcff=None,
-          data_issues=None, thesis=None, position=None, settings=None) -> dict:
+          data_issues=None, thesis=None, position=None, settings=None, bull=None, facts=None) -> dict:
     """Everything the Buy targets card shows. Never raises on missing inputs."""
     s, notes = clean_settings(settings)
     conf = dict(confidence or {})
@@ -193,7 +254,32 @@ def build(*, price, fair, fair_source="", bear=None, methods=None, confidence=No
         status, tone = label, ("fair" if zone == "fair" else "pricey")
         nxt = fair * s["fair_low"]
         text = f"First research entry under {_money(nxt)} ({nxt / price - 1:+.0%} from here)."
+    f = facts or {}
+    scen = scenarios(price, bear, fair, bull)
+    entry = fair * s["fair_low"]
+    gates = (mcff or {}).get("gates") or {}
+    mcff_pass = sum(1 for g in ("moat", "ceo", "financials", "future") if (gates.get(g) or {}).get("passed") is True)
+    inspect = {
+        "price": _inspect("Price", "Latest quote", [f"{_money(price)}"], f.get("price_source") or "Live quote",
+                          "Delayed or after-hours quotes can differ from the last trade."),
+        "fair": _inspect("Base-case fair value", fair_source or "Value ladder base",
+                         [f"{_money(fair)}"] + [f"{m.get('label')}: {_money(m.get('fair'))}" + ("" if m.get("usable") else " (not counted)")
+                                                for m in methods or []],
+                         f.get("source") or "", "An estimate from a model, not a price the stock must reach."),
+        "mos": _inspect("Margin of safety", "1 − price ÷ fair value",
+                        [f"price {_money(price)}", f"fair value {_money(fair)}", f"= {1 - price / fair:.1%}"], "",
+                        "Negative means the price is above the estimated value."),
+        "entry": _inspect("Recommended research entry", f"fair value × {s['fair_low']:.0%} (top of Accumulate)",
+                          [f"{_money(fair)} × {s['fair_low']:.0%} = {_money(entry)}"], "Your zone settings",
+                          "A research level, not a buy signal on its own — the business must qualify too."),
+    }
+    for x in scen:
+        inspect[x["key"]] = _inspect(f"{x['label']} case", x["what"], [x["value_fmt"], f"{x['move_fmt']} from {_money(price)}"],
+                                     fair_source or "", "Scenario values depend on the growth and multiple assumed.")
     return {"available": True, "price": price, "price_fmt": _money(price), "fair": fair, "fair_fmt": _money(fair),
+            "scenarios": scen, "entry": entry, "entry_fmt": _money(entry), "entry_move_fmt": f"{entry / price - 1:+.0%}",
+            "mcff_pass": mcff_pass, "mcff_known": bool(gates), "facts": f, "inspect": inspect,
+            "ladder": ladder(price, rows, scen), "study": study(methods, fair_source, s),
             "fair_source": fair_source, "bear": bear, "bear_fmt": _money(bear),
             "zone": zone, "zone_label": label, "rows": rows, "status": status, "tone": tone, "text": text,
             "research_only": research_only, "margin_of_safety": 1 - price / fair,

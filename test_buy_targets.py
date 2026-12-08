@@ -123,3 +123,52 @@ def test_endpoint_renders_card_and_saves_zone_settings(db, monkeypatch):
     assert not bad["ok"] and bad["notes"]
     c.post("/api/wealth/buy-targets/settings", json={"reset": True})
     assert "$75.00 – $90.00" in c.get("/api/wealth/buy-targets/ABCD").get_json()["html"]
+
+
+def test_scenarios_ladder_and_entry_are_consistent():
+    r = _build(120.0, bull=160.0)
+    assert [s["key"] for s in r["scenarios"]] == ["bear", "base", "bull"]
+    assert r["scenarios"][0]["move_fmt"] == "-42%" and r["scenarios"][2]["move_fmt"] == "+33%"
+    assert r["entry"] == pytest.approx(90.0) and r["entry_move_fmt"] == "-25%"
+    lad = r["ladder"]
+    ats = [m["at"] for m in lad["marks"]]
+    assert ats == sorted(ats) and all(0 <= a <= 100 for a in ats)
+    price_mark = next(m for m in lad["marks"] if m["key"] == "price")
+    bear_mark = next(m for m in lad["marks"] if m["key"] == "bear")
+    assert bear_mark["at"] < price_mark["at"]
+    assert all(0 <= s["left"] and s["left"] + s["width"] <= 100.01 for s in lad["segments"])
+
+
+def test_missing_bull_or_bear_is_left_out_not_invented():
+    r = _build(100.0, bear=None, bull=None)
+    assert [s["key"] for s in r["scenarios"]] == ["base"]
+    assert "bear" not in r["inspect"] and "bull" not in r["inspect"]
+
+
+def test_every_tappable_number_has_formula_inputs_and_limits():
+    r = _build(80.0, bull=140.0, facts={"price_source": "Schwab quote", "source": "SEC 10-K"})
+    for key in ("price", "fair", "mos", "entry", "bear", "base", "bull"):
+        ins = r["inspect"][key]
+        assert ins["title"] and ins["formula"] and ins["inputs"] and ins["limits"]
+    assert r["inspect"]["mos"]["inputs"][-1] == "= 20.0%"
+    assert r["inspect"]["price"]["source"] == "Schwab quote"
+    assert any("not counted" not in i for i in r["inspect"]["fair"]["inputs"])
+
+
+def test_study_mode_explains_each_method_and_correlation():
+    r = _build(100.0)
+    titles = [x["title"] for x in r["study"]]
+    assert titles[0].startswith("Where the base-case")
+    assert "Its own history" in titles and "Forward earnings" in titles and "Peers" in titles
+    assert titles[-1] == "Why some methods count once"
+
+
+def test_card_template_renders_inspect_buttons_ladder_and_study():
+    from flask import Flask, render_template
+    import os
+    app = Flask(__name__, template_folder=os.path.join(os.path.dirname(__file__), "templates"))
+    r = _build(85.0, bull=150.0, facts={"last_update": "2026-10-23", "verification": "SEC reconciled"})
+    with app.test_request_context():
+        html = render_template("_buy_targets.html", bt=r, ticker="TEST")
+    assert html.count("data-inspect=") >= 7
+    assert "bt-bar__mark--price" in html and "Study mode" in html and "2026-10-23" in html
