@@ -26,7 +26,7 @@
       el.textContent = (hot ? '⚓ ' : '') + SHORT[z.zone];
       var lv = function (label, v) { return v != null && isFinite(v) ? ' · ' + label + ' $' + Number(v).toFixed(2) : ''; };
       el.title = z.zone_label + (z.source && z.zone_label.indexOf(z.source) < 0 ? ' · ' + z.source : '') +
-        lv('buy under', z.accum_top) + lv('load the boat under', z.load_top) + (sig.title ? ' · ' + sig.title : '');
+        lv('buy under', z.accum_top) + lv('strong buy under', z.load_top) + (sig.title ? ' · ' + sig.title : '');
       if (el.tagName === 'A') el.href = '/thesis?ticker=' + encodeURIComponent(z.ticker);
     });
   }

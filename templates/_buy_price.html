@@ -6,7 +6,7 @@
          data-bp-url="{{ url_for('api_thesis_buy_price', ticker=bp.ticker, basis=bp_basis or 'auto') }}"{% if bp.pending %} data-bp-pending{% endif %}>
   <div class="th-section__head">
     <div><span>The buy price · four methods, one answer</span><h2>{{ bp.answer }}</h2></div>
-    <em class="bp-met tone-{{ bp.tone }}">{{ bp.met }} of 4 load checks</em>
+    <em class="bp-met tone-{{ bp.tone }}">{{ bp.met }} of 4 timing checks</em>
   </div>
 
   <div class="bp-verdict">
@@ -65,7 +65,7 @@
     </div>
 
     <div class="bp-col">
-      <span class="vz-kicker">Load the boat · all four must pass</span>
+      <span class="vz-kicker">Timing checks · chart and market (not load the boat)</span>
       <ul class="bp-checks">
         {% for c in bp.checks %}
         <li class="{{ 'is-ok' if c.ok else ('is-wait' if c.pending else 'is-no') }}">

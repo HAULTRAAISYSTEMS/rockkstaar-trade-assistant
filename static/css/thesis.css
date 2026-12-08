@@ -485,3 +485,47 @@
 .hm-rank--cheap{color:#46e39a}.hm-rank--usual{color:#ffc048}.hm-rank--dear{color:#ff6b7a}
 .hm-table tbody th:first-child{position:sticky;left:0;background:#0b111c}
 @media (max-width:640px){.hm .th-section__head small{display:none}.hm-table{font-size:12px}.hm-table th,.hm-table td{padding:8px 9px}}
+/* Buy targets — fundamental entry zones */
+.bt-slot{min-height:80px}
+.bt-head{display:flex;justify-content:space-between;gap:16px;align-items:flex-start;flex-wrap:wrap}
+.bt-status{font:800 20px var(--font-display, var(--font-ui));margin:4px 0;color:#f1efe9}
+.bt.tone-load .bt-status{color:#46e39a}.bt.tone-strong .bt-status{color:#7cf0c0}.bt.tone-accum .bt-status{color:#9be36a}
+.bt.tone-fair .bt-status{color:#ffc048}.bt.tone-pricey .bt-status{color:#ff6b7a}.bt.tone-wait .bt-status{color:#ffc048}
+.bt-text{color:#b9c2cc;margin:0 0 12px;max-width:760px}
+.bt-conf{border:1px solid rgba(255,255,255,.1);border-radius:12px;padding:8px 14px;text-align:right;min-width:150px}
+.bt-conf small{display:block;color:#8d97a3;font:600 10px var(--font-mono);letter-spacing:.08em;text-transform:uppercase}
+.bt-conf b{font:800 16px var(--font-mono)}
+.bt-conf.conf-high b{color:#46e39a}.bt-conf.conf-medium b{color:#ffc048}.bt-conf.conf-low b{color:#ff6b7a}.bt-conf.conf-insufficient b{color:#8d97a3}
+.bt-facts{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin:8px 0 14px}
+.bt-facts div{background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06);border-radius:12px;padding:10px 12px}
+.bt-facts small{display:block;color:#8d97a3;font:600 10px var(--font-mono);letter-spacing:.06em;text-transform:uppercase}
+.bt-facts b{font:800 16px var(--font-mono);color:#f1efe9}.bt-facts b.is-pos{color:#46e39a}.bt-facts b.is-neg{color:#ff6b7a}
+.bt-facts em{display:block;color:#8d97a3;font:500 11px var(--font-ui);font-style:normal;margin-top:2px}
+.bt-ladder{list-style:none;padding:0;margin:0;display:grid;gap:6px}
+.bt-ladder.is-research{opacity:.72}
+.bt-row{display:grid;grid-template-columns:1fr auto auto auto;align-items:center;gap:12px;padding:10px 14px;border-radius:12px;
+  background:rgba(255,255,255,.025);border-left:4px solid rgba(255,255,255,.12)}
+.bt-row--pricey{border-left-color:#ff6b7a}.bt-row--fair{border-left-color:#ffc048}.bt-row--accumulate{border-left-color:#9be36a}
+.bt-row--strong{border-left-color:#46e39a}.bt-row--load{border-left-color:#35e0ff}
+.bt-row.is-here{background:rgba(53,224,255,.08);outline:1px solid rgba(53,224,255,.35)}
+.bt-row__main b{color:#f1efe9;font:700 13.5px var(--font-ui)}.bt-row__main small{color:#8d97a3;font-weight:500}
+.bt-row__pct{display:block;color:#8d97a3;font:500 11px var(--font-mono)}
+.bt-row strong{font:800 14px var(--font-mono);color:#f1efe9}
+.bt-here{font:700 11px var(--font-mono);color:#35e0ff}
+.bt-ltb,.bt-why,.bt-settings{margin-top:12px;border:1px solid rgba(255,255,255,.07);border-radius:12px;padding:8px 12px}
+.bt-ltb summary,.bt-why summary,.bt-settings summary{cursor:pointer;font:700 12.5px var(--font-ui);color:#e6ebf0}
+.bt-ltb ul,.bt-why ul{list-style:none;padding:0;margin:8px 0;display:grid;gap:6px}
+.bt-ltb li{display:flex;gap:10px;align-items:flex-start}
+.bt-ltb li i{font-style:normal;width:20px;text-align:center;font-weight:800}
+.bt-ltb li.is-ok i{color:#46e39a}.bt-ltb li.is-no i{color:#ff6b7a}.bt-ltb li.is-unknown i{color:#ffc048}
+.bt-ltb li b{display:block;color:#f1efe9;font:600 12.5px var(--font-ui)}.bt-ltb li small{color:#9aa4b0;font-size:11.5px}
+.bt-why li{color:#b9c2cc;font-size:12px}
+.bt-form{display:flex;flex-wrap:wrap;gap:10px 16px;margin-top:8px}
+.bt-form label{color:#b9c2cc;font:500 12px var(--font-ui)}
+.bt-form input{width:64px;margin:0 4px;background:#0b111c;border:1px solid rgba(255,255,255,.15);color:#f1efe9;border-radius:6px;padding:4px 6px}
+.bt-form__actions{display:flex;gap:8px;align-items:center;width:100%}
+.bt-warn{color:#ffc048}
+@media (max-width:720px){.bt-facts{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .bt-row{grid-template-columns:1fr auto;}.bt-row .bt-here{grid-column:1/-1}.bt-conf{text-align:left}}
+@media (max-width:720px){.bt-row .vz-bell{grid-column:2;grid-row:2;justify-self:end;width:auto;padding:4px 10px}
+  .bt-row .bt-here{grid-column:1;grid-row:2}}

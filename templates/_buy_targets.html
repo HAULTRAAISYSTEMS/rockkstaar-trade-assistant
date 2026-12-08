@@ -1,0 +1,73 @@
+{# Institutional buy targets — fundamental entry zones (buy_targets.py). #}
+<div class="bt tone-{{ bt.tone }}" data-bt-ticker="{{ ticker }}">
+  <div class="bt-head">
+    <div>
+      <span class="vz-kicker">Buy targets · fundamental</span>
+      <h3 class="bt-status">{{ bt.status }}</h3>
+      <p class="bt-text">{{ bt.text }}</p>
+    </div>
+    <div class="bt-conf conf-{{ bt.confidence.level }}">
+      <small>Valuation confidence</small>
+      <b>{{ bt.confidence.label }}</b>
+    </div>
+  </div>
+
+  {% if bt.available %}
+  <div class="bt-facts">
+    <div><small>Price</small><b>{{ bt.price_fmt }}</b></div>
+    <div><small>Base-case fair value</small><b>{{ bt.fair_fmt }}</b>{% if bt.fair_source %}<em>{{ bt.fair_source }}</em>{% endif %}</div>
+    <div><small>Margin of safety</small><b class="{{ 'is-pos' if bt.margin_of_safety > 0 else 'is-neg' }}">{{ '%.0f'|format(bt.margin_of_safety * 100) }}%</b><em>{{ bt.upside_fmt }} to fair value</em></div>
+    <div><small>Bear case</small><b>{{ bt.bear_fmt }}</b></div>
+  </div>
+
+  <ol class="bt-ladder{% if bt.research_only %} is-research{% endif %}" aria-label="Research price zones for {{ ticker }}">
+    {% for r in bt.rows %}
+    <li class="bt-row bt-row--{{ r.key }}{% if r.current %} is-here{% endif %}">
+      <div class="bt-row__main">
+        <b>{{ r.label }}{% if r.key == 'load' %} <small>(qualified only)</small>{% endif %}</b>
+        <span class="bt-row__pct">{{ r.pct_of_fair }}</span>
+      </div>
+      <strong>{{ r.range_fmt }}</strong>
+      {% if r.current %}<span class="bt-here">● Today {{ bt.price_fmt }}</span>{% endif %}
+      {% if r.key in ('accumulate', 'strong', 'load') and r.hi %}
+      <button type="button" class="vz-bell" data-alert-price="{{ '%.2f'|format(r.hi) }}" data-alert-note="{{ ticker }} buy target · {{ r.label }}" aria-label="Alert me when {{ ticker }} reaches {{ r.label }}">🔔<span>Alert</span></button>
+      {% endif %}
+    </li>
+    {% endfor %}
+  </ol>
+  {% if bt.research_only %}<p class="vz-note bt-warn">Research levels only — valuation confidence is Low, so the app won't call any of these a buy.</p>{% endif %}
+
+  <details class="bt-ltb"{% if bt.zone in ('load', 'strong') %} open{% endif %}>
+    <summary>Load the boat · {{ bt.met }} of {{ bt.checks|length }} qualifications pass</summary>
+    <ul>
+      {% for c in bt.checks %}
+      <li class="{{ 'is-ok' if c.ok is sameas true else ('is-no' if c.ok is sameas false else 'is-unknown') }}">
+        <i aria-hidden="true">{{ '✓' if c.ok is sameas true else ('✕' if c.ok is sameas false else '?') }}</i>
+        <div><b>{{ c.label }}</b><small>{{ c.detail }}</small></div>
+      </li>
+      {% endfor %}
+    </ul>
+    <p class="vz-note">All seven must pass, plus a price under {{ '%.0f'|format(bt.settings.strong_low * 100) }}% of fair value. A low price on its own never qualifies.</p>
+  </details>
+  {% endif %}
+
+  {% if bt.confidence.reasons %}
+  <details class="bt-why">
+    <summary>Why {{ bt.confidence.label|lower }} confidence</summary>
+    <ul>{% for r in bt.confidence.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+
+  <details class="bt-settings">
+    <summary>Customize the zones</summary>
+    <form class="bt-form" data-bt-form>
+      <label>Pricey above <input name="pricey" type="number" step="1" min="101" max="160" value="{{ '%.0f'|format(bt.settings.pricey * 100) }}">%</label>
+      <label>Fair value from <input name="fair_low" type="number" step="1" min="21" max="99" value="{{ '%.0f'|format(bt.settings.fair_low * 100) }}">%</label>
+      <label>Accumulate from <input name="accumulate_low" type="number" step="1" min="21" max="98" value="{{ '%.0f'|format(bt.settings.accumulate_low * 100) }}">%</label>
+      <label>Strong buy from <input name="strong_low" type="number" step="1" min="20" max="97" value="{{ '%.0f'|format(bt.settings.strong_low * 100) }}">%</label>
+      <div class="bt-form__actions"><button type="submit" class="vz-btn">Save</button><button type="button" class="vz-btn" data-bt-reset>Reset to defaults</button><span class="bt-saved" role="status"></span></div>
+      {% for n in bt.notes %}<p class="vz-note bt-warn">{{ n }}</p>{% endfor %}
+    </form>
+  </details>
+  <p class="vz-note">Fundamental targets only — chart support and timing are in the buy-price card. Your personal return goal is not used as a discount rate. Not investment advice.</p>
+</div>

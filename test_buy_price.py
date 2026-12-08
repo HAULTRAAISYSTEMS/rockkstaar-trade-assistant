@@ -38,7 +38,9 @@ def test_tranches_use_support_inside_the_value_band():
     zones = [{"lo": 89, "hi": 91, "mid": 90, "strength": 3, "why": "50-day EMA · Swing low", "range_fmt": "$89–$91"},
              {"lo": 69, "hi": 70, "mid": 69.5, "strength": 2, "why": "52-week low", "range_fmt": "$69–$70"}]
     s = bp.tranches(120.0, 95.0, 72.0, zones)
-    assert [x["label"] for x in s] == ["Starter", "Add", "Load the boat"]
+    # The third tranche is a chart level, not the load-the-boat designation
+    # (that needs the seven fundamental qualifications on the Buy targets card).
+    assert [x["label"] for x in s] == ["Starter", "Add", "Third buy"]
     assert s[0]["level"] == 90 and s[0]["support"]
     assert s[2]["level"] == 69.5 and s[2]["support"]
     assert not s[1]["support"]                       # nothing between 72 and ~87: halfway level, said so

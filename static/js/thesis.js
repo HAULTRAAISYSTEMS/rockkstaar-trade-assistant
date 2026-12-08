@@ -101,7 +101,7 @@
   }
 
   /* ---- Live price ---- */
-  var ZONE_LABEL = {load: 'Load the boat', accumulate: 'Accumulate', fair: 'Fair', pricey: 'Pricey'};
+  var ZONE_LABEL = {load: 'Strong buy', accumulate: 'Accumulate', fair: 'Fair', pricey: 'Pricey'};
   function zoneAt(p) {
     if (p <= M.load_top) return 'load';
     if (p <= M.accum_top) return 'accumulate';
@@ -213,12 +213,12 @@
       var mEl = document.querySelector('[data-wi-mult="' + k + '"]'); if (mEl) mEl.textContent = mult.toFixed(1) + 'x' + (M.sales ? ' sales' : '');
     });
     var loadTop = out.base * (1 - mos), zone;
-    if (M.price <= loadTop) zone = 'Load the boat';
+    if (M.price <= loadTop) zone = 'Strong buy';
     else if (M.price <= out.base) zone = 'Accumulate';
     else if (M.price <= out.bull) zone = 'Fair';
     else zone = 'Pricey';
     var read = $('vz-wi-read');
-    if (read) read.innerHTML = 'With these assumptions: buy under <b>' + money(out.base) + '</b>, load the boat under <b>' +
+    if (read) read.innerHTML = 'With these assumptions: buy under <b>' + money(out.base) + '</b>, strong buy under <b>' +
       money(loadTop) + '</b>. At ' + money(M.price) + ' today, ' + M.ticker + ' would be <b class="vz-zone-word">' + zone + '</b>.';
   }
   gIn.addEventListener('input', function () { growthTouched = true; update(); });

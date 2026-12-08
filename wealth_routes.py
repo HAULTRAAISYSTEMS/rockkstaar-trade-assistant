@@ -2108,6 +2108,96 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         return jsonify({"ok": True, "ai_available": bool(ai_draft or _ai_configured()),
                         **mcff_for(user_id, t, record="review")})
 
+    # ── Institutional buy targets (fundamental entry zones) ─────────────
+    BT_SETTINGS = "buy_targets_zones"
+    from database import get_user_setting, set_user_setting
+
+    def _bt_settings(user_id):
+        import json as _json
+        try:
+            raw = get_user_setting(user_id, BT_SETTINGS)
+            return _json.loads(raw) if raw else None
+        except Exception:
+            return None
+
+    def _bt_position(user_id, ticker):
+        """This stock's share of the whole portfolio and the investor's limit."""
+        try:
+            data = performance_payload(user_id, None, "all", balance_only=True)
+        except Exception as exc:
+            logger.debug("buy targets position %s: %s", ticker, exc)
+            return None
+        pos = data.get("position") or {}
+        total = pos.get("value")
+        if not any((data.get("account_scope") or {}).values()) or not total:
+            return None
+        mv = sum((h.get("market_value") or 0) for h in pos.get("holdings") or [] if (h.get("ticker") or "").upper() == ticker)
+        limits = [_num(p.get("max_position_pct")) for p in wealth_store.list_portfolios(user_id)]
+        limits = [x for x in limits if x]
+        return {"weight_pct": mv / total * 100 if total else None, "limit_pct": min(limits) if limits else None}
+
+    def buy_targets_for(user_id, ticker):
+        import buy_price
+        import buy_targets
+        import report_card
+        q = (price_lookup([ticker]) or {}).get(ticker) or {}
+        price = q.get("price")
+        try:
+            fund, _ = fundamentals_lookup(ticker)
+        except Exception:
+            fund = None
+        zone = None
+        if zone_lookup is not None:
+            try:
+                zone = zone_lookup(ticker, price)
+            except Exception as exc:
+                logger.debug("buy targets zone %s: %s", ticker, exc)
+        methods = buy_price.cached_methods(ticker)
+        conf = report_card.price_confidence(zone, fund, None, methods) if zone else \
+            {"level": "insufficient", "reasons": ["no value zone for this stock yet"]}
+        issues = [r for r in conf.get("reasons") or []
+                  if "check the inputs" in r or "figures are in" in r or "no SEC annual filings" in r]
+        try:
+            m = mcff_for(user_id, ticker)
+        except Exception as exc:
+            logger.debug("buy targets mcff %s: %s", ticker, exc)
+            m = {}
+        checks = ((m.get("v2") or {}).get("checks")) or []
+        if not checks:
+            thesis = {"status": "unknown"}
+        elif any(c.get("ok") is False for c in checks):
+            bad = [c["rule"] for c in checks if c.get("ok") is False]
+            thesis = {"status": "deteriorated", "detail": "Failing thesis checks: " + "; ".join(bad)}
+        else:
+            thesis = {"status": "ok", "detail": f"All {len(checks)} thesis checks hold"
+                      + (f" (as of {checks[0].get('period_end')})" if checks[0].get("period_end") else "")}
+        return buy_targets.build(
+            price=(zone or {}).get("price") or price, fair=(zone or {}).get("accum_top"),
+            fair_source=(zone or {}).get("basis") or "", bear=(zone or {}).get("bear"),
+            methods=methods or [], confidence=conf, mcff=m.get("evaluation"), data_issues=issues,
+            thesis=thesis, position=_bt_position(user_id, ticker), settings=_bt_settings(user_id))
+
+    @bp.get("/api/wealth/buy-targets/<ticker>")
+    def buy_targets_api(ticker):
+        user_id = uid()
+        t = _tk(ticker)
+        bt = buy_targets_for(user_id, t)
+        return jsonify({"ok": True, "ticker": t, "status": bt.get("status"),
+                        "html": render_template("_buy_targets.html", bt=bt, ticker=t)})
+
+    @bp.post("/api/wealth/buy-targets/settings")
+    def buy_targets_settings():
+        import json as _json
+        import buy_targets
+        user_id = uid()
+        d = request.get_json(silent=True) or {}
+        if d.get("reset"):
+            set_user_setting(user_id, BT_SETTINGS, "")
+            return jsonify({"ok": True, "settings": dict(buy_targets.DEFAULTS), "notes": []})
+        s, notes = buy_targets.clean_settings({k: d.get(k) for k in buy_targets.DEFAULTS})
+        set_user_setting(user_id, BT_SETTINGS, _json.dumps(s))
+        return jsonify({"ok": not notes, "settings": s, "notes": notes})
+
     @bp.post("/api/wealth/mcff/<ticker>")
     def mcff_save(ticker):
         user_id = uid()

@@ -709,7 +709,7 @@ def build_targets(data: dict, ticker: str, basis: str = "auto") -> dict:
 MARGIN_OF_SAFETY = 0.25
 
 ZONE_META = {
-    "load":       {"label": "Load the boat", "short": "LOAD", "tone": "load",
+    "load":       {"label": "Strong buy", "short": "STRONG", "tone": "load",
                    "action": "25%+ under base value. Size up only when every load-the-boat check passes — a low price alone isn't enough."},
     "accumulate": {"label": "Accumulate", "short": "ACCUM", "tone": "accum",
                    "action": "Under base value. Start or add to a position."},
@@ -818,7 +818,7 @@ def buy_plan(base: float, load_top: float | None = None) -> list[dict]:
     """A three-step ladder through the buy zones: 25% / 25% / 50%."""
     load_top = load_top if load_top else base * (1 - MARGIN_OF_SAFETY)
     steps = [("Starter", 0.25, base), ("Add", 0.25, (base + load_top) / 2),
-             ("Load the boat", 0.50, load_top)]
+             ("Third buy", 0.50, load_top)]
     return [{"label": label, "weight": w, "weight_pct": f"{w * 100:.0f}%",
              "price": px, "price_fmt": _fmt_price(px)} for label, w, px in steps]
 
@@ -977,7 +977,7 @@ HISTORY_SWITCH = 0.5          # model base under half the 52-week low → histor
 HISTORY_PCT = {"load": 0.15, "accum": 0.50, "bull": 0.85}
 
 HISTORY_ZONE_META = {
-    "load":       {"label": "Load the boat", "short": "LOAD", "tone": "load",
+    "load":       {"label": "Strong buy", "short": "STRONG", "tone": "load",
                    "action": "As cheap as it has been on 15% of days in its own history. Size up only when every load-the-boat check passes — a low price alone isn't enough."},
     "accumulate": {"label": "Accumulate", "short": "ACCUM", "tone": "accum",
                    "action": "Cheaper than its usual (median) valuation. Start or add to a position."},
@@ -1136,8 +1136,9 @@ def load_signal(zone: str | None, trend: dict, split: dict | None = None) -> dic
                          f"({why}). The buy zone is the middle of two answers that don't agree, so the discount "
                          "is uncertain. If you buy, keep it starter-size until they line up.")}
     if zone == "load":
-        return ({"key": "load", "title": "Load the boat", "tone": "load",
-                 "text": "Deep value and the daily chart is turning up. Both say buy."} if confirmed else
+        return ({"key": "load", "title": "Deep value — chart turning up", "tone": "load",
+                 "text": ("Deep value on this model and the daily chart is turning up. Whether it qualifies "
+                          "as load the boat is decided by the seven checks on the Buy targets card.")} if confirmed else
                 {"key": "load-wait", "title": "Load zone — wait for the turn", "tone": "accum",
                  "text": "The price is deep value, but the daily chart is still falling. Scale in or wait for the turn."})
     if zone == "accumulate":

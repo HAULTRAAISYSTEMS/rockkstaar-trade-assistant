@@ -156,7 +156,8 @@ def test_thesis_page_renders_ladder_timing_plan_and_whatif(monkeypatch):
           patch.object(legacy, "_thesis_live_price", return_value=None)):
         html = client.get("/thesis?ticker=MRVL").get_data(as_text=True)
         cash = client.get("/thesis?ticker=MRVL&basis=fcf").get_data(as_text=True)
-    for s in ("Too pricey — wait", "What price do I buy at?", "Load the boat", "data-alert-price=",
+    for s in ("Too pricey — wait", "What price do I buy at?", "Strong buy", 'id="bt-slot"', "js/buy_targets.js",
+              "data-alert-price=",
               "What today's price assumes", "Vs. its own past", "Is the chart turning up?",
               "Scale in, don't guess the bottom", "Move the assumptions", 'id="vz-model"', "js/thesis.js"):
         assert s in html, s
