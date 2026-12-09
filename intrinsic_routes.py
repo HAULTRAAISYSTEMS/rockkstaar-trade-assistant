@@ -136,7 +136,7 @@ def _dollar_model(model, *, hypothetical=False, pending=False):
     }, hypothetical=hypothetical)
 
 
-def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for, intel_routes):
+def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for, intel_routes, zone_lookup=None):
     def market_bars(ticker):
         try:
             return bars_lookup(ticker)
@@ -169,6 +169,40 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
             model["model_id"] = snapshot["id"]
         return model, q, rels, fund
 
+    def ensure_model(conn, ticker):
+        """Build and save the cash-flow model once for a company that has none.
+        SEC quarters load in the background (never inline), so this stays fast;
+        when they arrive the 'quarters.updated' handler refreshes the model."""
+        try:
+            if research.latest(conn, ticker) is None:
+                compute(conn, ticker)
+        except Exception as exc:
+            logger.info("intrinsic first build %s: %s", ticker, exc)
+
+    def ladder_estimate(ticker, quote, quality=None):
+        """When the cash-flow model can't produce a value, the app's value ladder
+        (the company's own valuation history) gives a labelled research estimate."""
+        if zone_lookup is None or not quote.get("price"):
+            return None
+        try:
+            z = zone_lookup(ticker, quote["price"])
+        except Exception as exc:
+            logger.debug("dollar value ladder estimate %s: %s", ticker, exc)
+            return None
+        if not z or not dollar_value.positive(z.get("accum_top")):
+            return None
+        basis = z.get("basis") or "its own valuation history"
+        return dollar_value.describe({
+            "value": z["accum_top"], "bear": z.get("bear"), "bull": z.get("bull"),
+            "price": quote["price"], "price_as_of": quote.get("as_of"),
+            "quote_current": quote.get("current"), "current": quote.get("current"), "decision_current": False,
+            "confidence": {"level": "low", "reasons": []}, "quality": quality,
+            "estimate_source": f"the value ladder ({basis})",
+        })
+
+    bp.intrinsic_ensure_model = ensure_model
+    bp.intrinsic_ladder_estimate = ladder_estimate
+
     def on_earnings(conn, event):
         if not event["payload"].get("result_id"):
             return
@@ -192,12 +226,16 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
         conn = get_db()
         try:
             quotes = _quotes([ticker], price_lookup)
+            if request.method == "GET":
+                ensure_model(conn, ticker)
             points = research.apply_quality(conn, user, research.cached(conn, [ticker], quotes, today=_today()))
             point = points.get(ticker, {})
             quote = research.market(quotes.get(ticker), _today())
             view = point.get("dollar_value") or dollar_value.describe({
                 "price": quote["price"], "price_as_of": quote["as_of"], "quote_current": quote["current"],
             })
+            if request.method == "GET" and view.get("value") is None:
+                view = ladder_estimate(ticker, quote, point.get("quality")) or view
             if request.method == "GET":
                 return jsonify(ok=True, **view)
             body = request.get_json(silent=True)

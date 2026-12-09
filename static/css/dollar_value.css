@@ -105,3 +105,7 @@
 .dvi output strong { font-size: clamp(1.3rem, 3vw, 1.85rem); }
 .dvi .dv-ladder h4 { margin-top: 12px; }
 .dvi details, #dollar-value { scroll-margin-top: 130px; }
+.dvi .dv-ranking > li.is-premium .dv-rank-line b { color: #ffc4ae; }
+.dvi .dv-tag { color: #9aa4b0; }
+.dvi .dv-watch { margin-top: 18px; }
+.dvi .dv-source { color: #ffc048; }

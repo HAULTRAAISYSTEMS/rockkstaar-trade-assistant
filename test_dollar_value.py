@@ -169,8 +169,31 @@ def test_institutional_dollar_math_and_exact_ladder():
         assert dv.target(100, bad) is None
 
 
+@pytest.mark.parametrize("changes", [{"confidence": {"level": "low"}}, {"decision_current": False}])
+def test_low_confidence_or_stale_inputs_show_research_numbers_but_never_alerts(changes):
+    """Tim wants to see what a dollar buys even for a research estimate; it is
+    labelled research-only and can never arm an alert or an entry price."""
+    view = dv.describe(_institutional_point(**changes))
+    assert view["research_only"] and not view["can_alert"]
+    assert view["measures"]["cents_paid"] == 75 and view["ladder"][0]["price"] == 100
+    assert view["entry_reasons"]
+
+
+def test_estimate_from_the_value_ladder_is_labelled_and_never_actionable():
+    view = dv.describe(_institutional_point(estimate_source="the value ladder (own P/E history)"))
+    assert view["research_only"] and not view["can_alert"] and view["measures"]["cents_paid"] == 75
+    assert any("value ladder" in r for r in view["entry_reasons"])
+
+
+def test_watch_list_ranks_every_valued_stock_cheapest_first():
+    points = {"A": _institutional_point(price=90), "B": _institutional_point(price=60, confidence={"level": "low"}),
+              "C": _institutional_point(value=None)}
+    rows = dv.watch(points)
+    assert [r["ticker"] for r in rows] == ["B", "A"]
+    assert rows[0]["research_only"] and not rows[0]["qualified"] and rows[1]["qualified"]
+
+
 @pytest.mark.parametrize("changes", [
-    {"confidence": {"level": "low"}}, {"decision_current": False},
     {"value": float("nan")}, {"value": -100}, {"current": False, "decision_current": False},
 ])
 def test_uncertain_snapshot_displays_research_scenarios_without_targets(changes):
@@ -216,14 +239,48 @@ def test_withheld_comparisons_explain_confidence_and_qualification():
         quality="Does not qualify", actionable=False,
     ))
     assert view["value"] == 12.02 and view["research_only"]
-    assert view["comparison_reason"] == "Valuation confidence is too low for a headline comparison."
+    assert view["measures"]["cents_paid"] == pytest.approx(36082 / 12.02)     # shown, labelled
+    assert any("research estimate" in r for r in view["entry_reasons"])
     assert "Scenario spread is wide" in view["entry_reasons"]
     assert "All four M.C.F.F. gates must pass." in view["entry_reasons"]
-    assert not view["ladder"] and not view["can_alert"]
+    assert not view["can_alert"]
 
 
 def test_supported_comparisons_still_withhold_entry_when_quality_fails():
     view = dv.describe(_institutional_point(quality="Does not qualify", actionable=False))
     assert view["measures"]["cents_paid"] == 75 and view["comparison_reason"] is None
     assert view["entry_reasons"] == ["All four M.C.F.F. gates must pass."]
-    assert not view["ladder"] and not view["can_alert"]
+    assert view["ladder"] and not view["can_alert"]
+
+
+def test_dollar_value_endpoint_falls_back_to_the_value_ladder(monkeypatch, tmp_path):
+    """ANET/DELL case: no usable cash-flow model, yet the page must still show
+    what a dollar buys — from the value ladder, labelled, never actionable."""
+    import database
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "dv.sqlite"))
+    database.init_db()
+    from migration_runner import run_migrations
+    run_migrations()
+    from datetime import datetime, timezone
+    from flask import Flask, session
+    import wealth_routes
+    now = datetime.now(timezone.utc).isoformat()
+    zone = {"available": True, "price": 120.0, "accum_top": 150.0, "bear": 90.0, "bull": 210.0,
+            "basis": "own P/E history (5.0 yrs)"}
+    app = Flask(__name__)
+    app.secret_key = "test-dv"
+    app.register_blueprint(wealth_routes.create_wealth_blueprint(
+        current_user=lambda: {"id": session["user_id"]} if "user_id" in session else None,
+        fundamentals_lookup=lambda _: ({}, None),
+        price_lookup=lambda ts: {t: {"price": 120.0, "source": "Schwab", "as_of": now, "live": True} for t in ts},
+        zone_lookup=lambda t, p: dict(zone)))
+    c = app.test_client()
+    with c.session_transaction() as s:
+        s["user_id"] = 1
+    d = c.get("/api/wealth/intrinsic/ANET/dollar-value").get_json()
+    assert d["ok"] and d["value"] == 150.0 and d["measures"]["cents_paid"] == pytest.approx(80)
+    assert d["research_only"] and not d["can_alert"] and "value ladder" in d["estimate_source"]
+    assert d["ladder"][3]["price"] == 112.5                        # 75¢ on the dollar
+    r = c.get("/api/wealth/dollar-value/ranking?symbols=ANET").get_json()
+    assert r["ranking"] == [], r
+    assert r["watch"] and r["watch"][0]["ticker"] == "ANET" and r["watch"][0]["research_only"]

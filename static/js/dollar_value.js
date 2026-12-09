@@ -53,9 +53,13 @@
     const priorOpen = node.querySelector('.dv-ladder')?.open;
     const heading = element('h3', 'Dollar Value');
     const meta = [view.research_only ? 'Research only' : 'Institutional valuation',
-      (view.confidence === 'medium' ? 'Moderate' : (view.confidence || 'Insufficient')) + ' confidence',
+      ({medium: 'Moderate', high: 'High', low: 'Low'}[view.confidence] || 'Insufficient') + ' confidence',
       view.quality ? 'M.C.F.F. ' + view.quality.toLowerCase() : null].filter(Boolean).join(' · ');
     node.replaceChildren(heading, element('p', meta, 'dv-meta'));
+    if (view.estimate_source) {
+      node.append(element('p', 'Estimated from ' + view.estimate_source +
+        ' — the cash-flow model is missing filed inputs for this company. Research only.', 'dv-meta dv-source'));
+    }
     const grid = element('dl', null, 'dv-grid');
     function tile(label, value, reason) {
       const cell = element('div');
@@ -215,7 +219,30 @@
     preview();
   }
 
-  function ranking(node, rows) {
+  function watchList(rows) {
+    const wrap = element('div', null, 'dv-watch');
+    wrap.append(element('h4', 'Every watchlist stock · price per $1 of estimated value'));
+    const list = element('ol', null, 'dv-ranking');
+    for (const row of rows) {
+      const item = element('li', null, row.margin_of_safety < 0 ? 'is-premium' : '');
+      const link = element('a', row.ticker);
+      link.href = '/thesis?ticker=' + encodeURIComponent(row.ticker) + '#dollar-value';
+      const top = element('div', null, 'dv-rank-line');
+      top.append(link, element('b', dollarRatio(row.cents_paid)));
+      const foot = element('div', null, 'dv-rank-line');
+      foot.append(element('small', 'Price ' + money(row.price) + ' · Value ' + money(row.value)),
+        element('small', priceRelation(row.margin_of_safety)));
+      const tag = row.qualified ? 'Qualified · ' + ({medium: 'Moderate', high: 'High', low: 'Low'}[row.confidence] || 'Insufficient') + ' confidence'
+        : 'Research estimate · ' + ({medium: 'Moderate', high: 'High', low: 'Low'}[row.confidence] || 'Insufficient') + ' confidence' +
+          (row.estimate_source ? ' · from ' + row.estimate_source : '');
+      item.append(top, meter(row.cents_paid), foot, element('small', tag, 'dv-tag'));
+      list.append(item);
+    }
+    wrap.append(rows.length ? list : element('p', 'No watchlist stock has a value estimate yet. Open each on Research once to build one.'));
+    return wrap;
+  }
+
+  function ranking(node, rows, watch) {
     const list = element('ol', null, 'dv-ranking');
     for (const row of rows) {
       const item = element('li');
@@ -230,7 +257,9 @@
         element('small', row.score.toFixed(1) + '/40 M.C.F.F. · ' + row.weight.toFixed(1) + '% weight'));
       list.append(item);
     }
-    node.replaceChildren(rows.length ? list : element('p', 'No companies currently meet the valuation, M.C.F.F. and position criteria.'));
+    node.replaceChildren(element('h4', 'Qualified to buy · M.C.F.F. and valuation'),
+      rows.length ? list : element('p', 'No companies currently meet the valuation, M.C.F.F. and position criteria.'));
+    if (watch) node.append(watchList(watch));
   }
 
   window.DollarValue = {render, read, cents, comparison, ranking};
@@ -246,7 +275,7 @@
       disclosure.dataset.loaded = '1';
       try {
         const result = await read(disclosure.dataset.dollarRankingUrl);
-        ranking(node, result.ranking);
+        ranking(node, result.ranking, result.watch);
       } catch (error) {
         delete disclosure.dataset.loaded;
         node.textContent = error.message;
