@@ -290,6 +290,49 @@ def test_sec_outage_retries_then_falls_back_to_provider_then_upgrades(db):
     assert data["eps_gaap"] == 0.75 and data["compare"]["eps_basis"] == "adjusted"
 
 
+def test_avgo_report_replaces_conflicting_provider_card_and_repairs_saved_period(db):
+    # SEC exhibit 99.1, accession 0001730168-26-000089.
+    release = """<h1>Broadcom Inc. Announces Fourth Quarter and Fiscal Year 2026 Financial Results
+                 and Quarterly Dividend</h1>
+                 <p>Broadcom today reported financial results for its fourth quarter and fiscal year ended
+                 November 1, 2026, provided guidance for its first quarter of fiscal year 2027.</p>"""
+    parsed = ep.parse(release)
+    assert (parsed["fiscal_quarter"], parsed["fiscal_year"], parsed["period_end"]) == (4, 2026, "2026-11-01")
+    now = et(2026, 12, 9, 18)
+    event = {"ticker": "AVGO", "event_date": "2026-12-09", "eps_est": 3.45, "rev_est": 34.89e9,
+             "fiscal_quarter": 4, "fiscal_year": 2026}
+    previous = {**event, "event_date": "2026-09-03", "fiscal_quarter": 3}
+    provider = {"source": "finnhub", "period_end": "2026-08-31", "fiscal_quarter": 3, "fiscal_year": 2026,
+                "eps_provider": 3.32}
+    official = {"source": "sec", "verified": True, "filed": event["event_date"], "eps_adj": 3.91,
+                "eps_gaap": 3.22, "revenue": 35.442e9, "accn": "0001730168-26-000089"}
+    s = scanner(db, [], inbox=[])
+    assert s._provider_match("AVGO", [provider], [event]) is None
+    assert s._provider_match("AVGO", [provider], [{**event, "fiscal_quarter": None}]) is None
+    assert s._provider_match("AVGO", [provider], [previous])["event_date"] == previous["event_date"]
+
+    es.record(db, "AVGO", provider, event, now)  # Previously attributed to the December event.
+    old, _ = es.record(db, "AVGO", {**official, "fiscal_quarter": 1, "fiscal_year": 2027}, event, now)
+    db.execute("UPDATE earnings_results SET notified_at=? WHERE id=?", (now.isoformat(), old["id"]))
+    db.commit()
+    assert official["accn"] not in s._seen("AVGO")[0]
+    assert len(es.recent_results(["AVGO"], conn=db, now=now)) == 1
+    assert s.pending_notifications({"AVGO": [1]}, now) == 0
+
+    repaired, is_new = es.record(db, "AVGO", {**official, **parsed, "release_parse_version": ep.RELEASE_PARSE_VERSION},
+                                 event, now)
+    assert not is_new and repaired["id"] == old["id"]
+    assert repaired["notified_at"] == now.isoformat()
+    assert official["accn"] in s._seen("AVGO")[0]
+    row, = es.recent_results(["AVGO"], conn=db, now=now)
+    assert row["fiscal_label"] == "Q4 FY2026" and row["period_end"] == "2026-11-01"
+    assert row["compare"]["eps_verdict"] == row["compare"]["rev_verdict"] == "BEAT"
+    assert row["compare"]["eps_basis"] == "adjusted"
+    assert es.record(db, "AVGO", provider, event, now)[0]["id"] == old["id"]
+    from live_research_snapshot import _earnings
+    assert _earnings("AVGO", conn=db)["last"]["fiscal_label"] == "Q4 FY2026"
+
+
 def test_circuit_breaker_rests_a_failing_source(db):
     h = es.Health()
     now = et(2026, 12, 1, 16, 0)

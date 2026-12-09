@@ -356,9 +356,13 @@ def guidance(text: str) -> list[dict]:
 
 
 # ── the fiscal period ──────────────────────────────────────────────────────
+RELEASE_PARSE_VERSION = 2
+
+
 def fiscal_from_text(text: str) -> tuple[int | None, int | None]:
     flat = " ".join(text.split())
-    for pat, qi, yi in ((r"\b(first|second|third|fourth) (?:fiscal )?quarter (?:of )?(?:the )?fiscal (?:year )?(\d{4})", 1, 2),
+    for pat, qi, yi in ((r"\b(first|second|third|fourth) (?:fiscal )?quarter and (?:fiscal )?year (\d{4}) (?:financial |earnings )?results", 1, 2),
+                        (r"\b(first|second|third|fourth) (?:fiscal )?quarter (?:of )?(?:the )?fiscal (?:year )?(\d{4})", 1, 2),
                         (r"\bfiscal (?:year )?(\d{4}) (first|second|third|fourth) quarter", 2, 1),
                         (r"\b(first|second|third|fourth) quarter (?:of )?(?:fiscal )?(\d{4})", 1, 2),
                         (r"\bQ([1-4]) (?:FY|fiscal (?:year )?)\s?'?(\d{2,4})\b", 1, 2)):
@@ -373,7 +377,8 @@ def fiscal_from_text(text: str) -> tuple[int | None, int | None]:
 
 
 def period_end_from_text(text: str) -> str | None:
-    m = re.search(r"(?:quarter|three months|period) ended,?\s+" + _DATE.pattern, " ".join(text.split()), re.I)
+    m = re.search(r"(?:quarter(?: and (?:fiscal )?year)?|three months|period) ended,?\s+" + _DATE.pattern,
+                  " ".join(text.split()), re.I)
     d = _date_of(m) if m else None
     return d.isoformat() if d else None
 
