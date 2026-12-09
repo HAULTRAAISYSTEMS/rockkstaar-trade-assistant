@@ -179,15 +179,48 @@ def describe(point, *, hypothetical=False):
     point = point or {}
     base = positive(point.get("value"))
     price = positive(point.get("price"))
-    confidence = (point.get("confidence") or {}).get("level", "insufficient")
-    supported = confidence in ("medium", "high") and bool(base and price and point.get("current") and point.get("decision_current"))
-    actionable = supported and point.get("actionable") is True and not hypothetical
+    assessment = point.get("confidence") or {}
+    confidence = assessment.get("level", "insufficient")
+    has_confidence = confidence in ("medium", "high")
+    quote_current = bool(point.get("quote_current", point.get("current")))
+    supported = has_confidence and bool(base and price and point.get("current") and point.get("decision_current"))
+    comparison = measures(price, base) if supported else {}
+    quality = point.get("quality")
+    actionable = bool(comparison) and point.get("actionable") is True and quality == "Qualifies" and not hypothetical
+    if base is None:
+        unavailable = "A positive per-share valuation is unavailable."
+    elif price is None:
+        unavailable = "A market quote is unavailable."
+    elif not quote_current:
+        unavailable = "A current timestamped quote is required."
+    elif not has_confidence:
+        unavailable = "Valuation confidence is too low for a headline comparison."
+    elif point.get("financial_current") is False:
+        unavailable = "The financial snapshot needs to be refreshed or verified."
+    elif point.get("financial_current") is True and not point.get("decision_current"):
+        unavailable = "The quote is too old for an entry comparison."
+    else:
+        unavailable = "The quote or financial inputs need verification."
+
+    reasons = []
+    if not comparison:
+        reasons.append(unavailable)
+        if not has_confidence:
+            reasons.extend(assessment.get("reasons") or ())
+    if hypothetical:
+        reasons.append("Edited assumptions apply to this scenario only.")
+    elif quality != "Qualifies":
+        reasons.append("All four M.C.F.F. gates must pass." if quality == "Does not qualify" else
+                       "A completed M.C.F.F. review is required.")
+    elif comparison and not actionable:
+        reasons.append("The saved valuation is awaiting entry verification.")
     return {
         "price": price, "value": base, "confidence": confidence,
         "quote_as_of": point.get("price_as_of"), "financials_as_of": point.get("as_of"),
-        "quote_current": bool(point.get("quote_current", point.get("current"))),
-        "quality": point.get("quality"), "research_only": not supported or hypothetical,
-        "measures": measures(price, base) if supported else {},
+        "quote_current": quote_current, "quality": quality,
+        "research_only": not supported or hypothetical, "hypothetical": hypothetical,
+        "measures": comparison, "comparison_reason": None if comparison else unavailable,
+        "entry_reasons": reasons,
         "scenarios": [
             {"name": name, "value": value, **measures(price if point.get("current") else None, value)}
             for name, value in (("Bear", positive(point.get("bear"))),
@@ -195,7 +228,7 @@ def describe(point, *, hypothetical=False):
         ],
         "can_alert": actionable,
         "ladder": [{"discount_bps": bps, "price": target(base, bps)} for bps in LEVELS]
-        if actionable or (supported and hypothetical) else [],
+        if actionable or (comparison and hypothetical) else [],
     }
 
 
@@ -211,7 +244,7 @@ def rank(points, weights, limit=None):
                 or margin <= 0 or (limit and weight >= limit)):
             continue
         rows.append({"ticker": ticker, "score": score, "weight": weight,
-                     **view["measures"], "confidence": view["confidence"], "value": view["value"]})
+                     **view["measures"], "confidence": view["confidence"], "value": view["value"], "price": view["price"]})
     return sorted(rows, key=lambda row: (-row["score"], row["confidence"] != "high",
                                         -(row["margin_of_safety"] * (1 - min(row["weight"], 100) / 100)),
                                         row["ticker"]))
