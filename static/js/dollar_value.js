@@ -101,12 +101,12 @@
     if (view.can_alert !== true) {
       const notice = element('section', null, 'dv-entry-status');
       notice.append(element('h4', 'Buy price withheld'));
-      const reasons = view.entry_reasons || [];
+      const reasons = (view.entry_reasons || []).filter(reason => reason !== view.comparison_reason);
       if (reasons.length) {
         const list = element('ul');
         for (const reason of reasons) list.append(element('li', reason));
         notice.append(list);
-      } else {
+      } else if (!view.comparison_reason) {
         notice.append(element('p', 'Entry requires a supported valuation and four passing M.C.F.F. gates.'));
       }
       node.append(notice);
