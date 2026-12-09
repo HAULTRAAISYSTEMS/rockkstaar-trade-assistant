@@ -127,7 +127,8 @@ def _earnings(ticker: str, today: date | None = None, conn=None) -> dict:
             (ticker, today.isoformat())).fetchone()
         last = conn.execute(
             "SELECT fiscal_label, event_date, url, data FROM earnings_results "
-            "WHERE ticker = ? ORDER BY COALESCE(event_date, filed, detected_at) DESC LIMIT 1",
+            "WHERE ticker = ? ORDER BY COALESCE(event_date, filed, detected_at) DESC, "
+            "verified DESC, detected_at DESC LIMIT 1",
             (ticker,)).fetchone()
     finally:
         if owns:

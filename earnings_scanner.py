@@ -394,7 +394,7 @@ def from_sec(ticker: str, since: str, fetch: Fetcher, *, seen_accns: set, cik_lo
         parsed = ep.parse(doc.text)
         out.append({**parsed, "accn": accn, "filed": day, "accepted": str(accepted[i]) if i < len(accepted) else None,
                     "url": f"{folder}/{name}", "source": "sec", "verified": bool(parsed.get("is_results")),
-                    "fye": fye, "amended": form == "8-K/A"})
+                    "fye": fye, "amended": form == "8-K/A", "release_parse_version": ep.RELEASE_PARSE_VERSION})
     return out
 
 
@@ -426,7 +426,8 @@ def from_ir(ticker: str, feed_url: str, since: str, fetch: Fetcher, *, seen_urls
         if not parsed.get("is_results"):
             _NOT_RESULTS.add(link)
             continue
-        out.append({**parsed, "filed": day or None, "url": link, "source": "ir", "verified": True, "title": title})
+        out.append({**parsed, "filed": day or None, "url": link, "source": "ir", "verified": True, "title": title,
+                    "release_parse_version": ep.RELEASE_PARSE_VERSION})
     return out
 
 
@@ -600,6 +601,12 @@ def _existing(conn, rid: str) -> dict | None:
     return dict(row) if row else None
 
 
+def _needs_release_reparse(row: dict) -> bool:
+    if not row["verified"] or row["period_end"]:
+        return False
+    return json.loads(row["data"]).get("release_parse_version") != ep.RELEASE_PARSE_VERSION
+
+
 def record(conn, ticker: str, res: dict, ev: dict | None, now: datetime) -> tuple[dict | None, bool]:
     """Store a result. Returns (row, is_new). An official result replaces a
     provider-only one for the same period without a second notification."""
@@ -612,24 +619,43 @@ def record(conn, ticker: str, res: dict, ev: dict | None, now: datetime) -> tupl
     res["fiscal_label"] = fiscal_label(res)
     event_date = (ev or {}).get("event_date") or res.get("event_date") or res.get("filed")
     rid = period_key(ticker, res.get("period_end"), event_date)
-    cmp = compare(res, ev)
+    key = rid.split("|", 1)[1]
+    verified = bool(res.get("verified"))
+    # An exhibit keeps its existing ID when a reparse recovers its period end.
+    match = conn.execute(
+        "SELECT * FROM earnings_results WHERE ticker=? AND "
+        "(accn=? OR url=? OR period_key=?) "
+        "ORDER BY CASE WHEN accn=? OR url=? THEN 0 ELSE 1 END, verified DESC LIMIT 1",
+        (ticker, res.get("accn"), res.get("url"), key, res.get("accn"), res.get("url"))).fetchone()
+    old = dict(match) if match else None
+    if not verified and event_date:
+        official = conn.execute(
+            "SELECT * FROM earnings_results WHERE ticker=? AND verified=1 AND COALESCE(event_date, filed)=?",
+            (ticker, event_date)).fetchone()
+        if official:
+            return dict(official), False
+    same_release = old and any(res.get(field) and res[field] == old[field] for field in ("accn", "url"))
+    reparse = (verified and same_release and _needs_release_reparse(old)
+               and res.get("release_parse_version") == ep.RELEASE_PARSE_VERSION)
+    if old and (not verified or (old["verified"] and not reparse)):
+        return old, False
+    if reparse and ev is None:
+        ev = json.loads(old["data"]).get("compare")
     data = {k: v for k, v in res.items() if k not in ("fye",)}
-    data["compare"] = cmp
-    old = _existing(conn, rid)
+    data["compare"] = compare(res, ev)
     if old:
-        if old["verified"] or not res.get("verified"):
-            return old, False
-        conn.execute("UPDATE earnings_results SET source=?, verified=1, accn=?, url=?, data=?, fiscal_label=?, filed=? "
-                     "WHERE id=?", (res["source"], res.get("accn"), res.get("url"), json.dumps(data, default=str),
-                                    res["fiscal_label"], res.get("filed"), rid))
+        conn.execute("UPDATE earnings_results SET period_key=?, period_end=COALESCE(?, period_end), source=?, "
+                     "verified=1, accn=?, url=?, data=?, fiscal_label=?, filed=? WHERE id=?",
+                     (key, res.get("period_end"), res["source"], res.get("accn"), res.get("url"),
+                      json.dumps(data, default=str), res["fiscal_label"], res.get("filed"), old["id"]))
         conn.commit()
-        return _existing(conn, rid), False
+        return _existing(conn, old["id"]), False
     try:
         cur = conn.execute(
             "INSERT INTO earnings_results (id, ticker, period_key, fiscal_label, period_end, event_date, filed, detected_at, "
             "source, verified, accn, url, data, notified_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,NULL) ON CONFLICT (id) DO NOTHING",
-            (rid, ticker, rid.split("|", 1)[1], res["fiscal_label"], res.get("period_end"), event_date, res.get("filed"),
-             now.isoformat(timespec="seconds"), res["source"], 1 if res.get("verified") else 0, res.get("accn"),
+            (rid, ticker, key, res["fiscal_label"], res.get("period_end"), event_date, res.get("filed"),
+             now.isoformat(timespec="seconds"), res["source"], int(verified), res.get("accn"),
              res.get("url"), json.dumps(data, default=str)))
         conn.commit()
         inserted = getattr(cur, "rowcount", 1) != 0
@@ -802,7 +828,9 @@ class Scanner:
         return False
 
     def _seen(self, ticker: str) -> tuple[set, set]:
-        rows = self.conn.execute("SELECT accn, url FROM earnings_results WHERE ticker = ?", (ticker,)).fetchall()
+        rows = [r for r in self.conn.execute(
+            "SELECT accn, url, verified, period_end, data FROM earnings_results WHERE ticker = ?", (ticker,)).fetchall()
+                if not _needs_release_reparse(r)]
         return {r["accn"] for r in rows if r["accn"]}, {r["url"] for r in rows if r["url"]}
 
     def _event_for(self, ticker: str, res: dict, events: list[dict]) -> dict | None:
@@ -884,15 +912,26 @@ class Scanner:
                     except ValueError:
                         continue
                 elif r.get("period_end"):
+                    reported = (r.get("fiscal_quarter"), r.get("fiscal_year"))
+                    scheduled = (ev.get("fiscal_quarter"), ev.get("fiscal_year"))
+                    if all(reported) and all(scheduled) and reported != scheduled:
+                        continue
                     try:
-                        if 0 <= (d - date.fromisoformat(r["period_end"])).days <= 100:
+                        # Older quarter-end records without a release date can
+                        # belong to the previous report.
+                        max_lag = 100 if all(reported) and reported == scheduled else 75
+                        if 0 <= (d - date.fromisoformat(r["period_end"])).days <= max_lag:
                             return {**r, "filed": ev["event_date"], "event_date": ev["event_date"]}
                     except ValueError:
                         continue
         return None
 
     def pending_notifications(self, followers: dict[str, list[int]], now: datetime) -> int:
-        rows = self.conn.execute("SELECT * FROM earnings_results WHERE notified_at IS NULL").fetchall()
+        rows = self.conn.execute(
+            "SELECT r.* FROM earnings_results r WHERE r.notified_at IS NULL AND "
+            "(r.verified=1 OR NOT EXISTS (SELECT 1 FROM earnings_results v "
+            "WHERE v.ticker=r.ticker AND v.verified=1 "
+            "AND COALESCE(v.event_date,v.filed)=COALESCE(r.event_date,r.filed)))").fetchall()
         n = 0
         for raw in rows:
             row = dict(raw)
@@ -997,10 +1036,14 @@ def recent_results(tickers=None, *, days: int = 3, conn=None, now: datetime | No
         if owns:
             conn.close()
     want = {t.upper() for t in tickers} if tickers else None
+    verified_events = {(r["ticker"], r["event_date"] or r["filed"]) for r in rows if r["verified"]}
     out = []
     for r in rows:
         r = dict(r)
         if want is not None and r["ticker"] not in want:
+            continue
+        event_date = r["event_date"] or r["filed"]
+        if not r["verified"] and event_date and (r["ticker"], event_date) in verified_events:
             continue
         try:
             data = json.loads(r["data"]) if r.get("data") else {}
