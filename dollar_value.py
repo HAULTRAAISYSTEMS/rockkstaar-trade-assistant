@@ -183,10 +183,15 @@ def describe(point, *, hypothetical=False):
     confidence = assessment.get("level", "insufficient")
     has_confidence = confidence in ("medium", "high")
     quote_current = bool(point.get("quote_current", point.get("current")))
-    supported = has_confidence and bool(base and price and point.get("current") and point.get("decision_current"))
-    comparison = measures(price, base) if supported else {}
+    # Showing what a dollar buys needs only a value and a current quote. Whether
+    # it is a *decision* (alerts, entry prices) still needs Moderate+ confidence,
+    # current inputs and the M.C.F.F. gates — research estimates are labelled.
+    shown = bool(base and price and point.get("current"))
+    supported = shown and has_confidence and bool(point.get("decision_current")) and not point.get("estimate_source")
+    comparison = measures(price, base) if shown else {}
     quality = point.get("quality")
-    actionable = bool(comparison) and point.get("actionable") is True and quality == "Qualifies" and not hypothetical
+    actionable = (supported and bool(comparison) and point.get("actionable") is True
+                  and quality == "Qualifies" and not hypothetical)
     if base is None:
         unavailable = "A positive per-share valuation is unavailable."
     elif price is None:
@@ -205,8 +210,15 @@ def describe(point, *, hypothetical=False):
     reasons = []
     if not comparison:
         reasons.append(unavailable)
-        if not has_confidence:
-            reasons.extend(assessment.get("reasons") or ())
+    if not has_confidence:
+        if comparison:
+            reasons.append("Valuation confidence is " + ("Low" if confidence == "low" else "Insufficient")
+                           + " — this is a research estimate, not an entry signal.")
+        reasons.extend(assessment.get("reasons") or ())
+    elif comparison and not point.get("decision_current"):
+        reasons.append("The model or quote needs a refresh before an entry price is set.")
+    if point.get("estimate_source"):
+        reasons.append("Estimated from " + point["estimate_source"] + " until the cash-flow model can run.")
     if hypothetical:
         reasons.append("Edited assumptions apply to this scenario only.")
     elif quality != "Qualifies":
@@ -219,6 +231,7 @@ def describe(point, *, hypothetical=False):
         "quote_as_of": point.get("price_as_of"), "financials_as_of": point.get("as_of"),
         "quote_current": quote_current, "quality": quality,
         "research_only": not supported or hypothetical, "hypothetical": hypothetical,
+        "estimate_source": point.get("estimate_source"),
         "measures": comparison, "comparison_reason": None if comparison else unavailable,
         "entry_reasons": reasons,
         "scenarios": [
@@ -227,8 +240,7 @@ def describe(point, *, hypothetical=False):
                                 ("Base", base), ("Bull", positive(point.get("bull"))))
         ],
         "can_alert": actionable,
-        "ladder": [{"discount_bps": bps, "price": target(base, bps)} for bps in LEVELS]
-        if actionable or (comparison and hypothetical) else [],
+        "ladder": [{"discount_bps": bps, "price": target(base, bps)} for bps in LEVELS] if comparison else [],
     }
 
 
@@ -248,6 +260,22 @@ def rank(points, weights, limit=None):
     return sorted(rows, key=lambda row: (-row["score"], row["confidence"] != "high",
                                         -(row["margin_of_safety"] * (1 - min(row["weight"], 100) / 100)),
                                         row["ticker"]))
+
+
+def watch(points):
+    """Every ticker with a value and a current quote, cheapest per dollar first.
+    Research estimates are marked; only qualified rows can carry alerts."""
+    rows = []
+    for ticker, point in points.items():
+        view = point.get("dollar_value") or describe(point)
+        m = view["measures"]
+        if m.get("cents_paid") is None:
+            continue
+        rows.append({"ticker": ticker, **m, "value": view["value"], "price": view["price"],
+                     "confidence": view["confidence"], "research_only": view["research_only"],
+                     "qualified": view["can_alert"], "estimate_source": view.get("estimate_source"),
+                     "score": number(point.get("quality_score"))})
+    return sorted(rows, key=lambda r: (r["cents_paid"], r["ticker"]))
 
 
 def target_revision(point):
