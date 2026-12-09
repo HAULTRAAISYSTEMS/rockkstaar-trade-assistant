@@ -220,8 +220,8 @@
       model.sensitivity.rows.map(row => [percent(row.discount), ...row.values.map(money)]), true);
     const ranges = get('ranges');
     ranges.replaceChildren();
-    if (researchOnly || !comparison.ranges.length) {
-      definition(ranges, 'Entry ranges', researchOnly ? 'Withheld while valuation is research only' : 'Unavailable');
+    if (model.dollar_value?.can_alert !== true || !comparison.ranges.length) {
+      definition(ranges, 'Entry ranges', model.dollar_value?.entry_reasons?.[0] || 'No eligible entry ranges');
     } else {
       comparison.ranges.forEach(r => definition(ranges, r.label, r.to == null ? 'Above ' + money(r.from) : money(r.from) + ' – ' + money(r.to)));
     }

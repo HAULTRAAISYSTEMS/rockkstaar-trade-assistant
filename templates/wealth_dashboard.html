@@ -83,9 +83,16 @@
     <p class="dv-meta">Ranks qualified holdings by M.C.F.F. score, confidence, and margin of safety adjusted for portfolio weight.</p>
     {% if value_ranking %}
     <ol class="dv-ranking">{% for r in value_ranking %}
-      <li><a href="{{ url_for('wealth.valuation_page', ticker=r.ticker, _anchor='dollar-value') }}">{{ r.ticker }}</a>
+      <li>
+        <div class="dv-rank-line">
+          <a href="{{ url_for('wealth.valuation_page', ticker=r.ticker, _anchor='dollar-value') }}">{{ r.ticker }}</a>
           <b>{{ '%.1f¢'|format(r.cents_paid) }} on the dollar</b>
-          <small>{{ '%.1f'|format(r.score) }}/40 M.C.F.F. · {{ '%.1f%%'|format(r.weight) }} weight</small></li>
+        </div>
+        <meter class="dv-meter" max="100" value="{{ r.cents_paid }}" aria-label="Market price as a percentage of estimated value"></meter>
+        <div class="dv-rank-line"><small>Market {{ wa.money(r.price) }} · Base value {{ wa.money(r.value) }}</small>
+          <small>{{ '%.1f%%'|format(r.margin_of_safety * 100) }} discount</small></div>
+        <small>{{ '%.1f'|format(r.score) }}/40 M.C.F.F. · {{ '%.1f%%'|format(r.weight) }} weight</small>
+      </li>
     {% endfor %}</ol>
     {% else %}<p>No holdings currently meet the valuation, M.C.F.F. and position criteria.</p>{% endif %}
   </details>

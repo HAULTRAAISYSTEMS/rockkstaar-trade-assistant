@@ -208,3 +208,22 @@ def test_market_price_changes_dollar_measure_but_not_the_filing_target():
     assert first["measures"]["cents_paid"] == 75
     assert later["measures"]["cents_paid"] == 92
     assert later["ladder"] == first["ladder"]
+
+
+def test_withheld_comparisons_explain_confidence_and_qualification():
+    view = dv.describe(_institutional_point(
+        value=12.02, price=360.82, confidence={"level": "low", "reasons": ["Scenario spread is wide"]},
+        quality="Does not qualify", actionable=False,
+    ))
+    assert view["value"] == 12.02 and view["research_only"]
+    assert view["comparison_reason"] == "Valuation confidence is too low for a headline comparison."
+    assert "Scenario spread is wide" in view["entry_reasons"]
+    assert "All four M.C.F.F. gates must pass." in view["entry_reasons"]
+    assert not view["ladder"] and not view["can_alert"]
+
+
+def test_supported_comparisons_still_withhold_entry_when_quality_fails():
+    view = dv.describe(_institutional_point(quality="Does not qualify", actionable=False))
+    assert view["measures"]["cents_paid"] == 75 and view["comparison_reason"] is None
+    assert view["entry_reasons"] == ["All four M.C.F.F. gates must pass."]
+    assert not view["ladder"] and not view["can_alert"]
