@@ -8,6 +8,7 @@
   <link rel="stylesheet" href="{{ url_for('static', filename='css/apex_workspaces.css') }}">
 {% endblock %}
 {% block late_css %}
+  <link rel="stylesheet" href="{{ url_for('static', filename='css/globe_intelligence.css') }}">
   <link rel="stylesheet" href="{{ url_for('static', filename='css/command_center_picture.css') }}" />
 {% endblock %}
 
@@ -134,6 +135,7 @@
       {# Market = the live tape; My Portfolio = your holdings (all Wealth portfolios combined). #}
       <div class="cmd27-mode" id="cmd27-mode" role="group" aria-label="What the globe shows">
         <button type="button" data-mode="market" aria-pressed="true">Market</button>
+        <button type="button" data-mode="etfs" aria-pressed="false" aria-controls="globe-intelligence">Sectors &amp; ETFs</button>
         <button type="button" data-mode="portfolio" aria-pressed="false">My Portfolio</button>
         <span class="cmd27-mode__note" id="cmd27-mode-note" role="status" hidden></span>
       </div>
@@ -179,6 +181,41 @@
         </div>
       </section>
     </div>
+
+    <section class="gi-workspace" id="globe-intelligence" data-ptab="Globe" hidden aria-labelledby="gi-heading">
+      <div class="gi-head">
+        <div><h2 id="gi-heading">Sectors &amp; ETFs</h2><p id="gi-market-status" role="status">Loading market data…</p></div>
+        <a href="{{ url_for('industry_map') }}">Industry Map ↗</a>
+      </div>
+      <div class="gi-switch" role="group" aria-label="Sector view">
+        <button type="button" data-gi-view="sectors" aria-pressed="true">11 sectors</button>
+        <button type="button" data-gi-view="directory" aria-pressed="false">ETF directory</button>
+        <button type="button" data-gi-view="replay" aria-pressed="false">Market replay</button>
+      </div>
+      <form id="gi-directory" class="gi-controls" hidden>
+        <label>Search funds <input type="search" id="gi-search" placeholder="Ticker or name" maxlength="40"></label>
+        <label>Fund group <select id="gi-group"><option value="">All funds</option></select></label>
+        <button type="submit">Find more ETFs</button>
+      </form>
+      <div id="gi-replay" class="gi-controls" hidden>
+        <label>Compare from <select id="gi-window"><option value="1m">1 month</option><option value="5d">5 sessions</option><option value="ytd">Start of year</option><option value="high">SPY’s 1-year closing high</option><option value="date">Choose a date</option></select></label>
+        <label id="gi-date-label" hidden>Start date <input type="date" id="gi-date"></label>
+        <label id="gi-timeline" hidden><span id="gi-frame-date">Session</span><input type="range" id="gi-frame" min="0" value="0"></label>
+        <button type="button" id="gi-play" hidden>Play replay</button>
+        <label id="gi-markers-label" hidden>Watchlist earnings <select id="gi-markers"><option value="">Jump to report date</option></select></label>
+      </div>
+      <div id="gi-cards" class="gi-cards"></div>
+      <details class="gi-overlap" id="gi-overlap">
+        <summary>ETF overlap</summary>
+        <p>Compare two funds and see which companies you also own directly or through an ETF.</p>
+        <form class="gi-controls" id="gi-overlap-form">
+          <label>Fund <select id="gi-fund" required></select></label>
+          <label>Compare with <select id="gi-peer"><option value="">My portfolio only</option></select></label>
+          <button type="submit">Compare exposure</button>
+        </form>
+        <p id="gi-overlap-status" role="status"></p><div id="gi-overlap-result"></div>
+      </details>
+    </section>
 
     <aside class="cmd27-hero__pulse" data-ptab="Plan">
       {# Game Plan: the Rockkstaar market check, live (command_gameplan.py). The
@@ -478,6 +515,7 @@
 
 {% block scripts %}
 {% include "_liq_scripts.html" %}
+<script src="{{ url_for('static', filename='js/globe_intelligence.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/command_center_ext.js') }}" defer></script>
 <script>
 // Setups | Watchlist tabs.

@@ -1488,6 +1488,33 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                         headers={"Content-Disposition": "attachment; filename=wealth-architect-template.csv"})
 
     # ── Command Center: your money today ─────────────────────────────────
+    @bp.get("/api/wealth/etf-overlap")
+    def etf_overlap_api():
+        import globe_intelligence as gi
+        import wealth_etf_refresh
+        from wealth_etf_ingestion import configured_feeds
+        from wealth_etf_lookthrough import load_snapshots
+
+        user_id = uid()
+        if not user_id:
+            return jsonify(error="Sign in to see ETF overlap."), 401
+        candidate, peer = (request.args.get(key, "").upper().strip() for key in ("fund", "peer"))
+        if candidate not in gi.SYMBOLS or (peer and (peer not in gi.SYMBOLS or candidate == peer)):
+            return jsonify(error="Choose two different funds from the ETF directory."), 400
+        position = performance_payload(user_id, None, "all", balance_only=True)["position"]
+        positions = {h["ticker"]: value for h in position["holdings"]
+                     if (value := gi.number(h.get("market_value"))) and value > 0}
+        funds = {candidate, peer} | set(positions)
+        snapshots = load_snapshots(funds)
+        configured = configured_feeds(include_public=True)
+        priority = [t for t in (candidate, peer, *sorted(positions, key=positions.get, reverse=True))
+                    if t in configured and t not in snapshots]
+        fetched, _, _ = wealth_etf_refresh.refresh(list(dict.fromkeys(priority))[:4], include_public=True)
+        snapshots.update(fetched)
+        result = gi.overlap(candidate, peer, positions, snapshots, gi.number(position.get("value")))
+        result["uncovered"] = sorted((funds & (set(gi.SYMBOLS) | configured.keys())) - snapshots.keys())
+        return jsonify(result), 200, {"Cache-Control": "no-store"}
+
     @bp.get("/api/wealth/today")
     def today_api():
         """Use the Performance balance and calculate position price moves separately."""

@@ -277,7 +277,7 @@ def test_globe_portfolio_view_shockwaves_and_earnings():
     js = (ROOT / "static/js/command_center_3d.js").read_text(encoding="utf-8")
     # Portfolio: pins sized by position weight, tape ignored while on.
     assert "document.addEventListener('cmd27:portfolio'" in js
-    assert "lastTape = e.detail; if (!pMode) setData(e.detail);" in js
+    assert "lastTape = e.detail; if (!pMode && !etfMode) setData(e.detail);" in js
     assert "Math.sqrt(nd.weight / maxW)" in js
     # Shockwaves on alert hits / buy-zone entries; earnings ring + countdown.
     assert "document.addEventListener('cmd27:flags'" in js and "waves.push(" in js

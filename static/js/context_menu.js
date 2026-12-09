@@ -503,7 +503,7 @@
     build: function (c) {
       var g = c.globe, q = function (s) { return g.querySelector(s) || document.querySelector(s); };
       function click(s) { return function () { var b = q(s); if (b) b.click(); }; }
-      var portfolio = g.classList.contains('is-portfolio'), full = g.classList.contains('is-full');
+      var portfolio = g.classList.contains('is-portfolio'), etfs = g.classList.contains('is-etfs'), full = g.classList.contains('is-full');
       var mine = !!document.querySelector('#cmd27-orbit .cmd27-chip.is-mine');
       var items = [
         { input: { label: 'Add a ticker to your orbit', placeholder: 'NVDA', button: 'Add', submit: function (v) {
@@ -512,7 +512,8 @@
           setOrbit(t, true);
         } } },
         { sep: true },
-        { icon: 'globe', label: 'Show the market', checked: !portfolio, run: click('#cmd27-mode [data-mode="market"]') },
+        { icon: 'globe', label: 'Show the market', checked: !portfolio && !etfs, run: click('#cmd27-mode [data-mode="market"]') },
+        { icon: 'globe', label: 'Show sectors & ETFs', checked: etfs, run: click('#cmd27-mode [data-mode="etfs"]') },
         { icon: 'wallet', label: 'Show my portfolio', checked: portfolio, run: click('#cmd27-mode [data-mode="portfolio"]') },
         { sep: true }
       ];
