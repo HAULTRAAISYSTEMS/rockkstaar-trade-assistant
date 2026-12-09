@@ -442,7 +442,24 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
       ctlRects = (e.detail && e.detail.obst) || [];
     });
     // My Portfolio view: pins become your holdings (sized by $ value).
-    var pMode = false, lastTape = null;
+    var pMode = false, etfMode = false, replayMode = false, lastTape = null;
+    document.addEventListener('cmd27:mode', function (e) {
+      var wasEtf = etfMode;
+      etfMode = e.detail.mode === 'etfs';
+      if (!etfMode) replayMode = false;
+      if (etfMode) {
+        clearFocus(); zoomTo = 1; setData([]);
+      } else if (wasEtf && !pMode) {
+        clearFocus(); zoomTo = 1; setData(lastTape || readTapeFromDom());
+      }
+    });
+    document.addEventListener('cmd27:etf-data', function (e) {
+      if (etfMode) {
+        replayMode = !!e.detail.replay;
+        if (replayMode && exOpen) closeExch();
+        setData(e.detail.items);
+      }
+    });
     document.addEventListener('cmd27:portfolio', function (e) {
       var it = e.detail && e.detail.items;
       if (it && it.length) {
@@ -827,8 +844,10 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
           symbol: t.symbol,
           price: t.price,
           chg: t.change_pct, session: t.session || null,
-          value: t.value, weight: t.weight, dollars: t.dollars, earn: earnDays(String(t.symbol).toUpperCase()),
-          score: SCORES[String(t.symbol).toUpperCase()] || null,
+          value: t.value, weight: t.weight, dollars: t.dollars,
+          source: t.source, asOf: t.as_of, replayDate: t.replayDate,
+          earn: etfMode ? null : earnDays(String(t.symbol).toUpperCase()),
+          score: etfMode ? null : SCORES[String(t.symbol).toUpperCase()] || null,
           region: pp ? pp.region : null, rank: pp ? pp.rank : 0,
           x: pp ? pp.v[0] : Math.cos(th) * rad, y: pp ? pp.v[1] : y * 0.92, z: pp ? pp.v[2] : Math.sin(th) * rad,
           flash: prev && prev.price !== t.price ? 1 : (prev ? prev.flash : 0.6)
@@ -898,7 +917,7 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
         var b = document.createElement('b'); b.textContent = value; s.appendChild(b);
         hud.appendChild(s);
       }
-      if (!known.length) { cell('Status', 'Awaiting live quotes'); return; }
+      if (!known.length) { cell('Status', etfMode ? 'Awaiting market data' : 'Awaiting live quotes'); return; }
       var up = 0, down = 0, sum = 0;
       known.forEach(function (t) { var v = Number(t.change_pct); sum += v; if (v > 0) up++; else if (v < 0) down++; });
       var avg = sum / known.length;
@@ -915,6 +934,7 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
       var el = hud && hud.querySelector('[data-cc3d-sync]');
       if (!el || !lastSync) return;
       var s = Math.round((Date.now() - lastSync) / 1000);
+      if (etfMode) { el.textContent = replayMode ? 'Historical replay' : 'ETF quotes'; return; }
       el.textContent = 'Sync ';
       var b = document.createElement('b');
       b.textContent = s < 5 ? 'live' : (s < 60 ? s + 's' : Math.floor(s / 60) + 'm');
@@ -924,7 +944,7 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
 
     if (!decor) {
       requestAnimationFrame(function () { if (!lastSet) setData(readTapeFromDom()); });
-      document.addEventListener('tradestaar:tape', function (e) { lastTape = e.detail; if (!pMode) setData(e.detail); });
+      document.addEventListener('tradestaar:tape', function (e) { lastTape = e.detail; if (!pMode && !etfMode) setData(e.detail); });
     }
 
     // ── Interaction: drag spins; a tap (barely moves) picks a ticker ──
@@ -1086,6 +1106,12 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
       quote.append(px, ch);
       var src = document.createElement('small'); src.className = 'cc3d-card__src';
       src.textContent = 'From the live tape' + (lastSync ? ' · synced ' + new Date(lastSync).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) : '');
+      if (replayMode) {
+        src.textContent = nd.replayDate + ' · ' + nd.source + ' · price return';
+      } else if (etfMode) {
+        src.textContent = nd.source || 'Quote unavailable';
+        if (nd.asOf) src.textContent += ' · ' + new Date(nd.asOf * 1000).toLocaleTimeString('en-US', {timeZone: 'America/New_York'}) + ' ET';
+      }
       if (pMode && nd.value != null) {
         var usd = function (v, sign) { var a = Math.abs(v); return (sign ? (v > 0 ? '+' : v < 0 ? '−' : '') : '') + '$' + a.toLocaleString('en-US', { maximumFractionDigits: a >= 1000 ? 0 : 2 }); };
         src.textContent = usd(nd.value) + (nd.weight != null ? ' · ' + Number(nd.weight).toFixed(1) + '% of your portfolio' : '') +
@@ -1449,7 +1475,7 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
       // the next market to open. Flowing = the destination is trading on that
       // news now; slow dots = the baton is waiting for the next bell.
       var relayFlow = 0, relayLabels = [];
-      if (RELAY.length && Object.keys(MK).length) {
+      if (!replayMode && RELAY.length && Object.keys(MK).length) {
         ctx.save();
         var tNow = nowSec();
         for (var ri = 0; ri < RELAY.length; ri++) {
@@ -1548,7 +1574,7 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
         nodes.forEach(function (nd) {
           if (!nd.region) return;
           var st = stats[nd.region] = stats[nd.region] || { n: 0, sum: 0, k: 0, w: 0, up: 0, dn: 0, best: null, worst: null, flag: false };
-          if (flagged[nd.symbol]) st.flag = true;
+          if (!replayMode && flagged[nd.symbol]) st.flag = true;
           if (nd.chg != null && !/VIX/.test(String(nd.symbol).toUpperCase())) {
             if (!st.best || nd.chg > st.best.chg) st.best = nd;
             if (!st.worst || nd.chg < st.worst.chg) st.worst = nd;
@@ -1732,7 +1758,7 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
       ctx.font = '700 ' + (W > 520 ? 10 : 9) + 'px "IBM Plex Mono", ui-monospace, monospace';
       ctx.textBaseline = 'middle';
       exHits = [];
-      for (var ei = 0; ei < EXCH.length; ei++) {
+      for (var ei = 0; !replayMode && ei < EXCH.length; ei++) {
         var ex = EXCH[ei], Pe = project(ex.v[0], ex.v[1], ex.v[2], R, cx, cy);
         if (Pe[2] < 0.3) continue;
         var stE = exState(ex.name), statusE = ex.live ? 'open' : (stE ? stE.status : 'closed');
@@ -1867,7 +1893,7 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
           var symU = it[2].symbol, sc = Math.min(zoom, 2.2) * it[0][3];
           // Shockwave: three rings race out from the base the first time a
           // price alert fires or the stock enters its buy zone…
-          for (var wi = 0; wi < waves.length; wi++) {
+          for (var wi = 0; !replayMode && wi < waves.length; wi++) {
             var wv = waves[wi]; if (wv.symbol !== symU) continue;
             var wcol = wv.kind === 'alert' ? ALERT_GOLD : POS;
             for (var rr2 = 0; rr2 < 3; rr2++) {
@@ -1885,7 +1911,7 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
             }
           }
           // …then a soft echo every few seconds while it stays true.
-          var fk = flagged[symU];
+          var fk = replayMode ? null : flagged[symU];
           if (fk && !reduceMotion) {
             var ph2 = ((time + (symU.charCodeAt(0) % 7) * 0.4) % 4.5) / 4.5;
             if (ph2 < 0.55) {
@@ -1932,7 +1958,7 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
           var matters = isSel || isHov;
           if (front && it[0][2] > (zoom < 1.2 ? 0.42 : 0.33) && (!calm || matters) && (isSel || isHov || zoom >= 1.2 || !chipSet[nq.symbol])) {
             var pri = (isSel || isHov ? 1e4 : 0) + (starred[it[2].symbol] ? 500 : 0) + (focusKey && it[2].region === focusKey ? 300 : 0)
-              + (flagged[it[2].symbol] ? 400 : 0) + (it[2].earn != null ? 250 : 0) + (pMode ? (it[2].weight || 0) * 20 : 0)
+              + (!replayMode && flagged[it[2].symbol] ? 400 : 0) + (it[2].earn != null ? 250 : 0) + (pMode ? (it[2].weight || 0) * 20 : 0)
               + Math.abs(it[2].chg || 0) * 10 + it[1][2] * 5;
             cands.push({ it: it, pri: pri, sel: isSel || isHov, A: A });
           }

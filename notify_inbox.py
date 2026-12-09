@@ -31,6 +31,7 @@ KINDS = {
     "value":        {"label": "Value zones", "icon": "⚓"},
     "insider":      {"label": "Insider",      "icon": "🟢"},
     "calendar":     {"label": "Earnings & Economy", "icon": "📅"},
+    "analyst":     {"label": "Analyst actions", "icon": "📈"},
     "research":     {"label": "Thesis",       "icon": "📌"},
     "fundamentals": {"label": "Fundamentals", "icon": "📊"},
     "memory":       {"label": "Memory",       "icon": "🧠"},

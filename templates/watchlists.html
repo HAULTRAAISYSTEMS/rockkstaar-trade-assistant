@@ -246,6 +246,14 @@
   <a class="te-pill" href="{{ url_for('wealth.research_list_page') }}">M.C.F.F. Buy Zones</a>
 </header>
 
+<link rel="stylesheet" href="{{ url_for('static', filename='css/globe_intelligence.css') }}">
+<details class="gi-workspace gi-analyst" id="gi-analyst">
+  <summary>Watchlist analyst actions</summary>
+  <p id="gi-analyst-status" role="status">Upgrades, downgrades and price target revisions for your watchlists.</p>
+  <ul id="gi-analyst-list"></ul>
+</details>
+<script src="{{ url_for('static', filename='js/globe_intelligence.js') }}" defer></script>
+
 <!-- The active list as a board -->
 {% set ns = namespace(up=0, dn=0, sum=0, n=0) %}
 {% for t in active_tickers %}{% set q = board_quotes.get(t, {}) %}{% if q.chg is not none and q.chg is defined %}{% set ns.n = ns.n + 1 %}{% set ns.sum = ns.sum + q.chg %}{% if q.chg >= 0 %}{% set ns.up = ns.up + 1 %}{% else %}{% set ns.dn = ns.dn + 1 %}{% endif %}{% endif %}{% endfor %}

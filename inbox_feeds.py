@@ -68,10 +68,15 @@ def _due(name: str, now: datetime, get, put) -> bool:
     return True
 
 
-def watch_by_user(conn) -> dict[int, set[str]]:
+def watch_by_user(conn, *, personal_only=False) -> dict[int, set[str]]:
+    sql = "SELECT w.user_id AS uid, ws.ticker AS t FROM watchlist_stocks ws JOIN watchlists w ON w.id = ws.watchlist_id"
+    args = ()
+    if personal_only:
+        from database import DEFAULT_WATCHLISTS
+        args = tuple(DEFAULT_WATCHLISTS)
+        sql += " WHERE w.name NOT IN (" + ",".join("?" for _ in args) + ")"
     out: dict[int, set[str]] = {}
-    for r in conn.execute("SELECT w.user_id AS uid, ws.ticker AS t FROM watchlist_stocks ws "
-                          "JOIN watchlists w ON w.id = ws.watchlist_id").fetchall():
+    for r in conn.execute(sql, args).fetchall():
         r = dict(r)
         if r.get("uid") is not None and r.get("t"):
             out.setdefault(int(r["uid"]), set()).add(str(r["t"]).upper())

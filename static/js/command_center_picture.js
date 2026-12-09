@@ -1017,6 +1017,7 @@
       b.setAttribute('aria-pressed', b.getAttribute('data-mode') === m ? 'true' : 'false');
     });
     box.classList.toggle('is-portfolio', m === 'portfolio');
+    box.classList.toggle('is-etfs', m === 'etfs');
     if (m === 'portfolio' && !held) showNote('Loading your holdings…'); else if (!quiet || m === 'market') showNote('');
     emit('cmd27:portfolio', { items: m === 'portfolio' && held ? items() : null });
     emit('cmd27:mode', { mode: m });
@@ -1101,8 +1102,9 @@
     var b = e.target.closest('[data-mode]'); if (b) setMode(b.getAttribute('data-mode'));
   });
   try {
-    if (!new URLSearchParams(location.search).has('sector') && localStorage.getItem(KEY) === 'portfolio') {
-      setMode('portfolio', true);
+    var savedMode = localStorage.getItem(KEY);
+    if (!new URLSearchParams(location.search).has('sector') && ['portfolio', 'etfs'].indexOf(savedMode) >= 0) {
+      setMode(savedMode, true);
     }
   } catch (e) {}
 
@@ -1111,7 +1113,7 @@
   var fsClock = document.getElementById('cmd27-fs-clock');
   function tickFs() {
     if (!fsClock || !box.classList.contains('is-full')) return;
-    try { fsClock.textContent = new Date().toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }) + ' ET · live globe'; } catch (e) {}
+    try { fsClock.textContent = new Date().toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }) + (box.classList.contains('is-etfs') ? ' ET · sectors & ETFs' : ' ET · live globe'); } catch (e) {}
   }
   setInterval(tickFs, 15000);
   function relayout() { setTimeout(function () { emit('cmd27:relayout'); window.dispatchEvent(new Event('resize')); }, 60); }

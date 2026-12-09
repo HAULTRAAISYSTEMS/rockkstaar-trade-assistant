@@ -16,10 +16,10 @@ _CACHE = {}
 _TTL_SECONDS = 3600
 
 
-def refresh(tickers, *, fetch=None, now=None):
+def refresh(tickers, *, fetch=None, now=None, include_public=False):
     now = monotonic() if now is None else now
     tickers = sorted(set(str(t).upper() for t in tickers))
-    feeds = configured_feeds()
+    feeds = configured_feeds(include_public=include_public)
     results, errors, statuses = {}, {}, {}
     missing = []
     with _LOCK:
@@ -38,7 +38,7 @@ def refresh(tickers, *, fetch=None, now=None):
                     continue
             missing.append(ticker)
     if missing:
-        fetched, failures = fetch_issuer_snapshots(missing, fetch=fetch)
+        fetched, failures = fetch_issuer_snapshots(missing, fetch=fetch, include_public=include_public)
         with _LOCK:
             for ticker, snap in fetched.items():
                 cfg = feeds[ticker]

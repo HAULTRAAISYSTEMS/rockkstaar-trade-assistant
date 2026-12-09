@@ -972,6 +972,18 @@ try:
         # their release windows (SEC 8-K, IR feed, provider fallback).
         import earnings_scanner as _earn_scan
         _earn_scan.start_background()
+        import analyst_actions as _analysts
+        if _analysts.configured():
+            def _analyst_loop():
+                while True:
+                    try:
+                        from background_leader import is_leader
+                        if is_leader():
+                            _analysts.run_once()
+                    except Exception as exc:
+                        logger.warning("Analyst action scan failed: %s", type(exc).__name__)
+                    _time.sleep(1800)
+            threading.Thread(target=_analyst_loop, daemon=True, name="analyst-actions").start()
         # Red Alert: the market-wide wire every minute, scored for breaking
         # news on followed and held stocks; plus held movers with no headline.
         import breaking_news as _breaking
@@ -11534,6 +11546,56 @@ def api_live_board():
     resp = jsonify({"ok": True, "rows": rows, "mood": reading, "as_of": _et_now().isoformat()})
     resp.headers["Cache-Control"] = "no-store"
     return resp
+
+
+@app.get("/api/globe/etfs")
+def api_globe_etfs():
+    import globe_intelligence as gi
+    from market_engine import live_quotes
+    query = re.sub(r"[^A-Za-z0-9 .&'-]", "", request.args.get("q") or "").strip()[:40]
+    extra = []
+    if len(query) >= 2:
+        extra = [{"symbol": row["symbol"], "name": row["name"], "group": "ETF / ETP search", "sector": "INDEX"}
+                 for row in _symbol_search_results(query)
+                 if row["type"] == "ETF" and row["symbol"] not in gi.SYMBOLS][:10]
+    quotes = live_quotes([*gi.SYMBOLS, *(row["symbol"] for row in extra)])
+    return jsonify(rows=gi.quote_rows(quotes), matches=gi.quote_rows(quotes, extra),
+                   search_configured=bool(os.getenv("FINNHUB_API_KEY", "").strip()))
+
+
+@app.get("/api/globe/replay")
+def api_globe_replay():
+    import globe_intelligence as gi
+    series, loading = gi.history(refresh=_BACKGROUND_ENABLED)
+    try:
+        payload = gi.replay(series, start=request.args.get("start"), window=request.args.get("window", "1m"))
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    markers = []
+    if payload["frames"] and not loading:
+        try:
+            import earnings_scanner
+            watched = get_user_tracked_tickers(current_user_id()) if current_user_id() else []
+            if watched:
+                for result in earnings_scanner.recent_results(watched, days=45):
+                    day = result.get("event_date") or result.get("filed")
+                    if result["verified"] and day and payload["earliest"] <= day <= payload["end"]:
+                        markers.append({"date": day, "ticker": result["ticker"], "label": result.get("fiscal_label")})
+        except Exception as exc:
+            logger.debug("Replay earnings markers unavailable: %s", type(exc).__name__)
+    return jsonify(**payload, loading=loading, markers=markers[:16]), 200, {"Cache-Control": "no-store"}
+
+
+@app.get("/api/watchlists/analyst-actions")
+def api_watchlist_analyst_actions():
+    import analyst_actions
+    import notify_inbox
+    uid = current_user_id()
+    if not uid:
+        return jsonify(error="Sign in to see watchlist alerts."), 401
+    rows = notify_inbox.items(uid, kind="analyst", limit=20)["items"]
+    return jsonify(items=rows, configured=analyst_actions.configured(),
+                   status=get_setting("analyst_actions_status")), 200, {"Cache-Control": "no-store"}
 
 
 @app.route("/api/globe/markets")

@@ -1,0 +1,43 @@
+.gi-workspace {
+  grid-area: auto / 1 / auto / -1;
+  min-width: 0;
+  padding: clamp(.85rem, 2vw, 1.4rem);
+  border: 1px solid #315875;
+  border-radius: 1rem;
+  background: radial-gradient(ellipse at top left, #143454, #0b192c 70%);
+  color: #e9f4ff;
+}
+.gi-workspace [hidden], .gi-workspace[hidden] { display: none !important; }
+.gi-head, .gi-controls, .gi-switch, .gi-card-head { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; }
+.gi-head, .gi-card-head { justify-content: space-between; }
+.gi-head h2 { margin: 0; }
+.gi-workspace p { margin: .35rem 0 .7rem; color: #abc2d8; }
+.gi-workspace a { color: #79daf5; }
+.gi-switch, .gi-controls { margin: .7rem 0; }
+.gi-controls label { display: grid; gap: .25rem; font-size: .83rem; }
+.gi-controls input:not([type="range"]), .gi-controls select, .gi-workspace button {
+  min-height: 2.6rem; border: 1px solid #416681; border-radius: .55rem;
+  background: #091827; padding: .4rem .7rem; color: inherit; font: inherit;
+}
+.gi-workspace button { cursor: pointer; }
+.gi-workspace button[aria-pressed="true"] { border-color: #67d6ed; color: #9ceafa; background: #123448; }
+.gi-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr)); gap: .45rem; }
+.gi-workspace .gi-card { text-align: left; min-height: 4rem; width: 100%; border-top: 2px solid var(--gi-tone, #44738f); }
+.gi-card small { display: block; color: #b1c5d8; overflow-wrap: anywhere; }
+.gi-up { --gi-tone: #53e4ab; color: #73ecc0; }
+.gi-down { --gi-tone: #ff8f91; color: #ffacaa; }
+.gi-level { font-variant-numeric: tabular-nums; }
+.gi-overlap { margin-top: .9rem; border-top: 1px solid #315875; padding-top: .65rem; }
+.gi-overlap summary { cursor: pointer; font-weight: 700; }
+.gi-table { overflow-x: auto; }
+.gi-table table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+.gi-table th, .gi-table td { padding: .45rem; text-align: right; border-bottom: 1px solid #315875; white-space: nowrap; }
+.gi-table th:first-child, .gi-table td:first-child { text-align: left; }
+.gi-analyst { margin-bottom: .8rem; }
+.gi-analyst summary { cursor: pointer; font-weight: 700; }
+.gi-analyst li + li { margin-top: .65rem; }
+@media (max-width: 430px) {
+  .gi-cards { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gi-controls label { max-width: 100%; }
+  #cmd27-mode button { padding-inline: 7px; }
+}
