@@ -5,7 +5,7 @@ from datetime import date
 from math import isfinite
 from statistics import median
 
-VERSION = 3
+VERSION = 4
 SCENARIOS = ("bear", "base", "bull")
 ZONE_DEFAULTS = {"strong": .35, "accumulate": .20, "fair": .10, "premium": .35}
 
@@ -56,7 +56,8 @@ def capital_cost(data, price):
     treasury = data.get("risk_free") or {}
     rf, erp = treasury.get("rate", .0425), .05
     equity_rate = rf + beta * erp
-    equity = price * data["shares"] if positive(price) and positive(data["shares"]) else None
+    common_shares = data.get("reported_current_shares") or data["shares"]
+    equity = price * common_shares if positive(price) and positive(common_shares) else None
     debt, interest = data["debt"], data["interest"]
     implied_debt_rate = ratio(interest, debt)
     cost_debt = (implied_debt_rate if implied_debt_rate is not None and .01 <= implied_debt_rate <= .25
@@ -83,7 +84,15 @@ def defaults(data, costs):
     historical = median(rates) if rates else .03
     guide = data.get("guide_growth") if method == "fcff" else None
     starting_growth = clamp((historical + guide) / 2 if guide is not None else historical, -.20, .40)
-    margin = data.get("initial_margin")
+    staged = method == "fcff" and data.get("operating_margin") is not None
+    margin = data.get("normalized_operating_margin") if staged else data.get("initial_margin")
+    if staged:
+        margin = data["operating_margin"] if margin is None else margin
+        # Blend trailing and normalized operating results; keep peak margins
+        # from becoming perpetual assumptions by default.
+        margin = min(.45, margin * .75 + data["operating_margin"] * .25)
+        capex_ratio = ratio(data.get("capex"), data.get("revenue"))
+        capital_efficiency = 1.25 if capex_ratio is not None and capex_ratio >= .15 else 2.0
     cycle = data.get("cycle") if method == "fcff" else None
     mix = data.get("sales_mix") if cycle else None
     discount = costs.get("model_discount", costs["wacc"]) if method == "fcff" else costs["cost_of_equity"]
@@ -97,14 +106,18 @@ def defaults(data, costs):
         rate = clamp(discount + dr, .035, .35)
         growth = cycle["growth"][i] if cycle else starting_growth + dg
         margin_goal = (cycle["cash_margin"][i] + margin - data["fcf_margin"]
-                       if cycle and margin is not None and data["fcf_margin"] is not None
+                       if not staged and cycle and margin is not None and data["fcf_margin"] is not None
                        else margin + dm if margin is not None else None)
-        goal = clamp(margin_goal, .005, .65) if method == "fcff" and margin_goal is not None else None
+        goal = clamp(margin_goal, -.20 if staged else .005, .65) if method == "fcff" and margin_goal is not None else None
         terminal_ceiling = data["roe"] if method == "residual_income" and data["roe"] else .30
         out[name] = {"growth": round(clamp(growth, -.50, .65), 5),
                      "margin": round(goal, 5) if goal is not None else None,
                      "discount": round(rate, 5), "terminal": round(min(dt, rate - .01, terminal_ceiling * .95), 5),
                      "years": 10}
+        if staged:
+            out[name].update(reinvestment_rate=round(1 / capital_efficiency * (1.20, 1, .85)[i], 5),
+                             terminal_roic=(.12, .15, .18)[i],
+                             operating_tax_rate=max(.15, data["tax_rate"]))
         if mix:
             growths = mix["historical_growth"]
             out[name]["service_spread"] = round(clamp(growths["services"] - growths["product"], -.30, .30), 5)
@@ -117,7 +130,8 @@ def parameters(raw, baseline):
         return {k: dict(v) for k, v in baseline.items()}
     if not isinstance(raw, dict) or set(raw) - set(SCENARIOS):
         raise ValueError("Use bear, base or bull scenario settings.")
-    limits = {"growth": (-.50, .65), "margin": (.001, .75), "discount": (.025, .40), "terminal": (-.03, .06)}
+    limits = {"growth": (-.50, .65), "margin": (-.30, .75), "discount": (.025, .40), "terminal": (-.03, .06),
+              "reinvestment_rate": (.05, 3), "terminal_roic": (.07, .50), "operating_tax_rate": (0, .50)}
     out = {}
     for key in SCENARIOS:
         override = raw.get(key, {})
@@ -131,8 +145,10 @@ def parameters(raw, baseline):
                     raise ValueError("Choose a 5-, 10- or 20-year forecast.")
                 s[field] = int(v)
                 continue
-            if field == "margin" and s["margin"] is None:
-                raise ValueError("FCFF margin only applies to the enterprise DCF.")
+            if field not in s or s[field] is None:
+                raise ValueError(f"{field} is unavailable for this model.")
+            if field == "margin" and "terminal_roic" not in s and (v is None or v < .001):
+                raise ValueError("Cash-flow margin must be positive in the cash-flow proxy.")
             low, high = limits[field]
             if v is None or not low <= v <= high:
                 raise ValueError(f"{key.capitalize()} {field} is outside the supported range.")
@@ -202,6 +218,7 @@ def project(data, s):
         return unavailable
     years, discount, terminal = s["years"], s["discount"], s["terminal"]
     rev, book, earnings, dividends = (data.get(k) for k in ("revenue", "equity", "earnings", "dividends"))
+    staged = method == "fcff" and "terminal_roic" in s
     sales_mix = data.get("sales_mix") if method == "fcff" and "service_spread" in s else None
     if sales_mix:
         service_share = sales_mix["service_share"]
@@ -213,19 +230,39 @@ def project(data, s):
     for year in range(1, years + 1):
         maturity = year / years
         fade = (year - 1) / (years - 1)
-        g = s["growth"] + (terminal - s["growth"]) * fade
+        # Years 1–3 retain more of the current growth rate, the middle
+        # years decelerate, and the final years converge to the terminal rate.
+        growth_fade = fade * fade * (3 - 2 * fade) if staged else fade
+        g = s["growth"] + (terminal - s["growth"]) * growth_fade
         if method == "fcff":
+            last_revenue = rev
             if sales_mix:
-                spread = s["service_spread"] * (1 - fade)
+                spread = s["service_spread"] * (1 - growth_fade)
                 services *= 1 + g + spread * (1 - service_share)
                 product *= 1 + g - spread * service_share
                 g = (services + product) / rev - 1
                 rev = services + product
             else:
                 rev *= 1 + g
-            margin = data["initial_margin"] + (s["margin"] - data["initial_margin"]) * maturity
-            flow = rev * margin
+            start_margin = data["operating_margin"] if staged else data["initial_margin"]
+            margin = start_margin + (s["margin"] - start_margin) * maturity
             row = {"revenue": rev, "margin": margin}
+            if staged:
+                ebit = rev * margin  # GAAP operating margin already charges SBC.
+                nopat = ebit - max(0, ebit) * s["operating_tax_rate"]
+                growth_reinvestment = max(0, rev - last_revenue) * s["reinvestment_rate"]
+                steady_reinvestment = max(0, nopat) * max(0, terminal) / s["terminal_roic"]
+                reinvestment = growth_reinvestment * (1 - fade**2) + steady_reinvestment * fade**2
+                reported_fcf = data.get("fcff")
+                if reported_fcf is not None and data["operating_income"] > 0:
+                    trailing_nopat = data["operating_income"] * (1 - data["tax_rate"])
+                    trailing_rate = clamp((trailing_nopat - reported_fcf) / data["revenue"], 0, .60)
+                    weight = max(0, 1 - year / 4)
+                    reinvestment = reinvestment * (1 - weight) + rev * trailing_rate * weight
+                flow = nopat - reinvestment
+                row.update(operating_income=ebit, nopat=nopat, reinvestment=reinvestment)
+            else:
+                flow = rev * margin
             if sales_mix:
                 row.update(product_revenue=product, service_revenue=services)
         elif method == "residual_income":
@@ -245,6 +282,8 @@ def project(data, s):
         next_flow = book * (data["roe"] - discount)
     else:
         next_flow = flow * (1 + terminal)
+        if staged and next_flow <= 0:
+            return {**unavailable, "forecast": flows, "reason": "Terminal owner cash flow must be positive."}
     pv_terminal = next_flow / (discount - terminal) / (1 + discount)**years
     forecast_pv = sum(row["present_value"] for row in flows)
     pv = forecast_pv + pv_terminal
@@ -270,7 +309,12 @@ def reverse(price, data, assumptions):
         return None
     lo, hi = -.50, .65
     val = lambda g: project(data, {**assumptions, "growth": g})["value"]
-    if not val(lo) <= price <= val(hi):
+    # No single implied-growth answer if a different growth assumption
+    # reverses the valuation direction or the target is outside the bracket.
+    bracket = [val(lo + (hi - lo) * i / 8) for i in range(9)]
+    if any(v is None for v in bracket) or any(a > b for a, b in zip(bracket, bracket[1:])):
+        return None
+    if not bracket[0] <= price <= bracket[-1]:
         return None
     for _ in range(54):
         mid = (lo + hi) / 2
@@ -322,12 +366,17 @@ def calculate(data, price, *, assumptions=None, zone_settings=None, baseline=Non
                       and (data["method"] != "residual_income" or t <= data["roe"]) else None for t in terminal_rates]
             sensitivity.append({"discount": rate, "values": values})
     implied_growth = reverse(price, data, s)
+    reverse_bound = None
+    if implied_growth is None and positive(price) and not data["missing"] and data["method"] in ("fcff", "ddm"):
+        high_growth = project(data, {**s, "growth": .65})["value"]
+        if positive(high_growth) and price > high_growth:
+            reverse_bound = {"starting_growth": .65, "modeled_value": high_growth}
     implied = project(data, {**s, "growth": implied_growth}) if implied_growth is not None else None
     return {"available": base["value"] is not None, "method": data["method"],
             "scenarios": estimates, "defaults": baseline, "capital_cost": costs,
             "zones": bands, "sensitivity": {"terminal": terminal_rates, "rows": sensitivity},
             "discount_zone_changes": discount_zone_changes(data, s, price, bands, base["value"]),
-            "reverse_growth": implied_growth, "reverse_revenue_cagr": implied.get("revenue_cagr") if implied else None,
+            "reverse_growth": implied_growth, "reverse_bound": reverse_bound, "reverse_revenue_cagr": implied.get("revenue_cagr") if implied else None,
             "reverse_check": reverse_plausibility(
                 (implied.get("revenue_cagr") if implied and data["method"] == "fcff" else implied_growth),
                 data.get("revenue_growths") if data["method"] == "fcff" else data.get("equity_growths"),

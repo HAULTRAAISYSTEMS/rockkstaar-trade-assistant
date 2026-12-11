@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 QUARTERS_TTL = 24 * 3600          # quarter history refetched at most daily (or on an event)
 QUARTERS_KEEP = 12
-QUARTERS_SCHEMA = 4   # 4: component provenance and balance-sheet bridge
+QUARTERS_SCHEMA = 5   # 5: operating and capital structure evidence
 # Oldest snapshot shape still served without a forced rebuild. Bumping
 # QUARTERS_SCHEMA must not make every cached company "obsolete" at once: on
 # deploy that queued a full SEC rebuild for every ticker in both web workers,
@@ -240,12 +240,15 @@ TAGS = {
     "cogs": ["CostOfRevenue", "CostOfGoodsAndServicesSold", "CostOfGoodsSold", "CostOfServices"],
     "gross_profit": ["GrossProfit"],
     "operating_income": ["OperatingIncomeLoss"],
+    "nonoperating_income": ["NonoperatingIncomeExpense"],
+    "other_nonoperating_income": ["OtherNonoperatingIncomeExpense"],
     "net_income": ["NetIncomeLoss", "ProfitLoss"],
     "cfo": ["NetCashProvidedByUsedInOperatingActivities",
             "NetCashProvidedByUsedInOperatingActivitiesContinuingOperations"],
     "capex": ["PaymentsToAcquirePropertyPlantAndEquipment", "PaymentsToAcquireProductiveAssets"],
+    "software_capex": ["PaymentsToDevelopSoftware"],
     "cash_interest": ["InterestPaidNet", "InterestPaid"],
-    "investment_interest": ["InvestmentIncomeInterest"],
+    "investment_interest": ["InvestmentIncomeInterest", "InterestIncomeOther"],
     "interest_expense": ["InterestExpense", "InterestAndDebtExpense", "InterestExpenseNonoperating"],
     "tax_expense": ["IncomeTaxExpenseBenefit"],
     "pretax": ["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
@@ -258,12 +261,13 @@ EPS_TAGS = ["EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted"]
 DILUTED_SHARES_TAGS = ["WeightedAverageNumberOfDilutedSharesOutstanding"]
 DEBT_TAGS = ["LongTermDebt", "LongTermDebtNoncurrent", "DebtInstrumentCarryingAmount"]
 DEBT_CURRENT_TAGS = ["LongTermDebtCurrent", "DebtCurrent"]
-INVESTMENT_TAGS = ["ShortTermInvestments"]
+INVESTMENT_TAGS = ["ShortTermInvestments", "MarketableSecuritiesCurrent", "DebtSecuritiesCurrent"]
 FINANCE_LEASE_TAGS = ("FinanceLeaseLiabilityCurrent", "FinanceLeaseLiabilityNoncurrent")
 NONCONTROLLING_TAGS = ("MinorityInterest", "RedeemableNoncontrollingInterestEquityCarryingAmount")
 CASH_TAGS = ["CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"]
 BOOK_TAGS = ["StockholdersEquity"]
-SHORT_BORROWINGS_TAGS = ["ShortTermBorrowings"]
+SHORT_BORROWINGS_TAGS = ["ShortTermBorrowings", "CommercialPaper"]
+COMMON_SHARES_TAGS = ["CommonStockSharesOutstanding"]
 
 
 def _d(s: str | None) -> date | None:
@@ -375,6 +379,7 @@ def build_quarters(facts: dict, cik: str | None = None, limit: int = QUARTERS_KE
     diluted = quarterly(facts, DILUTED_SHARES_TAGS, unit="shares", weighted=True)
     debt, debt_cur, cash = instant(facts, DEBT_TAGS), instant(facts, DEBT_CURRENT_TAGS), instant(facts, CASH_TAGS)
     equity = instant(facts, BOOK_TAGS)
+    common_shares = instant(facts, COMMON_SHARES_TAGS, unit="shares")
     short_borrowings = instant(facts, SHORT_BORROWINGS_TAGS)
     investments = instant(facts, INVESTMENT_TAGS)
     aggregate_debt = instant(facts, ["DebtInstrumentCarryingAmount"])
@@ -409,6 +414,18 @@ def build_quarters(facts: dict, cik: str | None = None, limit: int = QUARTERS_KE
         lease_debt = sum(part["value"] for part in lease_parts) if all(lease_parts) else None
         minority_parts = [series.get(end) for series in minority]
         minority_claims = sum(part["value"] for part in minority_parts if part) if any(minority_parts) else None
+        operating_income = v["operating_income"]
+        operating_income_basis = "Reported operating income" if operating_income is not None else None
+        if operating_income is None and v["pretax"] is not None:
+            if v["nonoperating_income"] is not None:
+                operating_income = v["pretax"] - v["nonoperating_income"]
+                operating_income_basis = "Pretax income less total non-operating income"
+            elif str(cik).lstrip("0") == "319201" and v["other_nonoperating_income"] is not None and v["interest_expense"] is not None:
+                # KLA's consolidated statement shows these two lines between
+                # operating costs and pretax income. This tag is not assumed
+                # to represent total other income for other issuers.
+                operating_income = v["pretax"] + v["interest_expense"] - v["other_nonoperating_income"]
+                operating_income_basis = "KLA statement: pretax income plus interest expense less other income, net"
         c = cash.get(end)
         derived = sorted({k for k, p in pick.items() if p and p.get("derived")} | ({"revenue"} if r["derived"] else set()))
         accn = r.get("accn")
@@ -416,18 +433,27 @@ def build_quarters(facts: dict, cik: str | None = None, limit: int = QUARTERS_KE
             "period_end": end, "label": _label(end), "form": r.get("form"), "filed": r.get("filed"),
             "source": "SEC XBRL", "url": (f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accn.replace('-', '')}/"
                                           if cik and accn else None),
-            "revenue": r["value"], "gross_profit": gp, "operating_income": v["operating_income"],
+            "revenue": r["value"], "gross_profit": gp, "operating_income": operating_income,
+            "operating_income_basis": operating_income_basis,
             "net_income": v["net_income"], "eps": (e or {}).get("value"),
             "diluted_shares": (diluted.get(end) or {}).get("value"),
+            "common_shares": (common_shares.get(end) or {}).get("value"),
+            "share_facts": {"common": common_shares.get(end), "diluted": diluted.get(end)},
             "cfo": v["cfo"], "capex": abs(v["capex"]) if v["capex"] is not None else None, "fcf": fcf,
             "debt": total_debt, "debt_basis": debt_basis, "finance_lease_debt": lease_debt,
             "minority_claims": minority_claims, "investment_interest": v["investment_interest"], "short_term_investments": (investments.get(end) or {}).get("value"), "cash": (c or {}).get("value"), "cash_tag": (c or {}).get("tag"),
             "currency": "USD", "equity": (_near(equity, end, 3) or {}).get("value"),
             **{k: v[k] for k in ("cash_interest", "interest_expense", "tax_expense", "pretax", "dividends")},
+            "software_capex": v["software_capex"],
             "sbc": abs(v["sbc"]) if v.get("sbc") is not None else None,
-            "gross_margin": _ratio(gp, r["value"]), "operating_margin": _ratio(v["operating_income"], r["value"]),
+            "gross_margin": _ratio(gp, r["value"]), "operating_margin": _ratio(operating_income, r["value"]),
             "net_margin": _ratio(v["net_income"], r["value"]), "fcf_margin": _ratio(fcf, r["value"]),
-            "derived": derived, "fact_sources": {k: pick[k] for k in ("revenue", "net_income", "cfo", "capex", "sbc") if pick.get(k)},
+            "derived": derived, "fact_sources": {"revenue": r, **{k: pick[k] for k in (
+                "net_income", "cfo", "capex", "sbc", "operating_income", "pretax",
+                "nonoperating_income", "other_nonoperating_income", "software_capex", "investment_interest", "interest_expense", "cash_interest", "tax_expense"
+            ) if pick.get(k)}, **{k: f for k, f in {
+                "cash": c, "debt": dt, "current_debt": dc, "short_term_investments": investments.get(end)
+            }.items() if f}},
         })
     return out
 
@@ -512,7 +538,7 @@ def cover_shares(facts):
 
 def _concept_tags() -> list[str]:
     seen, out = set(), []
-    for tags in (*TAGS.values(), EPS_TAGS, DILUTED_SHARES_TAGS, DEBT_TAGS, DEBT_CURRENT_TAGS, CASH_TAGS, INVESTMENT_TAGS, FINANCE_LEASE_TAGS, NONCONTROLLING_TAGS, BOOK_TAGS, SHORT_BORROWINGS_TAGS):
+    for tags in (*TAGS.values(), EPS_TAGS, DILUTED_SHARES_TAGS, DEBT_TAGS, DEBT_CURRENT_TAGS, CASH_TAGS, INVESTMENT_TAGS, FINANCE_LEASE_TAGS, NONCONTROLLING_TAGS, BOOK_TAGS, SHORT_BORROWINGS_TAGS, COMMON_SHARES_TAGS):
         for t in tags:
             if t not in seen:
                 seen.add(t)
@@ -559,6 +585,11 @@ def _fetch_quarters(ticker: str) -> tuple[list[dict], list[dict], str]:
     qs = build_quarters(facts, cik) if facts else []
     if len(qs) >= 2:
         qs[-1]["cover_shares"] = cover_shares(facts)
+        if qs[-1]["debt"] is None:
+            from valuation_filing import fetch_zero_debt
+            evidence = fetch_zero_debt(ticker, qs[-1], get=fe._req_module.get, headers=fe._EDGAR_HEADERS)
+            if evidence:
+                qs[-1].update(debt=0, debt_basis="Explicit zero debt in filing", debt_disclosure=evidence)
         return qs, [{"name": "SEC EDGAR XBRL (10-Q / 10-K)",
                      "url": f"https://www.sec.gov/cgi-bin/browse-edgar?action=getcompany&CIK={cik}" if cik else None}], "high"
     try:
@@ -922,7 +953,9 @@ def plain_brief(inp: dict) -> dict:
     risks.extend(inp.get("red_flags") or [])
     if v := inp.get("valuation"):
         if v["base_value"] is not None:
-            material.append(f"Base model value is ${v['base_value']:,.2f} a share. Discount, terminal growth and sustainable margins drive the estimate.")
+            level = (v.get("valuation_confidence") or {}).get("level")
+            label = "Base intrinsic estimate" if level in ("medium", "high") else "Base research estimate"
+            material.append(f"{label} is ${v['base_value']:,.2f} a share. Discount, terminal growth and sustainable margins drive the estimate.")
         else:
             material.append("The valuation is unavailable with the reported coverage.")
         if v["earnings_pending"]:

@@ -22,7 +22,7 @@
       if (!z.available || !z.zone) { el.hidden = true; return; }
       var sig = z.signal || {}, hot = sig.key === 'load' || sig.key === 'buy';
       el.hidden = false;
-      el.className = 'vz-badge tone-' + z.zone + (hot ? ' is-signal' : '');
+      el.className = 'vz-badge tone-' + (z.actionable === true ? z.zone : 'research') + (hot && z.actionable === true ? ' is-signal' : '');
       el.textContent = z.actionable === true ? (hot ? '⚓ ' : '') + SHORT[z.zone] : 'Research';
       var lv = function (label, v) { return v != null && isFinite(v) ? ' · ' + label + ' $' + Number(v).toFixed(2) : ''; };
       el.title = z.zone_label + (z.source && z.zone_label.indexOf(z.source) < 0 ? ' · ' + z.source : '') +

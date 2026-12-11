@@ -171,26 +171,26 @@ def test_institutional_dollar_math_and_exact_ladder():
 
 @pytest.mark.parametrize("changes", [{"confidence": {"level": "low"}}, {"decision_current": False}])
 def test_low_confidence_or_stale_inputs_show_research_numbers_but_never_alerts(changes):
-    """Tim wants to see what a dollar buys even for a research estimate; it is
-    labelled research-only and can never arm an alert or an entry price."""
+    """Keep model estimates visible while withholding unsupported price comparisons."""
     view = dv.describe(_institutional_point(**changes))
     assert view["research_only"] and not view["can_alert"]
-    assert view["measures"]["cents_paid"] == 75 and view["ladder"][0]["price"] == 100
+    assert view["measures"] == {} and view["ladder"] == []
+    assert all("cents_paid" not in row for row in view["scenarios"])
     assert view["entry_reasons"]
 
 
 def test_estimate_from_the_value_ladder_is_labelled_and_never_actionable():
     view = dv.describe(_institutional_point(estimate_source="the value ladder (own P/E history)"))
-    assert view["research_only"] and not view["can_alert"] and view["measures"]["cents_paid"] == 75
+    assert view["research_only"] and not view["can_alert"] and view["measures"] == {}
     assert any("value ladder" in r for r in view["entry_reasons"])
 
 
-def test_watch_list_ranks_every_valued_stock_cheapest_first():
+def test_watch_list_excludes_low_confidence_and_missing_estimates():
     points = {"A": _institutional_point(price=90), "B": _institutional_point(price=60, confidence={"level": "low"}),
               "C": _institutional_point(value=None)}
     rows = dv.watch(points)
-    assert [r["ticker"] for r in rows] == ["B", "A"]
-    assert rows[0]["research_only"] and not rows[0]["qualified"] and rows[1]["qualified"]
+    assert [r["ticker"] for r in rows] == ["A"]
+    assert rows[0]["qualified"]
 
 
 @pytest.mark.parametrize("changes", [
@@ -239,7 +239,7 @@ def test_withheld_comparisons_explain_confidence_and_qualification():
         quality="Does not qualify", actionable=False,
     ))
     assert view["value"] == 12.02 and view["research_only"]
-    assert view["measures"]["cents_paid"] == pytest.approx(36082 / 12.02)     # shown, labelled
+    assert view["measures"] == {} and not view["ladder"]
     assert any("research estimate" in r for r in view["entry_reasons"])
     assert "Scenario spread is wide" in view["entry_reasons"]
     assert "All four M.C.F.F. gates must pass." in view["entry_reasons"]
@@ -250,12 +250,13 @@ def test_supported_comparisons_still_withhold_entry_when_quality_fails():
     view = dv.describe(_institutional_point(quality="Does not qualify", actionable=False))
     assert view["measures"]["cents_paid"] == 75 and view["comparison_reason"] is None
     assert view["entry_reasons"] == ["All four M.C.F.F. gates must pass."]
-    assert view["ladder"] and not view["can_alert"]
+    assert not view["ladder"] and not view["can_alert"]
 
 
-def test_dollar_value_endpoint_falls_back_to_the_value_ladder(monkeypatch, tmp_path):
-    """ANET/DELL case: no usable cash-flow model, yet the page must still show
-    what a dollar buys — from the value ladder, labelled, never actionable."""
+def test_dollar_value_endpoint_does_not_substitute_the_relative_value_ladder(monkeypatch, tmp_path):
+    """A missing DCF must stay missing even when the relative ladder has prices."""
+    import intel_hub
+    monkeypatch.setattr(intel_hub, "quarters", lambda *args, **kwargs: None)
     import database
     monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "dv.sqlite"))
     database.init_db()
@@ -278,9 +279,9 @@ def test_dollar_value_endpoint_falls_back_to_the_value_ladder(monkeypatch, tmp_p
     with c.session_transaction() as s:
         s["user_id"] = 1
     d = c.get("/api/wealth/intrinsic/ANET/dollar-value").get_json()
-    assert d["ok"] and d["value"] == 150.0 and d["measures"]["cents_paid"] == pytest.approx(80)
-    assert d["research_only"] and not d["can_alert"] and "value ladder" in d["estimate_source"]
-    assert d["ladder"][3]["price"] == 112.5                        # 75¢ on the dollar
+    assert d["ok"] and d["value"] is None and d["measures"] == {}
+    assert d["research_only"] and not d["can_alert"] and d["estimate_source"] is None
+    assert not d["ladder"]
     r = c.get("/api/wealth/dollar-value/ranking?symbols=ANET").get_json()
     assert r["ranking"] == [], r
-    assert r["watch"] and r["watch"][0]["ticker"] == "ANET" and r["watch"][0]["research_only"]
+    assert not r["watch"]

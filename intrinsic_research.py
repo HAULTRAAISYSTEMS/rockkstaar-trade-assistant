@@ -96,6 +96,13 @@ def _cover_share_basis(ticker, row, bars, today):
     from data_fetcher import _yahoo_sym
 
     evidence = row.get("cover_shares") or {}
+    evidence = {**evidence, "source": "SEC filing cover page"}
+    # These issuers' common classes share the same per-share economic rights.
+    # Consolidated share facts aggregate the classes; a single-class count would
+    # understate the enterprise's equity denominator.
+    if not evidence.get("value") and ticker in {"PLTR", "GOOG", "GOOGL"}:
+        evidence = {"value": row.get("common_shares"), "as_of": row.get("period_end"),
+                    "filed": row.get("filed"), "source": "SEC consolidated common shares (all classes)"}
     bars = bars or {}
     shares = iv.positive(evidence.get("value"))
     as_of = iv.day(evidence.get("as_of"))
@@ -112,7 +119,7 @@ def _cover_share_basis(ticker, row, bars, today):
     if not timestamps or not session(timestamps[0]) or session(timestamps[0]) > as_of or not iv.recent(
             session(timestamps[-1]), today, PRICE_MAX_AGE):
         return None
-    adjusted = False
+    split_factor = 1.0
     for event in bars["splits"]:
         day = session(event.get("date"))
         if day is None:
@@ -122,9 +129,9 @@ def _cover_share_basis(ticker, row, bars, today):
             if factor is None:
                 return None
             shares *= factor
-            adjusted = True
+            split_factor *= factor
     return {"value": shares, "as_of": evidence["as_of"],
-            "source": "SEC filing cover page" + (" · adjusted for subsequent reported splits" if adjusted else "")}
+            "source": evidence["source"] + (" · adjusted for subsequent reported splits" if split_factor != 1 else "")}
 
 
 def _fiscal_cycle(fund, as_of):
@@ -218,7 +225,7 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     industry = str(fund.get("industry") or "").lower()
     sector = str(fund.get("sector") or "").lower()
     business = fund.get("business_type") or business_type.classify(ticker, sector, industry)
-    if not fund or fund.get("error"):
+    if (not fund or fund.get("error")) and not tail:
         method = "unsupported"
     elif "reit" in industry or "real estate investment trust" in industry:
         method = "ddm"
@@ -233,7 +240,8 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     cover = _cover_share_basis(ticker, latest, bars, today)
     filed_basis = bool(tail and all(r.get("source") == "SEC XBRL" and _currency(r) == "USD"
                                    and r.get("url") for r in tail))
-    shares = cover["value"] if cover else iv.positive(capital.get("current_shares"))
+    filed_shares = iv.positive(latest.get("common_shares")) if filed_basis else None
+    shares = cover["value"] if cover else filed_shares or iv.positive(capital.get("current_shares"))
     if shares is None:
         missing.append("Current shares outstanding on the quote share basis")
     currency = _currency(latest)
@@ -242,7 +250,7 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     listing = str(fund.get("listing_type") or "").lower()
     if "adr" in listing or "depositary" in listing or str(fund.get("company_name") or "").upper().endswith((" ADR", " ADS")):
         missing.append("Verified ordinary-share to depositary-share ratio")
-    if ticker in {"SKHY", "SPCX", "GOOG", "GOOGL", "V", "BRK.B", "BRK-B", "BRK.A", "BRK-A"}:
+    if ticker in {"SKHY", "SPCX", "V", "BRK.B", "BRK-B", "BRK.A", "BRK-A"}:
         missing.append("A verified quoted-share denominator across the issuer’s listed share classes or depositary units")
     if not tail:
         missing.append("Four consecutive comparable reported quarters")
@@ -251,9 +259,20 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
         missing.append("Recent filed financials")
     if method == "unsupported":
         missing.append("An applicable equity valuation model and verified issuer financials")
+    if ticker in {"PLTR", "GOOG", "GOOGL"} and not (cover or filed_shares):
+        missing.append("Filed consolidated share count for all common classes")
+    current_shares = shares
+    diluted_shares = iv.positive(latest.get("diluted_shares")) if filed_basis else None
+    diluted_aligned = bool(diluted_shares and current_shares and .90 <= diluted_shares / current_shares <= 1.25)
+    if diluted_aligned:
+        shares = max(shares, diluted_shares)
     debt, cash, equity = (iv.number(latest.get(k)) for k in ("debt", "cash", "equity"))
     revenue, cfo, capex = (_total(tail, k) for k in ("revenue", "cfo", "capex"))
-    fcf = cfo - capex if cfo is not None and capex is not None else None
+    software_capex = _total(tail, "software_capex")
+    software_partial = software_capex is None and any(r.get("software_capex") is not None for r in tail)
+    if capex is not None and software_capex is not None:
+        capex += software_capex
+    fcf = cfo - capex if cfo is not None and capex is not None and not software_partial else None
     interest = _total(tail, "cash_interest")
     interest_source = "Reported cash interest"
     if interest is None or interest < 0:
@@ -275,12 +294,16 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     reported_investments = iv.positive(latest.get("short_term_investments"))
     # Treasury investments can enter the bridge only if their income is
     # stripped from the operating projection. Retain the reported subtotals.
-    excess_investments = reported_investments if reported_investments and iv.positive(investment_interest) else None
-    interest_exclusion = investment_interest * (1 - tax) if excess_investments else None
-    finance_leases = iv.number(latest.get("finance_lease_debt")) if ticker == "TSLA" else None
-    minority = iv.number(latest.get("minority_claims"))
+    ebit = _total(tail, "operating_income")
     sbc = _total(tail, "sbc")
     sbc_ok = sbc is not None and sbc >= 0
+    stage_ebit = ebit if filed_basis and sbc_ok else None
+    excess_investments = (reported_investments if reported_investments and
+                          (stage_ebit is not None or iv.positive(investment_interest)) else None)
+    interest_exclusion = investment_interest * (1 - tax) if excess_investments and investment_interest is not None else None
+    finance_leases = (iv.number(latest.get("finance_lease_debt"))
+                      if not re.search(r"capitallease|financelease", latest.get("debt_basis") or "", re.I) else None)
+    minority = iv.number(latest.get("minority_claims"))
     fcff_before_sbc = fcf + interest * (1 - tax) if fcf is not None and interest is not None else None
     adjusted_fcff = fcff_before_sbc
     if adjusted_fcff is not None and interest_exclusion is not None:
@@ -291,12 +314,12 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     # SEC US-GAAP cash-flow classification includes cash interest in CFO.
     # FMP's mixed filing regimes do not establish that classification.
     if method == "fcff":
-        if not iv.positive(revenue) or fcf is None:
+        if not iv.positive(revenue) or (fcf is None and stage_ebit is None):
             missing.append("Trailing revenue, operating cash flow and capital expenditures")
         if (debt is None or debt < 0 or cash is None or cash < 0
                 or latest.get("cash_tag") == "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"):
             missing.append("Reported cash and total debt from the same balance-sheet date")
-        if interest is None or latest.get("source") != "SEC XBRL":
+        if stage_ebit is None and (interest is None or latest.get("source") != "SEC XBRL"):
             missing.append("US-GAAP cash-flow classification and reported interest or explicit zero debt")
         if projection_fcff is not None and projection_fcff < 0:
             notes.append("Negative starting FCFF. Positive terminal margins imply a turnaround; inspect the cash-flow projection.")
@@ -317,6 +340,19 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
         if len(durations) == 4 and all(80 <= days <= 100 for days in durations):
             denominator = sum(shares * days for shares, days in zip(weighted_shares, durations)) / sum(durations)
             ttm_eps = iv.ratio(earnings, denominator)
+    filed_eps = _total(tail, "eps")
+    if filed_eps is not None and weighted_shares and all(weighted_shares) and min(weighted_shares) >= max(weighted_shares) * .75:
+        ttm_eps = filed_eps
+    operating_margin = iv.ratio(stage_ebit, revenue)
+    margin_samples = [iv.ratio(_total(window, "operating_income"), _total(window, "revenue"))
+                      for end_idx in range(max(4, len(rows) - 7), len(rows) + 1)
+                      if (window := _four(rows[:end_idx])) and all(r.get("source") == "SEC XBRL" for r in window)]
+    normalized_margin = median([m for m in margin_samples if m is not None]) if operating_margin is not None else None
+    # Positive investment gains and tax benefits can dominate earnings even
+    # when consolidated operating profitability hasn't changed.
+    abnormal_earnings = bool(earnings is not None and stage_ebit is not None and revenue and
+                             (abs(earnings - stage_ebit * (1 - tax)) > .10 * revenue or
+                              (stage_ebit <= 0 < earnings)))
     roe = iv.ratio(earnings, equity)
     if method == "residual_income" and (not iv.positive(roe) or roe > .50 or dividends is None or dividends < 0):
         missing.append("Positive common book equity, sustainable trailing ROE and common dividends")
@@ -329,9 +365,11 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
         if reported_investments and not excess_investments:
             notes.append("Short-term investments remain outside the bridge until related investment income can be removed from operating cash flow.")
         if excess_investments:
-            notes.append("The bridge includes reported short-term investments. After-tax investment interest is excluded from the operating projection using reported accrual interest as a proxy.")
+            notes.append("The bridge includes reported short-term investments. The operating forecast excludes investment income."
+                         if stage_ebit is not None else
+                         "The bridge includes reported short-term investments and removes after-tax investment interest using the reported accrual proxy.")
         if finance_leases is not None:
-            notes.append("Tesla’s separately reported finance-lease liabilities are included with debt. Operating leases remain operating expenses.")
+            notes.append("Separately reported finance-lease liabilities are included with debt when absent from the debt tag. Operating leases remain operating expenses.")
     guide = _guide(release, tail, end)
     past_tail = _four(rows[:-4])
     equity_growth = iv.growth(earnings, _total(past_tail, "net_income"))
@@ -348,7 +386,14 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     return {"method": method, "method_label": METHOD_NAMES[method], "currency": currency,
             "cycle": cycle, "sales_mix": mix, "fcff": owner_fcff, "fcff_before_sbc": fcff_before_sbc,
             "filed_basis": filed_basis, "share_basis_verified": bool(cover),
-            "debt_basis": latest.get("debt_basis"), "quarter_schema": quarters.get("schema"),
+            "debt_basis": latest.get("debt_basis"), "debt_disclosure": latest.get("debt_disclosure"),
+            "quarter_schema": quarters.get("schema"), "operating_income": stage_ebit,
+            "operating_margin": operating_margin, "normalized_operating_margin": normalized_margin,
+            "abnormal_earnings": abnormal_earnings, "reported_current_shares": current_shares,
+            "software_capex": software_capex, "software_capex_incomplete": software_partial,
+            "reported_diluted_shares": diluted_shares, "diluted_basis_aligned": diluted_aligned,
+            "financial_periods": [{k: r.get(k) for k in ("period_end", "filed", "url", "operating_income_basis", "fact_sources", "share_facts")}
+                                  for r in tail],
             "short_term_investments": reported_investments, "bridge_investments": excess_investments,
             "after_tax_investment_interest": interest_exclusion,
             "finance_lease_debt": finance_leases, "minority_claims": minority,
@@ -358,9 +403,10 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
             "after_tax_interest": interest * (1 - tax) if interest is not None else None,
             "filing_url": latest.get("url") if latest.get("source") == "SEC XBRL" else None,
             "period_end": end, "filed": latest.get("filed"), "shares": shares,
-            "share_source": cover["source"] if cover else ("Finnhub shares outstanding" if shares else None),
+            "share_source": (cover["source"] if cover else "SEC common shares on the reporting basis" if filed_shares
+                             else "Finnhub shares outstanding" if shares else None),
             "share_fetched_at": fund.get("valuation_fetched_at") if shares and not cover else None,
-            "share_as_of": cover["as_of"] if cover else None,
+            "share_as_of": cover["as_of"] if cover else end if filed_shares else None,
             "company": fund.get("company_name"),
             "financial_verdict": fund.get("verdict"), "financial_risks": list(fund.get("red_flags") or [])[:6],
             "cash": cash, "debt": debt, "equity": equity, "historical": historical,
@@ -403,10 +449,10 @@ def latest_quote(saved, supplied, today):
                key=lambda q: (q["current"], q["price"] is not None, _quote_time(q)))
 
 
-def model_confidence(data, values, *, pending=False, version=iv.VERSION):
+def model_confidence(data, values, *, pending=False, version=iv.VERSION, terminal_share=None, failure=None):
     """Decision confidence measures source coverage and model risk."""
     if not iv.positive(values.get("base")):
-        return {"level": "insufficient", "reasons": data.get("missing") or ["No positive intrinsic base estimate"]}
+        return {"level": "insufficient", "reasons": data.get("missing") or [failure or "No positive intrinsic base estimate"]}
     reasons = []
     if version != iv.VERSION:
         reasons.append("Saved valuation uses an older model version")
@@ -424,14 +470,24 @@ def model_confidence(data, values, *, pending=False, version=iv.VERSION):
             reasons.append("Trailing stock-based compensation is incomplete")
         if not data.get("debt_basis"):
             reasons.append("Debt composition has not been verified")
-        if not iv.positive(data.get("fcff")):
+        if data.get("operating_margin") is None and schema == hub.QUARTERS_SCHEMA:
+            reasons.append("Filed operating income or stock pay is incomplete for the multi-stage forecast")
+        if schema == hub.QUARTERS_SCHEMA and not data.get("diluted_basis_aligned"):
+            reasons.append("Filed diluted and current share counts need reconciliation")
+        if data.get("fcff") is not None and not iv.positive(data["fcff"]):
             reasons.append("Positive owner cash flow depends on a forecast recovery")
+        if data.get("software_capex_incomplete"):
+            reasons.append("Disclosed capitalized software spending is incomplete")
+        if data.get("operating_margin") is not None and data["operating_margin"] <= 0:
+            reasons.append("Positive terminal operating profit depends on an improvement in margins")
         if iv.positive(data.get("short_term_investments")) and not data.get("bridge_investments"):
             reasons.append("Investment income and marketable securities require a separate equity-bridge reconciliation")
         if data.get("beta") is None or not data.get("risk_free"):
             reasons.append("Discount rate uses a fallback for beta or the Treasury yield")
     else:
         reasons.append("Specialized equity estimate requires corroboration of normalized returns or distributions")
+    if terminal_share is not None and terminal_share > .85:
+        reasons.append("Over 85% of enterprise value comes from the terminal forecast")
     bear, base, bull = (iv.positive(values.get(k)) for k in iv.SCENARIOS)
     if bear is None or bull is None or not bear <= base <= bull or bear < bull / 3:
         reasons.append("Scenario spread is wide or scenario order needs review")
@@ -453,8 +509,18 @@ def result(data, quote, *, assumptions=None, zones=None, costs=None, baseline=No
         notes.append("A current timestamped quote is unavailable. Price comparisons and reverse DCF are withheld.")
     if data["method"] == "fcff":
         notes.append("The default discount rate uses an assumed target capital structure. Quote-weighted WACC is shown for comparison.")
+        if data.get("operating_margin") is not None:
+            notes.append("The operating tax rate defaults to the higher of the filed effective rate and a 15% model assumption.")
+        if data.get("abnormal_earnings"):
+            notes.append("Reported net income materially differs from recurring operating earnings. Historical earnings multiples are withheld.")
+    base = analysis["scenarios"]["base"]
     confidence = model_confidence(data, {k: v["value"] for k, v in analysis["scenarios"].items()},
-                                  pending=release_pending)
+                                  pending=release_pending, terminal_share=base.get("terminal_share"),
+                                  failure=base.get("reason"))
+    if confidence["level"] not in ("medium", "high"):
+        for estimate in analysis["scenarios"].values():
+            estimate["market_comparison"] = iv.classify(None, None, analysis["zones"])
+        analysis["discount_zone_changes"] = []
     return {**analysis, "inputs": data, "quote": quote, "notes": notes,
             "confidence": confidence, "version": iv.VERSION}
 
@@ -493,13 +559,14 @@ def record(conn, ticker, model, *, release=None, now=None):
     now = now or datetime.now(timezone.utc)
     data, quote = model["inputs"], model["quote"]
     release = release or {}
-    if not (model["available"] or release.get("event_id")):
+    if not (model["available"] or release.get("event_id") or data.get("filed_basis")):
         return None
     control = {k: data[k] for k in ("method", "period_end", "filed", "revenue", "fcf", "initial_margin",
                                     "debt", "cash", "shares", "tax_rate", "beta", "earnings", "equity",
                                     "dividends", "guide_growth", "revenue_growths", "equity_growths")}
     evidence_inputs = [iv.VERSION, control, data.get("cycle"), data.get("sales_mix"), data.get("filed_basis"), data.get("share_basis_verified"),
                            {k: data.get(k) for k in ("sbc", "debt_basis", "quarter_schema", "bridge_investments", "short_term_investments",
+                                                       "debt_disclosure", "operating_margin", "normalized_operating_margin", "reported_diluted_shares",
                                                        "after_tax_investment_interest", "finance_lease_debt", "minority_claims")},
                            data["missing"],
                            release.get("event_id"), release.get("pending")]
@@ -511,6 +578,8 @@ def record(conn, ticker, model, *, release=None, now=None):
     point = {"version": iv.VERSION, "period_end": data["period_end"], "method": model["method"],
              "values": {k: v["value"] for k, v in model["scenarios"].items()}, "price": quote["price"] if quote["current"] else None,
              "margin_of_safety": model["scenarios"]["base"]["market_comparison"]["margin_of_safety"],
+             "terminal_share": model["scenarios"]["base"].get("terminal_share"),
+             "failure": model["scenarios"]["base"].get("reason"),
              "inputs": data, "quote": quote, "assumptions": model["defaults"],
              "capital_cost": model["capital_cost"], "release": release, "evidence": evidence,
              "market_evidence": market_evidence}
@@ -604,7 +673,10 @@ def cached(conn, tickers, quotes=None, *, today=None, zone_settings=None):
         bands = zone_settings or iv.ZONE_DEFAULTS
         z = iv.classify(q["price"] if q["current"] and current else None, value, bands)
         confidence = model_confidence(data, point["values"], pending=point["release"].get("pending"),
-                                      version=point.get("version"))
+                                      version=point.get("version"), terminal_share=point.get("terminal_share"),
+                                      failure=point.get("failure"))
+        if confidence["level"] not in ("medium", "high"):
+            z = iv.classify(None, None, bands)
         financial_current = (current and point.get("version") == iv.VERSION
                              and iv.recent(data["period_end"], today, ACTION_FILING_MAX_AGE))
         decision_current = financial_current and iv.recent(q["as_of"], today, ACTION_QUOTE_MAX_AGE)
@@ -620,7 +692,8 @@ def cached(conn, tickers, quotes=None, *, today=None, zone_settings=None):
                            "method", "period_end", "filed", "revenue", "fcf", "initial_margin", "fcff",
                            "debt", "cash", "shares", "sbc", "tax_rate", "earnings", "equity", "dividends",
                            "guide_growth", "revenue_growths", "equity_growths", "cycle", "bridge_investments",
-                           "after_tax_investment_interest", "finance_lease_debt", "minority_claims")}),
+                           "after_tax_investment_interest", "finance_lease_debt", "minority_claims",
+                           "operating_margin", "normalized_operating_margin", "reported_diluted_shares")}),
                        "class": z["class"], "margin_of_safety": z["margin_of_safety"],
                        "method": point["method"], "method_label": data["method_label"],
                        "accumulation": z["class"] in ("Deeply undervalued", "Undervalued"),
@@ -738,3 +811,58 @@ def recheck_pending(conn, *, now=None):
         if scheduled >= 2:
             break
     return scheduled
+
+
+def relative_checks(ticker, data, bars, quote, forward, today):
+    """Market multiples with independent basis checks. Never feed the DCF."""
+    from data_fetcher import _yahoo_sym
+    from valuation_history import close_on_or_before
+
+    bars, forward = bars or {}, forward or {}
+    price = iv.positive(quote.get("price")) if quote.get("current") else None
+    split_history = bars.get("splits")
+    history_ready = (bars.get("symbol") == _yahoo_sym(ticker) and bars.get("currency") == "USD"
+                     and bars.get("intrinsic_source") == "Yahoo" and isinstance(split_history, list)
+                     and data.get("share_basis_verified") and data.get("currency") == "USD")
+    historical = []
+    if history_ready and not data.get("abnormal_earnings"):
+        for row in data.get("historical") or []:
+            end = iv.day(row.get("period_end"))
+            close = close_on_or_before(bars, (end + timedelta(days=1)).isoformat()) if end else None
+            shares = iv.positive(row.get("shares"))
+            pe = iv.ratio(iv.positive(close), row.get("eps"))
+            if pe and shares and .75 <= shares / data["shares"] <= 1.25 and 2 <= pe <= 100:
+                # Annual EPS can have a different share basis from adjusted price history.
+                # Exclude observations spanning any recorded split.
+                if end and all((stamp := iv.positive(event.get("date"))) and stamp < 4_000_000_000
+                               and datetime.fromtimestamp(stamp, timezone.utc).date() <= end
+                               for event in split_history):
+                    historical.append(pe)
+    pe_median = median(historical) if len(historical) >= 3 else None
+    if pe_median and max(historical) > 3 * min(historical):
+        pe_median = None
+    forward_eps = iv.positive(forward.get("eps"))
+    forward_pe = iv.ratio(price, forward_eps)
+    if (not iv.recent(forward.get("as_of"), today, 7) or forward.get("currency") != "USD"
+            or forward.get("symbol") != ticker or not data.get("share_basis_verified")
+            or not forward_pe or not 2 <= forward_pe <= 100):
+        forward_pe = None
+    cash, debt = data.get("cash"), data.get("debt")
+    ev = None
+    if price and data.get("share_basis_verified") and cash is not None and debt is not None:
+        ev = (price * data["reported_current_shares"] + debt + (data.get("finance_lease_debt") or 0)
+              + (data.get("minority_claims") or 0) - cash - (data.get("bridge_investments") or 0))
+    ev_fcf = iv.ratio(ev, data.get("fcff"))
+    if ev_fcf is not None and not 1 <= ev_fcf <= 100:
+        ev_fcf = None
+    return [
+        {"label": "Historical P/E", "multiple": pe_median, "source": "SEC annual diluted EPS and Yahoo fiscal year-end closes",
+         "formula": "Median of comparable year-end closes ÷ annual diluted EPS",
+         "reason": "Material non-operating earnings, a distorted range, or fewer than three comparable years."},
+        {"label": "Forward P/E", "multiple": forward_pe, "source": "Yahoo forward EPS consensus",
+         "as_of": forward.get("as_of"), "formula": "Current quote ÷ provider forward EPS estimate",
+         "reason": "Comparable recent consensus is unavailable or the implied multiple is outside the screening range."},
+        {"label": "EV / owner FCF", "multiple": ev_fcf, "source": "SEC filings and current market quote",
+         "as_of": data.get("period_end"), "formula": "Market enterprise value ÷ trailing owner FCFF",
+         "reason": "Cash-flow or share basis is incomplete, or the ratio is outside the screening range."},
+    ]

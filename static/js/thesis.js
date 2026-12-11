@@ -101,13 +101,6 @@
   }
 
   /* ---- Live price ---- */
-  var ZONE_LABEL = {load: 'Strong buy', accumulate: 'Accumulate', fair: 'Fair', pricey: 'Pricey'};
-  function zoneAt(p) {
-    if (p <= M.load_top) return 'load';
-    if (p <= M.accum_top) return 'accumulate';
-    if (p <= M.bull) return 'fair';
-    return 'pricey';
-  }
   /* Same feed, same 3-second beat as the Terminal, tape and watchlists:
      the page's shared live hub (one request for every live part on the
      page), asking for this ticker's chart price. */
@@ -128,21 +121,6 @@
     if (st) { st.className = 'vz-stamp is-live'; st.textContent = '● Live · ' + (q.source || 'Live feed') + (when ? ' · ' + when : ''); }
     var sp = $('vz-src-price');
     if (sp) { sp.className = 'is-live'; sp.innerHTML = '<b>Price</b> live · ' + (q.source || 'Live feed'); }
-    var tb = $('vz-to-buy');
-    // data-split: the two valuation methods disagree, so zones are uncertain.
-    if (tb) tb.textContent = q.price > M.accum_top ? Math.round((M.accum_top / q.price - 1) * 100) + '% from here'
-      : (tb.getAttribute('data-split') ? 'In it — if the middle is right' : "You're in it");
-    var z = zoneAt(q.price), mv = $('vz-moved'), chip = $('vz-zone-chip');
-    if (chip) {
-      var split = chip.getAttribute('data-split');
-      chip.textContent = ZONE_LABEL[z] + (split ? ' · uncertain' : '');
-      chip.className = 'vz-chip tone-' + (split ? 'fair' : ({accumulate: 'accum'}[z] || z));
-    }
-    if (mv && z !== M.zone) {
-      mv.hidden = false;
-      mv.querySelector('span').textContent = M.ticker + ' just moved into ' + ZONE_LABEL[z] + ' (' + money(q.price) + '). Refresh for the updated verdict.';
-      mv.querySelector('a').href = location.href;
-    }
     document.querySelectorAll('[data-level]').forEach(function (row) {
       var lv = parseFloat(row.getAttribute('data-level')), el = row.querySelector('[data-level-pct]');
       if (el && lv > 0) { var p = (lv / q.price - 1) * 100; el.textContent = (p >= 0 ? '+' : '') + p.toFixed(1) + '%'; }
@@ -208,18 +186,14 @@
       var up = target / M.price - 1;
       var tEl = document.querySelector('[data-wi-target="' + k + '"]'); if (tEl) tEl.textContent = money(target);
       var uEl = document.querySelector('[data-wi-upside="' + k + '"]');
-      if (uEl) { uEl.textContent = pct(up, true); uEl.className = up >= 0 ? 'tone-pos' : 'tone-neg'; }
+      if (uEl) uEl.textContent = pct(up, true);
       var gEl = document.querySelector('[data-wi-growth="' + k + '"]'); if (gEl) gEl.textContent = pct(g, true);
       var mEl = document.querySelector('[data-wi-mult="' + k + '"]'); if (mEl) mEl.textContent = mult.toFixed(1) + 'x' + (M.sales ? ' sales' : '');
     });
-    var loadTop = out.base * (1 - mos), zone;
-    if (M.price <= loadTop) zone = 'Strong buy';
-    else if (M.price <= out.base) zone = 'Accumulate';
-    else if (M.price <= out.bull) zone = 'Fair';
-    else zone = 'Pricey';
     var read = $('vz-wi-read');
-    if (read) read.innerHTML = 'With these assumptions: buy under <b>' + money(out.base) + '</b>, strong buy under <b>' +
-      money(loadTop) + '</b>. At ' + money(M.price) + ' today, ' + M.ticker + ' would be <b class="vz-zone-word">' + zone + '</b>.';
+    if (read) read.textContent = 'Historical model comparison ' + money(out.base) +
+      ' per share. Applying the selected discount gives a research reference of ' + money(out.base * (1 - mos)) + '.';
+
   }
   gIn.addEventListener('input', function () { growthTouched = true; update(); });
   mIn.addEventListener('input', function () { multTouched = true; update(); });

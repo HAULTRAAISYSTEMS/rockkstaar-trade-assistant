@@ -183,12 +183,9 @@ def describe(point, *, hypothetical=False):
     confidence = assessment.get("level", "insufficient")
     has_confidence = confidence in ("medium", "high")
     quote_current = bool(point.get("quote_current", point.get("current")))
-    # Showing what a dollar buys needs only a value and a current quote. Whether
-    # it is a *decision* (alerts, entry prices) still needs Moderate+ confidence,
-    # current inputs and the M.C.F.F. gates — research estimates are labelled.
-    shown = bool(base and price and point.get("current"))
-    supported = shown and has_confidence and bool(point.get("decision_current")) and not point.get("estimate_source")
-    comparison = measures(price, base) if shown else {}
+    supported = bool(base and price and quote_current and has_confidence and point.get("decision_current")
+                     and not point.get("estimate_source"))
+    comparison = measures(price, base) if supported else {}
     quality = point.get("quality")
     actionable = (supported and bool(comparison) and point.get("actionable") is True
                   and quality == "Qualifies" and not hypothetical)
@@ -211,11 +208,10 @@ def describe(point, *, hypothetical=False):
     if not comparison:
         reasons.append(unavailable)
     if not has_confidence:
-        if comparison:
-            reasons.append("Valuation confidence is " + ("Low" if confidence == "low" else "Insufficient")
-                           + " — this is a research estimate, not an entry signal.")
+        if base:
+            reasons.append("The scenario values are research estimates.")
         reasons.extend(assessment.get("reasons") or ())
-    elif comparison and not point.get("decision_current"):
+    elif quote_current and not point.get("decision_current"):
         reasons.append("The model or quote needs a refresh before an entry price is set.")
     if point.get("estimate_source"):
         reasons.append("Estimated from " + point["estimate_source"] + " until the cash-flow model can run.")
@@ -235,12 +231,12 @@ def describe(point, *, hypothetical=False):
         "measures": comparison, "comparison_reason": None if comparison else unavailable,
         "entry_reasons": reasons,
         "scenarios": [
-            {"name": name, "value": value, **measures(price if point.get("current") else None, value)}
+            {"name": name, "value": value, **measures(price if supported else None, value)}
             for name, value in (("Bear", positive(point.get("bear"))),
                                 ("Base", base), ("Bull", positive(point.get("bull"))))
         ],
         "can_alert": actionable,
-        "ladder": [{"discount_bps": bps, "price": target(base, bps)} for bps in LEVELS] if comparison else [],
+        "ladder": [{"discount_bps": bps, "price": target(base, bps)} for bps in LEVELS] if actionable or (hypothetical and supported) else [],
     }
 
 

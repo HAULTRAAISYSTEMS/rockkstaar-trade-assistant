@@ -142,7 +142,7 @@ def test_zones_api_builds_in_background_then_serves_cache(monkeypatch):
         if not d["pending"]:
             break
         time.sleep(0.05)
-    assert d["zones"]["MRVL"]["zone"] == "accumulate" and sorted(calls) == ["MRVL", "NVDA"]
+    assert d["zones"]["MRVL"]["zone"] == "research" and sorted(calls) == ["MRVL", "NVDA"]
 
 
 def test_thesis_page_renders_ladder_timing_plan_and_whatif(monkeypatch):
@@ -156,7 +156,7 @@ def test_thesis_page_renders_ladder_timing_plan_and_whatif(monkeypatch):
           patch.object(legacy, "_thesis_live_price", return_value=None)):
         html = client.get("/thesis?ticker=MRVL").get_data(as_text=True)
         cash = client.get("/thesis?ticker=MRVL&basis=fcf").get_data(as_text=True)
-    for s in ("Too pricey — wait", "What price do I buy at?", "Strong buy", 'id="bt-slot"', "js/buy_targets.js",
+    for s in ("Historical price and multiple research", "Historical valuation assumptions", 'id="bt-slot"', "js/buy_targets.js",
               "Historical support and valuation methods",
               "What today's price assumes", "Vs. its own past", "Is the chart turning up?",
               "Move the assumptions", 'id="vz-model"', "js/thesis.js"):
@@ -282,7 +282,8 @@ def test_page_uses_the_terminal_price_and_shared_live_feed(monkeypatch):
     tjs = open("static/js/thesis.js", encoding="utf-8").read()
     assert "TSLive.on('live', onLive)" in tjs and "TSLive.setLiveTicker" in tjs and "setInterval" not in tjs
     tpl = open("templates/terminal.html", encoding="utf-8").read()
-    assert "The value-zone chip follows the same tick as the price header." in tpl
+    assert "if(z.actionable!==true)" in tpl and "el.textContent='Valuation research'" in tpl
+    assert "q.price<=z.load_top" not in tpl
 
 
 def test_cached_zones_are_reread_at_the_live_price(monkeypatch):
@@ -296,7 +297,7 @@ def test_cached_zones_are_reread_at_the_live_price(monkeypatch):
     monkeypatch.setattr(legacy, "_MKT_AVAILABLE", True)
     monkeypatch.setattr(legacy._mkt, "live_quotes", lambda syms: {"MRVL": {"price": 70.0}})
     d = client.get("/api/thesis/zones?ticker=MRVL").get_json()["zones"]["MRVL"]
-    assert d["zone"] == "accumulate" and d["price"] == 70.0 and d["signal"] is None and not d["actionable"]
+    assert d["zone"] == "research" and d["price"] == 70.0 and d["signal"] is None and not d["actionable"]
     r = th.restate_zone(dict(z, trend={"confirmed": False}), 50.0)
     assert r["zone"] == "load" and r["signal"]["key"] == "load-wait"
 
@@ -451,7 +452,8 @@ def test_price_map_shows_real_prices_ath_and_entries():
     assert all(l["price"] < up[-1] for l in entries) and m2["plan"][0].startswith("Pullback entry:")
     assert th.price_map(None, bars) == {"available": False}
     tpl = open("templates/thesis.html", encoding="utf-8").read()
-    assert "Where to buy · real prices" in tpl and "Your entry plan" in tpl and "data-level-pct" in tpl
+    assert "Historical price levels" in tpl and "Trading range" in tpl and "data-level-pct" in tpl
+    assert "Your entry plan" not in tpl
 
 
 def test_fcf_surge_from_deposits_is_not_used_as_earning_power():

@@ -238,6 +238,11 @@ def build(*, price, fair, fair_source="", bear=None, methods=None, confidence=No
         r["current"] = r["key"] == zone
     checks = qualifications(price=price, fair=fair, bear=bear, methods=methods, confidence=conf, mcff=mcff,
                             data_issues=data_issues, thesis=thesis, position=position, s=s)
+    withheld_comparison = intrinsic and level == "low"
+    if withheld_comparison:
+        for check in checks:
+            if check["key"] in ("independent", "bear"):
+                check.update(ok=None, detail="Price comparison withheld because valuation confidence is Low.")
     met = sum(1 for c in checks if c["ok"] is True)
     qualified = met == len(checks)
     research_only = level == "low"
@@ -280,6 +285,9 @@ def build(*, price, fair, fair_source="", bear=None, methods=None, confidence=No
             row["text"] = row["pct_of_fair"]
     f = facts or {}
     scen = scenarios(price, bear, fair, bull)
+    if withheld_comparison:
+        for scenario in scen:
+            scenario.update(move=None, move_fmt=None)
     entry = fair * s["fair_low"]
     gates = (mcff or {}).get("gates") or {}
     mcff_pass = sum(1 for g in ("moat", "ceo", "financials", "future") if (gates.get(g) or {}).get("passed") is True)
@@ -298,7 +306,7 @@ def build(*, price, fair, fair_source="", bear=None, methods=None, confidence=No
                           "A research level, not a buy signal on its own — the business must qualify too."),
     }
     for x in scen:
-        inspect[x["key"]] = _inspect(f"{x['label']} case", ("Discounted scenario cash flows" if intrinsic else x["what"]), [x["value_fmt"], f"{x['move_fmt']} from {_money(price)}"],
+        inspect[x["key"]] = _inspect(f"{x['label']} case", ("Discounted scenario cash flows" if intrinsic else x["what"]), [x["value_fmt"], f"{x['move_fmt']} from {_money(price)}" if x["move_fmt"] else None],
                                      fair_source or "", "Scenario values depend on the growth and multiple assumed.")
     return {"available": True, "price": price, "price_fmt": _money(price), "fair": fair, "fair_fmt": _money(fair),
             "scenarios": scen, "entry": entry, "entry_fmt": _money(entry), "entry_move_fmt": f"{entry / price - 1:+.0%}",
@@ -307,8 +315,10 @@ def build(*, price, fair, fair_source="", bear=None, methods=None, confidence=No
             "fair_source": fair_source, "bear": bear, "bear_fmt": _money(bear),
             "zone": zone, "zone_label": label, "rows": rows, "status": status, "tone": tone, "text": text,
             "research_only": research_only, "actionable": intrinsic and not research_only,
-            "entry_target": entry if intrinsic and not research_only else None, "intrinsic": intrinsic, "margin_of_safety": 1 - price / fair,
-            "mos_fmt": f"{1 - price / fair:+.0%}".replace("+", ""), "upside_fmt": f"{fair / price - 1:+.0%}",
+            "entry_target": entry if intrinsic and not research_only else None, "intrinsic": intrinsic,
+            "margin_of_safety": None if withheld_comparison else 1 - price / fair,
+            "mos_fmt": None if withheld_comparison else f"{1 - price / fair:+.0%}".replace("+", ""),
+            "upside_fmt": None if withheld_comparison else f"{fair / price - 1:+.0%}",
             "confidence": {"level": level, "label": CONFIDENCE_LABEL[level], "reasons": conf.get("reasons") or []},
             "checks": checks, "met": met, "qualified": qualified and zone == "load" and not research_only,
             "settings": s, "notes": notes}

@@ -37,10 +37,17 @@ def _range_top(ranges, label):
 
 
 def from_intrinsic(t: str, m: dict) -> dict | None:
-    if not m or not m.get("class"):
+    if not m:
+        return None
+    classification = m.get("class")
+    research_only = (m.get("confidence") or {}).get("level") in ("low", "insufficient")
+    if research_only:
+        classification = "Valuation research only"
+    if not classification:
         return None
     ranges = m.get("ranges") or []
-    return {"ticker": t, "class": m["class"], "badge": BADGE.get(m["class"]), "value": m.get("value"),
+    return {"ticker": t, "class": classification, "badge": "research" if research_only else BADGE.get(classification),
+            "value": m.get("value"),
             "price": m.get("price"), "margin_of_safety": m.get("margin_of_safety"),
             "accum_top": _range_top(ranges, "Accumulation zone"), "load_top": _range_top(ranges, "Strong accumulation zone"),
             "as_of": m.get("as_of"), "price_as_of": m.get("price_as_of"), "source": SOURCE_INTRINSIC,
@@ -54,7 +61,11 @@ def from_engine(t: str, zone: dict | None) -> dict | None:
     if not cls:
         return None
     fair, price = cur.get("fair"), cur.get("price")
-    return {"ticker": t, "class": cls, "badge": BADGE.get(cls), "value": fair, "price": price,
+    if cur.get("zone") in ("deep", "attractive"):
+        cls, badge = "Relative valuation research", "research"
+    else:
+        badge = BADGE.get(cls)
+    return {"ticker": t, "class": cls, "badge": badge, "value": fair, "price": price,
             "margin_of_safety": (1 - price / fair) if fair and price else None,
             "accum_top": None, "load_top": None, "as_of": cur.get("date"), "price_as_of": cur.get("date"),
             "source": SOURCE_ENGINE, "actionable": False}
@@ -100,6 +111,9 @@ def as_badge_zone(a: dict, previous: dict | None = None) -> dict:
 
 def research_zone(zone):
     """Present legacy calculations as comparisons without emitting buy signals."""
+    if zone.get("zone") in ("load", "accumulate"):
+        zone = {**zone, "zone": "research", "zone_label": "Relative valuation research",
+                "accum_top": None, "load_top": None}
     return {**zone, "source": SOURCE_ZONE, "actionable": False, "signal": None}
 
 
