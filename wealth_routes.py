@@ -1874,8 +1874,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
     intel_routes.install(bp, uid=uid, mcff_for=mcff_for, ledgers_for=ledgers_for)
     import intrinsic_routes
     intrinsic_routes.install(bp, uid=uid, fundamentals_lookup=fundamentals_lookup, price_lookup=price_lookup,
-                             bars_lookup=outlook_bars, mcff_for=mcff_for, intel_routes=intel_routes,
-                             zone_lookup=zone_lookup)
+                             bars_lookup=outlook_bars, mcff_for=mcff_for, intel_routes=intel_routes)
 
     def _tk(ticker):
         t = (ticker or "").upper().strip()
@@ -2202,12 +2201,6 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         out["dollar_value"] = point.get("dollar_value") or describe({
             "price": m.get("price"), "price_as_of": m.get("price_as_of"),
         })
-        if out["dollar_value"].get("value") is None and getattr(bp, "intrinsic_ladder_estimate", None):
-            import intrinsic_routes as _ir
-            import intrinsic_research as _res
-            quote = _res.market(_ir._quotes([ticker], price_lookup).get(ticker), _ir._today())
-            out["dollar_value"] = (bp.intrinsic_ladder_estimate(ticker, quote, point.get("quality"))
-                                   or out["dollar_value"])
         out["reconciliation"] = [
             {"label": method.get("label"), "value": intrinsic_value.number(method.get("fair")),
              "note": method.get("note") or "", "source": method.get("source") or "",
@@ -2290,16 +2283,6 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             weights.update({h["ticker"]: h.get("weight_pct") for h in position["holdings"]})
         quotes = price_lookup(tickers) if tickers else {}
         points = intrinsic_research.portfolio_view(tickers, user_id, quotes=quotes)
-        estimate = getattr(bp, "intrinsic_ladder_estimate", None)
-        import intrinsic_routes as _ir
-        norm = _ir._quotes(tickers, lambda _ts: quotes) if tickers else {}
-        for t in tickers:
-            view = (points.get(t) or {}).get("dollar_value") or {}
-            if view.get("value") is None and estimate:
-                q = intrinsic_research.market(norm.get(t), _ir._today())
-                est = estimate(t, q, (points.get(t) or {}).get("quality"))
-                if est:
-                    points.setdefault(t, {})["dollar_value"] = est
         return jsonify(ok=True, ranking=dollar_value.rank(
             points, weights, position_limit(wealth_store.list_portfolios(user_id))),
             watch=dollar_value.watch(points))

@@ -2,16 +2,11 @@
    checklist and the scorecard. Rendered with the page, then re-rendered by
    /api/thesis/buy-price once forward estimates, peers and the market gate load. #}
 {% set tone_of = {'load':'load','accumulate':'accum','fair':'fair','pricey':'pricey'} %}
-<section class="th-section wa-card bp tone-{{ bp.tone }}" id="buy-price" aria-label="The buy price"
+<section class="th-section wa-card bp tone-fair" id="buy-price" aria-label="Relative valuation"
          data-bp-url="{{ url_for('api_thesis_buy_price', ticker=bp.ticker, basis=bp_basis or 'auto') }}"{% if bp.pending %} data-bp-pending{% endif %}>
   <div class="th-section__head">
     <div><span>Relative valuation · research only</span><h2>Historical and relative estimates</h2></div>
-    <em class="bp-met tone-{{ bp.tone }}">{{ bp.met }} of 4 timing checks</em>
-  </div>
-
-  <div class="bp-verdict">
-    <b>{{ bp.title }}</b>
-    <p>{{ bp.text }}</p>
+    <em class="bp-met tone-fair">Historical comparison</em>
   </div>
 
   {% set d = bp.dollar %}
@@ -38,21 +33,21 @@
     <div class="bp-col">
       <span class="vz-kicker">Historical chart support</span>
       <ol class="bp-steps">
-        {% for s in bp.steps %}
+        {% for s in bp.supports %}
         <li class="bp-step{% if s.support %} has-support{% endif %}">
-          <div class="bp-step__top"><b>Level {{ loop.index }}</b><strong>{{ s.range_fmt }}</strong><em>{{ s.pct_fmt }}</em></div>
-          <p>{% if s.support %}<i class="bp-dots" title="Strength {{ s.strength }}">{% for _ in range([s.strength, 5]|min) %}●{% endfor %}</i>{% endif %}{{ s.why }}</p>
+          <div class="bp-step__top"><b>Support {{ loop.index }}</b><strong>{{ s.range_fmt }}</strong></div>
+          <p>{% if s.strength %}<i class="bp-dots" title="Strength {{ s.strength }}">{% for _ in range([s.strength, 5]|min) %}●{% endfor %}</i>{% endif %}{{ s.why }}</p>
 
         </li>
         {% endfor %}
       </ol>
-      <p class="vz-note">Each tranche sits on the strongest support inside its value band (dots = how many kinds of evidence line up there: moving averages, swing lows, volume shelves, retracements, the 52-week low). Research comparison.</p>
+      <p class="vz-note">Historical support levels come from price and volume. Review intrinsic value and entry eligibility in Dollar Value.</p>
     </div>
 
     <div class="bp-col">
-      <span class="vz-kicker">Timing checks · chart and market (not load the boat)</span>
+      <span class="vz-kicker">Chart and market checks</span>
       <ul class="bp-checks">
-        {% for c in bp.checks %}
+        {% for c in bp.checks if c.key != "value" %}
         <li class="{{ 'is-ok' if c.ok else ('is-wait' if c.pending else 'is-no') }}">
           <i aria-hidden="true">{{ '✓' if c.ok else ('…' if c.pending else '✕') }}</i>
           <div><b>{{ c.label }}</b><small{% if c.pending %} data-bp-loading{% endif %}>{{ c.detail }}</small></div>
@@ -64,20 +59,16 @@
 
   <div class="bp-methods">
     <div class="bp-methods__head">
-      <span class="vz-kicker">Four ways to value it</span>
-      {% if bp.consensus %}<small>Middle of the {{ bp.voters }} counted method{{ 's' if bp.voters != 1 }}: <b>{{ bp.consensus_fmt }}</b>{% if bp.range_fmt %} · range {{ bp.range_fmt }}{% if bp.spread > 1 %} — the methods disagree a lot; lean on the ones with a good scorecard{% endif %}{% endif %}</small>{% endif %}
+      <span class="vz-kicker">Method estimates</span>
+
     </div>
     <table class="bp-table">
-      <thead><tr><th>Method</th><th>Fair value</th><th>Load under</th><th>Today</th></tr></thead>
+      <thead><tr><th>Method</th><th>Comparison estimate</th></tr></thead>
       <tbody>
       {% for m in bp.methods %}
         <tr class="{{ 'is-off' if not m.usable }}">
           <td><b>{{ m.label }}</b><small{% if m.pending %} data-bp-loading{% endif %}>{{ m.note }}</small></td>
-          <td data-label="Fair">{{ m.fair_fmt }}</td>
-          <td data-label="Load under">{{ m.load_fmt }}</td>
-          <td data-label="Today">{% if m.pending %}<em class="bp-tag">Loading</em>{% elif not m.usable %}<em class="bp-tag">{{ 'Not counted' if m.fair else 'n/a' }}</em>
-              {% elif bp.price <= m.load %}<em class="vz-chip tone-load">Load</em>{% elif bp.price <= m.fair %}<em class="vz-chip tone-accum">Cheap</em>
-              {% else %}<em class="vz-chip tone-pricey">{{ '%+.0f'|format((bp.price / m.fair - 1) * 100) }}% over</em>{% endif %}</td>
+          <td data-label="Comparison estimate">{{ m.fair_fmt }}</td>
         </tr>
       {% endfor %}
       </tbody>

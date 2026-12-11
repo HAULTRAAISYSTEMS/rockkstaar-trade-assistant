@@ -65,20 +65,6 @@
   <details class="th-section wa-card">
     <summary>Historical price and multiple research</summary>
     <p>These calculations describe historical pricing relationships. See Intrinsic valuation &amp; entry for the current investment thresholds.</p>
-  {% set z = v.zones %}{% set sig = v.signal %}
-  <section class="vz-verdict tone-{{ sig.tone }}" aria-label="Value signal">
-    <div class="vz-verdict__main">
-      <span class="vz-kicker">The verdict</span>
-      <h2>{{ sig.title }}</h2>
-      <p>{{ sig.text }}</p>
-    </div>
-    <div class="vz-verdict__stats">
-      <div><span>Today</span><strong data-live-price>{{ thesis.price_fmt }}</strong>{% set split = sig.key == 'split' %}<em class="vz-chip tone-{{ 'fair' if split else z.meta.tone }}" id="vz-zone-chip"{% if split %} data-split="1"{% endif %}>{{ z.meta.label }}{% if split %} · uncertain{% endif %}</em></div>
-      <div><span>Buy zone starts</span><strong>{{ '$%.2f'|format(z.accum_top) }}</strong><em id="vz-to-buy"{% if split %} data-split="1"{% endif %}>{% if z.to_buy_zone %}{{ z.to_buy_zone.pct_fmt }} from here{% elif split %}In it — if the middle is right{% else %}You're in it{% endif %}</em></div>
-      <div><span>Strong buy</span><strong>{{ '$%.2f'|format(z.load_top) }}</strong><em>{% if split %}& below — uncertain{% else %}& below · load the boat needs all 7 checks{% endif %}</em></div>
-    </div>
-  </section>
-
   </details>
   <details class="th-section wa-card">
     <summary>Historical support and valuation methods</summary>
@@ -86,19 +72,17 @@
   {% if bp and bp.available %}{% include "_buy_price.html" %}{% endif %}
 
   {% set pm = v.map %}
-  {% if pm.available %}
+  {% set historical_levels = pm.levels|rejectattr("entry")|list if pm.available else [] %}
+  {% if historical_levels %}
   <section class="th-section vz-entry wa-card">
-    <div class="th-section__head"><div><span>Where to buy · real prices</span><h2>{{ pm.headline }}</h2></div></div>
-    {# Price map: every real level on one line, today glowing, the buy zones shaded
-       where they fall on it (or pointed to when they sit far below). #}
-    {% set pts = pm.levels|map(attribute='price')|list + [pm.price] %}
+    <div class="th-section__head"><div><span>Chart reference</span><h2>Historical price levels</h2></div></div>
+
+    {% set pts = historical_levels|map(attribute='price')|list + [pm.price] %}
     {% set lo0 = pts|min %}{% set hi0 = pts|max %}{% set pad = (hi0 - lo0) * 0.04 if hi0 > lo0 else hi0 * 0.05 %}
     {% set lo = lo0 - pad %}{% set hi = hi0 + pad %}{% set span = (hi - lo) if hi > lo else 1 %}
     <div class="vz-map" aria-label="Price map">
       <div class="vz-map__track">
-        {% if z.accum_top > lo %}<span class="vz-map__zone is-accum" style="left:0;width:{{ (([z.accum_top, hi]|min - lo) / span * 100)|round(2) }}%" title="Buy zone: up to {{ '$%.2f'|format(z.accum_top) }}"></span>{% endif %}
-        {% if z.load_top > lo %}<span class="vz-map__zone is-load" style="left:0;width:{{ (([z.load_top, hi]|min - lo) / span * 100)|round(2) }}%" title="Strong buy: up to {{ '$%.2f'|format(z.load_top) }}"></span>{% endif %}
-        {% for l in pm.levels %}
+        {% for l in historical_levels %}
         <span class="vz-map__tick is-{{ l.key }}{% if l.entry %} is-entry{% endif %}" style="left:{{ ((l.price - lo) / span * 100)|round(2) }}%">
           <i></i><b class="vz-map__lbl">{% if l.entry %}E{{ l.entry }} · {% endif %}{{ l.label|replace('Recent ', '')|replace('All-time high', 'ATH') }} <em>{{ l.price_fmt }}</em></b>
         </span>
@@ -131,16 +115,11 @@
         window.addEventListener('resize', () => { clearTimeout(window.__vzLay); window.__vzLay = setTimeout(lay, 120); });
       })();
       </script>
-      <div class="vz-map__legend">
-        {% if z.accum_top <= lo %}<span class="vz-map__off">↓ Buy zone starts at <b>{{ '$%.2f'|format(z.accum_top) }}</b>{% if z.to_buy_zone %} — {{ z.to_buy_zone.pct_fmt }} from here{% endif %}, below this chart</span>
-        {% else %}<span><i class="sw is-accum"></i>Buy zone ≤ {{ '$%.2f'|format(z.accum_top) }}</span><span><i class="sw is-load"></i>Load ≤ {{ '$%.2f'|format(z.load_top) }}</span>{% endif %}
-        <span><i class="sw is-entry"></i>Entry level</span>
-      </div>
     </div>
     <div class="vz-entry__grid">
       <ol class="vz-pmap" aria-label="Actual price levels">
         {% set ns = namespace(today_done=false) %}
-        {% for l in pm.levels %}
+        {% for l in historical_levels %}
           {% if not ns.today_done and l.price < pm.price %}
           <li class="vz-pmap__row is-today"><b>● Today</b><strong data-live-price>{{ pm.price_fmt }}</strong><em></em></li>
           {% set ns.today_done = true %}
@@ -148,20 +127,19 @@
           <li class="vz-pmap__row is-{{ l.key }}{% if l.entry %} is-entry{% endif %}{% if l.trigger %} is-trigger{% endif %}" data-level="{{ '%.4f'|format(l.price) }}">
             <b>{% if l.entry %}<i class="vz-pmap__n">Entry {{ l.entry }}</i>{% elif l.trigger %}<i class="vz-pmap__n is-trig">Breakout</i>{% endif %}{{ l.label }}{% if l.note %}<small>{{ l.note }}</small>{% endif %}</b>
             <strong>{{ l.price_fmt }}</strong>
-            <em><span data-level-pct>{{ l.pct_fmt }}</span>{% if l.zone %}<span class="vz-chip tone-{{ {'accumulate':'accum'}.get(l.zone, l.zone) }}">{{ {'load':'Load','accumulate':'Accum','fair':'Fair','pricey':'Pricey'}[l.zone] }}</span>{% endif %}</em>
+            <em><span data-level-pct>{{ l.pct_fmt }}</span></em>
           </li>
         {% endfor %}
         {% if not ns.today_done %}<li class="vz-pmap__row is-today"><b>● Today</b><strong data-live-price>{{ pm.price_fmt }}</strong><em></em></li>{% endif %}
       </ol>
       <article class="vz-card vz-entry__plan">
-        <span class="vz-kicker">Your entry plan</span>
-        <ul>{% for line in pm.plan %}<li>{{ line }}</li>{% endfor %}</ul>
+        <span class="vz-kicker">Trading range</span>
         <div class="vz-entry__stats">
           <div><span>All-time high</span><strong>{{ pm.ath_fmt }}</strong><em>{{ pm.ath_when }}</em></div>
           <div><span>From the high</span><strong>{{ pm.off_ath_fmt }}</strong><em>today vs ATH</em></div>
           <div><span>52-week range</span><strong>{{ pm.lo52_fmt }}–{{ pm.hi52_fmt }}</strong><em>actual trades</em></div>
         </div>
-        <p class="vz-note">Entries are real chart levels (moving averages, the recent swing low). The chip shows which value zone each price falls in — the best entries are a chart level <b>inside a buy zone</b>. Set a stop under the next level down.</p>
+
       </article>
     </div>
   </section>
@@ -178,7 +156,7 @@
   <div class="vz-moved" id="vz-moved" hidden><span></span><a href="">Refresh</a></div>
 
   <section class="th-section wa-card">
-    <div class="th-section__head"><div><span>01 · What the price assumes</span><h2>What price do I buy at?</h2></div>
+    <div class="th-section__head"><div><span>01 · What the price assumes</span><h2>Historical valuation assumptions</h2></div>
       <div class="vz-basis" role="group" aria-label="Value it on">
         <small>Value it on</small>
         {% for key, label in (('earnings', 'Reported profit'), ('fcf', 'Cash earned')) %}{% if key in t.basis_options %}
@@ -396,7 +374,7 @@
       {% for s in t.scenarios %}
       <article class="th-scenario is-{{ s.key }}">
         <div><b>{{ s.label }}</b><strong data-wi-target="{{ s.key }}">{{ s.target_fmt }}</strong></div>
-        <p><span data-wi-upside="{{ s.key }}" class="tone-{{ 'pos' if s.upside is not none and s.upside >= 0 else 'neg' }}">{{ s.upside_pct }}</span> · growth <span data-wi-growth="{{ s.key }}">{{ s.growth_pct }}</span> · <span data-wi-mult="{{ s.key }}">{{ s.multiple }}</span></p>
+        <p><span data-wi-upside="{{ s.key }}">{{ s.upside_pct }}</span> · growth <span data-wi-growth="{{ s.key }}">{{ s.growth_pct }}</span> · <span data-wi-mult="{{ s.key }}">{{ s.multiple }}</span></p>
       </article>
       {% endfor %}
     </div>

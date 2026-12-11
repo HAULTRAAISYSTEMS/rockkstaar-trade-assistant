@@ -324,4 +324,5 @@ def test_low_confidence_turns_buys_into_research_levels():
     app.add_url_rule("/api/thesis/buy-price/<ticker>", "api_thesis_buy_price", lambda ticker: "")
     with app.test_request_context():
         html = render_template("_buy_price.html", bp=out, bp_basis="auto")
-    assert "Level 1" in html and "Starter" not in html and "not buy signals" in html
+    assert "Historical and relative estimates" in html and "Comparison estimate" in html
+    assert "Load under" not in html and "tone-load" not in html and "Starter" not in html

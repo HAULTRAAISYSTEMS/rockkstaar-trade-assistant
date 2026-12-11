@@ -12,7 +12,7 @@
   const signed = value => available(value) ? (value > 0 ? '+' : '') + money(value) : '—';
   const cases = ['bear', 'base', 'bull'];
   const zoneFields = {strong: 'Strong discount', accumulate: 'Accumulation discount', fair: 'Fair premium', premium: 'Significant premium'};
-  const scenarioFields = {growth: 'Starting growth', margin: 'Terminal FCFF margin', discount: 'Discount rate', terminal: 'Terminal growth'};
+  const scenarioFields = {growth: 'Starting growth', margin: 'Terminal FCFF margin', discount: 'Discount rate', terminal: 'Terminal growth', reinvestment_rate: 'Investment per $1 of added revenue', terminal_roic: 'Terminal return on invested capital', operating_tax_rate: 'Operating tax rate'};
   const labels = {initial_margin: 'Starting FCFF margin', cfo: 'Operating cash flow', fcf: 'Free cash flow',
     fcf_margin: 'FCF margin', operating_margin: 'Operating margin', gross_margin: 'Gross margin', eps: 'GAAP diluted EPS'};
   const labelOf = key => labels[key] || key.replaceAll('_', ' ').replace(/^./, c => c.toUpperCase());
@@ -84,7 +84,7 @@
       ['Value per share', [['Add cash', amount(data.cash)], ['Add short-term investments', amount(data.bridge_investments)],
         ['Less debt', amount(data.debt)], ['Less finance leases', amount(data.finance_lease_debt)],
         ['Less reported minority claims', amount(data.minority_claims)],
-        ['Equity value', amount(base.equity_value)], ['Current shares outstanding', amount(data.shares)],
+        ['Equity value', amount(base.equity_value)], ['Share denominator used', amount(data.shares)],
         ['Base estimate per share', money(base.value)]]],
     ];
     steps.forEach(([title, values]) => {
@@ -101,6 +101,12 @@
       ' · Shares ' + (data.share_source || 'source unavailable') + (data.share_as_of ? ' · ' + data.share_as_of : ''));
     addFilingLink(foot, data.filing_url, 'SEC filing ↗');
     bridge.append(foot);
+    if (base.assumptions.terminal_roic != null) {
+      bridge.append(elem('p', 'FCFF = operating income after tax − reinvestment. GAAP operating income includes expensed stock compensation. ' +
+        'Early years blend filed cash-flow investment intensity where available. The forecast transitions from investment per dollar of new sales to terminal reinvestment equal to after-tax operating income × terminal growth ÷ terminal return on capital. ' +
+        'Enterprise value = discounted forecast FCFF + discounted terminal FCFF ÷ (discount rate − terminal growth). ' +
+        'Equity value per share uses the larger of the current and comparable diluted share count.'));
+    }
   }
 
   function addFilingLink(parent, url, label) {
@@ -115,9 +121,13 @@
     host.replaceChildren();
     if (data.method !== 'fcff') return;
     const years = data.cycle?.years;
-    host.append(elem('p', years?.length
+    if (data.operating_margin != null) {
+      host.append(elem('p', 'Starting revenue growth decelerates toward terminal growth over the forecast. Operating margins transition from filed trailing results to the scenario’s long-run margin. Reinvestment funds growth, including net capital spending and working capital.'));
+    } else {
+      host.append(elem('p', years?.length
       ? 'Bear, base and bull start from the lower quartile, median and upper quartile of annual revenue growth and free cash flow margins. The model adjusts cash margins for after-tax interest.'
       : 'The aggregate forecast uses the available fiscal growth and margin inputs. Cycle assumptions require four consecutive SEC fiscal years.'));
+    }
     if (years?.length) host.append(elem('small', 'SEC fiscal years ' + years.at(-1).date + ' through ' + years[0].date));
     const mix = data.sales_mix;
     if (!mix) return;
@@ -192,6 +202,7 @@
       const card = elem('article');
       card.append(elem('small', labelOf(name)), elem('strong', money(s.value)),
         elem('small', s.assumptions.years + ' years · ' + percent(s.assumptions.discount) + ' discount'));
+      if (s.reason) card.append(elem('small', s.reason));
       if (!researchOnly && s.market_comparison.upside != null) {
         card.append(elem('small', percent(s.market_comparison.upside) + ' implied move'));
       }
@@ -201,10 +212,16 @@
       }
       grid.append(card);
     });
+    table(get('relative'), ['Comparison only', 'Multiple', 'Formula and source'],
+      (state.relative_checks || []).map(row => [row.label, row.multiple == null ? 'Withheld' : Number(row.multiple).toFixed(1) + '×',
+        row.formula + ' · ' + row.source + (row.as_of ? ' · ' + row.as_of : '') + (row.multiple == null ? ' · ' + row.reason : '')]));
     write('reverse', percent(model.reverse_growth));
     const growthBasis = model.method === 'ddm' ? 'distribution' : 'revenue';
     write('reverse-note', model.reverse_growth == null
-      ? 'No implied growth estimate within the modeled bounds and available evidence.'
+      ? (model.reverse_bound
+        ? 'The quote exceeds ' + money(model.reverse_bound.modeled_value) + ', the value at the ' +
+          percent(model.reverse_bound.starting_growth) + ' starting growth limit under these assumptions.'
+        : 'No unique implied growth estimate within the modeled bounds and available evidence.')
       : 'Starting ' + growthBasis + ' growth implied by the market price, holding the other assumptions constant.' +
         (available(model.reverse_revenue_cagr) ? ' That averages ' + percent(model.reverse_revenue_cagr) +
           ' annually over ' + base.assumptions.years + ' years.' : '') +
@@ -236,23 +253,43 @@
       ['Trailing net income', amount(d.earnings)], ['Estimated trailing diluted EPS', money(d.ttm_eps)],
       ['Operating cash flow', amount(d.cfo)], ['Capital expenditures', amount(d.capex)], ['Free cash flow', amount(d.fcf)],
       ['FCF YoY / margin', percent(d.fcf_growth) + ' / ' + percent(d.fcf_margin)], ['Cash / debt', amount(d.cash) + ' / ' + amount(d.debt)],
-      ['Current shares outstanding', amount(d.shares)], ['Share-count source', (d.share_source || '—') +
+      ['Reported common shares', amount(d.reported_current_shares)], ['Reported diluted shares', amount(d.reported_diluted_shares)],
+      ['Share denominator used', amount(d.shares)], ['Trailing operating income', amount(d.operating_income)],
+      ['Trailing / normalized operating margin', percent(d.operating_margin) + ' / ' + percent(d.normalized_operating_margin)],
+      ['Separate capitalized software spending', amount(d.software_capex)], ['Share-count source', (d.share_source || '—') +
         (d.share_as_of ? ' · as of ' + d.share_as_of : d.share_fetched_at ? ' · fetched ' + d.share_fetched_at.slice(0, 10) : '')], ['Annual dilution', percent(d.dilution)],
       ['Starting FCFF margin', percent(d.initial_margin)], ['Interest', amount(d.interest) + ' · ' + (d.interest_source || '—')],
       ['Tax rate', percent(d.tax_rate) + ' · ' + c.tax_source], ['Cost of debt', percent(c.cost_of_debt) + ' · ' + c.debt_rate_source],
       ['Beta', c.beta + ' · ' + c.beta_source], ['Enterprise value', amount(base.enterprise_value)], ['Equity value', amount(base.equity_value)],
       ['Terminal value contribution', percent(base.terminal_share)]].forEach(([k, v]) => definition(financials, k, v));
+    if (d.debt_disclosure) {
+      const evidence = elem('p', d.debt_disclosure.text + ' ');
+      addFilingLink(evidence, d.debt_disclosure.url, 'Debt disclosure ↗');
+      get('sources').append(evidence);
+    }
+    const periods = get('periods');
+    periods.replaceChildren();
+    for (const row of d.financial_periods || []) {
+      const paragraph = elem('p', (row.period_end || 'Period unavailable') + ' · filed ' + (row.filed || '—') + ' ');
+      addFilingLink(paragraph, row.url, 'SEC filing ↗');
+      const facts = Object.entries(row.fact_sources || {}).map(([key, fact]) =>
+        labelOf(key) + ' · ' + fact.tag + (fact.derived ? ' (derived from filed periods)' : ''));
+      if (row.operating_income_basis) facts.unshift(row.operating_income_basis);
+      if (facts.length) paragraph.append(elem('small', facts.join(' · ')));
+      periods.append(paragraph);
+    }
     table(get('annual'), ['Fiscal year', 'Revenue', 'Revenue growth', 'Operating cash flow', 'CapEx', 'FCF', 'FCF growth', 'Margin', 'Diluted shares'],
       d.historical.map(r => [r.period_end || '—', amount(r.revenue), percent(r.revenue_growth), amount(r.cfo), amount(r.capex),
         amount(r.fcf), percent(r.fcf_growth), percent(r.fcf_margin), amount(r.shares)]));
     const flowLabel = {fcff: 'Base FCFF', ddm: 'Base dividends', residual_income: 'Base residual income'}[model.method] || 'Base cash flow';
     const splitSales = available(base.forecast[0]?.product_revenue);
     const salesColumns = splitSales ? ['Base products', 'Base services'] : model.method === 'fcff' ? ['Base revenue'] : [];
-    table(get('forecast'), ['Year', ...salesColumns, 'Bear discounted', flowLabel, 'Base discounted', 'Bull discounted'],
+    const operatingColumns = base.assumptions.terminal_roic == null ? [] : ['Operating margin', 'After-tax operating income', 'Reinvestment'];
+    table(get('forecast'), ['Year', ...salesColumns, ...operatingColumns, 'Bear discounted', flowLabel, 'Base discounted', 'Bull discounted'],
       base.forecast.map((r, i) => [r.year, ...(splitSales ? [amount(r.product_revenue), amount(r.service_revenue)] :
-        salesColumns.length ? [amount(r.revenue)] : []), amount(model.scenarios.bear.forecast[i]?.present_value), amount(r.cash_flow),
+        salesColumns.length ? [amount(r.revenue)] : []), ...(operatingColumns.length ? [percent(r.margin), amount(r.nopat), amount(r.reinvestment)] : []), amount(model.scenarios.bear.forecast[i]?.present_value), amount(r.cash_flow),
         amount(r.present_value), amount(model.scenarios.bull.forecast[i]?.present_value)]).concat(
-        base.forecast.length ? [['Terminal PV', ...salesColumns.map(() => '—'), amount(model.scenarios.bear.terminal_pv), '—',
+        base.forecast.length ? [['Terminal PV', ...salesColumns.map(() => '—'), ...operatingColumns.map(() => '—'), amount(model.scenarios.bear.terminal_pv), '—',
           amount(base.terminal_pv), amount(model.scenarios.bull.terminal_pv)]] : []));
     write('notes', [...d.missing.map(item => 'Missing: ' + item + '.'), ...model.notes, ...(confidence.reasons || [])].join(' '));
   }
@@ -288,7 +325,7 @@
       row.dataset.case = name;
       row.append(elem('b', labelOf(name)));
       Object.entries(scenarioFields).forEach(([key, label]) => {
-        if (s[key] != null) row.append(control(label + ' (%)', key, s[key]));
+        if (s[key] != null) row.append(control((key === 'margin' && s.terminal_roic != null ? 'Terminal operating margin' : label) + ' (%)', key, s[key]));
       });
       row.append(control('Horizon', 'years', s.years, true));
       fieldsets[0].append(row);
@@ -529,7 +566,7 @@
       if (!status.hidden) {
         status.textContent = state.refreshing_financials
           ? 'Refreshing the financial inputs. The valuation will update when the filing data arrives.'
-          : 'Pending valuation inputs. ' + state.model.inputs.missing.join(' · ') + '.';
+          : (state.model.confidence?.reasons?.join(' · ') || 'The valuation estimate is unavailable.');
         if (state.refreshing_financials) waitForFinancials(generation);
       }
     } catch (error) {

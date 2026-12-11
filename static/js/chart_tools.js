@@ -1932,7 +1932,7 @@ function ctDrawExtras(ctx, dim) {
    the candles say when. */
 function ctDrawValueZones(ctx, dim) {
   var z = twChartState.zones, o = ctPrefs.overlays || CT_PREF_DEFAULTS.overlays;
-  if (!z || !z.available || ctPrefs.view.zones === false) return;
+  if (!z || !z.available || z.actionable !== true || ctPrefs.view.zones === false) return;
   if ((CT_STEP[twChartState.interval] || 0) < 86400) return;
   /* The value rail: a slim colour strip down the right edge of the chart
      (Pricey / Fair / Accumulate / Load) with a marker at the current price.

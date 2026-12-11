@@ -85,7 +85,7 @@ def test_api_answers_from_the_saved_badges(legacy, monkeypatch):
 def test_zone_preload_restates_at_the_stored_price(legacy):
     legacy._store["MRVL"] = (time.time(), Z)
     out = legacy._zone_preload(["MRVL", "NEWT"], {"MRVL": {"price": 50.0}})
-    assert set(out) == {"MRVL"} and out["MRVL"]["zone"] == "load"
+    assert set(out) == {"MRVL"} and out["MRVL"]["zone"] == "research" and out["MRVL"]["price"] == 50.0
     assert not out["MRVL"]["actionable"] and out["MRVL"]["signal"] is None
 
 

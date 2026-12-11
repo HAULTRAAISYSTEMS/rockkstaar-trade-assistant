@@ -117,6 +117,7 @@ def _brief_inputs(ticker, model, update):
                "fundamentals_period": data["period_end"], "assumptions": model["defaults"],
                "reverse_growth": model["reverse_growth"], "market_price": model["quote"]["price"] if model["quote"]["current"] else None,
                "base_value": results["base"]["value"], "bear": results["bear"]["value"], "bull": results["bull"]["value"],
+               "valuation_confidence": model["confidence"],
                "sensitivity": model["sensitivity"], "limitations": data["missing"] + model["notes"],
                "earnings_change": update["change"], "earnings_pending": update["financials_pending"]}
     brief = hub.brief_inputs(ticker, [], update["comparison"], [], None, [])
@@ -140,7 +141,7 @@ def _dollar_model(model, *, hypothetical=False, pending=False):
     }, hypothetical=hypothetical)
 
 
-def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for, intel_routes, zone_lookup=None):
+def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for, intel_routes):
     def market_bars(ticker):
         try:
             return bars_lookup(ticker)
@@ -156,7 +157,7 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
             q = hub._shape_q(snap) if snap else {}
         rels = hub.releases(conn, ticker)
         rows = q.get("quarters") or []
-        if bars is None and rows and rows[-1].get("cover_shares"):
+        if bars is None and rows and (rows[-1].get("cover_shares") or rows[-1].get("common_shares")):
             bars = market_bars(ticker)
         data = research.inputs(ticker, fund, q, rels[-1] if rels else None, today=_today(), bars=bars)
         data["risk_free"] = _risk_free()
@@ -178,34 +179,16 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
         SEC quarters load in the background (never inline), so this stays fast;
         when they arrive the 'quarters.updated' handler refreshes the model."""
         try:
-            if research.latest(conn, ticker) is None:
+            previous = research.latest(conn, ticker)
+            if not previous or previous.get("version") != iv.VERSION or (
+                (previous["inputs"].get("quarter_schema") or 0) < hub.QUARTERS_SCHEMA
+                and not previous["inputs"].get("filed_basis")
+            ):
                 compute(conn, ticker)
         except Exception as exc:
             logger.info("intrinsic first build %s: %s", ticker, exc)
 
-    def ladder_estimate(ticker, quote, quality=None):
-        """When the cash-flow model can't produce a value, the app's value ladder
-        (the company's own valuation history) gives a labelled research estimate."""
-        if zone_lookup is None or not quote.get("price"):
-            return None
-        try:
-            z = zone_lookup(ticker, quote["price"])
-        except Exception as exc:
-            logger.debug("dollar value ladder estimate %s: %s", ticker, exc)
-            return None
-        if not z or not dollar_value.positive(z.get("accum_top")):
-            return None
-        basis = z.get("basis") or "its own valuation history"
-        return dollar_value.describe({
-            "value": z["accum_top"], "bear": z.get("bear"), "bull": z.get("bull"),
-            "price": quote["price"], "price_as_of": quote.get("as_of"),
-            "quote_current": quote.get("current"), "current": quote.get("current"), "decision_current": False,
-            "confidence": {"level": "low", "reasons": []}, "quality": quality,
-            "estimate_source": f"the value ladder ({basis})",
-        })
-
     bp.intrinsic_ensure_model = ensure_model
-    bp.intrinsic_ladder_estimate = ladder_estimate
 
     def on_earnings(conn, event):
         if not event["payload"].get("result_id"):
@@ -238,8 +221,6 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
             view = point.get("dollar_value") or dollar_value.describe({
                 "price": quote["price"], "price_as_of": quote["as_of"], "quote_current": quote["current"],
             })
-            if request.method == "GET" and view.get("value") is None:
-                view = ladder_estimate(ticker, quote, point.get("quality")) or view
             if request.method == "GET":
                 return jsonify(ok=True, **view)
             body = request.get_json(silent=True)
@@ -294,7 +275,7 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
                 except (BadData, TypeError, AttributeError):
                     signed = {}
                 row = research.latest(conn, ticker)
-                if (not row or signed.get("id") != row["id"]
+                if (not row or row.get("version") != iv.VERSION or signed.get("id") != row["id"]
                         or signed.get("user") != user or signed.get("ticker") != ticker):
                     return jsonify(ok=False, error="Financial inputs changed. Refresh the workbench before editing."), 409
                 data = row["inputs"]
@@ -318,6 +299,9 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
                                                 baseline=model["defaults"], costs=model["capital_cost"],
                                                 release_pending=update["financials_pending"])}
             quote = model["quote"]
+            from opportunity_engine import get_fundamentals
+            forward = get_fundamentals(ticker).get("eps_forward_basis")
+            relative = research.relative_checks(ticker, model["inputs"], bars, quote, forward, _today())
             check = research.cash_flow_cross_check(ticker, model["inputs"], bars,
                                                    quote["price"] if quote["current"] else None, _today())
             # Use the actual current quote on the default screen. Edits pin the
@@ -329,7 +313,7 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
             brief = _brief_inputs(ticker, analyst_model, update)
             analyst = hub.brief(conn, ticker, brief, user_id=user, allow_ai=False, budget_left=0)
             revision = (_signer().dumps({"id": model["model_id"], "user": user, "ticker": ticker, "quote": model["quote"]})
-                        if points and points[-1]["id"] == model.get("model_id") and model["available"] else None)
+                        if points and points[-1]["id"] == model.get("model_id") and not model["inputs"]["missing"] else None)
             snapshots = [{k: p[k] for k in ("created_at", "period_end", "assumptions", "values", "margin_of_safety", "release")}
                          for p in points]
             from database import get_company_profile
@@ -343,7 +327,7 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
             saved = research.apply_quality(conn, user, research.cached(conn, [ticker], {ticker: quote}, today=_today()))
             model["dollar_value"] = (saved.get(ticker) or {}).get("dollar_value") or _dollar_model(model)
             return jsonify(ok=True, model=model, earnings=update, thesis=thesis, mcff=qualification(qual),
-                           business=business, cash_flow_cross_check=check,
+                           business=business, cash_flow_cross_check=check, relative_checks=relative,
                            history=snapshots, chart=_chart(bars, points, rels, model["inputs"]["shares"]),
                            refreshing_financials=bool(q.get("valuation_refresh_pending")),
                            revision=revision, analyst=analyst,

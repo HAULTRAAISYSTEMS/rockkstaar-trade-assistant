@@ -288,6 +288,8 @@ def _fetch_fundamentals_bg(ticker: str) -> None:
                 "price_to_book":     info.get("priceToBook"),
                 "price_to_sales":    info.get("priceToSalesTrailing12Months"),
                 "eps_forward":       info.get("forwardEps"),
+                "eps_forward_basis": {"eps": info.get("forwardEps"), "symbol": info.get("symbol"),
+                                      "currency": info.get("currency"), "as_of": datetime.now().date().isoformat()},
                 "eps_trailing":      info.get("trailingEps"),
                 # Prefer yfinance price if available, keep OHLCV price as fallback
                 "current_price":     info_price or entry.get("current_price"),

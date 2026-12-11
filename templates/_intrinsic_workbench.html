@@ -19,9 +19,10 @@
       <div data-iv="business"></div>
     </details>
     <details class="iv-card iv-compare" id="compare-methods" data-legacy-valuation>
-      <summary>Compare Methods</summary>
+      <summary>Relative valuation and model cross-checks</summary>
+      <div class="iv-scroll" data-iv="relative"></div>
       <section class="iv-benchmark" data-f="cash-flow-check" aria-label="Historical cash-flow cross-check"></section>
-      <p>Enterprise DCF values cash flows available to debt and equity holders, then adds cash and subtracts debt. Traditional DCF projects free cash flow per share. The Blended Estimate takes the median of its available methods.</p>
+      <p>These comparisons provide market context. Intrinsic value and entry prices come from the primary model.</p>
       <div class="iv-compare-rows" data-f="methods"></div>
       <p role="status" data-f="compare-status"></p>
       <button type="button" class="vx-btn" data-f="retry" hidden>Try again</button>
@@ -55,6 +56,7 @@
     <details class="iv-card">
       <summary>Reported financials and capital structure</summary>
       <p data-iv="sources"></p><dl class="iv-list" data-iv="financials"></dl>
+      <div class="iv-scroll" data-iv="periods"></div>
       <div class="iv-scroll" data-iv="annual"></div>
     </details>
     <details class="iv-card">
