@@ -544,7 +544,8 @@ def compare(res: dict, ev: dict | None) -> dict:
     revenue = _num(res.get("revenue"))
     revenue_basis = _revenue_basis(res.get("revenue_basis"))
     rev_pair = (not mismatch and "revenue" not in issues and revenue is not None and revenue >= 0
-                and rev_est is not None and rev_est > 0 and revenue_basis == (rev_est_basis or "total_revenue"))
+                and rev_est is not None and rev_est > 0 and revenue_basis in {"total_revenue", "net_sales"}
+                and revenue_basis == (rev_est_basis or "total_revenue"))
     # A provider-only row may compare the actual and estimate published together
     # for that quarter by the same provider. Never mix it with a calendar value.
     if res.get("source") in {"finnhub", "fmp"} and not res.get("verified"):
