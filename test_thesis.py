@@ -204,7 +204,7 @@ def test_thesis_route_renders_targets_and_flags():
         resp = client.get("/thesis?ticker=NVDA")
     assert resp.status_code == 200
     html = resp.get_data(as_text=True)
-    assert "What price do I buy at?" in html and "The verdict" in html
+    assert "Historical valuation assumptions" in html and "Historical price and multiple research" in html
     assert "Bear" in html and "Base" in html and "Bull" in html
     assert "Revenue growing 3+ years" in html
     assert "NVIDIA Corporation" in html
