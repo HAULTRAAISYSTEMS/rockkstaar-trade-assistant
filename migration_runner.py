@@ -26,6 +26,7 @@ MIGRATIONS = (
     "migrations.m0015_intrinsic_value",
     "migrations.m0016_login_failure_lookup",
     "migrations.m0017_earnings_estimate_basis",
+    "migrations.m0018_ipo_intelligence",
 )
 
 

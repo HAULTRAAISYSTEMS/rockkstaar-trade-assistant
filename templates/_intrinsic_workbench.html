@@ -13,6 +13,7 @@
       <p class="iv-zone-note" data-iv="zone-note" hidden></p>
     </div>
     {% with dollar_workbench=true %}{% include "_dollar_value_slot.html" %}{% endwith %}
+    {% with ipo_ticker=ticker %}{% include "_ipo_intelligence.html" %}{% endwith %}
     <details class="iv-card iv-business business-disclosure" data-iv="business-card" hidden>
       <summary>Company overview</summary>
       <a class="vx-btn" href="{{ url_for('fundamentals_page', ticker=ticker, tab='mcff') }}" data-iv="quality">M.C.F.F. evidence</a>

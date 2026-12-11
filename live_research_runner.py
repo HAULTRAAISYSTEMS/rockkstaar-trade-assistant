@@ -168,6 +168,11 @@ def main():
         print(json.dumps({"insider_feed": feed, "insider_alerts": len(fired)}, sort_keys=True, default=str))
     except Exception as exc:
         print(json.dumps({"insider_feed_error": type(exc).__name__}))
+    try:
+        import ipo_refresh
+        print(json.dumps({"ipo_intelligence": ipo_refresh.run()}, sort_keys=True))
+    except Exception as exc:
+        print(json.dumps({"ipo_intelligence_error": type(exc).__name__}))
     # Weekly Research Memory recall: due questions to each user's devices,
     # and to Telegram for the owner. Self-gated on day/hour; once per day.
     try:

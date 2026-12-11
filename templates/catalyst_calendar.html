@@ -50,6 +50,8 @@
     <p class="cal-coverage">Economic releases are listed through {{ econ_coverage.full_through }}{% if econ_coverage.horizon != econ_coverage.full_through %}, and Fed meetings through {{ econ_coverage.horizon }}{% endif %}. The agencies publish about a year ahead; the schedule needs topping up after that.</p>
     {% endif %}
   </section>
+  {% with ipo_full=true %}{% include "_ipo_intelligence.html" %}{% endwith %}
+
 
   <section class="cal-kpis" aria-label="Calendar summary">
     <div class="cal-kpi"><span>Earnings</span><strong>{{ earnings_count }}</strong></div>

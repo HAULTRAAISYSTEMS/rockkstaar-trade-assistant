@@ -30,6 +30,7 @@ KINDS = {
     "price":        {"label": "Price alerts", "icon": "🔔"},
     "value":        {"label": "Value zones", "icon": "⚓"},
     "insider":      {"label": "Insider",      "icon": "🟢"},
+    "ipo":         {"label": "IPO & unlocks", "icon": "◈"},
     "calendar":     {"label": "Earnings & Economy", "icon": "📅"},
     "analyst":     {"label": "Analyst actions", "icon": "📈"},
     "research":     {"label": "Thesis",       "icon": "📌"},

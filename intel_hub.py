@@ -951,6 +951,8 @@ def plain_brief(inp: dict) -> dict:
     if track:
         material.append(f"Delivered within or above its own guidance {len(track) - len(misses)} of {len(track)} times on record.")
     risks.extend(inp.get("red_flags") or [])
+    if inp.get("ipo_event"):
+        material.extend(inp.get("material") or [])
     if v := inp.get("valuation"):
         if v["base_value"] is not None:
             level = (v.get("valuation_confidence") or {}).get("level")
@@ -990,9 +992,13 @@ BRIEF_SYSTEM = ("You write executive briefs on a company's quarter and any suppl
 
 def ai_brief(inp: dict, client, model: str = BRIEF_MODEL) -> tuple[dict | None, float]:
     import mcff_research
-    valuation = bool(inp.get("valuation"))
+    valuation = bool(inp.get("valuation") or inp.get("ipo_event"))
     guidance = BRIEF_SYSTEM
     tool = BRIEF_TOOL
+    if inp.get("ipo_event"):
+        guidance += (" Explain this sourced IPO, lockup or offering in plain language. Discuss eligibility versus sales, "
+                     "possible effects on business fundamentals and what to monitor. Keep uncertainty explicit. "
+                     "Suggest research checks only. Do not add dates, numbers, price targets, or buy and sell calls.")
     if valuation:
         guidance += (" For valuation, write qualitative commentary only. The workbench renders the reported actuals, "
                      "consensus and computed estimates separately. Omit all numeric amounts and estimates from your prose.")
@@ -1022,7 +1028,7 @@ def brief(conn, ticker: str, inp: dict, *, user_id: int | None, allow_ai: bool, 
     if hit and (hit["data"].get("by") == "ai" or not allow_ai):
         return {**hit["data"], "cached": True, "created_at": hit["created_at"], "input_hash": h}
     if allow_ai and budget_left >= BRIEF_ESTIMATE and client_factory is not None:
-        rejected = (inp.get("valuation") and user_id is not None
+        rejected = ((inp.get("valuation") or inp.get("ipo_event")) and user_id is not None
                     and get_snapshot(conn, ticker, "brief_rejected", h, user_id=user_id))
         if rejected:
             return {**plain_brief(inp), "ai_note": "AI commentary did not meet the valuation evidence rules."}
@@ -1036,7 +1042,7 @@ def brief(conn, ticker: str, inp: dict, *, user_id: int | None, allow_ai: bool, 
                          confidence="medium", input_hash=h, charge_user=user_id, cost=spent, now=now)
             # The cost is charged to the user who asked; the brief is shared.
             return {**out, "cached": False, "input_hash": h, "cost": spent}
-        if spent and inp.get("valuation") and user_id is not None:
+        if spent and (inp.get("valuation") or inp.get("ipo_event")) and user_id is not None:
             put_snapshot(conn, ticker, "brief_rejected", h, {}, sources=[], as_of=None,
                          confidence="low", user_id=user_id, cost=spent, now=now)
     out = plain_brief(inp)

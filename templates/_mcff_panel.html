@@ -4,6 +4,7 @@
 {% include "_dollar_assets.html" %}
 <div id="tab-mcff" class="tab-pane wa fa-mcff" {% if request.args.get('tab') != 'mcff' %}style="display:none"{% endif %}>
   {% if ticker %}
+  {% with ipo_ticker=ticker %}{% include "_ipo_intelligence.html" %}{% endwith %}
   <div id="mc" aria-live="polite"><section class="wa-card"><p class="wa-note">Loading {{ ticker }}: the first look at a company reads its filings and can take a few seconds.</p></section></div>
   <details class="wa-card wa-fold fa-sec">
     <summary><h2>SEC filings <small>reported figures behind the Financials gate</small></h2></summary>
