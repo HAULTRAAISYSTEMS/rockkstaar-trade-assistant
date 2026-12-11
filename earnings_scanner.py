@@ -73,7 +73,10 @@ LOG_KEEP = 800
 SEC_GAP = 0.15                  # SEC asks for at most 10 requests a second
 
 # Official investor-relations RSS feeds. Add more on the admin page.
-SEED_IR_FEEDS = {"MRVL": "https://investor.marvell.com/rss-news-feed"}
+SEED_IR_FEEDS = {
+    "MRVL": "https://investor.marvell.com/rss-news-feed",
+    "COST": "https://investor.costco.com/rss/PressRelease.aspx",
+}
 
 SEC_HEADERS = {"User-Agent": "HAULTRA-AI/1.0 contact@haultra.ai", "Accept-Encoding": "gzip, deflate"}
 SOURCES = ("calendar", "sec", "ir", "finnhub", "fmp")
