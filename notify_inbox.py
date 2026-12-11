@@ -93,6 +93,10 @@ def severity_from(value) -> str:
     return "info"
 
 
+def notification_id(user_id: int, key: str) -> str:
+    return hashlib.sha1(f"{int(user_id)}|{key}".encode("utf-8")).hexdigest()[:24]
+
+
 def add(kind: str, title: str, body: str = "", *, url: str = "", ticker: str = "",
         severity: str = "info", user_id: int = 0, key: str | None = None,
         conn=None, now: datetime | None = None) -> bool:
@@ -109,7 +113,7 @@ def add(kind: str, title: str, body: str = "", *, url: str = "", ticker: str = "
         body = _clean(body, 600)
         key = key or f"{kind}|{title}|{body}|{_et_day(now)}"
         uid = int(user_id or 0)
-        nid = hashlib.sha1(f"{uid}|{key}".encode("utf-8")).hexdigest()[:24]
+        nid = notification_id(uid, key)
         owns = conn is None
         if owns:
             from database import get_db

@@ -55,7 +55,7 @@ def test_earnings_center_respects_watchlist_and_distinguishes_estimate(monkeypat
     monkeypatch.setattr(legacy, "_add_watchlist_earnings", lambda rows, tickers: rows)
     monkeypatch.setattr(legacy, "_et_now", lambda: datetime(2026, 11, 30, 17))
     monkeypatch.setattr(legacy._intel, "get_intel_summary", lambda: {"earnings": {"today": [
-        {"ticker": "NVDA", "date": "2026-11-30", "time_label": "amc", "eps_est": 1, "eps_actual": 1.09},
+        {"ticker": "NVDA", "date": "2026-11-30", "time_label": "amc", "eps_est": 1, "eps_actual": 1.09, "eps_provider_pair": True},
         {"ticker": "AMD", "date": "2026-11-30", "eps_est": 1.25},
     ]}})
     client = app.test_client()

@@ -92,11 +92,11 @@ def test_period_month_joins_52_53_week_ends():
 
 # ── comparison ─────────────────────────────────────────────────────────────
 def test_compare_uses_the_matching_basis():
-    res = {"revenue": 3155.2e6, "eps_gaap": 0.75, "eps_adj": 1.11}
-    c = es.compare(res, {"eps_est": 1.10, "rev_est": 3156.9e6})
+    res = {"revenue": 3155.2e6, "revenue_basis": "total_revenue", "eps_gaap": 0.75, "eps_adj": 1.11}
+    c = es.compare(res, {"eps_est": 1.10, "eps_est_basis": "adjusted", "rev_est": 3156.9e6})
     assert c["eps_basis"] == "adjusted" and c["eps_verdict"] == "BEAT" and c["rev_verdict"] == "MEET"
     assert c["headline"] == "BEAT"
-    gaap_only = es.compare({"revenue": 100e6, "eps_gaap": 0.40}, {"eps_est": 0.45})
+    gaap_only = es.compare({"revenue": 100e6, "eps_gaap": 0.40}, {"eps_est": 0.45, "eps_est_basis": "gaap"})
     assert gaap_only["eps_basis"] == "gaap" and gaap_only["eps_verdict"] == "MISS"
     assert es.verdict(1.104, 1.10, "eps") == "MEET" and es.verdict(1.11, 1.10, "eps") == "BEAT"
     assert es.verdict(99.4, 100, "rev") == "MISS" and es.verdict(99.6, 100, "rev") == "MEET"
@@ -164,9 +164,9 @@ def sec_get(calls, fail=None):
 
 
 CAL = {"today": [
-    {"ticker": "MRVL", "date": "2026-12-01", "time_label": "AMC", "eps_est": 1.10, "rev_est": 3156.9e6, "source": "yahoo"},
-    {"ticker": "CRDO", "date": "2026-12-01", "time_label": "AMC", "eps_est": 1.30, "rev_est": 530e6},
-    {"ticker": "OKTA", "date": "2026-12-01", "time_label": "AMC", "eps_est": 0.97, "rev_est": 824e6}]}
+    {"ticker": "MRVL", "date": "2026-12-01", "time_label": "AMC", "eps_est": 1.10, "eps_est_basis": "adjusted", "rev_est": 3156.9e6, "source": "yahoo"},
+    {"ticker": "CRDO", "date": "2026-12-01", "time_label": "AMC", "eps_est": 1.30, "eps_est_basis": "adjusted", "rev_est": 530e6},
+    {"ticker": "OKTA", "date": "2026-12-01", "time_label": "AMC", "eps_est": 0.97, "eps_est_basis": "adjusted", "rev_est": 824e6}]}
 
 
 @pytest.fixture
@@ -299,13 +299,13 @@ def test_avgo_report_replaces_conflicting_provider_card_and_repairs_saved_period
     parsed = ep.parse(release)
     assert (parsed["fiscal_quarter"], parsed["fiscal_year"], parsed["period_end"]) == (4, 2026, "2026-11-01")
     now = et(2026, 12, 9, 18)
-    event = {"ticker": "AVGO", "event_date": "2026-12-09", "eps_est": 3.45, "rev_est": 34.89e9,
+    event = {"ticker": "AVGO", "event_date": "2026-12-09", "eps_est": 3.45, "eps_est_basis": "adjusted", "rev_est": 34.89e9,
              "fiscal_quarter": 4, "fiscal_year": 2026}
     previous = {**event, "event_date": "2026-09-03", "fiscal_quarter": 3}
     provider = {"source": "finnhub", "period_end": "2026-08-31", "fiscal_quarter": 3, "fiscal_year": 2026,
                 "eps_provider": 3.32}
     official = {"source": "sec", "verified": True, "filed": event["event_date"], "eps_adj": 3.91,
-                "eps_gaap": 3.22, "revenue": 35.442e9, "accn": "0001730168-26-000089"}
+                "eps_gaap": 3.22, "revenue": 35.442e9, "revenue_basis": "total_revenue", "accn": "0001730168-26-000089"}
     s = scanner(db, [], inbox=[])
     assert s._provider_match("AVGO", [provider], [event]) is None
     assert s._provider_match("AVGO", [provider], [{**event, "fiscal_quarter": None}]) is None
@@ -553,3 +553,96 @@ def test_earnings_page_renders_provider_only_results(db, monkeypatch):
     assert r.status_code == 200
     html = r.get_data(as_text=True)
     assert "ZZZ" in html and "Provider data · unconfirmed" in html and "All lists" in html
+
+
+def test_costco_q1_fy2027_uses_consolidated_revenue_and_gaap_diluted_eps():
+    doc = fixture("cost_q1fy2027_ex991.html")
+    actual = ep.parse(doc)
+    assert actual["is_results"]
+    assert (actual["fiscal_quarter"], actual["fiscal_year"], actual["period_end"]) == (1, 2027, "2026-11-22")
+    assert (actual["net_sales"], actual["membership_fees"], actual["revenue"]) == (74.355e9, 1.412e9, 75.767e9)
+    assert actual["net_income"] == 2.514e9
+    assert actual["eps_gaap"] == 5.66 and actual["eps_gaap_prior"] == 4.50
+    assert "eps_adj" not in actual
+    assert er.parse_release(doc) == {"revenue": 75.767e9, "net_income": 2.514e9, "eps_diluted": 5.66}
+
+    # Synthetic estimates test the classifier without claiming a real consensus.
+    est = {"rev_est": 75e9, "eps_est": 5.1, "eps_est_basis": "gaap"}
+    cmp = es.compare(actual, est)
+    assert (cmp["eps_verdict"], cmp["rev_verdict"]) == ("BEAT", "BEAT")
+    assert cmp["eps_surprise_pct"] == pytest.approx((5.66 / 5.1 - 1) * 100)
+    assert cmp["rev_surprise_pct"] == pytest.approx((75.767 / 75 - 1) * 100)
+    for basis in ("adjusted", "analyst consensus", None):
+        blocked = es.compare(actual, {**est, "eps_est_basis": basis})
+        assert blocked["eps_actual"] == 5.66 and blocked["eps_verdict"] is None
+        assert blocked["eps_surprise_pct"] is None and blocked["rev_verdict"] == "BEAT"
+    assert es.compare(actual, {**est, "rev_est_basis": "adjusted revenue"})["rev_verdict"] is None
+    invalid = es.compare(actual, {**est, "fiscal_year": 2026})
+    assert invalid["eps_verdict"] is None and invalid["rev_verdict"] is None
+
+
+def test_cash_flow_ytd_and_statement_conflicts_cannot_create_a_fake_surprise():
+    doc = fixture("cost_q1fy2027_ex991.html")
+    doc = doc.replace("Net income for the quarter was $2,514 million, $5.66", "Net income for the quarter was $2,514 million, $6.66")
+    banner = "<p>(In millions)</p><table><tr><td>Six months ended</td></tr><tr><td>Total revenue</td><td>150,000</td></tr></table>"
+    actual = ep.parse(banner + doc)
+    assert actual["revenue"] == 75.767e9
+    assert "eps_gaap" in actual["validation_issues"]
+    assert es.compare(actual, {"eps_est": 5, "eps_est_basis": "gaap"})["eps_verdict"] is None
+    sales_only = ep.parse(doc.replace("<tr><td>Total revenue</td><td>75,767</td><td>67,307</td></tr>", ""))
+    assert sales_only["revenue_basis"] == "net_sales"
+    assert es.compare(sales_only, {"rev_est": 75e9})["rev_verdict"] is None
+
+
+def test_costco_saved_release_is_corrected_in_place_and_hub_requeues(db):
+    import intel_hub
+    now = et(2026, 12, 10, 18)
+    accession = "0000909832-26-000181"
+    url = "https://www.sec.gov/Archives/edgar/data/909832/000090983226000181/costex9918-k121026.htm"
+    event = {"event_date": "2026-12-10", "eps_est": 5.1, "eps_est_basis": "gaap", "rev_est": 75e9}
+    old, _ = es.record(db, "COST", {"source": "sec", "verified": True, "filed": event["event_date"],
+                                   "accn": accession, "url": url, "revenue": 74.355e9,
+                                   "revenue_basis": "total_revenue", "release_parse_version": 2}, event, now)
+    assert json.loads(old["data"])["compare"]["rev_verdict"] == "MISS"
+    assert es.publish_verified(db, old, now)
+    import notify_inbox
+    key = f"earnres|{old['id']}"
+    url_inbox = "/earnings?focus=COST#result-COST"
+    assert notify_inbox.add("calendar", "COST: MISS on revenue", url=url_inbox, user_id=1, key=key, conn=db, now=now)
+    db.execute("UPDATE intel_events SET processed_at=? WHERE ticker='COST'", (now.isoformat(),))
+    db.execute("UPDATE earnings_results SET notified_at=? WHERE id=?", (now.isoformat(), old["id"]))
+    db.commit()
+    s = scanner(db, [], inbox=[], watch={1: {"COST"}})
+    s.fetch.get = lambda source, requested, **kwargs: Resp(text=fixture("cost_q1fy2027_ex991.html")) if requested == url else None
+    assert s.reprocess_saved(now) == 1
+    result, = es.recent_results(["COST"], conn=db, now=now)
+    assert result["id"] == old["id"] and result["notified_at"] == now.isoformat()
+    assert result["fiscal_label"] == "Q1 FY2027"
+    assert result["compare"]["rev_verdict"] == result["compare"]["eps_verdict"] == "BEAT"
+    events = intel_hub.recent_events(db, ["COST"], now=now)
+    assert len(events) == 1 and events[0]["processed_at"] is None
+    assert events[0]["payload"]["rev_verdict"] == "BEAT"
+    note = db.execute("SELECT title, created_at FROM notifications WHERE id=?",
+                      (notify_inbox.notification_id(1, key),)).fetchone()
+    assert "BEAT on revenue" in note["title"] and note["created_at"] == now.isoformat()
+    assert not es.publish_verified(db, es._existing(db, result["id"]), now)
+
+
+def test_guidance_eps_and_missing_eps_cells_are_not_actuals():
+    doc = """
+        <h1>Reports Second Quarter Fiscal 2027</h1>
+        <p>Financial Outlook</p><p>Adjusted EPS of $2.00</p>
+        <table><tr><th>(in millions)</th></tr><tr><td>Revenue</td><td>95</td></tr>
+        <tr><td>Net Income</td><td>8</td></tr><tr><td>Diluted EPS</td><td>—</td><td>0.40</td></tr></table>
+    """
+    actual = ep.parse(doc)
+    assert actual["is_results"] and "eps_gaap" not in actual and "eps_adj" not in actual
+    cmp = es.compare(actual, {"eps_est": 1, "eps_est_basis": "adjusted"})
+    assert cmp["eps_verdict"] is None and cmp["eps_surprise_pct"] is None
+
+
+def test_same_period_official_sources_can_flag_incompatible_figures():
+    report = {"period_end": "2026-11-22", "revenue_basis": "total_revenue", "revenue": 75.767e9, "eps_gaap": 5.66}
+    issues = ep.validation_issues(report, {**report, "revenue": 74.355e9}, "Conflicting filing")
+    cmp = es.compare({**report, "validation_issues": issues}, {"rev_est": 75e9, "eps_est": 5, "eps_est_basis": "gaap"})
+    assert cmp["rev_verdict"] is None and cmp["eps_verdict"] == "BEAT"

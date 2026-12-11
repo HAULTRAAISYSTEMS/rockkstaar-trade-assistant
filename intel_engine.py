@@ -1204,6 +1204,7 @@ def _earnings_from_finnhub(
             "eps_est":      eps_est,
             "eps_est_basis": "analyst consensus",
             "eps_actual":   eps_actual,
+            "eps_provider_pair": eps_actual is not None and eps_est is not None,
             "rev_est":      rev_est,
             # Kept rather than discarded: a reader wants to know WHICH
             # quarter this is, and the feed has been handing it over all
@@ -1275,6 +1276,8 @@ def _earnings_from_fmp(today: date, horizon_days: int = 7) -> tuple[list[dict], 
         if days_away < 0 or days_away > horizon_days:
             continue
         timing = earnings_timing.describe(str(item.get("time") or "").lower())
+        eps_actual = _parse_money(item.get("epsActual", item.get("eps")))
+        eps_est = _parse_money(item.get("epsEstimated"))
         rows.append({
             "ticker":       ticker,
             "company_name": _company_name(ticker),
@@ -1284,9 +1287,10 @@ def _earnings_from_fmp(today: date, horizon_days: int = 7) -> tuple[list[dict], 
             "time_text":    timing["text"],
             "time_known":   timing["known"],
             "date_provisional": timing["provisional"],
-            "eps_est":      _parse_money(item.get("epsEstimated")),
+            "eps_est":      eps_est,
             "eps_est_basis": "analyst consensus",
-            "eps_actual":   _parse_money(item.get("eps")),
+            "eps_actual":   eps_actual,
+            "eps_provider_pair": eps_actual is not None and eps_est is not None,
             "rev_est":      _parse_money(item.get("revenueEstimated")),
             "source":       "fmp",
             "is_override":  False,

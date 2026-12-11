@@ -498,11 +498,14 @@ def record(conn, ticker, model, *, release=None, now=None):
     control = {k: data[k] for k in ("method", "period_end", "filed", "revenue", "fcf", "initial_margin",
                                     "debt", "cash", "shares", "tax_rate", "beta", "earnings", "equity",
                                     "dividends", "guide_growth", "revenue_growths", "equity_growths")}
-    evidence = hub.digest([iv.VERSION, control, data.get("cycle"), data.get("sales_mix"), data.get("filed_basis"), data.get("share_basis_verified"),
+    evidence_inputs = [iv.VERSION, control, data.get("cycle"), data.get("sales_mix"), data.get("filed_basis"), data.get("share_basis_verified"),
                            {k: data.get(k) for k in ("sbc", "debt_basis", "quarter_schema", "bridge_investments", "short_term_investments",
                                                        "after_tax_investment_interest", "finance_lease_debt", "minority_claims")},
                            data["missing"],
-                           release.get("event_id"), release.get("pending")])
+                           release.get("event_id"), release.get("pending")]
+    if release.get("evidence"):
+        evidence_inputs.append(release["evidence"])
+    evidence = hub.digest(evidence_inputs)
     market_evidence = (bool(model["capital_cost"]["market_equity"]), bool(data.get("risk_free")))
     key = hub.digest([evidence, market_evidence])
     point = {"version": iv.VERSION, "period_end": data["period_end"], "method": model["method"],

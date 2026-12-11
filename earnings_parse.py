@@ -28,11 +28,11 @@ MONTHS = {m.lower(): i for i, m in enumerate(calendar.month_name) if m}
 MONTHS.update({m.lower(): i for i, m in enumerate(calendar.month_abbr) if m})
 ORDINAL = {"first": 1, "second": 2, "third": 3, "fourth": 4, "1st": 1, "2nd": 2, "3rd": 3, "4th": 4}
 
-_REVENUE = {"revenue", "revenues", "total revenue", "total revenues", "net revenue", "net revenues",
-            "net sales", "total net sales", "total net revenue", "total net revenues", "sales",
-            "total revenue, net", "revenue, net"}
+_TOTAL_REVENUE = {"total revenue", "total revenues", "total net revenue", "total net revenues", "total revenue, net"}
+_REVENUE = {"revenue", "revenues", "net revenue", "net revenues", "revenue, net"}
+_NET_SALES = {"sales", "net sales", "total sales", "total net sales"}
 _DATE = re.compile(r"(january|february|march|april|may|june|july|august|september|october|november|december|"
-                   r"jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\.?\s+(\d{1,2}),?\s+(\d{4})", re.I)
+                   r"jan|feb|mar|apr|jun|jul|aug|sep|sept|oct|nov|dec)\.?\s+(\d{1,2})(?:,\s*|\s+)(\d{4})", re.I)
 _NUMCELL = re.compile(r"^\(?\s*\$?\s*(\d[\d,]*(?:\.\d+)?)\s*\)?$")
 _DASH = {"—", "–", "-", "— ", "−"}
 
@@ -63,6 +63,8 @@ class _Doc(HTMLParser):
             self._row = []
         elif tag in ("td", "th") and self._row is not None:
             self._cell = []
+        elif tag == "br" and self._cell is not None:
+            self._cell.append(" ")
         elif tag in ("br", "p", "div", "li") and self._cell is None:
             self.text.append(" ¶ ")
 
@@ -114,7 +116,7 @@ def _label(cell: str) -> str:
 
 def _values(cells: list[str]) -> list[float | None]:
     """The numbers in a data row, in column order. "$" cells are dropped,
-    dashes count as zero, "(1.2" + ")" and "(1.2)" are negative, % cells are
+    dashes keep an unavailable column, "(1.2" + ")" and "(1.2)" are negative, % cells are
     not values of this row's unit and are dropped."""
     out: list[float | None] = []
     i = 0
@@ -124,7 +126,7 @@ def _values(cells: list[str]) -> list[float | None]:
             i += 1
             continue
         if c in _DASH:
-            out.append(0.0)
+            out.append(None)
             i += 1
             continue
         neg = c.startswith("(") or c.startswith("$(") or c.startswith("$ (")
@@ -195,56 +197,75 @@ def _num_in(text: str) -> float | None:
 
 
 # ── the numbers ────────────────────────────────────────────────────────────
-def _tables(p: _Doc) -> dict:
-    out: dict = {}
+def _tables(p: _Doc, reported_end: str | None, *, quarterly: bool) -> dict:
+    out, ranks = {}, {}
 
-    def put(key, cur, prior):
-        if key not in out and cur is not None:
-            out[key] = cur
-            if prior is not None:
-                out[key + "_prior"] = prior
+    def put(key, cur, prior, rank):
+        if ranks.get(key, -1) >= rank or cur is None:
+            return
+        ranks[key] = rank
+        out[key] = cur
+        if prior is not None:
+            out[key + "_prior"] = prior
+        else:
+            out.pop(key + "_prior", None)
 
     for t in p.tables:
         rows, scale = t["rows"], t["scale"]
         dates = _header_dates(rows)
+        header = " ".join(" ".join(row) for row in rows[:4]).lower()
+        quarter_columns = re.search(r"three months|3 months|quarter ended|(?:12|13|14|twelve|thirteen|fourteen) weeks ended", header)
+        longer_columns = re.search(r"(?:six|nine|twelve|6|9|12) months ended|(?:year|52 weeks|53 weeks) ended", header)
+        if quarterly and longer_columns and (not quarter_columns or longer_columns.start() < quarter_columns.start()):
+            continue
+        if reported_end and dates and dates[0].isoformat() != reported_end:
+            continue
         pi = _prior_index(dates)
-        if dates and "period_end" not in out:
-            out["period_end"] = dates[0].isoformat()
+        period_rank = (10 if quarter_columns else 0) + (5 if dates else 0)
         context = ""
         for cells in rows:
             label = _label(cells[0])
-            vals = _values(cells[1:]) if len(cells) > 1 else []
+            vals = _values(cells[1:])
             if label and not vals:
-                context = label                  # "Net income per share:" heading the rows below
+                context = label
                 continue
             if not label or not vals:
                 continue
-            if label in ("diluted", "basic", "diluted net income (loss) per share") or label.startswith("diluted "):
-                if "per share" in context or "eps" in context:
-                    adj_ctx = any(w in context for w in ("non-gaap", "adjusted"))
-                    label = (("non-gaap " if adj_ctx else "") + label + " per share")
-                    if "loss" in context and "income" not in context:
-                        label = "net loss " + label
-            cur = vals[0]
-            prior = vals[pi] if pi is not None and pi < len(vals) else None
+            # Common/ordinary shares are still per-share amounts. Bare Diluted
+            # rows following a weighted-average share heading are share counts.
+            label = re.sub(r"per (?:(?:common|ordinary) )?shares?\b", "per share", label)
+            context = re.sub(r"per (?:(?:common|ordinary) )?shares?\b", "per share", context)
+            if (label in ("diluted", "basic") and ("per share" in context or "eps" in context)
+                    and "weighted" not in context and "shares used" not in context):
+                label = context + " " + label
             adj = any(w in label for w in ("non-gaap", "non gaap", "adjusted"))
-            per_share = "per share" in label or "per diluted share" in label or "eps" in label.split()
-            if any(w in label for w in ("margin", "weighted", "growth", "%", "shares used")):
+            per_share = "per share" in label or "per diluted share" in label or bool(re.search(r"\beps\b", label))
+            if any(w in label for w in ("margin", "weighted", "growth", "%", "shares used", "impact", "adjustments")):
                 continue
-            if label in _REVENUE and scale and not adj:
-                put("revenue", cur * scale, prior * scale if prior is not None else None)
+            cur = vals[0]
+            if cur is None:
+                continue
+            prior = vals[pi] if pi is not None and pi < len(vals) else None
+            key, rank = None, period_rank
+            if scale and not adj and label in _TOTAL_REVENUE | _REVENUE | _NET_SALES | {"membership fees"}:
+                key = ("revenue" if label in _TOTAL_REVENUE | _REVENUE else
+                       "net_sales" if label in _NET_SALES else "membership_fees")
+                rank += 2 if label in _TOTAL_REVENUE else 0
+                cur, prior = cur * scale, prior * scale if prior is not None else None
             elif (scale and not adj and not per_share
                   and re.match(r"(gaap )?net \(?(income|loss)\)?", label)
                   and not any(w in label for w in ("noncontrolling", "attributable to non", "before", "from discontinued"))):
-                if label.startswith("net loss") and "income" not in label:
-                    cur, prior = (-abs(cur), -abs(prior) if prior is not None else None)
-                put("net_income", cur * scale, prior * scale if prior is not None else None)
-            elif per_share and "diluted" in label and abs(cur) < 1000 and "basic" not in label:
+                key = "net_income"
+                cur, prior = cur * scale, prior * scale if prior is not None else None
+            elif per_share and abs(cur) < 1000 and ("diluted" in label or (adj and "basic" not in label)):
+                key = "eps_adj" if adj else "eps_gaap"
+                rank += 2 if "diluted" in label else 0
+            if key:
                 if "loss" in label and "income" not in label:
-                    cur, prior = (-abs(cur), -abs(prior) if prior is not None else None)
-                put("eps_adj" if adj else "eps_gaap", cur, prior)
-            elif adj and per_share and abs(cur) < 1000 and "basic" not in label:
-                put("eps_adj", cur, prior)
+                    cur, prior = -abs(cur), -abs(prior) if prior is not None else None
+                put(key, cur, prior, rank)
+                if dates:
+                    put("period_end", dates[0].isoformat(), None, period_rank)
     return out
 
 
@@ -255,16 +276,27 @@ def _prose(text: str) -> dict:
     """Headline numbers from the release's opening paragraphs."""
     out: dict = {}
     flat = " ".join(text.split())
-    m = re.search(r"(?:net |total )?(?:revenues?|sales) (?:for the [^.$]{0,80}? )?(?:was|were|of|totaled|reached) "
-                  r"(?:a record )?\$([\d,.]+) (billion|million)", flat, re.I)
-    if m:
-        out["revenue"] = float(m.group(1).replace(",", "")) * _UNIT[m.group(2).lower()]
-    m = re.search(r"(?<![-\w])GAAP net (income|loss)[^.$]{0,90}?(?:was |of )?\$\(?([\d,.]+)\)? (billion|million|thousand)"
-                  r"[^.]{0,40}?\$\(?(\d+\.\d{2})\)? per diluted share", flat, re.I)
-    if m:
-        sign = -1 if m.group(1).lower() == "loss" else 1
-        out["net_income"] = sign * float(m.group(2).replace(",", "")) * _UNIT[m.group(3).lower()]
-        out["eps_gaap"] = sign * float(m.group(4))
+    flat = re.split(r"¶\s*(?:financial |business )?(?:outlook|guidance)\s*[:.]?\s*¶", flat,
+                    maxsplit=1, flags=re.I)[0]
+    # Forward-looking sentences and standalone guide sections are never actuals.
+    flat = " ¶ ".join(s for s in re.split(r"(?<=[.;])\s+(?=[A-Z•·])|¶", flat)
+                      if not re.search(r"\b(?:expects?|expected to|anticipates?|forecasts?|projects?|guidance for)\b", s, re.I))
+    for label, key in ((r"(?:total )?(?:net )?revenues?", "revenue"),
+                       (r"(?:net )?sales", "net_sales")):
+        m = re.search(r"(?<![\w-])" + label + r" (?:for the [^.$]{0,80}? )?(?:was|were|of|totaled|reached) "
+                      r"(?:a record )?\$([\d,.]+) (billion|million)", flat, re.I)
+        if m and not re.search(r"(?:adjusted|non-gaap|expects?|forecasts?|guidance)\s*$",
+                               flat[max(0, m.start() - 35):m.start()], re.I):
+            out[key] = float(m.group(1).replace(",", "")) * _UNIT[m.group(2).lower()]
+    m = re.search(
+        r"(?<![-\w])(?:(GAAP) )?net (income|loss)(?: for the [^.$¶]{0,60}?)? (?:was |of )?"
+        r"\$\(?([\d,.]+)\)? (billion|million|thousand)\s*[,;]?(?:\s+or)?\s+"
+        r"\$\(?([\d,]+(?:\.\d+)?)\)? per diluted share",
+        flat, re.I)
+    if m and (m.group(1) or not re.search(r"(?:adjusted|non-gaap)\s*$", flat[max(0, m.start() - 20):m.start()], re.I)):
+        sign = -1 if m.group(2).lower() == "loss" else 1
+        out["net_income"] = sign * float(m.group(3).replace(",", "")) * _UNIT[m.group(4).lower()]
+        out["eps_gaap"] = sign * float(m.group(5).replace(",", ""))
     m = re.search(r"(?:non-gaap|adjusted) (?:net income|earnings)[^.]{0,120}?\$\(?(\d+\.\d{2})\)? per (?:diluted )?share",
                   flat, re.I) or re.search(r"(?:non-gaap|adjusted) (?:diluted )?(?:eps|earnings per (?:diluted )?share)"
                                            r"(?: was| of)? \$\(?(\d+\.\d{2})", flat, re.I)
@@ -356,7 +388,7 @@ def guidance(text: str) -> list[dict]:
 
 
 # ── the fiscal period ──────────────────────────────────────────────────────
-RELEASE_PARSE_VERSION = 2
+RELEASE_PARSE_VERSION = 3
 
 
 def fiscal_from_text(text: str) -> tuple[int | None, int | None]:
@@ -419,22 +451,55 @@ def period_month(period_end: str | None) -> str | None:
     return f"{pe.year:04d}-{pe.month:02d}"
 
 
+def validation_issues(primary: dict, secondary: dict, reason: str) -> dict:
+    """Check comparable reported figures, allowing published headline rounding."""
+    issues = {}
+    for key in ("revenue", "eps_gaap", "eps_adj"):
+        first, second = primary.get(key), secondary.get(key)
+        if first is None or second is None:
+            continue
+        if key == "revenue":
+            if primary.get("revenue_basis") != secondary.get("revenue_basis"):
+                continue
+            limit = max(abs(first), abs(second)) * 0.005
+        else:
+            limit = 0.01
+        if abs(first - second) > limit + 1e-8:
+            issues[key] = reason
+    return issues
+
+
 # ── entry point ────────────────────────────────────────────────────────────
 def parse(doc: str) -> dict:
     """Everything this module can read from one release. Never raises."""
     p = _parse_html(doc)
     text = "".join(p.text)
-    out = _tables(p)
-    for k, v in _prose(text).items():
+    q, fy = fiscal_from_text(text)
+    reported_end = period_end_from_text(text)
+    out = _tables(p, reported_end, quarterly=bool(q or re.search(r"\bquarter\b", text, re.I)))
+    prose = _prose(text)
+    issues = validation_issues(out, prose, "Statement and headline figures disagree")
+    for k, v in prose.items():
         out.setdefault(k, v)
+    if out.get("revenue") is not None:
+        out["revenue_basis"] = "total_revenue"
+        if ("membership_fees" in out and "net_sales" in out
+                and out["net_sales"] + out["membership_fees"] > out["revenue"] * 1.001):
+            issues["revenue"] = "Revenue components exceed the reported consolidated total"
+    elif "net_sales" in out:
+        out["revenue_basis"] = "net_sales"
+        out["revenue"] = out["net_sales"]
+        if "net_sales_prior" in out:
+            out["revenue_prior"] = out["net_sales_prior"]
+    if issues:
+        out["validation_issues"] = issues
     for k in ("revenue", "net_income", "eps_gaap", "eps_adj"):
         cur, prior = out.get(k), out.get(k + "_prior")
         if cur is not None and prior not in (None, 0):
             out[k + "_yoy"] = (cur - prior) / abs(prior)
-    q, fy = fiscal_from_text(text)
     if q:
         out["fiscal_quarter"], out["fiscal_year"] = q, fy
-    out.setdefault("period_end", period_end_from_text(text))
+    out.setdefault("period_end", reported_end)
     if out.get("period_end") is None:
         out.pop("period_end", None)
     g = guidance(text)
