@@ -73,6 +73,7 @@ def test_filed_inputs_and_cash_flow_equations(ticker):
     assert iv.reverse(base["value"], data, assumptions) == pytest.approx(assumptions["growth"], abs=1e-9)
     if ticker == "PLTR":
         assert data["bridge_investments"] == 6_942_117_000
+        assert data["revenue_growth"] == pytest.approx(7_288_260_000 / 3_896_163_000 - 1)
         assert model["reverse_growth"] is None and model["reverse_bound"]["starting_growth"] == .65
 
 
