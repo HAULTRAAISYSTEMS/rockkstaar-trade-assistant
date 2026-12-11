@@ -202,3 +202,11 @@ def test_card_uses_the_live_quote_and_latest_quarter(db, monkeypatch):
     assert "Base-case fair value" not in html
     assert "Premium to fair value" not in html
     assert "Maximum entry" not in html and 'class="bt-ladder' not in html
+
+
+def test_low_confidence_intrinsic_hides_discount_based_safeguards():
+    out = _build(50.0, intrinsic=True, settings=bt.DEFAULTS,
+                 confidence={"level": "low", "reasons": ["Scenario spread is wide"]})
+    assert out["research_only"] and out["entry_target"] is None and out["margin_of_safety"] is None
+    assert all(c["ok"] is None for c in out["checks"] if c["key"] in ("bear", "independent"))
+    assert all(s["move_fmt"] is None for s in out["scenarios"])
