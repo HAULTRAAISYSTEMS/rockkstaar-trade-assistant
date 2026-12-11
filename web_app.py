@@ -9,6 +9,7 @@ from browser_push_routes import create_browser_push_blueprint
 from trade_tools_routes import create_trade_tools_blueprint
 from news_desk_routes import create_news_desk_blueprint
 from notifications_routes import create_notifications_blueprint
+from ipo_routes import create_blueprint as create_ipo_blueprint
 from wealth_routes import create_wealth_blueprint
 from profile_photo import allow_large_photo_uploads, create_profile_photo_blueprint
 
@@ -23,6 +24,7 @@ app.register_blueprint(create_browser_push_blueprint(current_user=legacy.current
 app.register_blueprint(create_trade_tools_blueprint(current_user=legacy.current_user))
 app.register_blueprint(create_news_desk_blueprint(current_user=legacy.current_user,tracked_tickers=legacy.get_user_tracked_tickers))
 app.register_blueprint(create_notifications_blueprint(current_user=legacy.current_user))
+app.register_blueprint(create_ipo_blueprint(legacy.current_user))
 app.register_blueprint(create_profile_photo_blueprint(current_user=legacy.current_user))
 allow_large_photo_uploads(app)
 def _wealth_zone(ticker, price):

@@ -423,8 +423,8 @@ def from_ir(ticker: str, feed_url: str, since: str, fetch: Fetcher, *, seen_urls
             continue
         get = {c.tag.split("}")[-1]: (c.text or c.attrib.get("href") or "").strip() for c in item}
         title, link = get.get("title", ""), get.get("link", "")
-        when = get.get("pubDate") or get.get("published") or get.get("updated") or ""
-        day = _rss_day(when)
+        published = _rss_day(get.get("pubDate") or get.get("published"))
+        day = published or _rss_day(get.get("updated"))
         if not link or link in seen_urls or link in _NOT_RESULTS or not _RESULT_TITLE.search(title):
             continue
         if day and day < since:
@@ -436,6 +436,8 @@ def from_ir(ticker: str, feed_url: str, since: str, fetch: Fetcher, *, seen_urls
         if not parsed.get("is_results"):
             _NOT_RESULTS.add(link)
             continue
+        if published:
+            parsed.setdefault("public_release_date", published)
         out.append({**parsed, "filed": day or None, "url": link, "source": "ir", "verified": True, "title": title,
                     "release_parse_version": ep.RELEASE_PARSE_VERSION})
     return out
@@ -1029,7 +1031,7 @@ class Scanner:
                     if parsed.get("is_results"):
                         previous = _saved_data(row)
                         # Retain release identity and fiscal metadata, never old extracted actuals.
-                        meta = {k: previous[k] for k in ("accepted", "amended", "title") if k in previous}
+                        meta = {k: previous[k] for k in ("accepted", "amended", "title", "public_release_date") if k in previous}
                         for k in ("period_end", "fiscal_quarter", "fiscal_year"):
                             if previous.get(k) is not None and k not in parsed:
                                 meta[k] = previous[k]

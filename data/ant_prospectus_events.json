@@ -1,0 +1,591 @@
+[
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2026-11-19",
+    "status": "confirmed",
+    "evidence": "The first trading day following the date of this prospectus (November 19, 2026) · Up to 315 million shares of Class A and Class N common stock held by our non-founder directors, officers and current and former employees and consultants.",
+    "day": "2026-11-19",
+    "timing": null,
+    "shares": 315000000,
+    "share_basis": "up to",
+    "groups": [
+      "Employees and consultants",
+      "Directors and officers"
+    ],
+    "rule": null
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2026-12-15",
+    "status": "confirmed",
+    "evidence": "27th day after the date of this prospectus (December 15, 2026) · Up to 303 million shares of Class A and Class N common stock.",
+    "day": "2026-12-15",
+    "timing": "06:00",
+    "shares": 303000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": null
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2027-01-05",
+    "status": "confirmed",
+    "evidence": "48 th day after the date of this prospectus (January 5, 2027) · Up to 303 million shares of Class A and Class N common stock.",
+    "day": "2027-01-05",
+    "timing": "06:00",
+    "shares": 303000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": null
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2027-01-19",
+    "status": "confirmed",
+    "evidence": "62 nd day after the date of this prospectus (January 19, 2027) · Up to 353 million shares of Class A and Class N common stock.",
+    "day": "2027-01-19",
+    "timing": "06:00",
+    "shares": 353000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": null
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2027-02-02",
+    "status": "confirmed",
+    "evidence": "76 th day after the date of this prospectus (February 2, 2027) · Up to 353 million shares of Class A and Class N common stock.",
+    "day": "2027-02-02",
+    "timing": "06:00",
+    "shares": 353000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": null
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2026-12-31:trading:2",
+    "status": "conditional",
+    "evidence": "The second full trading day on Nasdaq immediately following the public release of our annual financial results for the fiscal year ending December 31, 2026 (the date of such public release, the “FY26 Earnings Release Date”) · Up to 1.7 billion shares of Class A and Class N common stock.",
+    "day": null,
+    "timing": "06:00",
+    "shares": 1700000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": {
+      "period": "2026-12-31",
+      "days": 2,
+      "basis": "trading",
+      "backstop": null
+    }
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2026-12-31:calendar:13",
+    "status": "conditional",
+    "evidence": "13 th day after the FY26 Earnings Release Date · Up to 480 million shares of Class A and Class N common stock.",
+    "day": null,
+    "timing": "06:00",
+    "shares": 480000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": {
+      "period": "2026-12-31",
+      "days": 13,
+      "basis": "calendar",
+      "backstop": null
+    }
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2026-12-31:calendar:27",
+    "status": "conditional",
+    "evidence": "27 th day after the FY26 Earnings Release Date · Up to 480 million shares of Class A and Class N common stock.",
+    "day": null,
+    "timing": "06:00",
+    "shares": 480000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": {
+      "period": "2026-12-31",
+      "days": 27,
+      "basis": "calendar",
+      "backstop": null
+    }
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2026-12-31:calendar:41",
+    "status": "conditional",
+    "evidence": "41 st day after the FY26 Earnings Release Date · Up to 480 million shares of Class A and Class N common stock.",
+    "day": null,
+    "timing": "06:00",
+    "shares": 480000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": {
+      "period": "2026-12-31",
+      "days": 41,
+      "basis": "calendar",
+      "backstop": null
+    }
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2026-12-31:calendar:55",
+    "status": "conditional",
+    "evidence": "55 th day after the FY26 Earnings Release Date · Up to 480 million shares of Class A and Class N common stock.",
+    "day": null,
+    "timing": "06:00",
+    "shares": 480000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": {
+      "period": "2026-12-31",
+      "days": 55,
+      "basis": "calendar",
+      "backstop": null
+    }
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2026-12-31:calendar:69",
+    "status": "conditional",
+    "evidence": "69 th day after the FY26 Earnings Release Date · Up to 480 million shares of Class A and Class N common stock.",
+    "day": null,
+    "timing": "06:00",
+    "shares": 480000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": {
+      "period": "2026-12-31",
+      "days": 69,
+      "basis": "calendar",
+      "backstop": null
+    }
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2027-03-31:trading:2",
+    "status": "conditional",
+    "evidence": "The earlier of (x) the second full trading day on Nasdaq immediately following the public release of our quarterly financial results for the fiscal quarter ending March 31, 2027 (the date of such public release, the “Q1 Earnings Release Date”) and (y) immediately after the close of trading on the 180 th day after the date of this prospectus · Up to 3.0 billion shares of Class A and Class N common stock.",
+    "day": null,
+    "timing": "06:00",
+    "shares": 3000000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": {
+      "period": "2027-03-31",
+      "days": 2,
+      "basis": "trading",
+      "backstop": "2027-05-17"
+    }
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2027-03-31:calendar:34",
+    "status": "conditional",
+    "evidence": "34 th day after the Q1 Earnings Release Date · Up to 447 million shares of Class A and Class N common stock.",
+    "day": null,
+    "timing": "06:00",
+    "shares": 447000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": {
+      "period": "2027-03-31",
+      "days": 34,
+      "basis": "calendar",
+      "backstop": null
+    }
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2027-03-31:calendar:48",
+    "status": "conditional",
+    "evidence": "48 th day after the Q1 Earnings Release Date · Up to 447 million shares of Class A and Class N common stock.",
+    "day": null,
+    "timing": "06:00",
+    "shares": 447000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": {
+      "period": "2027-03-31",
+      "days": 48,
+      "basis": "calendar",
+      "backstop": null
+    }
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2027-03-31:calendar:62",
+    "status": "conditional",
+    "evidence": "62 nd day after the Q1 Earnings Release Date · Up to 447 million shares of Class A and Class N common stock.",
+    "day": null,
+    "timing": "06:00",
+    "shares": 447000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": {
+      "period": "2027-03-31",
+      "days": 62,
+      "basis": "calendar",
+      "backstop": null
+    }
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2027-03-31:calendar:76",
+    "status": "conditional",
+    "evidence": "76 th day after the Q1 Earnings Release Date · Up to 447 million shares of Class A and Class N common stock.",
+    "day": null,
+    "timing": "06:00",
+    "shares": 447000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": {
+      "period": "2027-03-31",
+      "days": 76,
+      "basis": "calendar",
+      "backstop": null
+    }
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2027-06-30:trading:2",
+    "status": "conditional",
+    "evidence": "The second full trading day on Nasdaq immediately following the public release of our quarterly financial results for the fiscal quarter ending June 30, 2027 (the date of such public release, the “Q2 Earnings Release Date”) · Up to 558 million shares of Class A and Class N common stock.",
+    "day": null,
+    "timing": "06:00",
+    "shares": 558000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": {
+      "period": "2027-06-30",
+      "days": 2,
+      "basis": "trading",
+      "backstop": null
+    }
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2027-06-30:calendar:27",
+    "status": "conditional",
+    "evidence": "27 th day after the Q2 Earnings Release Date · Up to 502 million shares of Class A and Class N common stock.",
+    "day": null,
+    "timing": "06:00",
+    "shares": 502000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": {
+      "period": "2027-06-30",
+      "days": 27,
+      "basis": "calendar",
+      "backstop": null
+    }
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2027-06-30:calendar:41",
+    "status": "conditional",
+    "evidence": "41 st day after the Q2 Earnings Release Date · Up to 502 million shares of Class A and Class N common stock.",
+    "day": null,
+    "timing": "06:00",
+    "shares": 502000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": {
+      "period": "2027-06-30",
+      "days": 41,
+      "basis": "calendar",
+      "backstop": null
+    }
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2027-06-30:calendar:55",
+    "status": "conditional",
+    "evidence": "55 th day after the Q2 Earnings Release Date · Up to 502 million shares of Class A and Class N common stock.",
+    "day": null,
+    "timing": "06:00",
+    "shares": 502000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": {
+      "period": "2027-06-30",
+      "days": 55,
+      "basis": "calendar",
+      "backstop": null
+    }
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2027-06-30:calendar:69",
+    "status": "conditional",
+    "evidence": "69 th day after the Q2 Earnings Release Date · Up to 502 million shares of Class A and Class N common stock.",
+    "day": null,
+    "timing": "06:00",
+    "shares": 502000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": {
+      "period": "2027-06-30",
+      "days": 69,
+      "basis": "calendar",
+      "backstop": null
+    }
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2027-06-30:calendar:83",
+    "status": "conditional",
+    "evidence": "83 rd day after the Q2 Earnings Release Date · Up to 502 million shares of Class A and Class N common stock.",
+    "day": null,
+    "timing": "06:00",
+    "shares": 502000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": {
+      "period": "2027-06-30",
+      "days": 83,
+      "basis": "calendar",
+      "backstop": null
+    }
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "unlock",
+    "key": "2027-09-30:trading:2",
+    "status": "conditional",
+    "evidence": "The earlier of (x) the second full trading day on Nasdaq immediately following the public release of our quarterly financial results for the fiscal quarter ending September 30, 2027 (the date of such public release, the “Q3 Earnings Release Date”) and (y) immediately after the close of trading on the 365 th day after the date of this prospectus · Up to 1.9 billion shares of Class A and Class N common stock.",
+    "day": null,
+    "timing": "06:00",
+    "shares": 1900000000,
+    "share_basis": "up to",
+    "groups": [
+      "Multiple holder groups"
+    ],
+    "rule": {
+      "period": "2027-09-30",
+      "days": 2,
+      "basis": "trading",
+      "backstop": "2027-11-18"
+    }
+  },
+  {
+    "ticker": "ANT",
+    "cik": "2130357",
+    "issuer": "Anthropic, PBC",
+    "form": "424B4",
+    "filed": "2026-11-19",
+    "accession": "0001628280-26-074944",
+    "url": "https://www.sec.gov/Archives/edgar/data/2130357/000162828026074944/anthropicpbc-424b4.htm",
+    "kind": "ipo",
+    "key": "listing",
+    "status": "confirmed",
+    "evidence": "Class A common stock approved for Nasdaq as ANT. First trading day is identified in the prospectus’s eligibility table.",
+    "day": "2026-11-19",
+    "groups": []
+  }
+]

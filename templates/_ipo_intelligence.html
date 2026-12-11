@@ -1,0 +1,32 @@
+<link rel="stylesheet" href="{{ url_for('static', filename='css/ipo_intelligence.css') }}">
+<script defer src="{{ url_for('static', filename='js/ipo_intelligence.js') }}"></script>
+<details class="ipo-panel" {% if ipo_full %}id="ipo-intelligence" data-ipo-full open{% else %}data-ipo-ticker="{{ ipo_ticker }}"{% endif %}>
+  <summary><span>IPO &amp; share unlocks</span>{% if ipo_full %}<small>Equity supply calendar</small>{% endif %}</summary>
+  <div class="ipo-body">
+    {% if ipo_full %}
+    <form data-ipo-filters class="ipo-filters">
+      <label>Scope<select name="scope"><option value="all">Market</option><option value="watchlist">My watchlists</option><option value="portfolio">My portfolio</option></select></label>
+      <label>Company or symbol<input name="company" maxlength="80" placeholder="Anthropic or ANT" value="{{ request.args.get('ipo', '')[:80] }}"></label>
+      <label>Event<select name="kind"><option value="">All events</option><option value="ipo">IPO</option><option value="unlock">Share unlock</option><option value="offering">Equity offering</option><option value="insider">Insider sale</option></select></label>
+      <label>Risk<select name="risk"><option value="">All levels</option><option>Low</option><option>Moderate</option><option>High</option><option>Extreme</option><option>Unrated</option></select></label>
+      <label>From<input name="start" type="date"></label>
+      <label>Through<input name="end" type="date"></label>
+      <button type="submit">Apply filters</button>
+    </form>
+    <details class="ipo-prefs">
+      <summary>Notifications</summary>
+      <form data-ipo-preferences>
+        <fieldset><legend>Notify me in the app before a confirmed unlock for a watched or held stock</legend>
+          {% for days in (30, 14, 7, 1) %}<label><input type="checkbox" name="leads" value="{{ days }}"> {{ days }} day{{ 's' if days != 1 else '' }}</label>{% endfor %}
+        </fieldset>
+        <label>Intrinsic discount alert<select name="discount"><option value="">Off</option>{% for discount in (10, 20, 30, 40) %}<option value="{{ discount }}">{{ discount }}%</option>{% endfor %}</select></label>
+        <button type="submit">Save notifications</button><p data-ipo-pref-status role="status"></p>
+      </form>
+    </details>
+    {% else %}
+    <a href="{{ url_for('catalyst_calendar', ipo=ipo_ticker, _anchor='ipo-intelligence') }}">Open the IPO calendar →</a>
+    {% endif %}
+    <p data-ipo-status role="status">Loading SEC filings…</p>
+    <div data-ipo-list></div>
+  </div>
+</details>
