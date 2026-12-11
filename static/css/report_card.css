@@ -1,7 +1,9 @@
 /* Company Report Card — Research page */
 .rc { margin-block: 0 1rem; }
+/* Keep the peer table's intrinsic width from sizing the card's shared column. */
 .rc-card { --rc-good: #2ee6a6; --rc-mid: #e5b94f; --rc-bad: #ff6b6b; --rc-line: rgba(255,255,255,.08);
-  display: grid; gap: 1.1rem; padding: 1.15rem; border: 1px solid rgba(229,185,79,.22); border-radius: 16px;
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: 1.1rem; padding: 1.15rem; border: 1px solid rgba(229,185,79,.22); border-radius: 16px;
+  overflow-wrap: anywhere;
   background: radial-gradient(circle at 0 0, rgba(229,185,79,.08), transparent 38%), linear-gradient(150deg, #0f1318, #0a0d11); min-width: 0; }
 .rc-muted { color: #8b96a2; font-size: .85rem; }
 .rc-head { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 1rem; align-items: center; }
@@ -20,7 +22,7 @@
 .rc-h { margin: 0 0 .6rem; color: #cfd5db; font: 700 .7rem var(--font-mono, monospace); letter-spacing: .12em; text-transform: uppercase; }
 .rc-h em { margin-left: .4rem; color: #e5b94f; font-style: normal; }
 .rc-tiles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .7rem; }
-.rc-tile { display: grid; gap: .45rem; align-content: start; padding: .85rem; border: 1px solid var(--rc-line); border-radius: 12px; background: #090c0f; min-width: 0; }
+.rc-tile { display: grid; grid-template-columns: minmax(0, 1fr); gap: .45rem; align-content: start; padding: .85rem; border: 1px solid var(--rc-line); border-radius: 12px; background: #090c0f; min-width: 0; }
 .rc-tile h4 { display: flex; justify-content: space-between; gap: .5rem; flex-wrap: wrap; margin: 0; color: #eef0f1; font: 700 .85rem var(--font-ui, system-ui); }
 .rc-tile h4 em { font: 700 .62rem var(--font-mono, monospace); font-style: normal; letter-spacing: .06em; text-transform: uppercase; padding: .15rem .45rem; border-radius: 99px; }
 .rc-tile.tone-good h4 em { color: var(--rc-good); background: rgba(46,230,166,.1); }
@@ -75,7 +77,7 @@
 .rc-flags li.is-watch { border-left-color: var(--rc-mid, #e3b341); background: rgba(227,179,65,.06); }
 .rc-flags b { color: #ffb0b0; font: 700 .82rem var(--font-ui, system-ui); }
 .rc-flags p { margin: .15rem 0 0; color: #b9c2cc; font-size: .78rem; }
-.rc-peers { overflow-x: auto; }
+.rc-peers { max-width: 100%; overflow-x: auto; }
 .rc-peers table { width: 100%; min-width: 520px; border-collapse: collapse; font-size: .8rem; }
 .rc-peers th, .rc-peers td { padding: .45rem .5rem; border-bottom: 1px solid var(--rc-line); text-align: right; white-space: nowrap; }
 .rc-peers thead th { color: #66717d; font: 700 .58rem var(--font-mono, monospace); letter-spacing: .08em; text-transform: uppercase; }
@@ -90,9 +92,7 @@
 .rc--study .rc-learn { display: block; }
 .rc-flags .rc-learn { display: none; } .rc--study .rc-flags .rc-learn { display: block; }
 @media (max-width: 900px) { .rc-tiles, .rc-split { grid-template-columns: minmax(0, 1fr); } .rc-dots { grid-template-columns: minmax(0, 1fr); } }
-@media (max-width: 560px) { .rc-head { grid-template-columns: auto minmax(0, 1fr); } .rc-study-btn { grid-column: 1 / -1; justify-self: start; } .rc-quad-wrap { grid-template-columns: minmax(0, 1fr); } .rc-card { padding: .85rem; } .rc-tile dl { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
-
-.rc-shares { display: grid; gap: .55rem; padding: .85rem; border: 1px solid var(--rc-line); border-radius: 12px; background: #090c0f; }
+.rc-shares { display: grid; grid-template-columns: minmax(0, 1fr); gap: .55rem; padding: .85rem; border: 1px solid var(--rc-line); border-radius: 12px; background: #090c0f; }
 .rc-shares-top { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 1rem; align-items: center; }
 .rc-shares-top b { font: 800 .95rem var(--font-display, system-ui); }
 .rc-shares.tone-good .rc-shares-top b { color: var(--rc-good); } .rc-shares.tone-mid .rc-shares-top b { color: var(--rc-mid); } .rc-shares.tone-bad .rc-shares-top b { color: var(--rc-bad); }
@@ -109,3 +109,12 @@
 .rc-conf.conf-low { border-left-color: var(--rc-bad, #ff6b6b); }
 .rc-conf ul { margin: .3rem 0 0 1rem; padding: 0; }
 .rc-conf small { display: block; opacity: .8; }
+
+@media (max-width: 560px) {
+  .rc-card { padding: .85rem; }
+  .rc-head { grid-template-columns: auto minmax(0, 1fr); }
+  .rc-study-btn { grid-column: 1 / -1; justify-self: start; }
+  .rc-tile dl, .rc-shares dl { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .rc-dots ol { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: .55rem; }
+  .rc-quad-wrap, .rc-shares-top { grid-template-columns: minmax(0, 1fr); }
+}
