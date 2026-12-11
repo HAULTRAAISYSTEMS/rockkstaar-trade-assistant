@@ -33,19 +33,21 @@
           <a href="{{ url_for('stock_detail', ticker=r.ticker) }}"><strong data-tk-holder>{{ r.ticker }}</strong></a>
           <span class="earn-result__label">{{ r.fiscal_label or ('Quarter ended ' ~ r.period_end if r.period_end else 'Results') }}</span>
           {% if c.eps_verdict %}<span class="apex-pill" data-tone="{{ {'BEAT':'gain','MISS':'loss','MEET':'amber'}[c.eps_verdict] }}">EPS {{ c.eps_verdict }}</span>{% endif %}
-          {% if c.rev_verdict %}<span class="apex-pill" data-tone="{{ {'BEAT':'gain','MISS':'loss','MEET':'amber'}[c.rev_verdict] }}">Revenue {{ c.rev_verdict }}</span>{% endif %}
+          {% if c.rev_verdict %}<span class="apex-pill" data-tone="{{ {'BEAT':'gain','MISS':'loss','MEET':'amber'}[c.rev_verdict] }}">{{ 'Net sales' if r.data.revenue_basis == 'net_sales' else 'Revenue' }} {{ c.rev_verdict }}</span>{% endif %}
           {% if not r.verified %}<span class="apex-pill" data-tone="amber">Provider data · unconfirmed</span>{% endif %}
         </div>
         <dl class="earn-result__nums">
           {% set d = r.data %}
-          <div><dt>Revenue</dt><dd>{{ big_money(d.revenue) if d.revenue is not none else '—' }}{% if d.revenue_yoy is not none %} <small class="{{ 'is-up' if d.revenue_yoy >= 0 else 'is-down' }}">{{ '%+.0f'|format(d.revenue_yoy * 100) }}% y/y</small>{% endif %}</dd><dd class="earn-est">{{ 'est ' ~ big_money(c.rev_est) if c.rev_est else 'no estimate' }}</dd></div>
-          <div><dt>{{ 'Adj. EPS' if c.eps_basis == 'adjusted' else ('GAAP EPS' if c.eps_basis == 'gaap' else 'EPS') }}</dt><dd>{{ '$%.2f'|format(c.eps_actual) if c.eps_actual is not none else '—' }}</dd><dd class="earn-est">{{ 'est $%.2f'|format(c.eps_est) if c.eps_est is not none else 'no estimate' }}</dd></div>
+          <div><dt>{{ 'Net sales' if d.revenue_basis == 'net_sales' else 'Revenue' }}</dt><dd>{{ big_money(d.revenue) if d.revenue is not none else '—' }}{% if d.revenue_yoy is not none %} <small class="{{ 'is-up' if d.revenue_yoy >= 0 else 'is-down' }}">{{ '%+.0f'|format(d.revenue_yoy * 100) }}% y/y</small>{% endif %}</dd><dd class="earn-est">{{ 'est ' ~ big_money(c.rev_est) if c.rev_est else ('comparison unavailable' if c.rev_consensus is not none else 'no estimate') }}{% if c.rev_surprise_pct is not none %} · {{ '%+.2f'|format(c.rev_surprise_pct) }}%{% endif %}</dd>
+          {% if d.membership_fees is defined and d.membership_fees is not none and d.net_sales is defined and d.net_sales is not none %}<dd class="earn-est">{{ big_money(d.net_sales) }} net sales · {{ big_money(d.membership_fees) }} membership fees</dd>{% endif %}</div>
+          <div><dt>{{ 'Adj. EPS' if c.eps_basis == 'adjusted' else ('GAAP EPS' if c.eps_basis == 'gaap' else 'EPS') }}</dt><dd>{{ '$%.2f'|format(c.eps_actual) if c.eps_actual is not none else '—' }}</dd><dd class="earn-est">{{ 'est $%.2f'|format(c.eps_est) if c.eps_est is not none else ('comparison unavailable' if c.eps_consensus is not none else 'no estimate') }}{% if c.eps_surprise_pct is not none %} · {{ '%+.2f'|format(c.eps_surprise_pct) }}%{% endif %}</dd></div>
           <div><dt>GAAP EPS</dt><dd>{{ '$%.2f'|format(d.eps_gaap) if d.eps_gaap is not none else '—' }}</dd>{% if d.eps_gaap_yoy is not none %}<dd class="earn-est">{{ '%+.0f'|format(d.eps_gaap_yoy * 100) }}% y/y</dd>{% endif %}</div>
           <div><dt>Net income</dt><dd>{{ big_money(d.net_income) if d.net_income is not none else '—' }}</dd>{% if d.net_income_yoy is not none %}<dd class="earn-est">{{ '%+.0f'|format(d.net_income_yoy * 100) }}% y/y</dd>{% endif %}</div>
         </dl>
         {% if d.guidance %}<ul class="earn-guide">{% for g in d.guidance[:3] %}<li><b>Guide · {{ 'revenue' if g.metric == 'revenue' else ('adj. EPS' if g.basis == 'adjusted' else 'GAAP EPS') }}</b> {{ g.text }}</li>{% endfor %}</ul>{% endif %}
         <p class="earn-result__src">{{ {'sec':'SEC 8-K exhibit 99.1','ir':'Company press release','finnhub':'Finnhub','fmp':'FMP'}.get(r.source, r.source) }}{% if r.filed %} · {{ r.filed }}{% endif %}{% if r.url %} · <a href="{{ r.url }}" target="_blank" rel="noopener">Read the release</a>{% endif %}
-          {% if c.eps_basis == 'adjusted' %} · EPS compared on the adjusted basis the consensus uses{% endif %}</p>
+          {% if d.validation_issues is defined and d.validation_issues %} · Conflicting figures excluded from surprise comparisons{% endif %}
+          {% if c.eps_consensus is not none and c.eps_verdict is none %} · No verified like-for-like EPS comparison{% elif c.eps_basis == 'adjusted' and c.eps_verdict %} · Compared with adjusted EPS consensus{% endif %}</p>
         <button type="button" class="ix-open" data-dossier="{{ r.ticker }}" aria-expanded="false"{% if dossier == r.ticker %} data-auto-open="1"{% endif %}>Report dossier</button>
         {% if r.verified %}<a class="ix-open" href="{{ url_for('wealth.valuation_page', ticker=r.ticker, _anchor='intrinsic-value') }}">Valuation impact</a>{% endif %}
         <div class="ix-slot" hidden></div>

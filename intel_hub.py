@@ -105,15 +105,17 @@ def register(kind: str, fn, name: str | None = None) -> None:
 
 
 def publish(conn, kind: str, ticker: str, key: str, payload: dict, *, user_id: int | None = None,
-            now: datetime | None = None) -> bool:
-    """Record a fact once. Returns False when it was already published."""
+            now: datetime | None = None, replace_if_changed: bool = False) -> bool:
+    """Record a fact once, or requeue a correction to the same event."""
     ensure_tables(conn)
     eid = f"{kind}|{key}" + (f"|u{user_id}" if user_id else "")
+    conflict = ("ON CONFLICT (id) DO UPDATE SET payload=excluded.payload, processed_at=NULL, error=NULL "
+                "WHERE intel_events.payload <> excluded.payload" if replace_if_changed
+                else "ON CONFLICT (id) DO NOTHING")
     try:
         cur = conn.execute(
-            "INSERT INTO intel_events (id, kind, ticker, user_id, payload, created_at) VALUES (?,?,?,?,?,?) "
-            "ON CONFLICT (id) DO NOTHING",
-            (eid, kind, ticker.upper(), user_id, json.dumps(payload, default=str), _iso(now or _now())))
+            "INSERT INTO intel_events (id, kind, ticker, user_id, payload, created_at) VALUES (?,?,?,?,?,?) " + conflict,
+            (eid, kind, ticker.upper(), user_id, json.dumps(payload, default=str, sort_keys=True), _iso(now or _now())))
         conn.commit()
         return getattr(cur, "rowcount", 1) != 0
     except Exception as exc:
@@ -146,8 +148,8 @@ def process_pending(conn, *, limit: int = 50, now: datetime | None = None) -> in
             except Exception as exc:
                 logger.warning("intel consumer %s on %s: %s", getattr(fn, "__name__", fn), ev["id"], exc)
                 errors.append(f"{getattr(fn, '__name__', 'consumer')}: {type(exc).__name__}: {exc}"[:300])
-        conn.execute("UPDATE intel_events SET processed_at = ?, error = ? WHERE id = ?",
-                     (_iso(now or _now()), "; ".join(errors) or None, ev["id"]))
+        conn.execute("UPDATE intel_events SET processed_at = ?, error = ? WHERE id = ? AND payload = ?",
+                     (_iso(now or _now()), "; ".join(errors) or None, ev["id"], raw["payload"]))
         conn.commit()
         done += 1
     return done
@@ -476,14 +478,15 @@ def with_release(quarters: list[dict], result: dict | None) -> list[dict]:
         return quarters
     d = result.get("data") or {}
     end = d.get("period_end") or result.get("period_end")
-    if not end or d.get("revenue") is None:
+    if (not end or d.get("revenue") is None or d.get("revenue_basis") == "net_sales"
+            or "revenue" in (d.get("validation_issues") or {})):
         return quarters
     if quarters and (_d(end) or date.min) <= (_d(quarters[-1]["period_end"]) or date.min) + timedelta(days=20):
         return quarters
     rv, ni = d.get("revenue"), d.get("net_income")
     q = {"period_end": end, "label": _label(end), "form": "8-K", "filed": result.get("filed"),
          "source": "Press release (unaudited)", "url": result.get("url"), "revenue": rv, "gross_profit": None,
-         "operating_income": None, "net_income": ni, "eps": d.get("eps_gaap"), "cfo": None, "capex": None,
+         "operating_income": None, "net_income": ni, "eps": d.get("eps_gaap") if "eps_gaap" not in (d.get("validation_issues") or {}) else None, "cfo": None, "capex": None,
          "fcf": None, "debt": None, "cash": None, "gross_margin": None, "operating_margin": None,
          "net_margin": _ratio(ni, rv), "fcf_margin": None, "derived": [], "release_only": True}
     return (quarters + [q])[-QUARTERS_KEEP:]

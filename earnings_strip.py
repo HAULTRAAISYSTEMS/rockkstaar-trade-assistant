@@ -77,7 +77,8 @@ def scan_line(scan: dict, actual, est) -> str:
     if actual is not None:
         parts.append(f"{eps_name} ${actual:,.2f}" + (f" vs ${est:,.2f}" if est is not None else ""))
     if scan.get("rev_verdict"):
-        parts.append(f"Revenue {words[scan['rev_verdict']].lower()}")
+        rev_label = "Net sales" if scan.get("revenue_basis") == "net_sales" else "Revenue"
+        parts.append(f"{rev_label} {words[scan['rev_verdict']].lower()}")
     return " · ".join(parts) or "Results out"
 
 
@@ -110,7 +111,7 @@ def build_strip(rows, now_et: datetime, window: int = WINDOW_DAYS, limit: int = 
             result = scan_line(scan, actual, est)
         else:
             state = _state(days, code, actual, now_et)
-            verdict, result = _result(actual, est) if state == "reported" else (None, None)
+            verdict, result = _result(actual, est) if state == "reported" and r.get("eps_provider_pair") else (None, None)
         out.append({
             "ticker": t, "days": days, "date": event_date.isoformat(),
             "month": event_date.strftime("%b"), "day": event_date.day,

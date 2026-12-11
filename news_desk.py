@@ -286,9 +286,12 @@ def earnings_dates(ticker: str) -> list[dict]:
         if not d or d >= today or (row.get("eps") is None and d in merged):
             continue
         prev = merged.get(d, {})
+        # A complete pair from one provider takes priority. Combining an actual
+        # and an estimate from two feeds can silently change the accounting basis.
+        has_prev_pair = prev.get("eps") is not None and prev.get("eps_est") is not None
+        chosen = prev if has_prev_pair and row.get("eps_est") is None else row
         merged[d] = {"date": d, "hour": row.get("hour") or prev.get("hour") or "",
-                     "eps": row.get("eps") if row.get("eps") is not None else prev.get("eps"),
-                     "eps_est": row.get("eps_est") if row.get("eps_est") is not None else prev.get("eps_est")}
+                     "eps": chosen.get("eps"), "eps_est": chosen.get("eps_est")}
     # Beat / miss for report days that still lack EPS: a quarter's numbers are
     # reported 1-80 days after the quarter ends, so the first report date in
     # that window is the one.
@@ -305,8 +308,7 @@ def earnings_dates(ticker: str) -> list[dict]:
             if 0 < gap <= 80:
                 row = merged[k]
                 if row.get("eps") is None or row.get("eps_est") is None:
-                    merged[k] = {**row, "eps": sp["eps"] if row.get("eps") is None else row["eps"],
-                                 "eps_est": sp["eps_est"] if row.get("eps_est") is None else row["eps_est"]}
+                    merged[k] = {**row, "eps": sp["eps"], "eps_est": sp["eps_est"]}
                 break
     return sorted(merged.values(), key=lambda r: r["date"], reverse=True)
 

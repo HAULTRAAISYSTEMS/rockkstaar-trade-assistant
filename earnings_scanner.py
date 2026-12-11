@@ -29,8 +29,7 @@ WHAT THIS DOES. For every ticker on a watchlist:
   4. Reads revenue, net income, GAAP and adjusted diluted EPS, year-over-year
      growth and guidance (earnings_parse), labels the fiscal quarter correctly
      for companies whose fiscal year is not the calendar year, and compares
-     with the consensus on the matching basis: adjusted EPS against the
-     consensus when the company reports adjusted EPS, GAAP otherwise.
+     with the consensus only when the accounting bases match.
   5. Notifies each follower once — in-app always, browser push unless they
      are in quiet hours — keyed on (ticker, fiscal period), so two sources, two
      workers, the cron and a retry all produce one notification.
@@ -42,11 +41,13 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import re
 import threading
 import time
 import uuid
 from datetime import date, datetime, timedelta, timezone
+from urllib.parse import urlsplit
 from xml.etree import ElementTree as ET
 from zoneinfo import ZoneInfo
 
@@ -72,7 +73,10 @@ LOG_KEEP = 800
 SEC_GAP = 0.15                  # SEC asks for at most 10 requests a second
 
 # Official investor-relations RSS feeds. Add more on the admin page.
-SEED_IR_FEEDS = {"MRVL": "https://investor.marvell.com/rss-news-feed"}
+SEED_IR_FEEDS = {
+    "MRVL": "https://investor.marvell.com/rss-news-feed",
+    "COST": "https://investor.costco.com/rss/PressRelease.aspx",
+}
 
 SEC_HEADERS = {"User-Agent": "HAULTRA-AI/1.0 contact@haultra.ai", "Accept-Encoding": "gzip, deflate"}
 SOURCES = ("calendar", "sec", "ir", "finnhub", "fmp")
@@ -275,16 +279,22 @@ def store_events(conn, rows: list[dict], watch: set[str], now: datetime) -> int:
 
         def pick(new, key):
             return new if new is not None else old.get(key)
+        eps, revenue = _num(r.get("eps_est")), _num(r.get("rev_est"))
+        eps_basis = _eps_basis(r.get("eps_est_basis"))
+        revenue_basis = _revenue_basis(r.get("rev_est_basis"))
         vals = (t, day, _session(r) if _session(r) != "TBD" or not old else old.get("session") or "TBD",
                 pick(r.get("fiscal_quarter"), "fiscal_quarter"), pick(r.get("fiscal_year"), "fiscal_year"),
-                pick(_num(r.get("eps_est")), "eps_est"), pick(_num(r.get("rev_est")), "rev_est"),
-                r.get("source") or old.get("source") or "calendar", now.isoformat(timespec="seconds"))
+                pick(eps, "eps_est"), pick(revenue, "rev_est"),
+                r.get("source") or old.get("source") or "calendar", now.isoformat(timespec="seconds"),
+                eps_basis if eps is not None else old.get("eps_est_basis"),
+                revenue_basis if revenue is not None else old.get("rev_est_basis"))
         if old:
             conn.execute("UPDATE earnings_events SET ticker=?, event_date=?, session=?, fiscal_quarter=?, fiscal_year=?, "
-                         "eps_est=?, rev_est=?, source=?, updated_at=? WHERE id=?", (*vals, rid))
+                         "eps_est=?, rev_est=?, source=?, updated_at=?, eps_est_basis=?, rev_est_basis=? WHERE id=?", (*vals, rid))
         else:
-            conn.execute("INSERT INTO earnings_events (ticker, event_date, session, fiscal_quarter, fiscal_year, eps_est, "
-                         "rev_est, source, updated_at, id) VALUES (?,?,?,?,?,?,?,?,?,?)", (*vals, rid))
+            conn.execute("INSERT INTO earnings_events (ticker, event_date, session, fiscal_quarter, fiscal_year, "
+                         "eps_est, rev_est, source, updated_at, eps_est_basis, rev_est_basis, id) "
+                         "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)", (*vals, rid))
         n += 1
     conn.commit()
     return n
@@ -293,7 +303,7 @@ def store_events(conn, rows: list[dict], watch: set[str], now: datetime) -> int:
 def _num(v):
     try:
         x = float(v)
-        return x if x == x else None
+        return x if math.isfinite(x) else None
     except (TypeError, ValueError):
         return None
 
@@ -500,33 +510,64 @@ def verdict(actual, est, kind: str) -> str | None:
     return "BEAT" if rel > 0 else "MISS"
 
 
-def compare(res: dict, ev: dict | None) -> dict:
-    """Actuals against consensus on the matching basis.
+def _eps_basis(value):
+    if not isinstance(value, str):
+        return None
+    value = value.strip().casefold().replace("_", " ")
+    if value in {"gaap", "gaap diluted", "gaap diluted eps", "reported diluted eps"}:
+        return "gaap"
+    if value in {"adjusted", "non-gaap", "non gaap", "adjusted diluted eps"}:
+        return "adjusted"
+    return None
 
-    Consensus EPS from the calendar providers is the adjusted ("street") figure
-    when a company reports one, so adjusted EPS is compared with it; a company
-    that reports only GAAP EPS is compared on GAAP. Provider-only results carry
-    the provider's own actual and estimate, which are on one basis by design.
-    """
+
+def _revenue_basis(value):
+    if not isinstance(value, str):
+        return None
+    value = value.strip().casefold().replace("_", " ")
+    if value in {"total revenue", "consolidated revenue", "revenue"}:
+        return "total_revenue"
+    if value in {"net sales", "sales"}:
+        return "net_sales"
+    return "unknown" if value else None
+
+
+def compare(res: dict, ev: dict | None) -> dict:
+    """A published EPS number can be displayed without a compatible consensus."""
     ev = ev or {}
-    eps_est = _num(ev.get("eps_est"))
-    rev_est = _num(ev.get("rev_est"))
-    if eps_est is None:
-        eps_est = _num(res.get("eps_est_provider"))
-    if rev_est is None:
+    eps_est, rev_est = _num(ev.get("eps_est")), _num(ev.get("rev_est"))
+    eps_est_basis = _eps_basis(ev.get("eps_est_basis"))
+    rev_est_basis = _revenue_basis(ev.get("rev_est_basis"))
+    issues = res.get("validation_issues") or {}
+    mismatch = any(res.get(k) and ev.get(k) and res[k] != ev[k] for k in ("fiscal_quarter", "fiscal_year", "currency"))
+    eps = {basis: _num(res.get(key)) for basis, key in (("gaap", "eps_gaap"), ("adjusted", "eps_adj")) if key not in issues}
+    eps_basis = next((b for b in (eps_est_basis, "adjusted", "gaap") if eps.get(b) is not None), None)
+    eps_actual = eps.get(eps_basis)
+    eps_pair = not mismatch and eps_basis is not None and eps_basis == eps_est_basis and eps_est is not None
+    revenue = _num(res.get("revenue"))
+    revenue_basis = _revenue_basis(res.get("revenue_basis"))
+    rev_pair = (not mismatch and "revenue" not in issues and revenue is not None and revenue >= 0
+                and rev_est is not None and rev_est > 0 and revenue_basis in {"total_revenue", "net_sales"}
+                and revenue_basis == (rev_est_basis or "total_revenue"))
+    # A provider-only row may compare the actual and estimate published together
+    # for that quarter by the same provider. Never mix it with a calendar value.
+    if res.get("source") in {"finnhub", "fmp"} and not res.get("verified"):
+        eps_actual, eps_est = _num(res.get("eps_provider")), _num(res.get("eps_est_provider"))
+        eps_basis = "provider" if eps_actual is not None else None
+        eps_est_basis = None
+        eps_pair = eps_actual is not None and eps_est is not None
         rev_est = _num(res.get("rev_est_provider"))
-    if res.get("eps_adj") is not None:
-        eps, basis = res["eps_adj"], "adjusted"
-    elif res.get("eps_gaap") is not None:
-        eps, basis = res["eps_gaap"], "gaap"
-    elif res.get("eps_provider") is not None:
-        eps, basis = res["eps_provider"], "provider"
-    else:
-        eps, basis = None, None
-    out = {"eps_basis": basis, "eps_actual": eps, "eps_est": eps_est, "rev_est": rev_est,
-           "eps_verdict": verdict(eps, eps_est, "eps"), "rev_verdict": verdict(res.get("revenue"), rev_est, "rev")}
-    out["eps_surprise"] = (eps - eps_est) if eps is not None and eps_est is not None else None
-    out["rev_surprise"] = ((res["revenue"] - rev_est) / rev_est) if res.get("revenue") is not None and rev_est else None
+        rev_pair = revenue is not None and revenue >= 0 and rev_est is not None and rev_est > 0
+    eps_diff = eps_actual - eps_est if eps_pair else None
+    rev_diff = (revenue - rev_est) / rev_est if rev_pair else None
+    out = {"eps_basis": eps_basis, "eps_actual": eps_actual, "eps_est": eps_est if eps_pair else None,
+           "rev_est": rev_est if rev_pair else None, "eps_consensus": eps_est, "rev_consensus": rev_est,
+           "eps_est_basis": eps_est_basis, "rev_est_basis": rev_est_basis,
+           "eps_verdict": verdict(eps_actual, eps_est, "eps") if eps_pair else None,
+           "rev_verdict": verdict(revenue, rev_est, "rev") if rev_pair else None,
+           "eps_surprise": eps_diff, "rev_surprise": rev_diff,
+           "eps_surprise_pct": 100 * eps_diff / abs(eps_est) if eps_diff is not None and eps_est else None,
+           "rev_surprise_pct": 100 * rev_diff if rev_diff is not None else None}
     out["headline"] = out["eps_verdict"] or out["rev_verdict"]
     return out
 
@@ -576,7 +617,8 @@ def message(ticker: str, res: dict, cmp: dict, *, caught_up: bool = False) -> tu
     eps_name = {"adjusted": "Adj. EPS", "gaap": "GAAP EPS", "provider": "EPS"}.get(cmp.get("eps_basis"), "EPS")
     bits = []
     if res.get("revenue") is not None:
-        bits.append(f"Revenue {_money(res['revenue'])}{_pct(res.get('revenue_yoy'))}"
+        label_rev = "Net sales" if res.get("revenue_basis") == "net_sales" else "Revenue"
+        bits.append(f"{label_rev} {_money(res['revenue'])}{_pct(res.get('revenue_yoy'))}"
                     + (f" vs {_money(cmp['rev_est'])} est" if cmp.get("rev_est") else ""))
     if cmp.get("eps_actual") is not None:
         bits.append(f"{eps_name} {_eps(cmp['eps_actual'])}" + (f" vs {_eps(cmp['eps_est'])} est" if cmp.get("eps_est") is not None else ""))
@@ -601,10 +643,18 @@ def _existing(conn, rid: str) -> dict | None:
     return dict(row) if row else None
 
 
+def _saved_data(row) -> dict:
+    try:
+        data = json.loads(row["data"])
+    except (TypeError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def _needs_release_reparse(row: dict) -> bool:
-    if not row["verified"] or row["period_end"]:
+    if not row["verified"]:
         return False
-    return json.loads(row["data"]).get("release_parse_version") != ep.RELEASE_PARSE_VERSION
+    return _saved_data(row).get("release_parse_version") != ep.RELEASE_PARSE_VERSION
 
 
 def record(conn, ticker: str, res: dict, ev: dict | None, now: datetime) -> tuple[dict | None, bool]:
@@ -639,8 +689,17 @@ def record(conn, ticker: str, res: dict, ev: dict | None, now: datetime) -> tupl
                and res.get("release_parse_version") == ep.RELEASE_PARSE_VERSION)
     if old and (not verified or (old["verified"] and not reparse)):
         return old, False
-    if reparse and ev is None:
-        ev = json.loads(old["data"]).get("compare")
+    if reparse:
+        previous = _saved_data(old)
+        if not q:
+            res["fiscal_quarter"], res["fiscal_year"] = previous.get("fiscal_quarter"), previous.get("fiscal_year")
+            res["fiscal_label"] = fiscal_label(res) or old.get("fiscal_label")
+        saved = previous.get("compare") or {}
+        ev = dict(ev or {})
+        for metric in ("eps", "rev"):
+            if ev.get(metric + "_est") is None:
+                ev[metric + "_est"] = saved.get(metric + "_consensus", saved.get(metric + "_est"))
+                ev[metric + "_est_basis"] = saved.get(metric + "_est_basis")
     data = {k: v for k, v in res.items() if k not in ("fye",)}
     data["compare"] = compare(res, ev)
     if old:
@@ -648,8 +707,16 @@ def record(conn, ticker: str, res: dict, ev: dict | None, now: datetime) -> tupl
                      "verified=1, accn=?, url=?, data=?, fiscal_label=?, filed=? WHERE id=?",
                      (key, res.get("period_end"), res["source"], res.get("accn"), res.get("url"),
                       json.dumps(data, default=str), res["fiscal_label"], res.get("filed"), old["id"]))
+        corrected = _existing(conn, old["id"])
+        if reparse and corrected:
+            try:
+                _revise_inbox(conn, corrected)
+                publish_verified(conn, corrected, now)
+            except Exception:
+                conn.rollback()
+                raise
         conn.commit()
-        return _existing(conn, old["id"]), False
+        return corrected, False
     try:
         cur = conn.execute(
             "INSERT INTO earnings_results (id, ticker, period_key, fiscal_label, period_end, event_date, filed, detected_at, "
@@ -666,8 +733,7 @@ def record(conn, ticker: str, res: dict, ev: dict | None, now: datetime) -> tupl
 
 
 def publish_verified(conn, row: dict, now: datetime) -> bool:
-    """Tell the Intelligence Hub a verified result exists. Keyed on the
-    result id, so a re-detection or a provider→filing upgrade publishes once."""
+    """Update the same result in the hub and refresh consumers on new evidence."""
     try:
         import intel_hub
         data = json.loads(row["data"]) if isinstance(row.get("data"), str) else (row.get("data") or {})
@@ -676,11 +742,32 @@ def publish_verified(conn, row: dict, now: datetime) -> bool:
         return intel_hub.publish(conn, "earnings.verified", row["ticker"], row["id"], {
             "result_id": row["id"], "fiscal_label": row.get("fiscal_label"), "period_end": row.get("period_end"),
             "source": SOURCE_LABEL.get(row.get("source"), row.get("source")), "url": row.get("url"),
-            "title": title, "body": body, "eps_verdict": cmp.get("eps_verdict"), "rev_verdict": cmp.get("rev_verdict")},
-            now=now)
+            "title": title, "body": body, "eps_verdict": cmp.get("eps_verdict"), "rev_verdict": cmp.get("rev_verdict"),
+            "evidence": intel_hub.digest(data)},
+            now=now, replace_if_changed=True)
     except Exception as exc:
         logger.debug("intel publish %s: %s", row.get("id"), exc)
         return False
+
+
+def _revise_inbox(conn, row: dict) -> None:
+    """Replace the scanner's persisted notice in place. Never send it again."""
+    import notify_inbox
+
+    notify_inbox.ensure_tables(conn)
+    ticker = row["ticker"]
+    data = _saved_data(row)
+    url = f"/earnings?focus={ticker}#result-{ticker}"
+    candidates = conn.execute("SELECT id, user_id, title FROM notifications WHERE kind='calendar' AND url=?",
+                              (url,)).fetchall()
+    for notice in candidates:
+        if notice["id"] != notify_inbox.notification_id(notice["user_id"], f"earnres|{row['id']}"):
+            continue
+        title, body, severity = message(ticker, {**data, "verified": True, "source": row["source"]},
+                                        data.get("compare") or {},
+                                        caught_up=notice["title"].startswith("Missed earlier:"))
+        conn.execute("UPDATE notifications SET title=?, body=?, severity=? WHERE id=?",
+                     (notify_inbox._clean(title, 160), notify_inbox._clean(body, 600), severity, notice["id"]))
 
 
 def notify(conn, row: dict, followers: list[int], now: datetime, *, push=None, add=None) -> dict:
@@ -869,11 +956,19 @@ class Scanner:
         except Exception as exc:
             log(self.conn, "error", str(exc), source="sec", ticker=ticker, now=now)
         feed = self.ir_feed(ticker)
-        if feed and not official:
+        if feed:
             try:
                 for r in from_ir(ticker, feed, since, self.fetch, seen_urls=urls):
-                    found.append(r)
-                    official = True
+                    same = next((item for item in found if item.get("period_end")
+                                 and item["period_end"] == r.get("period_end")), None)
+                    if same:
+                        issues = ep.validation_issues(same, r, "SEC exhibit and investor-relations release disagree")
+                        if issues:
+                            same["validation_issues"] = {**(same.get("validation_issues") or {}), **issues}
+                        same["corroborating_release_url"] = r["url"]
+                    elif not official:
+                        found.append(r)
+                official = official or bool(found)
             except Exception as exc:
                 log(self.conn, "error", str(exc), source="ir", ticker=ticker, now=now)
         if providers and not official:
@@ -899,6 +994,61 @@ class Scanner:
                 log(self.conn, "info", f"detected {row.get('fiscal_label') or row['period_key']} from "
                     f"{SOURCE_LABEL.get(row['source'], row['source'])}", source=row["source"], ticker=ticker, now=now)
         return new
+
+    def reprocess_saved(self, now: datetime, *, limit: int = 6) -> int:
+        """Reparse stored releases in small batches, including unwatched tickers."""
+        state = self.health.data
+        cursor_key = f"release_reparse_cursor_{ep.RELEASE_PARSE_VERSION}"
+        cursor = state.get(cursor_key) or ""
+        rows = self.conn.execute(
+            "SELECT * FROM earnings_results WHERE verified=1 AND id>? AND url IS NOT NULL "
+            "ORDER BY id LIMIT ?", (cursor, 150)).fetchall()
+        attempts = updated = 0
+        for raw in rows:
+            row = dict(raw)
+            state[cursor_key] = row["id"]
+            if not _needs_release_reparse(row):
+                continue
+            try:
+                url = urlsplit(row["url"])
+                accession = (row["accn"] or "").replace("-", "")
+                if row["source"] == "sec":
+                    allowed = (url.hostname == "www.sec.gov" and accession
+                               and re.fullmatch(r"/Archives/edgar/data/[0-9]+/" + re.escape(accession) + r"/[^/]+\.html?", url.path))
+                elif row["source"] == "ir":
+                    allowed = url.hostname == urlsplit(self.ir_feed(row["ticker"]) or "").hostname
+                else:
+                    allowed = False
+                if not allowed or url.scheme != "https" or url.username or url.port not in (None, 443):
+                    continue
+                attempts += 1
+                doc = self.fetch.get(row["source"], row["url"], timeout=20,
+                                     headers=SEC_HEADERS if row["source"] == "sec" else None)
+                if doc is not None:
+                    parsed = ep.parse(doc.text)
+                    if parsed.get("is_results"):
+                        previous = _saved_data(row)
+                        # Retain release identity and fiscal metadata, never old extracted actuals.
+                        meta = {k: previous[k] for k in ("accepted", "amended", "title") if k in previous}
+                        for k in ("period_end", "fiscal_quarter", "fiscal_year"):
+                            if previous.get(k) is not None and k not in parsed:
+                                meta[k] = previous[k]
+                        result = {**meta, **parsed, "verified": True,
+                                  "release_parse_version": ep.RELEASE_PARSE_VERSION,
+                                  **{k: row[k] for k in ("url", "accn", "source", "filed", "event_date")}}
+                        event = self.conn.execute("SELECT * FROM earnings_events WHERE ticker=? AND event_date=?",
+                                                  (row["ticker"], row["event_date"])).fetchone()
+                        saved, _ = record(self.conn, row["ticker"], result, dict(event) if event else None, now)
+                        if saved and not _needs_release_reparse(saved):
+                            updated += 1
+            except Exception as exc:
+                log(self.conn, "warn", f"Saved release repair failed: {type(exc).__name__}",
+                    ticker=row["ticker"], now=now)
+            if attempts >= limit:
+                break
+        if not rows:
+            state[cursor_key] = ""
+        return updated
 
     def _provider_match(self, ticker: str, rows: list[dict], events: list[dict]) -> dict | None:
         """A provider actual for the quarter a scheduled event reports."""
@@ -954,7 +1104,11 @@ class Scanner:
         watch = set(followers)
         state["last_tick"] = now.isoformat(timespec="seconds")
         state["watch_count"] = len(watch)
+        repair_due = force_sweep or _age(state.get("last_release_repair"), now) >= SWEEP_EVERY
         if not watch:
+            if repair_due:
+                out["reprocessed"] = self.reprocess_saved(now)
+                state["last_release_repair"] = now.isoformat(timespec="seconds")
             self.health.save(self._put)
             return out
         if force_sweep or _age(state.get("last_events"), now) >= EVENTS_EVERY:
@@ -995,6 +1149,9 @@ class Scanner:
             state["last_sweep"] = now.isoformat(timespec="seconds")
             _prune_log(self.conn)
         out["notified"] = self.pending_notifications(followers, now)
+        if repair_due:
+            out["reprocessed"] = self.reprocess_saved(now)
+            state["last_release_repair"] = now.isoformat(timespec="seconds")
         if out["new"] or out["notified"]:
             state["last_detection"] = now.isoformat(timespec="seconds")
         state["last_tick_ok"] = now.isoformat(timespec="seconds")
@@ -1016,7 +1173,8 @@ DATA_FIELDS = ("revenue", "revenue_prior", "revenue_yoy", "net_income", "net_inc
                "eps_gaap", "eps_gaap_prior", "eps_gaap_yoy", "eps_adj", "eps_adj_prior", "eps_adj_yoy",
                "eps_provider", "period_end", "fiscal_quarter", "fiscal_year", "fiscal_label", "filed")
 COMPARE_FIELDS = ("eps_basis", "eps_actual", "eps_est", "rev_est", "eps_verdict", "rev_verdict",
-                  "eps_surprise", "rev_surprise", "headline")
+                  "eps_surprise", "rev_surprise", "eps_surprise_pct", "rev_surprise_pct",
+                  "eps_consensus", "rev_consensus", "eps_est_basis", "rev_est_basis", "headline")
 
 
 def recent_results(tickers=None, *, days: int = 3, conn=None, now: datetime | None = None) -> list[dict]:
@@ -1054,7 +1212,10 @@ def recent_results(tickers=None, *, days: int = 3, conn=None, now: datetime | No
         for k in DATA_FIELDS:
             data.setdefault(k, None)
         data["guidance"] = data.get("guidance") or []
-        cmp = {**dict.fromkeys(COMPARE_FIELDS), **(data.get("compare") or {})}
+        stored = data.get("compare") or {}
+        if r["verified"] and "eps_consensus" not in stored:
+            stored = compare(data, stored)
+        cmp = {**dict.fromkeys(COMPARE_FIELDS), **stored}
         data["compare"] = cmp
         title, body, sev = message(r["ticker"], {**data, "verified": bool(r["verified"]), "source": r["source"]}, cmp)
         out.append({**r, "data": data, "compare": cmp, "title": title, "body": body, "severity": sev,
@@ -1072,6 +1233,7 @@ def overlay_calendar_rows(rows: list[dict], results: list[dict]) -> list[dict]:
         cmp = res.get("compare") or {}
         scan = {"verdict": (cmp.get("headline") or "").lower() or None, "title": res["title"], "body": res["body"],
                 "eps_basis": cmp.get("eps_basis"), "eps_verdict": cmp.get("eps_verdict"),
+                "revenue_basis": (res.get("data") or {}).get("revenue_basis"),
                 "rev_verdict": cmp.get("rev_verdict"), "fiscal_label": res.get("fiscal_label"),
                 "verified": bool(res.get("verified")), "source": res.get("source")}
         match = None
@@ -1089,10 +1251,8 @@ def overlay_calendar_rows(rows: list[dict], results: list[dict]) -> list[dict]:
                      "days_away": None, "impact": "HIGH"}
             rows.append(match)
         match["scan"] = scan
-        if cmp.get("eps_actual") is not None:
-            match["eps_actual"] = cmp["eps_actual"]
-        if cmp.get("eps_est") is not None:
-            match["eps_est"] = cmp["eps_est"]
+        match["eps_actual"] = cmp.get("eps_actual")
+        match["eps_est"] = cmp.get("eps_est")
     return rows
 
 

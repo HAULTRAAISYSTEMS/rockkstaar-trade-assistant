@@ -76,7 +76,11 @@ def _release(releases, data):
     release = releases[-1]
     period = iv.day(release.get("period_end"))
     end = iv.day(data.get("period_end"))
+    issues = release.get("validation_issues") or {}
+    evidence = {k: release.get(k) for k in ("revenue", "revenue_basis", "net_income", "eps_gaap", "eps_adj")
+                if release.get(k) is not None and k not in issues}
     return {"event_id": release.get("result_id") or release.get("accn") or release.get("period_end"),
+            "evidence": hub.digest(evidence) if evidence else None,
             "filed": release.get("filed"), "period_end": release.get("period_end"),
             "pending": bool(period and (not end or end < period or data["missing"]))}
 

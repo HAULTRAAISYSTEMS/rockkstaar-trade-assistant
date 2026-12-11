@@ -10232,6 +10232,7 @@ def _build_catalyst_calendar(summary, watchlist_tickers=None):
                 "on_watchlist": ticker in watchlist,
                 "eps_est": raw.get("eps_est"),
                 "eps_actual": raw.get("eps_actual"),
+                "eps_provider_pair": bool(raw.get("eps_provider_pair")),
                 "rev_est": raw.get("rev_est"),
                 "market_cap": raw.get("market_cap"),
                 "cap_tier": raw.get("cap_tier") or ("Watchlist" if ticker in watchlist else ""),

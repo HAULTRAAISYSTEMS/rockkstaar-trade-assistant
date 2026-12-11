@@ -17,7 +17,6 @@ import logging
 import re
 import threading
 import time
-from html.parser import HTMLParser
 
 logger = logging.getLogger(__name__)
 
@@ -28,103 +27,15 @@ _ARCHIVE_HEADERS = {"User-Agent": "HAULTRA-AI/1.0 contact@haultra.ai", "Accept-E
 PERIODIC = {"10-Q", "10-Q/A", "10-K", "10-K/A"}
 
 
-# ── Reading the release tables ───────────────────────────────────────────────
-
-class _Tables(HTMLParser):
-    """Rows of every table as lists of cell text, each tagged with the
-    "(in millions)" / "(in thousands)" scale last seen above or inside it."""
-
-    def __init__(self):
-        super().__init__(convert_charrefs=True)
-        self.rows: list[tuple[list[str], float | None]] = []
-        self.scale: float | None = None
-        self._row: list[str] | None = None
-        self._cell: list[str] | None = None
-
-    def handle_starttag(self, tag, attrs):
-        if tag == "tr":
-            self._row = []
-        elif tag in ("td", "th") and self._row is not None:
-            self._cell = []
-        elif tag == "br" and self._cell is not None:
-            self._cell.append(" ")
-
-    def handle_endtag(self, tag):
-        if tag in ("td", "th") and self._cell is not None and self._row is not None:
-            self._row.append(" ".join("".join(self._cell).split()))
-            self._cell = None
-        elif tag == "tr" and self._row is not None:
-            cells = [c for c in self._row if c]
-            if cells:
-                self.rows.append((cells, self.scale))
-            self._row = None
-
-    def handle_data(self, data):
-        low = data.lower()
-        if "in millions" in low:
-            self.scale = 1e6
-        elif "in thousands" in low:
-            self.scale = 1e3
-        elif "in billions" in low:
-            self.scale = 1e9
-        if self._cell is not None:
-            self._cell.append(data)
-
-
-_NUM = re.compile(r"(\()?\s*\$?\s*(\d[\d,]*(?:\.\d+)?)\s*(\))?")
-_REVENUE = {"revenue", "revenues", "total revenue", "total revenues", "net revenue", "net revenues",
-            "net sales", "total net sales", "total net revenue", "total net revenues", "sales"}
-
-
-def _first_number(cells: list[str]):
-    text = " ".join(cells[1:])
-    m = _NUM.search(text)
-    if not m:
-        return None
-    value = float(m.group(2).replace(",", ""))
-    if m.group(1) and (m.group(3) or text[m.end():].lstrip().startswith(")")):
-        value = -value
-    elif m.group(1):
-        value = -value
-    return value
-
-
-def _label(cells: list[str]) -> str:
-    return re.sub(r"[:\s]+$", "", re.sub(r"\(\d\)|\s+", " ", cells[0]).strip().lower())
-
-
 def parse_release(doc: str) -> dict:
-    """{revenue, net_income, eps_diluted} in dollars (EPS per share), each
-    present only when read with confidence."""
-    p = _Tables()
-    try:
-        p.feed(doc or "")
-    except Exception:
-        return {}
-    out: dict = {}
-    for cells, scale in p.rows:
-        if len(cells) < 2:
-            continue
-        label = _label(cells)
-        if not label or any(w in label for w in ("adjusted", "non-gaap", "margin", "weighted", "growth", "%")):
-            continue
-        value = _first_number(cells)
-        if value is None:
-            continue
-        if "revenue" not in out and label in _REVENUE and scale:
-            out["revenue"] = value * scale
-        elif ("net_income" not in out and scale
-              and re.match(r"net \(?(income|loss)\)?", label)
-              and not any(w in label for w in ("per share", "per diluted", "noncontrolling", "attributable to non"))):
-            if label.startswith("net loss") and "income" not in label and value > 0:
-                value = -value               # "Net loss  709" printed without parentheses
-            out["net_income"] = value * scale
-        elif ("eps_diluted" not in out and "diluted" in label
-              and ("per share" in label or "eps" in label) and abs(value) < 1000):
-            if "loss" in label and "income" not in label and value > 0:
-                value = -value
-            out["eps_diluted"] = value
-    return out
+    """Legacy field names backed by the scanner's shared release extraction."""
+    from earnings_parse import parse
+
+    parsed = parse(doc)
+    issues = parsed.get("validation_issues", {})
+    names = {"revenue": "revenue", "net_income": "net_income", "eps_gaap": "eps_diluted"}
+    return {target: parsed[key] for key, target in names.items() if key in parsed and key not in issues
+            and (key != "revenue" or parsed.get("revenue_basis") == "total_revenue")}
 
 
 # ── Finding the release ──────────────────────────────────────────────────────

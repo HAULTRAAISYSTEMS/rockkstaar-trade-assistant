@@ -9,7 +9,7 @@ ROOT = Path(__file__).parent
 
 def _row(t, days, code="amc", est=0.9, actual=None, watch=True, day=None):
     return {"kind": "EARNINGS", "ticker": t, "days_away": days, "time_code": code, "eps_est": est,
-            "eps_actual": actual, "on_watchlist": watch, "date": day or (date(2026, 12, 1) + timedelta(days=days)).isoformat()}
+            "eps_actual": actual, "eps_provider_pair": actual is not None and est is not None, "on_watchlist": watch, "date": day or (date(2026, 12, 1) + timedelta(days=days)).isoformat()}
 
 
 def test_only_your_stocks_within_three_days_at_most_five():
