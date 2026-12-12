@@ -35,6 +35,21 @@ def _currency(row):
     return row.get("currency") or ("USD" if row.get("source") == "SEC XBRL" else None)
 
 
+def _young_growth(rows):
+    """Latest quarter's revenue against the same quarter a year earlier, from filed rows."""
+    if not rows:
+        return None
+    last = rows[-1]
+    end, rev = iv.day(last.get("period_end")), iv.positive(last.get("revenue"))
+    if not end or not rev:
+        return None
+    for r in reversed(rows[:-1]):
+        d, prior = iv.day(r.get("period_end")), iv.positive(r.get("revenue"))
+        if d and prior and 330 <= (end - d).days <= 400:
+            return iv.clamp(rev / prior - 1, -.50, .80)
+    return None
+
+
 def _four(rows):
     tail = rows[-4:]
     dates = [iv.day(r.get("period_end")) for r in tail]
@@ -379,6 +394,16 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     growths = [r["revenue_growth"] for r in historical if r["revenue_growth"] is not None]
     if latest_revenue_growth is not None:
         growths.insert(0, latest_revenue_growth)
+    young_growth = None
+    if method == "fcff" and not growths:
+        # Under two years of filings: no trailing-year comparison exists. Use the
+        # latest quarter against the same quarter a year earlier rather than a
+        # flat 3% reference, which badly understates a young, fast-growing company.
+        young_growth = _young_growth(rows)
+        if young_growth is not None:
+            growths.append(young_growth)
+            notes.append("Under two years of filed quarters: starting growth uses the latest quarter against the "
+                         "same quarter a year earlier.")
     if (method == "fcff" and not growths) or (method in ("ddm", "residual_income") and equity_growth is None):
         notes.append("No comparable historical growth observations. Starting forecasts use a 3% reference assumption before scenario adjustments.")
     cycle = _fiscal_cycle(fund, end) if method == "fcff" and currency == "USD" and fund.get("currency") == "USD" else None
@@ -419,7 +444,7 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
             "dilution": historical[0]["shares_growth"] if historical else None,
             "initial_margin": iv.ratio(projection_fcff, revenue),
             "dividends": dividends, "earnings": earnings, "ttm_eps": ttm_eps, "roe": roe, "beta": iv.number(capital.get("beta")),
-            "tax_rate": tax, "tax_source": tax_source, "revenue_growths": growths[:5],
+            "tax_rate": tax, "tax_source": tax_source, "revenue_growths": growths[:5], "filed_quarters": len(rows), "history_years": len(historical),
             "equity_growths": [equity_growth] if equity_growth is not None else [],
             "guide_growth": guide["growth"] if guide else None, "guidance": guide,
             "sources": quarters.get("sources") or [], "notes": notes, "missing": missing}
