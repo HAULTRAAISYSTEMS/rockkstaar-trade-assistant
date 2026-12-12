@@ -2890,10 +2890,16 @@ def score_fundamentals(raw: dict) -> dict:
     }
     filing_signals = raw.get("_filing_signals") or {}
     _seen_flags = {f["key"] for f in red_flags}
+    resolved_events = []
     for signal in (filing_signals.get("signals") or []):
         key = _signal_flags.get(signal.get("item"))
         if key is None and signal.get("form", "").startswith("NT "):
             key = "late_filing"
+        if key and signal.get("resolved"):
+            # Put right since: history, not a live red flag.
+            resolved_events.append(f"{RED_FLAG_DEFS[key]} Filed {signal.get('date', '')}; resolved — "
+                                   f"{signal['resolved']['why']}.")
+            continue
         if not key or key in _seen_flags:
             continue
         _seen_flags.add(key)
@@ -3174,6 +3180,7 @@ def score_fundamentals(raw: dict) -> dict:
         "verdict_class":    verdict_class,
         "verdict_reason":   verdict_reason,
         "red_flags":        red_flags,
+        "resolved_events":  resolved_events,
         "missing_fields":   raw.get("missing_fields", []),
         "error":            raw.get("error"),
         "history":          history,

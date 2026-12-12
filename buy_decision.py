@@ -283,13 +283,13 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT):
     r, g = _n(base.get("discount")), _n(base.get("growth"))
     price = _n(point.get("price"))
     quality = point.get("quality") or "Insufficient evidence"
-    saved = point.get("confidence") or {}
+    saved = point.get("model_confidence") or point.get("confidence") or {}
     reasons = list(saved.get("reasons") or [])
     out = {"hurdle": h, "price": price, "price_as_of": point.get("price_as_of"), "quality": quality,
            "methods": [], "notes": [], "discount": r}
 
     estimates = []
-    dcf = _n(point.get("value"))
+    dcf = _n(point["model_value"] if "model_value" in point else point.get("value"))
     if dcf and dcf > 0 and point.get("method") in ("fcff", "ddm", "residual_income"):
         label = {"fcff": "Multi-stage DCF", "ddm": "Dividend discount model",
                  "residual_income": "Residual income"}[point["method"]]
@@ -484,7 +484,7 @@ def own_case(*, point, full, hurdle_rate, overrides):
     value = model["scenarios"]["base"]["value"]
     if not value or value <= 0:
         raise ValueError("These settings give no positive value.")
-    mine_point = {**point, "value": value, "assumptions": {**baseline, "base": base}}
+    mine_point = {**point, "value": value, "model_value": value, "assumptions": {**baseline, "base": base}}
     mine_full = {**full, "assumptions": {**baseline, "base": base},
                  "terminal_share": model["scenarios"]["base"].get("terminal_share")}
     mine = decide(point=mine_point, full=mine_full, hurdle_rate=hurdle_rate)
