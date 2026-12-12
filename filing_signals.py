@@ -92,6 +92,36 @@ def _filing_url(cik: str, accn: str, doc: str) -> str:
     return f"{base}/{doc}" if doc else f"{base}/{accn}-index.htm"
 
 
+PERIODIC = ("10-K", "10-Q", "20-F", "40-F", "10-K/A", "10-Q/A")
+
+
+def _mark_resolved(signals: list[dict], rows: list[dict], today: date) -> None:
+    """Mark compliance events the company has since put right.
+
+    A late-filing notice (NT 10-K / NT 10-Q) is resolved once the company files
+    a periodic report after it. An exchange listing-standard notice (8-K 3.01)
+    is resolved when the company is still listed and filing on schedule well
+    after it: two or more periodic reports, at least six months later. An
+    auditor change over a year old is history. Restatements and bankruptcy are
+    never marked resolved here.
+    """
+    periodic = sorted(d for d in (_as_date(r["filed"]) for r in rows if r["form"] in PERIODIC) if d)
+    for sig in signals:
+        filed = _as_date(sig.get("date"))
+        if not filed:
+            continue
+        after = [d for d in periodic if d > filed]
+        resolved_on, why = None, None
+        if sig.get("form", "").startswith("NT ") and after:
+            resolved_on, why = after[0], "the report was filed afterwards"
+        elif sig.get("item") == "3.01" and len(after) >= 2 and (today - filed).days >= 180:
+            resolved_on, why = after[1], "the company has kept filing on schedule and is still listed"
+        elif sig.get("item") == "4.01" and (today - filed).days >= 365:
+            resolved_on, why = filed, "the change was over a year ago"
+        if resolved_on:
+            sig["resolved"] = {"on": resolved_on.isoformat(), "why": why}
+
+
 def extract_signals(submissions: dict, *, cik: str = "",
                     lookback_days: int = DEFAULT_LOOKBACK_DAYS,
                     today: date | None = None) -> dict:
@@ -134,6 +164,7 @@ def extract_signals(submissions: dict, *, cik: str = "",
                 "url": _filing_url(cik, row["accn"], row["doc"]),
             })
 
+    _mark_resolved(signals, rows, today)
     signals.sort(key=lambda s: (SEVERITY_RANK.get(s["severity"], 9),
                                 s["date"]), reverse=False)
     signals.sort(key=lambda s: s["date"], reverse=True)

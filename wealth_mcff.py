@@ -77,7 +77,17 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
         return {**base, "score": None, "passed": None, "confidence": "low",
                 "evidence": [], "risks": [], "sources": [],
                 "note": "No individually verified financial metrics; score withheld."}
-    flags = [f if isinstance(f, str) else (f.get("text") or f.get("label") or str(f)) for f in fund.get("red_flags") or []]
+    raw_flags = fund.get("red_flags") or []
+    # Only a live filed disclosure (restatement, bankruptcy, delisting notice, late
+    # filing) or earnings not backed by cash fails the gate outright. Balance-sheet
+    # warnings (current ratio, goodwill share, debt growth) already lower the
+    # Fundamentals Engine score and its Report Card verdict; failing the gate on
+    # them as well counted the same weakness twice and disagreed with the card.
+    def _text(f):
+        return f if isinstance(f, str) else (f.get("text") or f.get("label") or str(f))
+    hard = [f for f in raw_flags if isinstance(f, str) or f.get("key") in GATE_FAIL_FLAGS]
+    flags = [_text(f) for f in hard]
+    warnings = [_text(f) for f in raw_flags if f not in hard]
     score = round(pct / 10, 1)
     confidence = "high" if coverage >= 0.85 else "medium" if coverage >= 0.6 else "low"
     # Low coverage may describe a partial company filing; it cannot pass the investment gate.
@@ -89,14 +99,20 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
     for note in fund.get("source_notes") or []:
         sources.append({"label": str(note), "url": None})
     return {**base, "score": score, "passed": passed, "confidence": confidence,
-            "evidence": evidence, "risks": flags, "sources": sources[:6],
+            "evidence": evidence, "risks": flags + warnings, "warnings": warnings,
+            "resolved_events": list(fund.get("resolved_events") or []), "sources": sources[:6],
             "verdict": fund.get("verdict"), "coverage": f"{int(scored)} of {int(total)} metrics scored",
             "verified_on": (fetched_at or "")[:10] or None,
             "business_type": fund.get("business_type") or "standard",
             "note": " ".join(x for x in (
                 fund.get("business_note"),
                 ("Financial evidence coverage is below 60%; gate cannot pass." if coverage < 0.6
-                 else "Red flags fail this gate regardless of score." if flags else None)) if x) or None}
+                 else "A live filed red flag fails this gate regardless of score." if flags else
+                 "Warnings lower the score but do not fail the gate on their own." if warnings else None)) if x) or None}
+
+GATE_FAIL_FLAGS = {"restated_financials", "bankruptcy_filing", "delisting_notice", "late_filing",
+                   "income_positive_fcf_negative"}
+
 
 def history_growth(fund: dict | None) -> dict:
     """Compound annual growth of revenue, net income and free cash flow over

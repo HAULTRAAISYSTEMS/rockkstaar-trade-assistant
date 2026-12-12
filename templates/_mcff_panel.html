@@ -208,7 +208,12 @@
       (f.note ? '<p class="wa-note">' + WA.esc(f.note) + '</p>' : '') +
       '<p class="wa-note" style="margin-top:0">' + WA.esc((f.verdict || '') + (f.coverage ? ' · ' + f.coverage : '') + (f.verified_on ? ' · data from ' + f.verified_on : '') + (f.confidence ? ' · confidence ' + f.confidence : '')) + '</p>' +
       '<ul class="wa-ev">' + (f.evidence || []).map(e => '<li><span>' + WA.esc(e.label) + '</span><b class="' + (e.passed ? 'up' : 'dn') + '">' + WA.esc(e.value) + '</b></li>').join('') + '</ul>' +
-      ((f.risks || []).length ? '<p class="wa-note dn">Red flags: ' + f.risks.map(WA.esc).join('; ') + '</p>' : '') +
+      (function () {
+        var warn = f.warnings || [], hard = (f.risks || []).filter(function (r) { return warn.indexOf(r) < 0; });
+        return (hard.length ? '<p class="wa-note dn">Red flags (fail the gate): ' + hard.map(WA.esc).join('; ') + '</p>' : '') +
+          (warn.length ? '<p class="wa-note">Warnings (lower the score, do not fail the gate): ' + warn.map(WA.esc).join('; ') + '</p>' : '') +
+          ((f.resolved_events || []).length ? '<p class="wa-note">Resolved since: ' + f.resolved_events.map(WA.esc).join('; ') + '</p>' : '');
+      })() +
       '<p class="wa-note">' + (f.sources || []).map(s => s.url ? '<a href="' + WA.esc(s.url) + '">' + WA.esc(s.label) + '</a>' : WA.esc(s.label)).join(' · ') + '</p>' +
       intrinsicEvidence('financials') + '<p class="wa-note">Score = the Fundamentals Engine scorecard percentage ÷ 10. Any red flag fails the gate.</p></section>';
   }

@@ -777,10 +777,58 @@ def apply_quality(conn, user, points):
     quality = saved_quality(conn, user, points, include_scores=True)
     for ticker, point in points.items():
         point["quality"], point["quality_score"] = quality.get(ticker, ("Insufficient evidence", None))
+        unify(conn, user, ticker, point)
         point["actionable"] = entry_ready(point)
         point["accumulation"] = bool(point.get("accumulation")) and point["actionable"]
         point["dollar_value"] = dollar_value.describe(point)
     return points
+
+
+def unify(conn, user, ticker, point):
+    """One valuation answer everywhere: overlay the buy decision on the point.
+
+    The buy decision (buy_decision.decide) combines the DCF with the other
+    independent methods and sets confidence from their agreement. Every page
+    that reads a point — Dollar Value, value zones, M.C.F.F. entry, capital
+    ranking, alerts — then shows the same value, the same cents per $1 and the
+    same confidence as the Thesis buy signal. The DCF itself stays available
+    as model_value / model_confidence for the decision to read.
+    """
+    if point.get("model_value") is not None or not point.get("value"):
+        return point
+    try:
+        import buy_decision
+        from database import get_user_setting
+        full = latest(conn, ticker)
+        if not full:
+            return point
+        try:
+            h = buy_decision.hurdle(get_user_setting(user, buy_decision.HURDLE_SETTING, None)) if user else \
+                buy_decision.HURDLE_DEFAULT
+        except ValueError:
+            h = buy_decision.HURDLE_DEFAULT
+        d = buy_decision.decide(point=point, full=full, hurdle_rate=h)
+    except Exception as exc:
+        logger.debug("unified valuation %s: %s", ticker, exc)
+        return point
+    central = iv.positive(d.get("central"))
+    if not central:
+        return point
+    point["model_value"], point["model_confidence"] = point.get("value"), point.get("confidence")
+    point["value"] = central
+    point["confidence"] = {"level": (d.get("confidence") or {}).get("level", "low"),
+                           "reasons": list((d.get("confidence") or {}).get("reasons") or [])}
+    price = iv.positive(point.get("price"))
+    if price:
+        z = zone_settings(user) if user else iv.zones()
+        c = iv.classify(price, central, z)
+        point.update({"class": c.get("class"), "ranges": c.get("ranges") or [],
+                      "margin_of_safety": c.get("margin_of_safety")})
+    point["decision"] = {k: d.get(k) for k in (
+        "verdict", "verdict_label", "live", "central", "conservative", "optimistic", "cents_central",
+        "expected", "buy_below", "spread", "hurdle")}
+    point["decision"]["methods"] = [{"label": m["label"], "value": m["value"]} for m in d.get("methods") or []]
+    return point
 
 
 def portfolio_view(tickers, user, *, quotes=None):
