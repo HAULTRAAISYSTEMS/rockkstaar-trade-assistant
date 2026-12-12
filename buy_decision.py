@@ -431,3 +431,46 @@ def own_case(*, point, full, hurdle_rate, overrides):
     return {"settings": {k: base.get(k) for k in CASE_LIMITS}, "dcf": value,
             "mine": {k: mine.get(k) for k in keep},
             "note": "Your case reruns the saved model with your settings. It is not saved and does not change alerts."}
+
+
+MIX_GROUPS = (
+    ("buy", "Buy zone"), ("accumulate", "Accumulate slowly"), ("wait", "Wait for a lower price"),
+    ("avoid", "Overpriced"), ("quality", "Fails quality"), ("unrated", "Not rated yet"),
+)
+
+
+def portfolio_mix(values, points, fulls, *, hurdle_rate=HURDLE_DEFAULT):
+    """How much of the portfolio sits in each 5-year verdict.
+
+    values: {ticker: market value}. Low-confidence and model-less holdings are
+    'Not rated yet' — never forced into a verdict. The value-weighted expected
+    return covers rated holdings only and says how much of the money it covers.
+    """
+    groups = {k: {"key": k, "label": lbl, "value": 0.0, "tickers": []} for k, lbl in MIX_GROUPS}
+    total = rated_value = weighted = 0.0
+    for ticker, mv in (values or {}).items():
+        mv = _n(mv)
+        if not mv or mv <= 0:
+            continue
+        total += mv
+        d = decide(point=(points or {}).get(ticker), full=(fulls or {}).get(ticker), hurdle_rate=hurdle_rate)
+        if d["verdict"] == "quality":
+            key = "quality"
+        elif d.get("live"):
+            key = d["verdict"]
+        else:
+            key = "unrated"
+        groups[key]["value"] += mv
+        groups[key]["tickers"].append({"ticker": ticker, "value": mv, "expected": d.get("expected") if d.get("live") else None})
+        if d.get("live") and d.get("expected") is not None:
+            rated_value += mv
+            weighted += mv * d["expected"]
+    out = []
+    for k, _ in MIX_GROUPS:
+        g = groups[k]
+        g["share"] = g["value"] / total if total else 0.0
+        g["tickers"].sort(key=lambda t: -t["value"])
+        out.append(g)
+    return {"groups": out, "total": total, "hurdle": hurdle_rate,
+            "expected": weighted / rated_value if rated_value else None,
+            "rated_share": rated_value / total if total else 0.0}

@@ -280,3 +280,21 @@ def test_own_case_route():
             assert "Make your own case" in html and 'name="growth"' in html
     finally:
         legacy.app.config["WTF_CSRF_ENABLED"] = True
+
+
+def test_portfolio_mix_groups_money_by_verdict():
+    oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
+    pts = {"CHEAP": point(value=oe * 1.05, price=oe * .6), "DEAR": point(value=oe * 1.05, price=oe * 1.6),
+           "BAD": point(value=oe * 1.05, price=oe * .6, quality="Does not qualify"),
+           "LOW": point(value=oe * 1.05, price=oe * .6, level="low"), "NEW": {}}
+    fulls = {t: full_for(oe) for t in ("CHEAP", "DEAR", "BAD", "LOW")}
+    mix = bd.portfolio_mix({"CHEAP": 1000, "DEAR": 3000, "BAD": 500, "LOW": 400, "NEW": 100}, pts, fulls)
+    g = {x["key"]: x for x in mix["groups"]}
+    assert mix["total"] == 5000 and g["buy"]["value"] == 1000 and g["avoid"]["value"] == 3000
+    assert g["quality"]["value"] == 500 and g["unrated"]["value"] == 500
+    assert sum(x["share"] for x in mix["groups"]) == pytest.approx(1)
+    assert mix["rated_share"] == pytest.approx(4000 / 5000)
+    cheap = bd.decide(point=pts["CHEAP"], full=fulls["CHEAP"])["expected"]
+    dear = bd.decide(point=pts["DEAR"], full=fulls["DEAR"])["expected"]
+    assert mix["expected"] == pytest.approx((1000 * cheap + 3000 * dear) / 4000)
+    assert bd.portfolio_mix({}, {}, {})["expected"] is None
