@@ -365,3 +365,28 @@ def test_first_visit_builds_the_model_and_says_so():
             patch.object(legacy, "_thesis_methods_context", return_value=ctx):
         r = client.get("/api/thesis/decision/ANET?attempt=9").get_json()
         assert "Four consecutive comparable reported quarters" in r["html"]
+
+
+def test_young_company_gets_an_outlook_and_a_premium_buy_price():
+    p, full, model = _klac_case()
+    young = {**full, "inputs": {**full["inputs"], "history_years": 2, "filed_quarters": 9}}
+    d = bd.decide(point=p, full=young, hurdle_rate=.10)
+    y = d["young"]
+    assert y and y["years"] == 2 and y["hurdle"] == pytest.approx(.15)
+    assert y["paths"]["base"]["revenue_y5"] > y["revenue"] > 0
+    assert y["paths"]["bear"]["value"] <= y["paths"]["base"]["value"] <= y["paths"]["bull"]["value"]
+    if d.get("buy_below"):
+        assert d["buy_below"] < y["buy_below_plain"]
+    assert d["confidence"]["level"] != "high"
+    old = bd.decide(point=p, full={**full, "inputs": {**full["inputs"], "history_years": 8}}, hurdle_rate=.10)
+    assert old["young"] is None
+
+
+def test_young_growth_uses_same_quarter_a_year_earlier():
+    import intrinsic_research as ir
+    rows = [{"period_end": "2025-09-30", "revenue": 100.0}, {"period_end": "2025-12-31", "revenue": 110.0},
+            {"period_end": "2026-03-31", "revenue": 120.0}, {"period_end": "2026-06-30", "revenue": 130.0},
+            {"period_end": "2026-09-30", "revenue": 150.0}]
+    assert ir._young_growth(rows) == pytest.approx(.5)
+    assert ir._young_growth(rows[:3]) is None
+    assert ir._young_growth([{"period_end": "2025-09-30", "revenue": 10.0}, {"period_end": "2026-09-30", "revenue": 100.0}]) == pytest.approx(.8)

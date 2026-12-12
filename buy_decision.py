@@ -19,7 +19,10 @@ inputs or the method table, and missing inputs are named. Confidence is
 """
 from __future__ import annotations
 
+import logging
 from statistics import median
+
+logger = logging.getLogger(__name__)
 
 HURDLE_DEFAULT = 0.10
 HURDLE_MIN, HURDLE_MAX = 0.04, 0.25
@@ -31,7 +34,9 @@ HIGH_SPREAD = 0.15         # independent methods within 15% of each other -> can
 MEDIUM_SPREAD = 0.35       # beyond 35% the methods disagree -> low
 TERMINAL_MAX_HIGH = 0.75
 SPREAD_REASON = "Scenario spread is wide"
-DIRECTION_MARGIN = 0.05    # price this far outside every method's value: direction is clear
+DIRECTION_MARGIN = 0.05
+YOUNG_YEARS = 5           # under this many fiscal years of filings: young-company outlook
+YOUNG_PREMIUM = 0.05      # extra return asked of a young company before buying    # price this far outside every method's value: direction is clear
 BUY_MARGIN = 0.03          # Buy zone needs the hurdle plus three points
 
 VERDICTS = {
@@ -212,6 +217,38 @@ def ladder(d):
             "rows_above": 1 + max(a["row"] for a in above)}
 
 
+def young_outlook(point, full, hurdle_rate, price):
+    """For a company with under five years of filings: a 5-year outlook from
+    what it has filed — revenue today and in year 5 under bear, base and bull,
+    plus what the base case is worth — built by rerunning the saved model."""
+    inputs = (full or {}).get("inputs") or {}
+    years = inputs.get("history_years")
+    if years is None or years >= YOUNG_YEARS or inputs.get("method") != "fcff" or inputs.get("missing"):
+        return None
+    if years == 0 and (inputs.get("filed_quarters") or 0) >= 8:
+        return None    # annual history failed to load for an established filer: not a young company
+    try:
+        import intrinsic_research as research
+        quote = {"price": price, "as_of": (point or {}).get("price_as_of"), "current": bool(price)}
+        model = research.result(inputs, quote, baseline=full.get("assumptions"), costs=full.get("capital_cost"))
+    except Exception as exc:
+        logger.debug("young outlook: %s", exc)
+        return None
+    rev = _n(inputs.get("revenue"))
+    paths = {}
+    for case in ("bear", "base", "bull"):
+        sc = (model.get("scenarios") or {}).get(case) or {}
+        fc = sc.get("forecast") or []
+        y5 = next((f for f in fc if f.get("year") == 5), None)
+        paths[case] = {"value": _n(sc.get("value")), "growth": _n((sc.get("assumptions") or {}).get("growth")),
+                       "revenue_y5": _n((y5 or {}).get("revenue")),
+                       "margin_y5": _n((y5 or {}).get("margin"))}
+    return {"years": years, "quarters": inputs.get("filed_quarters"), "revenue": rev, "paths": paths,
+            "premium": YOUNG_PREMIUM, "hurdle": hurdle_rate + YOUNG_PREMIUM,
+            "note": (f"Only {years} fiscal year{'s' if years != 1 else ''} of filings. This outlook uses what it has "
+                     f"filed; the buy price asks {YOUNG_PREMIUM:.0%} a year more than your hurdle for the extra risk.")}
+
+
 def believe(price, inputs, base, model_growth):
     """'What you have to believe': the starting growth today's price implies
     (reverse DCF on the saved model), next to what the company has delivered."""
@@ -347,6 +384,16 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT):
     out.update(return_gap=gap, return_yield_growth=yg, expected=expected,
                buy_below=hurdle_price(central, conservative, r, h, oe.get("owner_per_share"), oe.get("growth_1_5")))
 
+    out["young"] = young_outlook(point, full, h, price)
+    if out["young"] and out.get("buy_below"):
+        # Young companies: the buy price carries an extra risk premium on top of the hurdle.
+        yb = hurdle_price(central, conservative, r, h + YOUNG_PREMIUM, oe.get("owner_per_share"), oe.get("growth_1_5"))
+        out["young"]["buy_below_plain"] = out["buy_below"]
+        out["buy_below"] = yb
+        if out["confidence"]["level"] == "high":
+            out["confidence"]["level"] = "medium"
+            out["notes"].append("Confidence is capped at Moderate: under five years of filings.")
+    h_eff = h + (YOUNG_PREMIUM if out["young"] else 0)
     out["belief"] = believe(price, inputs, base, g) if point.get("method") == "fcff" else None
     out["shareholder"] = shareholder_yield(price, inputs)
     if point.get("method") == "fcff" and full.get("capital_cost") and base:
@@ -357,13 +404,13 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT):
         verdict = "quality"
     elif level == "low" or expected is None:
         verdict = "withheld"
-    elif expected >= h + BUY_MARGIN and price <= conservative and quality == "Qualifies":
+    elif expected >= h_eff + BUY_MARGIN and price <= conservative and quality == "Qualifies":
         verdict = "buy"
-    elif expected >= h:
+    elif expected >= h_eff:
         verdict = "accumulate"
         if quality != "Qualifies":
             out["notes"].append("Run the M.C.F.F. quality check to unlock a Buy zone signal.")
-    elif expected >= h - 0.04:
+    elif expected >= h_eff - 0.04:
         verdict = "wait"
     else:
         verdict = "avoid"

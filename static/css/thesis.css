@@ -838,3 +838,11 @@ dialog.ins::backdrop{background:rgba(0,0,0,.6)}
 .va-row button{padding:9px 16px;border-radius:999px;border:1px solid var(--cc-accent,#34f5a8);background:rgba(var(--cc-accent-rgb,52,245,168),.12);color:var(--cc-accent,#34f5a8);font:800 12.5px var(--font-ui);cursor:pointer}
 .va-row button:disabled{opacity:.55;cursor:default}
 .va-row output{flex:1 1 260px;font:500 12px var(--font-ui);color:#9aa4b0}
+/* Young-company 5-year outlook */
+.bdx-young{margin-top:18px}
+.bdx-young>p{margin:6px 0;font:500 12.5px/1.5 var(--font-ui);color:#c9d1da}
+.bdx-young__grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(130px,1fr));gap:8px 16px;margin-top:8px}
+.bdx-young__grid span{display:block;font:700 9px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--bx-dim)}
+.bdx-young__grid b{display:block;margin:4px 0 2px;font:800 17px var(--font-mono);color:var(--bx-ink)}
+.is-live .bdx-young--base b{color:var(--bx)}
+.bdx-young__grid small{font:500 11px var(--font-ui);color:#9aa4b0}

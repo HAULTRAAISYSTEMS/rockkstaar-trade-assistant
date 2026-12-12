@@ -40,7 +40,10 @@
   </div>
 
   {% if d.verdict == 'nodata' %}
-    {% if not d.building %}<p class="bdx-note">Missing: {{ d.missing|join('; ') }}.</p>{% endif %}
+    {% if not d.building %}
+      {% if 'Four consecutive comparable reported quarters' in (d.missing or []) %}<p class="bdx-note">This company hasn't filed a full year of quarterly results yet (common right after an IPO). The valuation starts automatically once four quarters are on file — keep it on your watchlist.</p>{% endif %}
+      <p class="bdx-note">Missing: {{ d.missing|join('; ') }}.</p>
+    {% endif %}
   {% else %}
   {% set L = d.ladder %}
   {% if L %}
@@ -62,6 +65,23 @@
     <div><span>Worth owning</span><b class="bdx-q">{{ d.quality }}</b><small>{% if d.quality == 'Qualifies' %}M.C.F.F. passed{% elif d.quality == 'Does not qualify' %}M.C.F.F. failed{% else %}<a href="/wealth/research/{{ ticker }}">Run M.C.F.F.</a> to unlock Buy zone{% endif %}</small></div>
     <div><span>Methods agree</span><b>{% if d.spread is not none %}{{ '%.0f'|format(d.spread * 100) }}<i>% apart</i>{% else %}1<i> method</i>{% endif %}</b><small>{{ d.methods|map(attribute='label')|join(' · ') }}</small></div>
   </div>
+
+  {% set yo = d.young %}
+  {% if yo %}
+  <div class="bdx-young">
+    <span class="bdx-sy__label">5-year outlook · young company</span>
+    <p>{{ yo.note }}</p>
+    <div class="bdx-young__grid">
+      <div><span>Revenue today</span><b>{% if yo.revenue %}${{ '{:,.2f}'.format(yo.revenue / 1e9) }}B{% else %}—{% endif %}</b><small>last four quarters</small></div>
+      {% for case in ['bear', 'base', 'bull'] %}{% set pth = yo.paths[case] %}
+      <div class="bdx-young--{{ case }}"><span>{{ case|capitalize }} · year 5</span>
+        <b>{% if pth.revenue_y5 %}${{ '{:,.2f}'.format(pth.revenue_y5 / 1e9) }}B{% else %}—{% endif %}</b>
+        <small>starts at {{ pct(pth.growth) }} growth · worth {{ usd(pth.value) }} today</small></div>
+      {% endfor %}
+    </div>
+    {% if d.buy_below %}<p class="bdx-note">Price to consider: <b>below {{ usd(d.buy_below) }}</b> — that clears {{ pct(yo.hurdle) }} a year (your {{ pct(d.hurdle) }} hurdle + {{ pct(yo.premium) }} young-company premium){% if yo.buy_below_plain %}; without the premium it would be {{ usd(yo.buy_below_plain) }}{% endif %}.{% if not act %} Research only until confidence improves.{% endif %}</p>{% endif %}
+  </div>
+  {% endif %}
 
   {% set sy = d.shareholder %}
   {% if sy %}
