@@ -1,0 +1,67 @@
+<div class="ti">
+  <div class="th-section__head"><div><span>Investment thesis · {{ ti.company }}</span><h2>Why own it — and what would change our mind</h2></div>
+    <small>Filed facts below · narrative is an AI draft only when you ask for one</small></div>
+
+  <div class="ti-grid">
+    <div class="ti-card">
+      <h3>Financial strength</h3>
+      {% if ti.strength.available %}
+      <dl class="ti-dl">{% for r in ti.strength.rows %}<div><dt>{{ r.label }}</dt><dd>{{ r.value }}{% if r.note %}<small>{{ r.note }}</small>{% endif %}</dd></div>{% endfor %}</dl>
+      {% for fl in ti.strength.flags %}<p class="ti-flag">⚠ {{ fl }}</p>{% endfor %}
+      <p class="vz-note">{{ ti.strength.source }}</p>
+      {% else %}<p class="vz-note">Missing: {{ ti.strength.missing|join(', ') }}.</p>{% endif %}
+    </div>
+    <div class="ti-card">
+      <h3>Revenue model</h3>
+      {% if ti.revenue_mix.available %}
+      <table class="ti-mix"><thead><tr><th>{{ ti.revenue_mix.axis }}</th><th>Revenue</th><th>Share</th><th>YoY</th></tr></thead><tbody>
+      {% for r in ti.revenue_mix.rows %}<tr><td>{{ r.name }}</td><td>{{ r.value }}</td><td>{{ r.share }}</td><td>{{ r.yoy }}</td></tr>{% endfor %}
+      </tbody></table>
+      <p class="vz-note">{{ ti.revenue_mix.source }} · fiscal year ending {{ ti.revenue_mix.period }}</p>
+      {% else %}<p class="vz-note">{{ ti.revenue_mix.note }}</p>{% endif %}
+    </div>
+    <div class="ti-card">
+      <h3>M.C.F.F. · {{ ti.mcff.passed }} of 4 pass{% if ti.mcff.known < 4 %} <small>({{ 4 - ti.mcff.known }} not yet judged)</small>{% endif %}</h3>
+      <ul class="ti-gates">{% for g in ti.mcff.rows %}
+        <li class="{{ 'is-ok' if g.passed is sameas true else ('is-no' if g.passed is sameas false else 'is-unknown') }}">
+          <b>{{ g.gate }}</b>{% if g.score is not none %} <span>{{ '%g'|format(g.score) }}/10</span>{% endif %}
+          <small>{{ g.evidence or ('Not judged yet — open M.C.F.F. to research and confirm.' if g.passed is none else '') }}</small>
+          {% if g.risks %}<small class="ti-risk">Risk: {{ g.risks }}</small>{% endif %}
+        </li>{% endfor %}</ul>
+      <a href="/wealth/research/{{ ticker }}">Open M.C.F.F.</a>
+    </div>
+    <div class="ti-card">
+      <h3>What would break the thesis</h3>
+      <ul class="ti-trip">{% for w in ti.tripwires %}
+        <li class="ti-trip--{{ w.status }}"><span>{{ w.status }}</span>{{ w.text }}<small>{{ w.origin }}</small></li>
+      {% else %}<li>No filed figures to set tripwires from yet.</li>{% endfor %}</ul>
+    </div>
+  </div>
+
+  <div class="ti-ai">
+    <div class="ti-ai__head">
+      <h3>Analyst narrative {% if ai %}<span class="ti-badge">AI DRAFT · {{ ai.at }} · {{ ai.model }}</span>{% endif %}</h3>
+      <div class="ti-ai__actions" data-ti-actions>
+        <button type="button" class="vz-btn" data-ti-run="quick">{{ 'Refresh' if ai else 'Draft' }} (Quick)</button>
+        <button type="button" class="vz-btn vz-btn--ghost" data-ti-run="deep">Deep</button>
+        <small>Today's AI spend ${{ '%.2f'|format(budget.spent) }} of ${{ '%.2f'|format(budget.cap) }}</small>
+        <span class="ti-status" role="status"></span>
+      </div>
+    </div>
+    {% if ai %}
+      <div class="ti-sections">
+      {% for k in ('overview','revenue_model','advantages','management','growth_5y','growth_10y','growth_20y','competitors','risks','reasons','invalidation') %}
+        {% set items = ai.sections[k] %}
+        <section class="ti-sec"><h4>{{ {'overview':'Business overview','revenue_model':'Revenue model','advantages':'Competitive advantages','management':'CEO and management','growth_5y':'5-year opportunities','growth_10y':'10-year opportunities','growth_20y':'20-year opportunities','competitors':'Major competitors','risks':'Principal risks','reasons':'Reasons to own','invalidation':'What would break the thesis'}[k] }}</h4>
+          {% if items %}<ul>{% for it in items %}<li>{{ it.text }} {% for u in it.sources %}<a href="{{ u }}" target="_blank" rel="noopener noreferrer" class="ti-src">[{{ loop.index }}]</a>{% endfor %}</li>{% endfor %}</ul>
+          {% else %}<p class="vz-note">No sourced findings for this section.</p>{% endif %}
+        </section>
+      {% endfor %}
+      </div>
+      <p class="vz-note">Every item links the page the research read. {% if ai.dropped %}{{ ai.dropped }} unsourced item{{ 's' if ai.dropped != 1 }} were removed. {% endif %}An AI draft: verify before relying on it. It never changes a score, a gate or a valuation.</p>
+    {% else %}
+      <p class="vz-note">No narrative yet. A draft reads the latest 10-K, earnings release and proxy with web search and keeps only claims it can link to a source (about {{ '%.0f'|format(budget.estimate.quick * 200) }}¢ Quick).</p>
+    {% endif %}
+  </div>
+  <p class="vz-note">Not investment advice.</p>
+</div>

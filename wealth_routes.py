@@ -47,7 +47,7 @@ def _num(v):
 
 def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None, broker_summary=None,
                             fundamentals_lookup=None, zone_lookup=None, ai_draft=None, committee_ai=None,
-                            live_lookup=None):
+                            live_lookup=None, thesis_ai=None):
     bp = Blueprint("wealth", __name__)
     @bp.get("/api/wealth/financial-intelligence/<ticker>")
     def financial_intelligence_api(ticker):
@@ -2596,6 +2596,91 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         threading.Thread(target=run, daemon=True, name=f"mcff-ai-{t}").start()
         return jsonify({"ok": False, "pending": True, "job": jid})
 
+    # ── Investment Thesis Intelligence ──────────────────────────────────
+    def _thesis_facts(user_id, t):
+        import thesis_intel
+        try:
+            fund, _ = fundamentals_lookup(t)
+        except Exception:
+            fund = None
+        try:
+            import intel_hub
+            seg = intel_hub.segments(t, background=True)
+        except Exception:
+            seg = None
+        try:
+            m = mcff_for(user_id, t, fair=False)
+        except Exception as exc:
+            logger.debug("thesis intel mcff %s: %s", t, exc)
+            m = {}
+        checks = (m.get("v2") or {}).get("checks") or []
+        return thesis_intel.facts(t, fund or {}, segments=seg, evaluation=m.get("evaluation"), user_checks=checks)
+
+    @bp.get("/api/wealth/thesis-intel/<ticker>")
+    def thesis_intel_view(ticker):
+        import time as _time
+        user_id = uid()
+        t = _tk(ticker)
+        f = _thesis_facts(user_id, t)
+        saved = (wealth_store.ai_job_latest(user_id, "THESIS:" + t, _time.time() - 120 * 86400) or {}).get("thesis")
+        return jsonify({"ok": True, "html": render_template("_thesis_intel.html", ti=f, ai=saved, ticker=t,
+                                                            budget=_ai_budget(user_id))})
+
+    @bp.post("/api/wealth/thesis-intel/<ticker>/draft")
+    def thesis_intel_draft(ticker):
+        """Start an AI-researched thesis draft (web search, sourced). Returns a
+        job to poll; spend counts toward the same daily AI limit as M.C.F.F."""
+        import time as _time
+        import uuid as _uuid
+        import mcff_research
+        user_id = uid()
+        t = _tk(ticker)
+        key = "THESIS:" + t
+        depth = (request.get_json(silent=True) or {}).get("depth")
+        depth = depth if depth in ("quick", "deep") else "quick"
+        now = _time.time()
+        with _JOBS_LOCK:
+            running = wealth_store.ai_job_running(user_id, key, now - 300)
+            if running:
+                return jsonify({"ok": False, "pending": True, "job": running})
+            budget = _ai_budget(user_id)
+            estimate = mcff_research.ESTIMATE[depth] * 2
+            if budget["spent"] + estimate > budget["cap"]:
+                return jsonify({"ok": False, "budget": budget, "error":
+                                f"Daily AI limit reached: ${budget['spent']:.2f} of ${budget['cap']:.2f} spent today."})
+            jid = _uuid.uuid4().hex[:12]
+            wealth_store.ai_job_start(jid, user_id, key, now)
+        f = _thesis_facts(user_id, t)
+
+        def work():
+            try:
+                res = (thesis_ai or _anthropic_thesis)(f, depth)
+            except Exception as exc:
+                logger.warning("thesis ai %s: %s", t, exc)
+                res = {"ok": False, "error": _ai_error(exc)}
+            if res.get("ok"):
+                res = {"ok": True, "cost": res.get("cost") or 0,
+                       "drafts": {"thesis": {**res, "at": _time.strftime("%Y-%m-%d"), "depth": depth}}}
+            try:
+                wealth_store.ai_job_finish(jid, res)
+            except Exception as exc:
+                logger.warning("thesis ai save %s: %s", t, exc)
+        threading.Thread(target=work, daemon=True, name=f"thesis-ai-{t}").start()
+        return jsonify({"ok": False, "pending": True, "job": jid})
+
+    @bp.get("/api/wealth/thesis-intel/<ticker>/draft/<job>")
+    def thesis_intel_status(ticker, job):
+        import time as _time
+        j = wealth_store.ai_job(str(job)[:40])
+        if not j or j["user_id"] != uid() or j["ticker"] != "THESIS:" + _tk(ticker):
+            return jsonify({"ok": False, "error": "That AI run is no longer available — run it again."}), 404
+        if j["status"] == "running":
+            if _time.time() - j["started"] > 300:
+                return jsonify({"ok": False, "error": "The AI run stopped (the server restarted) — run it again."})
+            return jsonify({"ok": False, "pending": True, "seconds": int(_time.time() - j["started"])})
+        res = j["result"] or {}
+        return jsonify({"ok": bool(res.get("ok")), "error": res.get("error")})
+
     @bp.get("/api/wealth/mcff/<ticker>/autodraft/<job>")
     def mcff_autodraft_status(ticker, job):
         import time as _time
@@ -2896,6 +2981,25 @@ def _anthropic_committee(d: dict, depth: str = "quick"):
         elif getattr(resp2, "stop_reason", None) == "max_tokens":
             raise RuntimeError("The committee's answer was cut off before it finished. Try Quick, or try again.")
     return raw, model, spent
+
+
+def _anthropic_thesis(f: dict, depth: str = "quick") -> dict:
+    """Web-searched, sourced thesis draft (thesis_intel.run)."""
+    import os
+    key = os.environ.get("ANTHROPIC_API_KEY")
+    if not key:
+        return {"ok": False, "error": "No ANTHROPIC_API_KEY is set on this server, so AI research is off."}
+    import anthropic
+    import mcff_research
+    import thesis_intel
+    from quarter_brief import MODEL
+    client = anthropic.Anthropic(api_key=key, timeout=150.0, max_retries=0)
+    spec = mcff_research.DEPTHS.get(depth) or mcff_research.DEPTHS["quick"]
+    model = (os.environ.get("MCFF_MODEL_DEEP") if depth == "deep" else os.environ.get("MCFF_MODEL")) or spec["model"]
+    try:
+        return thesis_intel.run(client, model, f, searches=spec["searches"] + 2)
+    except anthropic.NotFoundError:
+        return thesis_intel.run(client, MODEL, f, searches=spec["searches"] + 2)
 
 
 def _ai_error(exc) -> str:
