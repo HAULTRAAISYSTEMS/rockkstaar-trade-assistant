@@ -172,3 +172,16 @@ def test_what_you_have_to_believe_uses_the_reverse_dcf():
         assert b["implied"] == pytest.approx(implied) and "the price assumes revenue growth" in b["sentence"]
         assert b["tone"] in ("pos", "warn", "neg", "neutral")
     assert bd.believe(60.0, {}, {}, .1) is None
+
+
+def test_shareholder_yield_counts_dividends_buybacks_and_dilution():
+    base = {"shares": 100.0, "fcf": 1_000.0, "sbc": 100.0}
+    sy = bd.shareholder_yield(50.0, {**base, "dividends": -200.0, "dilution": -0.02})
+    assert sy["dividend_yield"] == pytest.approx(200 / 5000) and sy["net_buyback_yield"] == pytest.approx(.02)
+    assert sy["total"] == pytest.approx(.06) and sy["owner_yield"] == pytest.approx(900 / 5000)
+    assert any("Buybacks shrank" in n for n in sy["notes"])
+    diluted = bd.shareholder_yield(50.0, {**base, "dividends": None, "dilution": .05})
+    assert diluted["total"] == pytest.approx(-.05) and any("more value leaves" in n for n in diluted["notes"])
+    unknown = bd.shareholder_yield(50.0, {**base, "dividends": 100.0})
+    assert unknown["total"] is None and any("isn't available" in n for n in unknown["notes"])
+    assert bd.shareholder_yield(None, base) is None

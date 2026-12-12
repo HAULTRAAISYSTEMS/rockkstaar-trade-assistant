@@ -130,6 +130,42 @@ def hurdle_price(central, conservative, discount, h, owner_per_share, growth_1_5
     return min(prices) if prices else None
 
 
+def shareholder_yield(price, inputs):
+    """Cash actually reaching owners each year, as a % of the price paid.
+
+    Dividend yield (trailing dividends paid / market value) minus the yearly
+    growth in share count (dilution; negative when buybacks shrink it). Both
+    from filings. The return lenses already count dilution through per-share
+    growth; this shows it as its own line so it is never hidden.
+    """
+    d = inputs or {}
+    p, shares = _n(price), _n(d.get("shares"))
+    if not p or not shares:
+        return None
+    div = _n(d.get("dividends"))
+    div_yield = abs(div) / (shares * p) if div else 0.0
+    dil = _n(d.get("dilution"))
+    out = {"dividend_yield": div_yield, "dilution": dil,
+           "net_buyback_yield": -dil if dil is not None else None,
+           "total": div_yield - dil if dil is not None else None,
+           "dividends_reported": div is not None}
+    owner = (_n(d.get("fcf")) or 0) - (_n(d.get("sbc")) or 0)
+    out["owner_yield"] = owner / shares / p if owner > 0 else None
+    notes = []
+    if dil is not None and dil > 0.01:
+        notes.append(f"The share count grew {dil:.1%} last year: new stock is taking that much of the company from "
+                     f"existing owners every year.")
+    elif dil is not None and dil < -0.01:
+        notes.append(f"Buybacks shrank the share count {abs(dil):.1%} last year, so each share owns more of the business.")
+    if dil is None:
+        notes.append("Share-count change isn't available yet, so buybacks and dilution are not shown.")
+    if out["total"] is not None and out["owner_yield"] is not None and out["total"] < 0 < out["owner_yield"]:
+        notes.append("The business makes cash, but more value leaves through new shares than returns as dividends "
+                     "and buybacks.")
+    out["notes"] = notes
+    return out
+
+
 def believe(price, inputs, base, model_growth):
     """'What you have to believe': the starting growth today's price implies
     (reverse DCF on the saved model), next to what the company has delivered."""
@@ -237,6 +273,7 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT):
                buy_below=hurdle_price(central, conservative, r, h, oe.get("owner_per_share"), oe.get("growth_1_5")))
 
     out["belief"] = believe(price, inputs, base, g) if point.get("method") == "fcff" else None
+    out["shareholder"] = shareholder_yield(price, inputs)
 
     if quality == "Does not qualify":
         verdict = "quality"

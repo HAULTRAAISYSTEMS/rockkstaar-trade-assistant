@@ -49,6 +49,22 @@
     <div><span>Methods agree</span><b>{% if d.spread is not none %}{{ '%.0f'|format(d.spread * 100) }}<i>% apart</i>{% else %}1<i> method</i>{% endif %}</b><small>{{ d.methods|map(attribute='label')|join(' · ') }}</small></div>
   </div>
 
+  {% set sy = d.shareholder %}
+  {% if sy %}
+  <div class="bdx-sy">
+    <span class="bdx-sy__label">Cash returned to you</span>
+    <div class="bdx-sy__row">
+      <div><b>{{ pct(sy.dividend_yield) }}</b><small>dividends</small></div>
+      <i aria-hidden="true">{{ '+' if (sy.net_buyback_yield or 0) >= 0 else '−' }}</i>
+      <div><b>{% if sy.net_buyback_yield is none %}—{% else %}{{ pct(sy.net_buyback_yield|abs) }}{% endif %}</b><small>{{ 'buybacks' if (sy.net_buyback_yield or 0) >= 0 else 'dilution' }}</small></div>
+      <i aria-hidden="true">=</i>
+      <div class="bdx-sy__total{% if sy.total is not none and sy.total < 0 %} is-neg{% endif %}"><b>{% if sy.total is none %}—{% else %}{{ pct(sy.total) }}{% endif %}</b><small>shareholder yield</small></div>
+      {% if sy.owner_yield %}<div class="bdx-sy__vs"><b>{{ pct(sy.owner_yield) }}</b><small>free cash flow yield</small></div>{% endif %}
+    </div>
+    {% for n in sy.notes %}<p class="bdx-note">{{ n }}</p>{% endfor %}
+  </div>
+  {% endif %}
+
   {% if d.belief and d.belief.sentence %}
   <div class="bdx-believe bdx-believe--{{ d.belief.tone }}">
     <span>What you have to believe</span>

@@ -759,3 +759,12 @@ dialog.ins::backdrop{background:rgba(0,0,0,.6)}
 .bdx-alert button i{font-style:normal;font-size:11px}
 .bdx-alert small{flex:1 1 240px;font:500 11.5px/1.45 var(--font-ui);color:var(--bx-dim)}
 .bdx-alert output{flex-basis:100%;font:600 12px var(--font-ui);color:var(--bx)}
+.bdx-sy{margin-top:18px}
+.bdx-sy__label{font:700 9.5px var(--font-mono);letter-spacing:.14em;text-transform:uppercase;color:var(--bx-dim)}
+.bdx-sy__row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 14px;margin-top:8px}
+.bdx-sy__row>i{font:700 16px var(--font-mono);font-style:normal;color:var(--bx-dim)}
+.bdx-sy__row b{display:block;font:800 18px var(--font-mono);color:var(--bx-ink)}
+.bdx-sy__row small{font:600 10.5px var(--font-ui);color:var(--bx-dim)}
+.is-live .bdx-sy__total b{color:var(--bx)}.bdx-sy__total.is-neg b{color:var(--bx-ink);text-decoration:underline dotted rgba(255,255,255,.4)}
+.bdx-sy__vs{margin-left:auto;padding-left:14px;border-left:1px solid rgba(255,255,255,.08)}
+@media (max-width:620px){.bdx-sy__vs{margin-left:0;border-left:0;padding-left:0}}
