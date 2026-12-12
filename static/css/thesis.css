@@ -834,3 +834,7 @@ dialog.ins::backdrop{background:rgba(0,0,0,.6)}
 .oj-edit button{margin-top:10px;padding:7px 14px;border-radius:8px;border:1px solid rgba(var(--bx-rgb),.55);background:rgba(var(--bx-rgb),.1);color:var(--bx);font:700 12px var(--font-ui);cursor:pointer}
 .oj-edit output{font:600 12px var(--font-ui);color:var(--bx-ink)}
 @media (max-width:620px){.oj-row{grid-template-columns:1fr 1fr}.oj-row input[name=text]{grid-column:1/-1}.oj-then{grid-template-columns:1fr}.oj-then>div+div{border-left:0;border-top:1px solid rgba(255,255,255,.07)}}
+.va-row{display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;margin-bottom:14px}
+.va-row button{padding:9px 16px;border-radius:999px;border:1px solid var(--cc-accent,#34f5a8);background:rgba(var(--cc-accent-rgb,52,245,168),.12);color:var(--cc-accent,#34f5a8);font:800 12.5px var(--font-ui);cursor:pointer}
+.va-row button:disabled{opacity:.55;cursor:default}
+.va-row output{flex:1 1 260px;font:500 12px var(--font-ui);color:#9aa4b0}

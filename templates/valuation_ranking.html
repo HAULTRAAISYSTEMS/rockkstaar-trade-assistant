@@ -13,6 +13,10 @@
     </div>
   </header>
   <section class="th-section wa-card">
+    <div class="va-row" data-value-all>
+      <button type="button" data-va-start>Value my watchlist</button>
+      <output data-va-msg aria-live="polite">Builds or refreshes every company's valuation, a few seconds apart (up to 40 per run, to stay inside free data limits).</output>
+    </div>
     <div class="cf-stats">
       <div><b>{{ r.counts.buy }}</b><span>Buy zone</span></div>
       <div><b>{{ r.counts.accumulate }}</b><span>Accumulate slowly</span></div>
@@ -40,4 +44,37 @@
     <p class="vz-note">Research tool, not financial advice. A lower price alone is never a reason to buy more.</p>
   </section>
 </main>
+<script>
+(function () {
+  var box = document.querySelector('[data-value-all]');
+  if (!box) return;
+  var btn = box.querySelector('[data-va-start]'), msg = box.querySelector('[data-va-msg]');
+  var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content;
+  function render(s) {
+    if (s.running) {
+      btn.disabled = true;
+      msg.textContent = 'Valuing ' + (s.current || '…') + ' — ' + s.done + ' of ' + s.total + ' done.';
+      setTimeout(poll, 4000);
+    } else if (s.finished || s.total === 0) {
+      btn.disabled = false;
+      var parts = [];
+      if (s.total) parts.push(s.done + ' valued');
+      if (s.already_current) parts.push(s.already_current + ' already current');
+      if (s.left_for_later) parts.push(s.left_for_later + ' left for the next run');
+      if (s.failed && s.failed.length) parts.push('could not value ' + s.failed.join(', '));
+      msg.textContent = (parts.join(' · ') || 'Every company is already current') + '. Reloading…';
+      if (s.total) setTimeout(function () { location.reload(); }, 1500);
+    }
+  }
+  function poll() { fetch('/api/valuation/value-all', {credentials: 'same-origin'}).then(function (r) { return r.json(); }).then(render).catch(function () {}); }
+  btn.addEventListener('click', function () {
+    btn.disabled = true; msg.textContent = 'Starting…';
+    var h = {'Content-Type': 'application/json'}; if (csrf) h['X-CSRFToken'] = csrf;
+    fetch('/api/valuation/value-all', {method: 'POST', credentials: 'same-origin', headers: h, body: '{}'})
+      .then(function (r) { return r.json(); }).then(function (s) { if (s.ok === false) { msg.textContent = s.error; btn.disabled = false; } else render(s); })
+      .catch(function () { msg.textContent = 'Could not start.'; btn.disabled = false; });
+  });
+  fetch('/api/valuation/value-all', {credentials: 'same-origin'}).then(function (r) { return r.json(); }).then(function (s) { if (s.running) render(s); }).catch(function () {});
+})();
+</script>
 {% endblock %}

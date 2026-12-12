@@ -12836,6 +12836,23 @@ def valuation_ranking_view():
     return render_template("valuation_ranking.html", r=ranking)
 
 
+@app.route("/api/valuation/value-all", methods=["GET", "POST"])
+def api_value_all():
+    """Build or refresh saved valuations for every watchlist company, paced."""
+    import value_all
+    from flask import current_app
+    from database import get_db as _get_db
+    user = current_user_id()
+    if request.method == "GET":
+        return jsonify({"ok": True, **value_all.status(user)})
+    bp = current_app.blueprints.get("wealth")
+    ensure = getattr(bp, "intrinsic_ensure_model", None) if bp else None
+    if not ensure:
+        return jsonify({"ok": False, "error": "Valuation engine unavailable."}), 503
+    state = value_all.start(user, _all_watch_tickers()[:150], ensure, get_db=_get_db)
+    return jsonify({"ok": True, **state})
+
+
 @app.route("/valuation/confidence")
 def valuation_confidence_view():
     """Why each watchlist company's saved valuation is (or is not) confident."""
