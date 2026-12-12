@@ -1,5 +1,5 @@
-{% macro usd(v) %}{% if v is none %}—{% else %}${{ '{:,.2f}'.format(v) }}{% endif %}{% endmacro %}
-{% macro pct(v) %}{% if v is none %}—{% else %}{{ '%.1f'|format(v * 100) }}%{% endif %}{% endmacro %}
+{% macro usd(v) %}{% if v is not defined or v is none %}—{% else %}${{ '{:,.2f}'.format(v) }}{% endif %}{% endmacro %}
+{% macro pct(v) %}{% if v is not defined or v is none %}—{% else %}{{ '%.1f'|format(v * 100) }}%{% endif %}{% endmacro %}
 {% set lvl = (d.confidence or {}).level or 'low' %}
 {% set act = d.actionable and lvl in ('medium', 'high') %}
 <div class="bd bd--{{ d.verdict }}{% if not act %} bd--research{% endif %}">
@@ -14,14 +14,27 @@
   {% if d.verdict == 'nodata' %}
     <p class="vz-note">Missing: {{ d.missing|join('; ') }}.</p>
   {% else %}
+  {% set pts = [d.price, d.conservative, d.optimistic] + ([d.buy_below] if d.buy_below else []) %}
+  {% set lo = (pts|min) * 0.85 %}{% set hi = (pts|max) * 1.08 %}
+  {% macro at(v) %}{{ '%.1f'|format(((v - lo) / (hi - lo) * 100)|round(1)) }}%{% endmacro %}
+  <div class="bd-ladder" role="img" aria-label="Price {{ usd(d.price) }} against a value range of {{ usd(d.conservative) }} to {{ usd(d.optimistic) }}{% if d.buy_below %}; clears your hurdle below {{ usd(d.buy_below) }}{% endif %}">
+    <div class="bd-ladder__track"></div>
+    <div class="bd-ladder__band" style="left:{{ at(d.conservative) }};width:calc({{ at(d.optimistic) }} - {{ at(d.conservative) }})"></div>
+    <div class="bd-ladder__tick" style="left:{{ at(d.central) }}"></div>
+    {% if d.buy_below %}<div class="bd-ladder__hurdle" style="left:{{ at(d.buy_below) }}"><span>buy below {{ usd(d.buy_below) }}</span></div>{% endif %}
+    <div class="bd-ladder__price" style="left:{{ at(d.price) }}"><span>now {{ usd(d.price) }}</span></div>
+  </div>
+  <div class="bd-ladder__legend"><span>conservative {{ usd(d.conservative) }}</span><span>central {{ usd(d.central) }}</span><span>optimistic {{ usd(d.optimistic) }}</span></div>
+
   <div class="bd-grid">
     <article><span>1 · Worth owning?</span><b>{{ d.quality }}</b>
       <small>{% if d.quality == 'Qualifies' %}Passed the M.C.F.F. check.{% elif d.quality == 'Does not qualify' %}Failed at least one M.C.F.F. gate.{% else %}<a href="/wealth/research/{{ ticker }}">Run the M.C.F.F. check</a> to unlock a Buy zone.{% endif %}</small></article>
     <article><span>2 · Worth per share</span><b>{{ usd(d.conservative) }} – {{ usd(d.optimistic) }}</b>
       <small>Central {{ usd(d.central) }} from {{ d.methods|length }} method{{ '' if d.methods|length == 1 else 's' }}{% if d.spread is not none %} · {{ '%.0f'|format(d.spread * 100) }}% apart{% endif %}</small></article>
-    <article><span>3 · Per $1 of value you pay</span><b>{{ '%.0f'|format(d.cents_central) }}¢</b>
+    <article><span>3 · Per $1 of value you pay</span><div class="bd-coin-row"><i class="bd-coin">{{ '%.0f'|format(d.cents_central) }}¢</i></div>
       <small>{{ '%.0f'|format(d.cents_conservative) }}¢ against the conservative value · price {{ usd(d.price) }}</small></article>
     <article><span>4 · Expected 5-year return</span><b>{{ pct(d.expected) }} a year</b>
+      {% if d.expected is not none %}{% set cap = [d.hurdle * 2, 0.4]|max %}<div class="bd-bar" aria-hidden="true"><i style="width:{{ '%.0f'|format(([[d.expected, 0]|max, cap]|min) / cap * 100) }}%"></i><em style="left:{{ '%.0f'|format(d.hurdle / cap * 100) }}%"></em></div>{% endif %}
       <small>Your hurdle {{ pct(d.hurdle) }}{% if d.buy_below %} · clears it below <b>{{ usd(d.buy_below) }}</b>{% endif %}</small></article>
   </div>
 

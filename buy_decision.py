@@ -236,3 +236,24 @@ def _finish(out):
     out["actionable"] = out["verdict"] in ("buy", "accumulate", "wait", "avoid")
     out["notes"] = [n for n in out.get("notes") or [] if n]
     return out
+
+
+ORDER = {"buy": 0, "accumulate": 1, "wait": 2, "avoid": 3, "quality": 4, "withheld": 5, "nodata": 6}
+
+
+def rank(points, fulls, *, hurdle_rate=HURDLE_DEFAULT):
+    """Watchlist ranking from saved models only: best expected 5-year return first.
+
+    Actionable verdicts (medium or high confidence) come first, ordered by
+    expected return; withheld and missing ones follow so nothing is hidden.
+    """
+    rows = []
+    for ticker in sorted(set(points) | set(fulls)):
+        d = decide(point=points.get(ticker), full=fulls.get(ticker), hurdle_rate=hurdle_rate)
+        d["ticker"] = ticker
+        rows.append(d)
+    rows.sort(key=lambda d: (ORDER[d["verdict"]],
+                             -(d.get("expected") if d.get("expected") is not None and d["actionable"] else -9),
+                             d["ticker"]))
+    counts = {k: sum(1 for d in rows if d["verdict"] == k) for k in ORDER}
+    return {"rows": rows, "counts": counts, "hurdle": hurdle_rate, "total": len(rows)}
