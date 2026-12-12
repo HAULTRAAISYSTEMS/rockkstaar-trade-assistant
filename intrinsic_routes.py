@@ -45,6 +45,14 @@ def _risk_free():
                 return {"rate": rate, "as_of": stamp, "source": "10-year US Treasury yield · Yahoo market context"}
     except Exception:
         logger.info("Intrinsic valuation reference yield unavailable")
+    try:
+        import treasury_yield
+        point = treasury_yield.ten_year(today=_today())
+        # Daily curve: allow a long weekend or holiday since the last print.
+        if point and iv.recent(point["as_of"], _today(), 5):
+            return point
+    except Exception:
+        logger.info("Treasury reference yield unavailable")
     return None
 
 

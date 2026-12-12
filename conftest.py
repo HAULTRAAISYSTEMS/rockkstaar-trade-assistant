@@ -48,6 +48,19 @@ def _no_live_yahoo_statements(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def _no_live_treasury_yield(monkeypatch):
+    """The valuation's Treasury fallback stays offline; its tests pass a stub get."""
+    import treasury_yield
+
+    def _offline(*a, **k):
+        raise RuntimeError("offline in tests")
+    monkeypatch.setattr(treasury_yield, "_default_get", lambda: _offline)
+    treasury_yield.reset_cache()
+    yield
+    treasury_yield.reset_cache()
+
+
+@pytest.fixture(autouse=True)
 def _value_zone_cache_in_memory(monkeypatch):
     """Value-zone badges persist to the database in the app. In tests each
     test gets its own empty store, so one test's zones never leak into the
