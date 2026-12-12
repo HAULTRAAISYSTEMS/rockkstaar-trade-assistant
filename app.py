@@ -12813,6 +12813,21 @@ def api_value_zones():
     return jsonify({"ok": True, "zones": zones, "pending": pending})
 
 
+@app.route("/valuation/confidence")
+def valuation_confidence_view():
+    """Why each watchlist company's saved valuation is (or is not) confident."""
+    import confidence_audit
+    import intrinsic_research
+    from database import get_db as _get_db
+    tickers = _all_watch_tickers()[:150]
+    conn = _get_db()
+    try:
+        points = {t: intrinsic_research.latest(conn, t) for t in tickers}
+    finally:
+        conn.close()
+    return render_template("valuation_confidence.html", audit=confidence_audit.audit(points))
+
+
 @app.route("/thesis")
 def thesis_view():
     """Thesis view: bear/base/bull targets, est. upside, and factor flags.

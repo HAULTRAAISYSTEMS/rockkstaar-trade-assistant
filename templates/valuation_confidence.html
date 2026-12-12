@@ -1,0 +1,40 @@
+{% extends "hx_base.html" %}
+{% block title %}Valuation confidence — Tradestaar Elite{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/thesis.css') }}">{% endblock %}
+{% block hx_content %}
+<main class="th-shell">
+  <header class="elite-hero">
+    <div>
+      <div class="elite-hero-eyebrow"><span class="elite-live-dot"></span>Valuation confidence</div>
+      <h1 class="elite-hero-title">Why is a value <span class="accent">trusted or not?</span></h1>
+      <p class="elite-hero-sub">Every company on your watchlists, from its last saved model. <b>Data gaps</b> are inputs the app failed to load or verify — fixable. <b>Business limits</b> mean the company itself is hard to value precisely.</p>
+    </div>
+  </header>
+  <section class="th-section wa-card">
+    <div class="cf-stats">
+      <div><b>{{ audit.total }}</b><span>companies</span></div>
+      <div><b>{{ audit.unlocked }}</b><span>medium or better (zones shown)</span></div>
+      <div><b>{{ audit.low }}</b><span>low confidence</span></div>
+      <div><b>{{ audit.fixable }}</b><span>low only because of data gaps</span></div>
+      <div><b>{{ audit.missing }}</b><span>no saved model yet</span></div>
+    </div>
+    {% if audit.summary %}
+    <h2 class="ej-h">Most common reasons</h2>
+    <ul class="cf-summary">{% for s in audit.summary %}
+      <li class="cf-{{ s.kind }}"><span>{{ 'Data gap' if s.kind == 'data' else ('Business limit' if s.kind == 'business' else 'Review') }}</span>{{ s.text }} <b>{{ s.count }} of {{ audit.total }}</b></li>{% endfor %}</ul>
+    {% endif %}
+  </section>
+  <section class="th-section wa-card">
+    <div class="hm-wrap" tabindex="0" role="region" aria-label="Confidence by company">
+    <table class="hm-table cf-table">
+      <thead><tr><th scope="col">Company</th><th scope="col">Confidence</th><th scope="col">Reasons</th><th scope="col">Model saved</th></tr></thead>
+      <tbody>{% for r in audit.rows %}
+        <tr><th scope="row"><a href="{{ url_for('thesis_view', ticker=r.ticker) }}">{{ r.ticker }}</a></th>
+          <td><span class="cf-level cf-level--{{ r.level or 'none' }}">{{ r.level or 'not built' }}</span></td>
+          <td>{% if r.reasons %}<ul class="cf-reasons">{% for x in r.reasons %}<li class="cf-{{ x.kind }}" title="{{ x.raw }}">{{ x.text }}</li>{% endfor %}</ul>{% elif r.level %}No open issues{% else %}Open the Thesis page to build it{% endif %}</td>
+          <td>{{ (r.as_of or '')[:10] or '—' }}</td></tr>{% else %}
+        <tr><td colspan="4">No watchlist companies yet.</td></tr>{% endfor %}</tbody>
+    </table></div>
+  </section>
+</main>
+{% endblock %}
