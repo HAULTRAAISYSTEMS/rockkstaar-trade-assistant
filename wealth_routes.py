@@ -2614,6 +2614,51 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         threading.Thread(target=run, daemon=True, name=f"mcff-ai-{t}").start()
         return jsonify({"ok": False, "pending": True, "job": jid})
 
+    # ── Why-I-own-it journal ────────────────────────────────────────────
+    def _journal_decision(user_id, t):
+        import buy_decision
+        import intrinsic_research
+        import wealth_service
+        from database import get_db as _get_db, get_user_setting as _gus
+        try:
+            points = intrinsic_research.portfolio_view([t], user_id, quotes=wealth_service.default_price_lookup([t])) or {}
+            _c = _get_db()
+            try:
+                full = intrinsic_research.latest(_c, t)
+            finally:
+                _c.close()
+            try:
+                h = buy_decision.hurdle(_gus(user_id, buy_decision.HURDLE_SETTING, None))
+            except ValueError:
+                h = buy_decision.HURDLE_DEFAULT
+            return buy_decision.decide(point=points.get(t), full=full, hurdle_rate=h)
+        except Exception as exc:
+            logger.debug("journal decision %s: %s", t, exc)
+            return {}
+
+    @bp.route("/api/wealth/own-journal/<ticker>", methods=["GET", "POST"])
+    def own_journal_api(ticker):
+        import mcff_history
+        import own_journal
+        user_id, t = uid(), _tk(ticker)
+        decision = _journal_decision(user_id, t)
+        if request.method == "POST":
+            body = request.get_json(silent=True) or {}
+            try:
+                own_journal.save(user_id, t, body.get("reasons"), decision)
+            except ValueError as exc:
+                return jsonify({"ok": False, "error": str(exc)}), 400
+        journal = own_journal.load(user_id, t)
+        result = None
+        if journal:
+            try:
+                fund, _ = fundamentals_lookup(t)
+            except Exception:
+                fund = None
+            result = own_journal.review(journal, fund or {}, decision)
+        return jsonify({"ok": True, "html": render_template(
+            "_own_journal.html", j=journal, r=result, ticker=t, metrics=mcff_history.METRICS, ops=mcff_history.OPS)})
+
     # ── Investment Thesis Intelligence ──────────────────────────────────
     def _thesis_facts(user_id, t):
         import thesis_intel

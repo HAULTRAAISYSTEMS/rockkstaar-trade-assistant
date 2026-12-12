@@ -56,6 +56,10 @@
     <p class="vz-note">Working out the long-term buy decision…</p>
   </section>
 
+  <section class="th-section wa-card oj-slot" id="oj-slot" data-ticker="{{ thesis.ticker }}" aria-live="polite">
+    <p class="vz-note">Loading your journal…</p>
+  </section>
+
   {% with ticker=thesis.ticker, dollar_embedded=true %}{% include "_dollar_value_slot.html" %}{% endwith %}
   <section class="th-section wa-card bt-slot" id="bt-slot" data-ticker="{{ thesis.ticker }}" aria-live="polite">
     <p class="vz-note">Loading buy targets — M.C.F.F. gates, valuation confidence and your position…</p>
@@ -447,6 +451,7 @@
 <script src="{{ url_for('static', filename='js/valuation_methods.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/thesis_intel.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/buy_decision.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/own_journal.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/earnings_journal.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/inspect.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/dcf_card.js') }}" defer></script>

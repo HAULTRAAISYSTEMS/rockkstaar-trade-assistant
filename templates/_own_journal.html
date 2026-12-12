@@ -1,0 +1,46 @@
+{% macro usd(v) %}{% if v is not defined or v is none %}—{% else %}${{ '{:,.2f}'.format(v) }}{% endif %}{% endmacro %}
+{% macro pct(v) %}{% if v is not defined or v is none %}—{% else %}{{ '%.1f'|format(v * 100) }}%{% endif %}{% endmacro %}
+<div class="oj bd-slot">
+  <div class="th-section__head"><div><span>Your thesis, checked every earnings</span><h2>Why I own it</h2></div>
+    {% if r %}<small>Checked against {{ r.period_end or 'the latest filing' }}</small>{% endif %}</div>
+
+  {% if r %}
+  {% if r.broken %}<p class="oj-alert"><b>{{ r.broken }}</b> of your reasons {{ 'is' if r.broken == 1 else 'are' }} broken by the latest filing.</p>{% endif %}
+  <ul class="oj-list">
+    {% for row in r.rows %}
+    <li class="oj-{{ row.status }}">
+      <i aria-hidden="true">{{ {'holding': '●', 'broken': '✕', 'unknown': '○', 'judge': '◇'}[row.status] }}</i>
+      <div><p>{{ row.text }}</p>
+        <small>{% if row.rule %}{{ row.rule }} · now {{ row.actual }} · {{ {'holding': 'holding', 'broken': 'broken', 'unknown': 'no filed figure yet'}[row.status] }}{% else %}No filed rule — yours to judge each quarter{% endif %}</small></div>
+    </li>
+    {% endfor %}
+  </ul>
+  <div class="oj-then">
+    <div><span>When you wrote it</span><b>{{ r.then.verdict or '—' }}</b><small>{{ usd(r.then.price) }} · {% if r.then.cents %}{{ '%.0f'|format(r.then.cents) }}¢ per $1{% else %}—{% endif %} · {{ (r.then.at or '')[:10] }}</small></div>
+    <div><span>Now</span><b>{{ r.now.verdict or '—' }}</b><small>{{ usd(r.now.price) }} · {% if r.now.cents %}{{ '%.0f'|format(r.now.cents) }}¢ per $1{% else %}—{% endif %}</small></div>
+  </div>
+  {% if r.reviews %}
+  <details class="oj-history"><summary>Earnings reviews ({{ r.reviews|length }})</summary>
+    <ul>{% for v in r.reviews %}<li><b>{{ v.period_end }}</b> · {{ v.rows|selectattr('status', 'equalto', 'broken')|list|length }} broken · {{ v.verdict or '—' }}</li>{% endfor %}</ul>
+  </details>
+  {% endif %}
+  {% else %}
+  <p class="bdx-note">Write down why you own this company. Each earnings report is checked against your reasons, and you're alerted when one breaks.</p>
+  {% endif %}
+
+  <details class="oj-edit"{% if not j %} open{% endif %}>
+    <summary>{{ 'Edit your reasons' if j else 'Write your reasons' }}</summary>
+    <form data-oj-form>
+      {% set rows = (j.reasons if j else []) %}
+      {% for i in range(6) %}{% set it = rows[i] if i < rows|length else {} %}
+      <div class="oj-row">
+        <input name="text" maxlength="240" placeholder="{{ ['Dominant share of process control; margins hold above 40%', 'Free cash flow keeps growing faster than sales', 'Management buys back stock instead of diluting', '', '', ''][i] }}" value="{{ it.text or '' }}" aria-label="Reason {{ i + 1 }}">
+        <select name="metric" aria-label="Filed metric for reason {{ i + 1 }}"><option value="">No filed rule</option>{% for k, m in metrics.items() %}<option value="{{ k }}"{% if it.rule and it.rule.metric == k %} selected{% endif %}>{{ m.label }}</option>{% endfor %}</select>
+        <select name="op" aria-label="Rule"><option value="min"{% if it.rule and it.rule.op == 'min' %} selected{% endif %}>at least</option><option value="max"{% if it.rule and it.rule.op == 'max' %} selected{% endif %}>at most</option></select>
+        <input name="value" type="number" step="0.5" placeholder="%" value="{{ it.rule.value if it.rule else '' }}" aria-label="Rule value in percent">
+      </div>
+      {% endfor %}
+      <button type="submit">Save reasons</button> <output data-oj-msg aria-live="polite"></output>
+    </form>
+  </details>
+</div>
