@@ -12956,7 +12956,7 @@ def _thesis_methods_context(ticker):
             logger.debug("methods: ETF holdings %s", ticker, exc_info=True)
     out = valuation_router.build(ticker, data, price=price, point=point, point_full=full, hm=hm, im=im,
                                  segments=segments, etf_snapshot=etf_snapshot, holdings_points=holdings)
-    return {"data": data, "price": price, "point": point, "full": full, "methods": out, "user": user}
+    return {"data": data, "price": price, "point": point, "full": full, "methods": out, "user": user, "bars": ath}
 
 
 def _thesis_ticker(ticker):
@@ -13006,6 +13006,12 @@ def api_thesis_decision(ticker):
         h = _buy_hurdle(user)
         d = buy_decision.decide(point=ctx["point"], full=ctx["full"], methods=ctx["methods"], hurdle_rate=h)
         alert_price = pae.hurdle_target(ctx["point"], ctx["full"], h) if d.get("actionable") else None
+        try:
+            import history_check
+            d["history"] = history_check.check(ctx.get("data") or {}, ctx.get("bars"), d.get("price"), h)
+        except Exception:
+            logger.debug("history check %s", ticker, exc_info=True)
+            d["history"] = None
         return jsonify({"ok": True, "decision": {k: v for k, v in d.items() if k != "owner"},
                         "html": render_template("_buy_decision.html", d=d, ticker=ticker, alert_price=alert_price)})
     except Exception as exc:

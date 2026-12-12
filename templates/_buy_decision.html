@@ -65,6 +65,26 @@
   </div>
   {% endif %}
 
+  {% set hc = d.history %}
+  {% if hc %}
+  <div class="bdx-hist">
+    <span class="bdx-sy__label">History check · when it was this cheap before</span>
+    {% if hc.available %}
+    <p>In <b>{{ hc.months }}</b> month-ends across <b>{{ hc.episodes }}</b> separate stretches ({{ hc.first }} to {{ hc.last }}), its {{ hc.metric }} was at or above today's {{ pct(hc.today_yield) }}. Five years later the stock had returned:</p>
+    <div class="bdx-hist__row">
+      <div><b>{{ pct(hc.median) }}</b><small>median a year</small></div>
+      <div><b>{{ pct(hc.worst) }}</b><small>worst</small></div>
+      <div><b>{{ pct(hc.best) }}</b><small>best</small></div>
+      <div><b>{{ '%.0f'|format(hc.hit_rate * 100) }}%</b><small>beat your hurdle</small></div>
+      {% if hc.baseline_median is not none %}<div class="bdx-sy__vs"><b>{{ pct(hc.baseline_median) }}</b><small>any month, median</small></div>{% endif %}
+    </div>
+    {% else %}
+    <p>{{ hc.reason }}</p>
+    {% endif %}
+    <p class="bdx-note">{{ hc.limits or '' }}</p>
+  </div>
+  {% endif %}
+
   {% if d.belief and d.belief.sentence %}
   <div class="bdx-believe bdx-believe--{{ d.belief.tone }}">
     <span>What you have to believe</span>

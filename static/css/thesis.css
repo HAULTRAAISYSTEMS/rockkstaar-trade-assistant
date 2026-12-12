@@ -768,3 +768,9 @@ dialog.ins::backdrop{background:rgba(0,0,0,.6)}
 .is-live .bdx-sy__total b{color:var(--bx)}.bdx-sy__total.is-neg b{color:var(--bx-ink);text-decoration:underline dotted rgba(255,255,255,.4)}
 .bdx-sy__vs{margin-left:auto;padding-left:14px;border-left:1px solid rgba(255,255,255,.08)}
 @media (max-width:620px){.bdx-sy__vs{margin-left:0;border-left:0;padding-left:0}}
+.bdx-hist{margin-top:18px}
+.bdx-hist p{margin:6px 0;font:500 13px/1.55 var(--font-ui);color:#d8dee6}.bdx-hist p b{color:var(--bx-ink)}
+.bdx-hist__row{display:flex;flex-wrap:wrap;gap:8px 22px;margin-top:6px}
+.bdx-hist__row b{display:block;font:800 18px var(--font-mono);color:var(--bx-ink)}
+.is-live .bdx-hist__row>div:first-child b{color:var(--bx)}
+.bdx-hist__row small{font:600 10.5px var(--font-ui);color:var(--bx-dim)}
