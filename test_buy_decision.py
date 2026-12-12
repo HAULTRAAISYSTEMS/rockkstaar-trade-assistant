@@ -390,3 +390,16 @@ def test_young_growth_uses_same_quarter_a_year_earlier():
     assert ir._young_growth(rows) == pytest.approx(.5)
     assert ir._young_growth(rows[:3]) is None
     assert ir._young_growth([{"period_end": "2025-09-30", "revenue": 10.0}, {"period_end": "2026-09-30", "revenue": 100.0}]) == pytest.approx(.8)
+
+
+def test_structural_gap_is_shown_at_once_not_as_building():
+    from unittest.mock import patch
+    import test_value_zones as tvz
+    legacy, client = tvz._client()
+    ctx = {"point": {}, "full": {"inputs": {"missing": ["Verified ordinary-share to depositary-share ratio"]}},
+           "methods": {"rows": []}, "price": 50.0, "live": {"as_of": "2026-12-12T19:59Z"}}
+    with patch.object(legacy, "_auth_required", return_value=False), \
+            patch.object(legacy, "_ensure_thesis_model", lambda t: None), \
+            patch.object(legacy, "_thesis_methods_context", return_value=ctx):
+        r = client.get("/api/thesis/decision/ADRX").get_json()
+    assert not r["decision"]["building"] and "depositary" in r["html"]

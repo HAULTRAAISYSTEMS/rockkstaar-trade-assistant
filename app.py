@@ -13066,7 +13066,10 @@ def api_thesis_decision(ticker):
         if d["verdict"] == "nodata":
             d["missing"] = list(d.get("missing") or []) + [m for m in missing if m not in (d.get("missing") or [])]
             # A first visit builds the model while SEC filings load in the background.
-            d["building"] = attempt < 8 and (not ctx["full"] or bool(missing))
+            # Only data that is still loading is worth waiting for; a structural gap
+            # (no applicable model, share basis, currency) is shown at once.
+            loading = ("Four consecutive comparable reported quarters", "Recent filed financials")
+            d["building"] = attempt < 8 and (not ctx["full"] or any(m in loading for m in missing))
         alert_price = pae.hurdle_target(point, ctx["full"], h) if d.get("live") else None
         try:
             import verdict_watch

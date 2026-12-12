@@ -180,8 +180,12 @@ def test_alternatives_use_cost_of_equity_and_require_appropriate_inputs():
     reit = data(fund={**FUND, "industry": "Equity REITs"})
     r = iv.project(reit, {"discount": .09, "terminal": 0, "growth": 0, "years": 5, "margin": None})
     assert reit["method"] == "ddm" and r["value"] == pytest.approx(36/.09/100)
-    unsupported = data(fund={**FUND, "business_type": "captive"})
-    assert iv.calculate(unsupported, 25)["scenarios"]["base"]["value"] is None
+    captive = data(fund={**FUND, "business_type": "captive"})
+    assert captive["method"] == "residual_income" and not captive["missing"]
+    assert iv.calculate(captive, 25)["scenarios"]["base"]["value"] > 0
+    assert any("lending arm" in n for n in captive["notes"])
+    etf = data(fund={**FUND, "industry": "Exchange Traded Fund"})
+    assert iv.calculate(etf, 25)["scenarios"]["base"]["value"] is None
 
 
 def test_price_zones_and_invested_exposure():
