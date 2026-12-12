@@ -2172,9 +2172,9 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         point = m.get("intrinsic") or {}
         methods = buy_price.cached_methods(ticker) or []
         settings = intrinsic_research.zone_settings(user_id)
-        strong = 1 - settings["strong"]
-        ladder = {"pricey": 1 + settings["fair"], "fair_low": 1 - settings["accumulate"],
-                  "accumulate_low": strong, "strong_low": strong}
+        ladder = {"pricey": 1 + settings["premium"], "fair_low": 1 - settings["gradual"],
+                  "accumulate_low": 1 - settings["strong"], "strong_low": 1 - settings["aggressive"],
+                  "significant": 1 + settings["significant"], "zones6": settings}
         evaluation = m.get("evaluation") or {}
         checks = (m.get("v2") or {}).get("checks") or []
         failed = [c["rule"] for c in checks if c.get("ok") is False]
@@ -2226,12 +2226,21 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         import buy_targets
         user_id = uid()
         d = request.get_json(silent=True) or {}
+        import intrinsic_research
+        import intrinsic_value
+        # One store for the zone boundaries: the same one the valuation engine,
+        # Dollar Value and the workbench read (previously this card saved to a
+        # separate setting nothing read).
         if d.get("reset"):
             set_user_setting(user_id, BT_SETTINGS, "")
-            return jsonify({"ok": True, "settings": dict(buy_targets.DEFAULTS), "notes": []})
-        s, notes = buy_targets.clean_settings({k: d.get(k) for k in buy_targets.DEFAULTS})
-        set_user_setting(user_id, BT_SETTINGS, _json.dumps(s))
-        return jsonify({"ok": not notes, "settings": s, "notes": notes})
+            return jsonify({"ok": True, "settings": intrinsic_research.save_zones(user_id, {}), "notes": []})
+        raw = {k: (float(d[k]) / 100 if isinstance(d.get(k), (int, float)) and d[k] > 2 else d.get(k))
+               for k in intrinsic_value.ZONE_DEFAULTS if d.get(k) not in (None, "")}
+        try:
+            s = intrinsic_research.save_zones(user_id, raw)
+        except ValueError as exc:
+            return jsonify({"ok": False, "notes": [str(exc)]}), 400
+        return jsonify({"ok": True, "settings": s, "notes": []})
 
     def portfolio_valuation_for(user_id, current):
         import portfolio_valuation

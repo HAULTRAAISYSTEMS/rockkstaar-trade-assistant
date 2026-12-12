@@ -52,12 +52,18 @@
     <div class="bt-bar__ends"><span>{{ L.lo_fmt }}</span><span>{{ L.hi_fmt }}</span></div>
   </div>
 
-  <ol class="bt-ladder{% if bt.research_only %} is-research{% endif %}" aria-label="Research price zones for {{ ticker }}">
+  {% endif %}
+  {% if bt.zones_withheld %}
+  <div class="bt-withheld"><b>Accumulation zones withheld.</b> {{ bt.text }}</div>
+  {% elif bt.intrinsic %}<p class="bt-position">{{ bt.position_text }}</p>{% endif %}
+  {% if not bt.zones_withheld and (not bt.research_only or bt.intrinsic) %}
+  <ol class="bt-ladder{% if bt.research_only %} is-research{% endif %}" aria-label="Strategic valuation zones for {{ ticker }}">
     {% for r in bt.rows %}
     <li class="bt-row bt-row--{{ r.key }}{% if r.current %} is-here{% endif %}">
       <div class="bt-row__main">
-        <b>{{ r.label }}{% if r.key == 'load' %} <small>(qualified only)</small>{% endif %}</b>
+        <b>{{ r.label }}{% if r.key == 'load' and not bt.research_only %} <small>(qualified only)</small>{% endif %}</b>
         <span class="bt-row__pct">{{ r.pct_of_fair }}</span>
+        {% if bt.intrinsic %}<small class="bt-row__text">{{ r.text }}</small>{% endif %}
       </div>
       <strong>{{ r.range_fmt }}</strong>
       {% if r.current %}<span class="bt-here">● Today {{ bt.price_fmt }}</span>{% endif %}
@@ -122,7 +128,18 @@
   </details>
   {% endif %}
   {% if bt.intrinsic %}
-    <a href="/wealth/valuation?ticker={{ ticker }}">Inspect the model and customize margins of safety</a>
+  <details class="bt-settings">
+    <summary>Customize the six zones</summary>
+    <form class="bt-form" data-bt-form data-six>
+      <label>Aggressive accumulation at <input name="aggressive" type="number" step="1" min="2" max="90" value="{{ '%g'|format(bt.zones6.aggressive) }}">% below</label>
+      <label>Strong buy at <input name="strong" type="number" step="1" min="2" max="89" value="{{ '%g'|format(bt.zones6.strong) }}">% below</label>
+      <label>Gradual accumulation at <input name="gradual" type="number" step="1" min="1" max="88" value="{{ '%g'|format(bt.zones6.gradual) }}">% below</label>
+      <label>Overvalued above <input name="premium" type="number" step="1" min="1" max="199" value="{{ '%g'|format(bt.zones6.premium) }}">% premium</label>
+      <label>Significantly overvalued above <input name="significant" type="number" step="1" min="2" max="200" value="{{ '%g'|format(bt.zones6.significant) }}">% premium</label>
+      <div class="bt-form__actions"><button type="submit" class="vz-btn">Save</button><button type="button" class="vz-btn" data-bt-reset>Reset to defaults</button><span class="bt-saved" role="status"></span></div>
+    </form>
+    <p class="vz-note">Applies to every stock: Research, Dollar Value and the valuation workbench all use these boundaries. <a href="/wealth/valuation?ticker={{ ticker }}">Inspect the model</a></p>
+  </details>
   {% else %}
   <details class="bt-settings">
     <summary>Customize the zones</summary>

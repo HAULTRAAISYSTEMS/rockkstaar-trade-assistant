@@ -7,7 +7,31 @@ from statistics import median
 
 VERSION = 4
 SCENARIOS = ("bear", "base", "bull")
-ZONE_DEFAULTS = {"strong": .35, "accumulate": .20, "fair": .10, "premium": .35}
+# Six strategic valuation zones (discounts/premiums to base intrinsic value).
+# Every boundary is the investor's to customise.
+ZONE_DEFAULTS = {"aggressive": .30, "strong": .20, "gradual": .10, "premium": .10, "significant": .30}
+_LEGACY_ZONE_KEYS = {"strong": "aggressive", "accumulate": "strong", "fair": "premium", "premium": "significant"}
+ZONE_CLASSES = ("Aggressive accumulation", "Strong buy", "Gradual accumulation", "Fair value",
+                "Overvalued", "Significantly overvalued")
+ACCUMULATION_CLASSES = frozenset(ZONE_CLASSES[:3])
+OVERVALUED_CLASSES = frozenset(ZONE_CLASSES[4:])
+# Snapshots saved before the six-zone ladder carry the old five labels.
+LEGACY_CLASSES = {"Deeply undervalued": "Aggressive accumulation", "Undervalued": "Gradual accumulation",
+                  "Fairly valued": "Fair value"}
+ZONE_TEXT = {
+    "Aggressive accumulation": "A deep discount. If the value estimate holds, this is where a qualified business "
+                               "deserves its largest buys.",
+    "Strong buy": "A meaningful margin of safety — room to be wrong about the value and still do well.",
+    "Gradual accumulation": "A modest discount. Build slowly; leave room to add if it gets cheaper.",
+    "Fair value": "Around what the business is worth. Hold; new money earns roughly the business's own return.",
+    "Overvalued": "Above the estimated value. New money pays for growth that hasn't happened yet.",
+    "Significantly overvalued": "Far above the estimated value. The price assumes a lot goes right; wait.",
+}
+
+
+def zone_class(label):
+    """Current six-zone name for any stored class label (old snapshots included)."""
+    return LEGACY_CLASSES.get(label, label)
 
 
 def number(v):
@@ -160,12 +184,36 @@ def parameters(raw, baseline):
 
 
 def zones(raw=None):
-    if raw is not None and (not isinstance(raw, dict) or set(raw) - set(ZONE_DEFAULTS)):
+    """Validated six-zone boundaries. Settings saved under the old five-zone
+    keys (strong/accumulate/fair/premium) are translated, not discarded."""
+    if raw is not None and not isinstance(raw, dict):
         raise ValueError("Unknown valuation boundary.")
-    z = {**ZONE_DEFAULTS, **{k: number(v) for k, v in (raw or {}).items()}}
-    if any(v is None for v in z.values()) or not 0 <= z["fair"] < z["accumulate"] < z["strong"] <= .90 or not z["fair"] < z["premium"] <= 2:
-        raise ValueError("Set strong > accumulation > fair tolerance, and premium > fair tolerance.")
+    raw = dict(raw or {})
+    if raw and ("accumulate" in raw or "fair" in raw) and not ({"aggressive", "gradual", "significant"} & set(raw)):
+        raw = {_LEGACY_ZONE_KEYS[k]: v for k, v in raw.items() if k in _LEGACY_ZONE_KEYS}
+    if set(raw) - set(ZONE_DEFAULTS):
+        raise ValueError("Unknown valuation boundary.")
+    z = {**ZONE_DEFAULTS, **{k: number(v) for k, v in raw.items()}}
+    if any(v is None for v in z.values()) or not 0 < z["gradual"] < z["strong"] < z["aggressive"] <= .90 \
+            or not 0 < z["premium"] < z["significant"] <= 2:
+        raise ValueError("Set aggressive > strong > gradual discounts, and significant > fair-value premium.")
     return z
+
+
+def zone_ranges(value, z):
+    """The six zones as dollar ranges, cheapest first, with margin of safety."""
+    if not positive(value):
+        return []
+    cuts = [0, value * (1 - z["aggressive"]), value * (1 - z["strong"]), value * (1 - z["gradual"]),
+            value * (1 + z["premium"]), value * (1 + z["significant"]), None]
+    mos = [(None, z["aggressive"]), (z["aggressive"], z["strong"]), (z["strong"], z["gradual"]),
+           (z["gradual"], -z["premium"]), (-z["premium"], -z["significant"]), (-z["significant"], None)]
+    keys = ("aggressive", "strong", "gradual", "fair", "over", "significant")
+    out = []
+    for i, label in enumerate(ZONE_CLASSES):
+        out.append({"key": keys[i], "label": label, "from": cuts[i], "to": cuts[i + 1],
+                    "mos_from": mos[i][0], "mos_to": mos[i][1], "text": ZONE_TEXT[label]})
+    return out
 
 
 def classify(price, value, z):
@@ -173,23 +221,12 @@ def classify(price, value, z):
         exhausted = value == 0 and positive(price) is not None
         return {"class": "Significantly overvalued" if exhausted else None,
                 "upside": -1.0 if exhausted else None, "margin_of_safety": None, "ranges": []}
-    deep = value * (1 - z["strong"])
-    entry = value * (1 - z["accumulate"])
-    fair = value * (1 + z["fair"])
-    premium = value * (1 + z["premium"])
+    ranges = zone_ranges(value, z)
     label = None
     if positive(price):
-        label = ("Deeply undervalued" if price <= deep else "Undervalued" if price <= entry else
-                 "Fairly valued" if price <= fair else "Overvalued" if price <= premium else
-                 "Significantly overvalued")
+        label = next(r["label"] for r in ranges if r["to"] is None or price <= r["to"])
     return {"class": label, "margin_of_safety": 1 - price / value if label else None,
-            "upside": value / price - 1 if label else None,
-            "ranges": [
-                {"label": "Strong accumulation zone", "from": 0, "to": deep},
-                {"label": "Accumulation zone", "from": deep, "to": entry},
-                {"label": "Fair value zone", "from": entry, "to": fair},
-                {"label": "Premium valuation zone", "from": fair, "to": None},
-            ]}
+            "upside": value / price - 1 if label else None, "ranges": ranges}
 
 
 def discount_zone_changes(data, assumptions, price, bands, base_value):

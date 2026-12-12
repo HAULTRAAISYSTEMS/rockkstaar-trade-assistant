@@ -34,7 +34,9 @@
     form.addEventListener('submit', function (e) {
       e.preventDefault();
       var body = {};
-      ['pricey', 'fair_low', 'accumulate_low', 'strong_low'].forEach(function (k) {
+      var keys = form.hasAttribute('data-six') ? ['aggressive', 'strong', 'gradual', 'premium', 'significant']
+        : ['pricey', 'fair_low', 'accumulate_low', 'strong_low'];
+      keys.forEach(function (k) {
         var v = parseFloat(form.elements[k].value);
         if (!isNaN(v)) body[k] = v / 100;
       });

@@ -605,3 +605,13 @@ dialog.ins::backdrop{background:rgba(0,0,0,.6)}
 .vz-grid--side .vz-side{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:16px}
 
 .dcf-heat td.heat-na button{color:var(--text, #e4ecf6)}
+/* Six strategic zones */
+.bt-row--significant{border-left-color:#ff3b5c}.bt-bar__seg--significant{background:#ff3b5c}
+.bt-row__text{display:block;color:#9aa4b0;font:500 11.5px var(--font-ui);margin-top:3px;max-width:62ch}
+.bt-position{font:600 13px var(--font-ui);color:#e6ebf0;margin:6px 0 10px}
+.bt-position.is-research{color:#b9c2cc}
+.bt-ladder.is-research .bt-row{border-left-color:rgba(255,255,255,.18)!important}
+.bt-ladder.is-research .bt-row.is-here{background:rgba(255,255,255,.05);outline-color:rgba(255,255,255,.25)}
+.bt-ladder.is-research .bt-here{color:#d8dee6}
+.bt-withheld{border:1px solid rgba(255,192,72,.35);background:rgba(255,192,72,.06);border-radius:12px;padding:12px 14px;margin:8px 0 12px;color:#e9dcc2;font:500 13px var(--font-ui)}
+.bt-withheld b{color:#ffc048}

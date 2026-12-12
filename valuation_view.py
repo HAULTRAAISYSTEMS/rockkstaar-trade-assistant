@@ -25,8 +25,9 @@ SOURCE_ENGINE = "Valuation Intelligence"
 SOURCE_ZONE = "App value zone"
 
 # Intrinsic classes onto the badge vocabulary every list already uses.
-BADGE = {"Deeply undervalued": "load", "Undervalued": "accumulate", "Fairly valued": "fair",
-         "Overvalued": "pricey", "Significantly overvalued": "pricey"}
+BADGE = {"Aggressive accumulation": "load", "Strong buy": "accumulate", "Gradual accumulation": "accumulate",
+         "Fair value": "fair", "Overvalued": "pricey", "Significantly overvalued": "pricey",
+         "Deeply undervalued": "load", "Undervalued": "accumulate", "Fairly valued": "fair"}
 ZONE_LABEL = {"load": "Load the boat", "accumulate": "Accumulate", "fair": "Fair value", "pricey": "Pricey"}
 ENGINE_CLASS = {"deep": "Deeply undervalued", "attractive": "Undervalued", "fair": "Fairly valued",
                 "expensive": "Overvalued", "extreme": "Significantly overvalued"}
@@ -40,6 +41,9 @@ def from_intrinsic(t: str, m: dict) -> dict | None:
     if not m:
         return None
     classification = m.get("class")
+    if classification:
+        import intrinsic_value as _iv
+        classification = _iv.zone_class(classification)
     research_only = (m.get("confidence") or {}).get("level") in ("low", "insufficient")
     if research_only:
         classification = "Valuation research only"
@@ -49,7 +53,8 @@ def from_intrinsic(t: str, m: dict) -> dict | None:
     return {"ticker": t, "class": classification, "badge": "research" if research_only else BADGE.get(classification),
             "value": m.get("value"),
             "price": m.get("price"), "margin_of_safety": m.get("margin_of_safety"),
-            "accum_top": _range_top(ranges, "Accumulation zone"), "load_top": _range_top(ranges, "Strong accumulation zone"),
+            "accum_top": _range_top(ranges, "Gradual accumulation") or _range_top(ranges, "Accumulation zone"),
+            "load_top": _range_top(ranges, "Aggressive accumulation") or _range_top(ranges, "Strong accumulation zone"),
             "as_of": m.get("as_of"), "price_as_of": m.get("price_as_of"), "source": SOURCE_INTRINSIC,
             "actionable": m.get("actionable") is True, "confidence": m.get("confidence"),
             "model_version": m.get("model_version"), "model_id": m.get("model_id")}

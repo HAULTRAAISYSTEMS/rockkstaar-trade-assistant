@@ -71,10 +71,15 @@
     tile(view.research_only ? 'Base case · research estimate per share' : 'Base intrinsic value per share',
       view.value == null ? null : money(view.value), 'Valuation unavailable');
     if (m.cents_paid != null) {
-      const hero = element('div', null, 'dv-price-read ' + (m.margin_of_safety < 0 ? 'is-premium' : ''));
-      hero.append(element('small', 'Market price relative to estimated value'),
+      // With Low or Insufficient confidence a discount is not shown in green:
+      // the numbers stay visible for research, in neutral colours.
+      const neutral = !['medium', 'high'].includes(view.confidence);
+      const hero = element('div', null, 'dv-price-read ' + (neutral ? 'is-research' : (m.margin_of_safety < 0 ? 'is-premium' : '')));
+      const bar = meter(m.cents_paid);
+      if (neutral) bar.classList.add('is-research');
+      hero.append(element('small', neutral ? 'Market price relative to a research estimate (low confidence)' : 'Market price relative to estimated value'),
         element('strong', dollarRatio(m.cents_paid)),
-        element('p', priceRelation(m.margin_of_safety)), meter(m.cents_paid));
+        element('p', priceRelation(m.margin_of_safety)), bar);
       node.append(hero);
       tile('Estimated value per $1 invested', money(m.value_received));
       tile('Implied move to estimated value', percent(m.upside));
@@ -224,7 +229,8 @@
     wrap.append(element('h4', 'Every watchlist stock · price per $1 of estimated value'));
     const list = element('ol', null, 'dv-ranking');
     for (const row of rows) {
-      const item = element('li', null, row.margin_of_safety < 0 ? 'is-premium' : '');
+      const neutralRow = !['medium', 'high'].includes(row.confidence);
+      const item = element('li', null, neutralRow ? 'is-research' : (row.margin_of_safety < 0 ? 'is-premium' : ''));
       const link = element('a', row.ticker);
       link.href = '/thesis?ticker=' + encodeURIComponent(row.ticker) + '#dollar-value';
       const top = element('div', null, 'dv-rank-line');
@@ -235,7 +241,9 @@
       const tag = row.qualified ? 'Qualified · ' + ({medium: 'Moderate', high: 'High', low: 'Low'}[row.confidence] || 'Insufficient') + ' confidence'
         : 'Research estimate · ' + ({medium: 'Moderate', high: 'High', low: 'Low'}[row.confidence] || 'Insufficient') + ' confidence' +
           (row.estimate_source ? ' · from ' + row.estimate_source : '');
-      item.append(top, meter(row.cents_paid), foot, element('small', tag, 'dv-tag'));
+      const rowBar = meter(row.cents_paid);
+      if (neutralRow) rowBar.classList.add('is-research');
+      item.append(top, rowBar, foot, element('small', tag, 'dv-tag'));
       list.append(item);
     }
     wrap.append(rows.length ? list : element('p', 'No watchlist stock has a value estimate yet. Open each on Research once to build one.'));
