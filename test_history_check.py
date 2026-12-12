@@ -52,4 +52,10 @@ def test_falls_back_to_earnings_yield_and_reports_thin_history():
 def test_one_cheap_stretch_is_not_enough():
     closes = [100.0] * 12 + [300.0] * 150
     out = hc.check(data(), bars(closes), price=100.0, hurdle=.10, today=date(2026, 6, 1))
-    assert not out["available"] and out["episodes"] == 1 and "too few" in out["reason"]
+    assert not out["available"] and out["episodes"] == 1 and "one short stretch" in out["reason"]
+
+
+def test_one_long_cheap_stretch_is_shown_with_a_warning():
+    closes = [100.0] * 30 + [300.0] * 130
+    out = hc.check(data(), bars(closes), price=100.0, hurdle=.10, today=date(2026, 6, 1))
+    assert out["available"] and out["episodes"] == 1 and out["limits"].startswith("All from one stretch")
