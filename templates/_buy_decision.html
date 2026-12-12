@@ -73,6 +73,14 @@
   </details>
   {% endif %}
 
+  {% if alert_price %}
+  <div class="bdx-alert">
+    <button type="button" data-bd-alert="{{ '%.2f'|format(alert_price) }}"><i aria-hidden="true">◉</i> Alert me below {{ usd(alert_price) }}</button>
+    <small>Fires when a fresh price trades under the price that clears your hurdle. It follows new filings and pauses if confidence drops.</small>
+    <output data-bd-alert-msg aria-live="polite"></output>
+  </div>
+  {% endif %}
+
   <form class="bdx-hurdle" data-bd-hurdle>
     <label for="bd-h">Hurdle rate</label>
     <input id="bd-h" name="hurdle" type="number" min="4" max="25" step="0.5" value="{{ '%.1f'|format(d.hurdle * 100) }}" aria-describedby="bd-h-help"><span>%</span>

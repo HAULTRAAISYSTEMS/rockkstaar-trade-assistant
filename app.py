@@ -13002,13 +13002,58 @@ def api_thesis_decision(ticker):
         set_user_setting(user, buy_decision.HURDLE_SETTING, str(h))
     try:
         ctx = _thesis_methods_context(ticker)
-        d = buy_decision.decide(point=ctx["point"], full=ctx["full"], methods=ctx["methods"],
-                                hurdle_rate=_buy_hurdle(user))
+        import price_alert_engine as pae
+        h = _buy_hurdle(user)
+        d = buy_decision.decide(point=ctx["point"], full=ctx["full"], methods=ctx["methods"], hurdle_rate=h)
+        alert_price = pae.hurdle_target(ctx["point"], ctx["full"], h) if d.get("actionable") else None
         return jsonify({"ok": True, "decision": {k: v for k, v in d.items() if k != "owner"},
-                        "html": render_template("_buy_decision.html", d=d, ticker=ticker)})
+                        "html": render_template("_buy_decision.html", d=d, ticker=ticker, alert_price=alert_price)})
     except Exception as exc:
         logger.exception("buy decision failed for %s", ticker)
         return jsonify({"ok": False, "error": str(exc)[:200]}), 500
+
+
+@app.route("/api/thesis/decision/<ticker>/alert", methods=["POST"])
+def api_thesis_decision_alert(ticker):
+    """Alert when a qualifying company trades below its hurdle-clearing price."""
+    import buy_decision
+    import price_alert_engine as pae
+    from dollar_value import target_revision
+    from database import get_db as _get_db
+    ticker = _thesis_ticker(ticker)
+    if not ticker:
+        return jsonify({"ok": False, "error": "Invalid ticker"}), 400
+    user = current_user_id()
+    hurdle = _buy_hurdle(user)
+    ctx = _thesis_methods_context(ticker)
+    point, full = ctx["point"], ctx["full"]
+    price = pae.hurdle_target(point, full, hurdle)
+    revision = target_revision(point or {})
+    if price is None or not revision:
+        return jsonify({"ok": False, "error": "Alerts need a passing M.C.F.F. check and Moderate or High "
+                                              "valuation confidence."}), 409
+    body = request.get_json(silent=True) or {}
+    if body.get("expected_price") != price:
+        return jsonify({"ok": False, "error": "The buy price changed. Refresh before setting an alert."}), 409
+    conn = _get_db()
+    try:
+        rows = conn.execute("SELECT direction FROM price_alerts WHERE user_id = ? AND ticker = ? AND enabled = 1",
+                            (user, ticker)).fetchall()
+        if any(str(r["direction"]).startswith(pae.HURDLE_PREFIX) for r in rows):
+            return jsonify({"ok": False, "error": "A 5-year buy-price alert already exists for this company."}), 409
+        n = conn.execute("SELECT COUNT(*) AS n FROM price_alerts WHERE user_id = ? AND enabled = 1",
+                         (user,)).fetchone()["n"]
+        if n >= pae.MAX_PER_USER:
+            return jsonify({"ok": False, "error": "Active alert limit reached."}), 400
+        conn.execute(
+            "INSERT INTO price_alerts (user_id,ticker,direction,target_price,valuation_target,enabled,created_at,"
+            "note,source,valuation_evidence) VALUES (?,?,?,?,?,1,?,?,'hurdle',?)",
+            (user, ticker, f"{pae.HURDLE_PREFIX}{round(hurdle * 10000)}", price, price,
+             datetime.now(timezone.utc).isoformat(), f"Clears your {hurdle:.0%} 5-year hurdle", revision))
+        conn.commit()
+    finally:
+        conn.close()
+    return jsonify({"ok": True, "price": price}), 201
 
 
 @app.route("/api/thesis/buy-price/<ticker>")

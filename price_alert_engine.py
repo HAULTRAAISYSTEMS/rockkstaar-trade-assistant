@@ -25,6 +25,7 @@ ET = ZoneInfo("America/New_York")
 MAX_PER_USER = 200
 CHECK_EVERY_S = 10
 VALUATION_PRINT_MAX_SECONDS = 20 * 60
+HURDLE_PREFIX = "hurdle_below:"   # direction for 5-year hurdle alerts: hurdle_below:<basis points>
 _STATE = {"last_run": 0.0, "last_error": "", "fired": 0, "checked": 0}
 _LOCK = threading.Lock()
 
@@ -57,10 +58,16 @@ def _deliver(alert: dict, price: float, conn) -> None:
     title = f"{t} {arrow} ${alert['target_price']:,.2f}"
     body = f"{t} traded ${price:,.2f} — your alert at ${alert['target_price']:,.2f} " \
            f"({'at or above' if alert['direction'] == 'above' else 'at or below'})."
-    if alert.get("note"):
+    url = f"/terminal?ticker={t}"
+    if alert.get("hurdle"):
+        title = f"{t} is below your 5-year buy price"
+        body = (f"{t} traded ${price:,.2f}, under the ${alert['target_price']:,.2f} price that clears your "
+                f"{alert['hurdle']:.0%} 5-year hurdle. Review the thesis before acting — a lower price alone "
+                f"is not a reason to buy.")
+        url = f"/thesis?ticker={t}"
+    elif alert.get("note"):
         body += f" Note: {alert['note']}"
-    payload = {"title": title, "body": body, "url": f"/terminal?ticker={t}",
-               "tag": f"price-{alert['id']}"}
+    payload = {"title": title, "body": body, "url": url, "tag": f"price-{alert['id']}"}
     try:
         import browser_push
         browser_push.send_to_user(int(alert["user_id"]), payload, conn=conn)
@@ -69,7 +76,7 @@ def _deliver(alert: dict, price: float, conn) -> None:
         logger.debug("price alert push failed: %s", exc)
         try:
             import notify_inbox
-            notify_inbox.add("price", title, body, url=payload["url"], ticker=t, severity="watch",
+            notify_inbox.add("price", title, body, url=url, ticker=t, severity="watch",
                              user_id=int(alert["user_id"]), key=f"price-{alert['id']}", conn=conn)
         except Exception:
             pass
@@ -93,7 +100,7 @@ def _valuation_points(conn, rows, quotes, now):
     import intrinsic_research
     groups = {}
     for row in rows:
-        if row.get("discount_bps") is not None:
+        if row.get("discount_bps") is not None or is_hurdle(row):
             groups.setdefault(row["user_id"], set()).add(row["ticker"])
     if not groups:
         return {}
@@ -101,6 +108,61 @@ def _valuation_points(conn, rows, quotes, now):
     models = intrinsic_research.cached(conn, tickers, quotes, today=now.date())
     return {user: intrinsic_research.apply_quality(conn, user, {t: dict(models[t]) for t in names if t in models})
             for user, names in groups.items()}
+
+
+def is_hurdle(row) -> bool:
+    return str(row.get("direction") or "").startswith(HURDLE_PREFIX)
+
+
+def hurdle_of(row) -> float | None:
+    try:
+        return int(str(row["direction"])[len(HURDLE_PREFIX):]) / 10000
+    except (TypeError, ValueError, KeyError):
+        return None
+
+
+def hurdle_target(point, full, hurdle):
+    """Price that clears the hurdle, only when the buy decision is trustworthy."""
+    import buy_decision
+    if (not point or not point.get("financial_current") or point.get("quality") != "Qualifies"
+            or (point.get("confidence") or {}).get("level") not in ("medium", "high")):
+        return None
+    d = buy_decision.decide(point={**point, "decision_current": True}, full=full, hurdle_rate=hurdle)
+    if (d.get("confidence") or {}).get("level") not in ("medium", "high") or not d.get("buy_below"):
+        return None
+    return round(d["buy_below"], 2)
+
+
+def _update_hurdle_target(conn, alert, point):
+    """Recompute the hurdle price from the latest saved model; log a filing-driven change."""
+    from dollar_value import target_revision
+    import intrinsic_research
+    import notify_inbox
+
+    hurdle = hurdle_of(alert)
+    if hurdle is None or not point:
+        return None
+    full = intrinsic_research.latest(conn, alert["ticker"])
+    price = hurdle_target(point, full, hurdle)
+    evidence = target_revision(point)
+    if price is None or not evidence:
+        return None
+    prior, old = alert["valuation_target"], alert["valuation_evidence"] or ""
+    if evidence == old:
+        return prior
+    if prior != price and evidence.split(":")[-1] != old.split(":")[-1]:
+        t = alert["ticker"]
+        notify_inbox.add(
+            "price", f"{t} hurdle price changed",
+            f"New filed results ({point.get('as_of')}) moved the price that clears your {hurdle:.0%} 5-year hurdle "
+            f"from ${prior:,.2f} to ${price:,.2f}. This alert follows the buy decision.",
+            url=f"/thesis?ticker={t}", ticker=t, user_id=alert["user_id"],
+            key=f"hurdle-target:{alert['id']}:{evidence}", conn=conn)
+    conn.execute("UPDATE price_alerts SET valuation_target = ?, valuation_evidence = ? "
+                 "WHERE id = ? AND valuation_evidence = ? AND enabled = 1",
+                 (price, evidence, alert["id"], alert["valuation_evidence"]))
+    conn.commit()
+    return price
 
 
 def _update_valuation_target(conn, alert, point):
@@ -164,7 +226,15 @@ def check_once(conn=None, quotes: dict | None = None, now: datetime | None = Non
                 price = float(price) if price is not None else None
             except (TypeError, ValueError):
                 price = None
-            if r["discount_bps"] is not None:
+            if is_hurdle(r):
+                from intrinsic_research import _quote_time, market
+                target = _update_hurdle_target(conn, r, (points.get(r["user_id"]) or {}).get(r["ticker"]))
+                market_quote = market(q, now.date())
+                print_age = (now.astimezone(ET) - _quote_time(market_quote)).total_seconds()
+                if target is None or not market_quote["current"] or not -60 <= print_age <= VALUATION_PRINT_MAX_SECONDS:
+                    continue
+                r.update(target_price=target, direction="below", hurdle=hurdle_of(r))
+            elif r["discount_bps"] is not None:
                 from intrinsic_research import _quote_time, market
                 target = _update_valuation_target(conn, r, (points.get(r["user_id"]) or {}).get(r["ticker"]))
                 market_quote = market(q, now.date())

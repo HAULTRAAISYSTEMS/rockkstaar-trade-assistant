@@ -3387,7 +3387,7 @@ def get_price_alerts(user_id: int) -> list:
     """Return only alerts owned by the signed-in user."""
     conn = get_db()
     rows = conn.execute(
-        "SELECT id, ticker, CASE WHEN discount_bps IS NOT NULL THEN 'below' ELSE direction END AS direction, "
+        "SELECT id, ticker, CASE WHEN discount_bps IS NOT NULL OR direction LIKE 'hurdle_below:%' THEN 'below' ELSE direction END AS direction, "
         "COALESCE(valuation_target, target_price) AS target_price, enabled, created_at, "
         "triggered_at, triggered_price, note, source, discount_bps "
         "FROM price_alerts WHERE user_id = ? ORDER BY enabled DESC, id DESC",
