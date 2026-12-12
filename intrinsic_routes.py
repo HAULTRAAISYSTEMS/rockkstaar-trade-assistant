@@ -209,6 +209,13 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
             verdict_watch.sweep(conn, ticker)
         except Exception as exc:
             logger.info("verdict sweep %s: %s", ticker, exc)
+        try:
+            import own_journal
+            if own_journal.owners(conn, ticker):
+                fund = _fundamentals(ticker, fundamentals_lookup)
+                own_journal.sweep(conn, ticker, fund)
+        except Exception as exc:
+            logger.info("journal sweep %s: %s", ticker, exc)
 
     hub.register("earnings.verified", on_earnings, name="intrinsic_earnings")
 
