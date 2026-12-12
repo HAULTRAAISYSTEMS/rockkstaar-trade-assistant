@@ -21,7 +21,7 @@
   {% if not ticker %}
   <section class="th-start">
     <div><span class="th-index">01</span><h2>One screen, one decision.</h2><p>Type a ticker. Tradestaar assembles the upside case, the downside case, and every factor that earned or lost its quality score — with the assumptions in plain sight.</p>
-      <p class="th-confidence-link"><a href="{{ url_for('valuation_confidence_view') }}">Valuation confidence across your watchlists →</a></p>
+      <p class="th-confidence-link"><a href="{{ url_for('valuation_ranking_view') }}">Where your next dollar works hardest →</a> · <a href="{{ url_for('valuation_confidence_view') }}">Valuation confidence across your watchlists →</a></p>
       {% if suggestions %}<div class="th-suggestions"><span>Your companies</span>{% for symbol in suggestions %}<a href="{{ url_for('thesis_view', ticker=symbol) }}">{{ symbol }}</a>{% endfor %}</div>{% endif %}
     </div>
     <div class="th-how">

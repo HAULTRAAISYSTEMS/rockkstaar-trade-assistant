@@ -1,0 +1,43 @@
+{% extends "hx_base.html" %}
+{% block title %}Where your next dollar works hardest — Tradestaar Elite{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/thesis.css') }}">{% endblock %}
+{% macro usd(v) %}{% if v is not defined or v is none %}—{% else %}${{ '{:,.2f}'.format(v) }}{% endif %}{% endmacro %}
+{% macro pct(v) %}{% if v is not defined or v is none %}—{% else %}{{ '%.1f'|format(v * 100) }}%{% endif %}{% endmacro %}
+{% block hx_content %}
+<main class="th-shell">
+  <header class="elite-hero">
+    <div>
+      <div class="elite-hero-eyebrow"><span class="elite-live-dot"></span>5+ year ranking</div>
+      <h1 class="elite-hero-title">Where your next dollar <span class="accent">works hardest</span></h1>
+      <p class="elite-hero-sub">Every watchlist company from its last saved model, ranked by expected 5-year yearly return against your {{ pct(r.hurdle) }} hurdle. Only Moderate or High confidence gets a verdict; the rest are listed so nothing is hidden.</p>
+    </div>
+  </header>
+  <section class="th-section wa-card">
+    <div class="cf-stats">
+      <div><b>{{ r.counts.buy }}</b><span>Buy zone</span></div>
+      <div><b>{{ r.counts.accumulate }}</b><span>Accumulate slowly</span></div>
+      <div><b>{{ r.counts.wait }}</b><span>Wait for a lower price</span></div>
+      <div><b>{{ r.counts.avoid + r.counts.quality }}</b><span>Overpriced or fails quality</span></div>
+      <div><b>{{ r.counts.withheld + r.counts.nodata }}</b><span>Withheld or not built</span></div>
+    </div>
+  </section>
+  <section class="th-section wa-card">
+    <div class="hm-wrap" tabindex="0" role="region" aria-label="Watchlist ranked by expected return">
+    <table class="hm-table rk-table">
+      <thead><tr><th scope="col">Company</th><th scope="col">Verdict</th><th scope="col">Expected 5-yr return</th><th scope="col">Per $1 of value</th><th scope="col">Price</th><th scope="col">Clears hurdle below</th><th scope="col">Confidence</th></tr></thead>
+      <tbody>{% for d in r.rows %}{% set lvl = (d.confidence or {}).level or 'low' %}
+        <tr class="rk-{{ d.verdict }}{% if not (d.actionable and lvl in ('medium','high')) %} rk-research{% endif %}">
+          <th scope="row"><a href="{{ url_for('thesis_view', ticker=d.ticker) }}">{{ d.ticker }}</a></th>
+          <td><span class="rk-verdict">{{ d.verdict_label }}</span></td>
+          <td>{{ pct(d.expected) }}</td>
+          <td>{% if d.cents_central %}{{ '%.0f'|format(d.cents_central) }}¢{% else %}—{% endif %}</td>
+          <td>{{ usd(d.price) }}</td>
+          <td>{{ usd(d.buy_below) }}</td>
+          <td>{% if d.verdict == 'nodata' %}—{% else %}<span class="bd-conf bd-conf--{{ lvl }}">{{ 'Moderate' if lvl == 'medium' else lvl|capitalize }}</span>{% endif %}</td></tr>{% else %}
+        <tr><td colspan="7">No watchlist companies yet.</td></tr>{% endfor %}</tbody>
+    </table></div>
+    <p class="vz-note">Saved models only — open a company's Thesis page to build or refresh its model. Owner-earnings values are included; price-to-tangible-book for financials appears on each Thesis page. <a href="{{ url_for('valuation_confidence_view') }}">Why is confidence low?</a></p>
+    <p class="vz-note">Research tool, not financial advice. A lower price alone is never a reason to buy more.</p>
+  </section>
+</main>
+{% endblock %}

@@ -128,8 +128,33 @@ def _route_checks(legacy, client, ctx, saved, patch):
             patch.object(legacy, "set_user_setting", side_effect=lambda u, k, v: saved.__setitem__(k, v)), \
             patch.object(legacy, "get_user_setting", side_effect=lambda u, k, d=None: saved.get(k, d)):
         r = client.get("/api/thesis/decision/ACME").get_json()
-        assert r["ok"] and "Is this a good price to buy?" in r["html"] and r["decision"]["hurdle"] == .10
+        assert r["ok"] and "Is this a good price to buy?" in r["html"] and "bd-ladder__price" in r["html"] and "bd-coin" in r["html"] and r["decision"]["hurdle"] == .10
         r = client.post("/api/thesis/decision/ACME", json={"hurdle": 14}).get_json()
         assert r["decision"]["hurdle"] == .14 and saved[bd.HURDLE_SETTING] == "0.14"
         bad = client.post("/api/thesis/decision/ACME", json={"hurdle": 40})
         assert bad.status_code == 400
+
+
+def test_rank_orders_actionable_by_expected_return_and_keeps_the_rest():
+    oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
+    pts = {"CHEAP": point(value=oe, price=oe * .6), "FAIR": point(value=oe, price=oe * .95),
+           "LOW": point(value=oe, price=oe * .5, level="low"), "NONE": {}}
+    fulls = {t: full_for(oe) for t in ("CHEAP", "FAIR", "LOW")}
+    r = bd.rank(pts, fulls, hurdle_rate=.10)
+    assert [d["ticker"] for d in r["rows"]][0] == "CHEAP"
+    assert [d["ticker"] for d in r["rows"]][-2:] == ["LOW", "NONE"]
+    assert r["counts"]["withheld"] == 1 and r["counts"]["nodata"] == 1 and r["total"] == 4
+
+
+def test_ranking_page_renders():
+    from unittest.mock import patch
+    import test_value_zones as tvz
+    legacy, client = tvz._client()
+    oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
+    with patch.object(legacy, "_auth_required", return_value=False), \
+            patch.object(legacy, "_all_watch_tickers", return_value=["ACME", "NEWCO"]), \
+            patch("wealth_service.default_price_lookup", return_value={}), \
+            patch("intrinsic_research.portfolio_view", return_value={"ACME": point(value=oe, price=oe * .6)}), \
+            patch("intrinsic_research.latest", side_effect=lambda c, t: full_for(oe) if t == "ACME" else None):
+        html = client.get("/valuation/ranking").get_data(as_text=True)
+    assert "works hardest" in html and "ACME" in html and "NEWCO" in html and "Not enough data yet" in html

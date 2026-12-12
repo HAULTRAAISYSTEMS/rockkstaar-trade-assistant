@@ -691,3 +691,24 @@ dialog.ins::backdrop{background:rgba(0,0,0,.6)}
 .bd-hurdle div{display:flex;gap:6px;align-items:center}.bd-hurdle input{width:80px;padding:6px 8px;border-radius:8px;border:1px solid rgba(255,255,255,.15);background:rgba(0,0,0,.25);color:#f1efe9}
 .bd-hurdle button{padding:6px 12px;border-radius:8px;border:0;background:rgba(127,233,255,.15);color:#7fe9ff;font-weight:700;cursor:pointer}
 @media (max-width:520px){.bd-verdict{flex-direction:column}.bd-grid b{font-size:17px}}
+/* Next-dollar ranking */
+.rk-table{min-width:720px}.rk-verdict{font:700 12px var(--font-ui)}
+.rk-buy .rk-verdict{color:#46e39a}.rk-accumulate .rk-verdict{color:#7fe9ff}.rk-wait .rk-verdict{color:#ffc048}
+.rk-avoid .rk-verdict,.rk-quality .rk-verdict{color:#ff6b7a}.rk-research .rk-verdict,.rk-research td{color:#9aa4b0}
+/* Buy decision: price ladder, coin, hurdle bar */
+.bd-ladder{position:relative;height:62px;margin:16px 4px 2px}
+.bd-ladder__track{position:absolute;top:26px;left:0;right:0;height:10px;border-radius:6px;background:rgba(255,255,255,.06)}
+.bd-ladder__band{position:absolute;top:26px;height:10px;border-radius:6px;background:rgba(70,227,154,.28)}
+.bd--research .bd-ladder__band{background:rgba(154,164,176,.25)}
+.bd-ladder__tick{position:absolute;top:20px;height:22px;border-left:2px solid rgba(70,227,154,.8)}
+.bd-ladder__hurdle{position:absolute;top:12px;height:38px;border-left:2px dashed #ffc048}
+.bd-ladder__hurdle span{position:absolute;top:-14px;left:0;transform:translateX(-50%);white-space:nowrap;font:600 11px var(--font-ui);color:#ffc048}
+.bd-ladder__price{position:absolute;top:23px;width:16px;height:16px;margin-left:-8px;border-radius:50%;background:#f1efe9;box-shadow:0 0 0 3px rgba(0,0,0,.4)}
+.bd-ladder__price span{position:absolute;top:20px;left:50%;transform:translateX(-50%);white-space:nowrap;font:700 11px var(--font-mono);color:#f1efe9}
+.bd-ladder__legend{display:flex;justify-content:space-between;gap:8px;font:500 11px var(--font-ui);color:#8d97a3;margin:4px 4px 0}
+.bd-coin-row{margin:6px 0 4px}
+.bd-coin{display:inline-flex;align-items:center;justify-content:center;width:52px;height:52px;border-radius:50%;border:2px solid #ffc048;color:#ffc048;font:800 16px var(--font-mono);font-style:normal}
+.bd--research .bd-coin{border-color:#7c8794;color:#c9d1da}
+.bd-bar{position:relative;height:6px;border-radius:4px;background:rgba(255,255,255,.08);margin:2px 0 6px}
+.bd-bar i{display:block;height:6px;border-radius:4px;background:#46e39a}.bd--research .bd-bar i{background:#7c8794}
+.bd-bar em{position:absolute;top:-4px;height:14px;border-left:2px solid #f1efe9}

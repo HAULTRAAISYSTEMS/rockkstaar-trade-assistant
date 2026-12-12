@@ -12813,6 +12813,29 @@ def api_value_zones():
     return jsonify({"ok": True, "zones": zones, "pending": pending})
 
 
+@app.route("/valuation/ranking")
+def valuation_ranking_view():
+    """Watchlist ranked by expected 5-year return against the user's hurdle."""
+    import buy_decision
+    import intrinsic_research
+    import wealth_service
+    from database import get_db as _get_db
+    user = current_user_id()
+    tickers = _all_watch_tickers()[:150]
+    quotes = wealth_service.default_price_lookup(tickers) if tickers else {}
+    points = intrinsic_research.portfolio_view(tickers, user, quotes=quotes) if tickers else {}
+    conn = _get_db()
+    try:
+        fulls = {t: intrinsic_research.latest(conn, t) for t in tickers}
+    finally:
+        conn.close()
+    fulls = {t: f for t, f in fulls.items() if f}
+    for t in tickers:
+        points.setdefault(t, {})
+    ranking = buy_decision.rank(points, fulls, hurdle_rate=_buy_hurdle(user))
+    return render_template("valuation_ranking.html", r=ranking)
+
+
 @app.route("/valuation/confidence")
 def valuation_confidence_view():
     """Why each watchlist company's saved valuation is (or is not) confident."""
