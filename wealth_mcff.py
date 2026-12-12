@@ -85,6 +85,16 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
     # them as well counted the same weakness twice and disagreed with the card.
     def _text(f):
         return f if isinstance(f, str) else (f.get("text") or f.get("label") or str(f))
+    resolved = list(fund.get("resolved_events") or [])
+    later = _latest_period(fund)
+    kept = []
+    for f in raw_flags:
+        if _caught_up(f, later):
+            resolved.append(f"{_text(f)} Resolved — the company has filed results for a later period "
+                            f"(through {later.isoformat()}).")
+        else:
+            kept.append(f)
+    raw_flags = kept
     hard = [f for f in raw_flags if isinstance(f, str) or f.get("key") in GATE_FAIL_FLAGS]
     flags = [_text(f) for f in hard]
     warnings = [_text(f) for f in raw_flags if f not in hard]
@@ -100,7 +110,7 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
         sources.append({"label": str(note), "url": None})
     return {**base, "score": score, "passed": passed, "confidence": confidence,
             "evidence": evidence, "risks": flags + warnings, "warnings": warnings,
-            "resolved_events": list(fund.get("resolved_events") or []), "sources": sources[:6],
+            "resolved_events": resolved, "sources": sources[:6],
             "verdict": fund.get("verdict"), "coverage": f"{int(scored)} of {int(total)} metrics scored",
             "verified_on": (fetched_at or "")[:10] or None,
             "business_type": fund.get("business_type") or "standard",
@@ -109,6 +119,37 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
                 ("Financial evidence coverage is below 60%; gate cannot pass." if coverage < 0.6
                  else "A live filed red flag fails this gate regardless of score." if flags else
                  "Warnings lower the score but do not fail the gate on their own." if warnings else None)) if x) or None}
+
+CATCH_UP_FLAGS = {"late_filing", "delisting_notice", "auditor_changed"}
+
+
+def _latest_period(fund):
+    from datetime import datetime as _dt
+    ends = list(fund.get("fiscal_period_ends") or []) + [r.get("period_end") for r in fund.get("history") or []]
+    best = None
+    for e in ends:
+        try:
+            d = _dt.strptime(str(e)[:10], "%Y-%m-%d").date()
+        except (TypeError, ValueError):
+            continue
+        best = d if best is None or d > best else best
+    return best
+
+
+def _caught_up(flag, later):
+    """A late-filing, listing-standard or auditor-change notice is history once
+    the company has filed results for a period ending well after the notice
+    (works even on a scorecard cached before filing signals carried 'resolved')."""
+    import re as _re
+    from datetime import datetime as _dt, timedelta as _td
+    if isinstance(flag, str) or flag.get("key") not in CATCH_UP_FLAGS or not later:
+        return False
+    m = _re.search(r"Filed (\d{4}-\d{2}-\d{2})", flag.get("label") or "")
+    if not m:
+        return False
+    filed = _dt.strptime(m.group(1), "%Y-%m-%d").date()
+    return later > filed + _td(days=180)
+
 
 GATE_FAIL_FLAGS = {"restated_financials", "bankruptcy_filing", "delisting_notice", "late_filing",
                    "income_positive_fcf_negative"}
