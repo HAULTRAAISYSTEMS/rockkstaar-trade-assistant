@@ -2,61 +2,82 @@
 {% macro pct(v) %}{% if v is not defined or v is none %}—{% else %}{{ '%.1f'|format(v * 100) }}%{% endif %}{% endmacro %}
 {% set lvl = (d.confidence or {}).level or 'low' %}
 {% set act = d.actionable and lvl in ('medium', 'high') %}
-<div class="bd bd--{{ d.verdict }}{% if not act %} bd--research{% endif %}">
-  <div class="th-section__head"><div><span>5+ year owner</span><h2>Is this a good price to buy?</h2></div>
-    <small>{% if d.price_as_of %}Price as of {{ d.price_as_of[:10] }}{% endif %}</small></div>
+<div class="bdx bdx--{{ d.verdict }}{% if act %} is-live{% else %} is-research{% endif %}">
+  <header class="bdx-head">
+    <span class="bdx-eyebrow"><i class="bdx-pulse" aria-hidden="true"></i>5+ year buy signal{% if d.price_as_of %} · {{ d.price_as_of[:10] }}{% endif %}</span>
+    <span class="bdx-conf bdx-conf--{{ lvl }}" title="{{ ((d.confidence or {}).reasons or [])|join('; ') }}">
+      <i class="bdx-dots" aria-hidden="true"><b></b><b class="{{ 'on' if lvl in ('medium','high') }}"></b><b class="{{ 'on' if lvl == 'high' }}"></b></i>
+      {{ 'Moderate' if lvl == 'medium' else lvl|capitalize }} confidence</span>
+  </header>
 
-  <div class="bd-verdict">
-    <div><b>{{ d.verdict_label }}</b><p>{{ d.verdict_text }}</p></div>
-    <span class="bd-conf bd-conf--{{ lvl }}">{{ 'Moderate' if lvl == 'medium' else lvl|capitalize }} confidence</span>
+  <div class="bdx-hero">
+    <div class="bdx-verdict">
+      <h2>{{ d.verdict_label }}</h2>
+      <p>{{ d.verdict_text }}</p>
+    </div>
+    {% if d.expected is defined and d.expected is not none %}
+    {% set cap = [d.hurdle * 2, 0.3]|max %}{% set frac = ([[d.expected, 0]|max, cap]|min) / cap %}{% set hfrac = d.hurdle / cap %}
+    <figure class="bdx-ring" aria-label="Expected 5-year return {{ pct(d.expected) }} a year against a {{ pct(d.hurdle) }} hurdle">
+      <svg viewBox="0 0 120 120" aria-hidden="true">
+        <circle class="bdx-ring__bg" cx="60" cy="60" r="50"/>
+        <circle class="bdx-ring__val" cx="60" cy="60" r="50" pathLength="100" stroke-dasharray="{{ '%.1f'|format(frac * 100) }} 100"/>
+        <line class="bdx-ring__hurdle" x1="60" y1="4" x2="60" y2="18" transform="rotate({{ '%.1f'|format(hfrac * 360) }} 60 60)"/>
+      </svg>
+      <figcaption><b>{{ pct(d.expected) }}</b><span>a year · 5 yrs</span><small>hurdle {{ pct(d.hurdle) }}</small></figcaption>
+    </figure>
+    {% endif %}
   </div>
 
   {% if d.verdict == 'nodata' %}
-    <p class="vz-note">Missing: {{ d.missing|join('; ') }}.</p>
+    <p class="bdx-note">Missing: {{ d.missing|join('; ') }}.</p>
   {% else %}
   {% set pts = [d.price, d.conservative, d.optimistic] + ([d.buy_below] if d.buy_below else []) %}
   {% set lo = (pts|min) * 0.85 %}{% set hi = (pts|max) * 1.08 %}
   {% macro at(v) %}{{ '%.1f'|format(((v - lo) / (hi - lo) * 100)|round(1)) }}%{% endmacro %}
-  <div class="bd-ladder" role="img" aria-label="Price {{ usd(d.price) }} against a value range of {{ usd(d.conservative) }} to {{ usd(d.optimistic) }}{% if d.buy_below %}; clears your hurdle below {{ usd(d.buy_below) }}{% endif %}">
-    <div class="bd-ladder__track"></div>
-    <div class="bd-ladder__band" style="left:{{ at(d.conservative) }};width:calc({{ at(d.optimistic) }} - {{ at(d.conservative) }})"></div>
-    <div class="bd-ladder__tick" style="left:{{ at(d.central) }}"></div>
-    {% if d.buy_below %}<div class="bd-ladder__hurdle" style="left:{{ at(d.buy_below) }}"><span>buy below {{ usd(d.buy_below) }}</span></div>{% endif %}
-    <div class="bd-ladder__price" style="left:{{ at(d.price) }}"><span>now {{ usd(d.price) }}</span></div>
+  <div class="bdx-ladder" role="img" aria-label="Price {{ usd(d.price) }} against a value range of {{ usd(d.conservative) }} to {{ usd(d.optimistic) }}{% if d.buy_below %}; clears your hurdle below {{ usd(d.buy_below) }}{% endif %}">
+    <div class="bdx-ladder__rail"></div>
+    <div class="bdx-ladder__band" style="left:{{ at(d.conservative) }};width:calc({{ at(d.optimistic) }} - {{ at(d.conservative) }})"></div>
+    <div class="bdx-ladder__mid" style="left:{{ at(d.central) }}"></div>
+    {% if d.buy_below %}<div class="bdx-ladder__hurdle" style="left:{{ at(d.buy_below) }}"><span>buy below {{ usd(d.buy_below) }}</span></div>{% endif %}
+    <div class="bdx-ladder__now" style="left:{{ at(d.price) }}"><span>now {{ usd(d.price) }}</span></div>
   </div>
-  <div class="bd-ladder__legend"><span>conservative {{ usd(d.conservative) }}</span><span>central {{ usd(d.central) }}</span><span>optimistic {{ usd(d.optimistic) }}</span></div>
+  <div class="bdx-legend"><span>conservative <b>{{ usd(d.conservative) }}</b></span><span>central <b>{{ usd(d.central) }}</b></span><span>optimistic <b>{{ usd(d.optimistic) }}</b></span></div>
 
-  <div class="bd-grid">
-    <article><span>1 · Worth owning?</span><b>{{ d.quality }}</b>
-      <small>{% if d.quality == 'Qualifies' %}Passed the M.C.F.F. check.{% elif d.quality == 'Does not qualify' %}Failed at least one M.C.F.F. gate.{% else %}<a href="/wealth/research/{{ ticker }}">Run the M.C.F.F. check</a> to unlock a Buy zone.{% endif %}</small></article>
-    <article><span>2 · Worth per share</span><b>{{ usd(d.conservative) }} – {{ usd(d.optimistic) }}</b>
-      <small>Central {{ usd(d.central) }} from {{ d.methods|length }} method{{ '' if d.methods|length == 1 else 's' }}{% if d.spread is not none %} · {{ '%.0f'|format(d.spread * 100) }}% apart{% endif %}</small></article>
-    <article><span>3 · Per $1 of value you pay</span><div class="bd-coin-row"><i class="bd-coin">{{ '%.0f'|format(d.cents_central) }}¢</i></div>
-      <small>{{ '%.0f'|format(d.cents_conservative) }}¢ against the conservative value · price {{ usd(d.price) }}</small></article>
-    <article><span>4 · Expected 5-year return</span><b>{{ pct(d.expected) }} a year</b>
-      {% if d.expected is not none %}{% set cap = [d.hurdle * 2, 0.4]|max %}<div class="bd-bar" aria-hidden="true"><i style="width:{{ '%.0f'|format(([[d.expected, 0]|max, cap]|min) / cap * 100) }}%"></i><em style="left:{{ '%.0f'|format(d.hurdle / cap * 100) }}%"></em></div>{% endif %}
-      <small>Your hurdle {{ pct(d.hurdle) }}{% if d.buy_below %} · clears it below <b>{{ usd(d.buy_below) }}</b>{% endif %}</small></article>
+  <div class="bdx-stats">
+    <div><span>Per $1 of value</span><b>{{ '%.0f'|format(d.cents_central) }}<i>¢</i></b><small>{{ '%.0f'|format(d.cents_conservative) }}¢ vs conservative</small></div>
+    <div><span>Worth owning</span><b class="bdx-q">{{ d.quality }}</b><small>{% if d.quality == 'Qualifies' %}M.C.F.F. passed{% elif d.quality == 'Does not qualify' %}M.C.F.F. failed{% else %}<a href="/wealth/research/{{ ticker }}">Run M.C.F.F.</a> to unlock Buy zone{% endif %}</small></div>
+    <div><span>Methods agree</span><b>{% if d.spread is not none %}{{ '%.0f'|format(d.spread * 100) }}<i>% apart</i>{% else %}1<i> method</i>{% endif %}</b><small>{{ d.methods|map(attribute='label')|join(' · ') }}</small></div>
   </div>
 
-  <details class="bd-detail">
+  {% if d.belief and d.belief.sentence %}
+  <div class="bdx-believe bdx-believe--{{ d.belief.tone }}">
+    <span>What you have to believe</span>
+    <p>{{ d.belief.sentence }}</p>
+    <b>{{ d.belief.verdict }}</b>
+  </div>
+  {% endif %}
+
+  <details class="bdx-detail">
     <summary>How this was worked out</summary>
     <ul>
-      {% for m in d.methods %}<li><b>{{ m.label }}</b>: {{ usd(m.value) }} <small>({{ m.source }})</small></li>{% endfor %}
+      {% for m in d.methods %}<li><b>{{ m.label }}</b> {{ usd(m.value) }} <small>{{ m.source }}</small></li>{% endfor %}
       {% if d.owner and d.owner.value %}<li>Owner earnings: {{ usd(d.owner.owner_per_share) }} free cash flow after stock pay per share, growing {{ pct(d.owner.growth_1_5) }} for 5 years, fading to 3% by year 10, discounted at {{ pct(d.owner.discount) }}, plus {{ usd(d.owner.net_cash_per_share) }} net cash per share.</li>
       {% elif d.owner and d.owner.missing %}<li>Owner earnings not used — missing {{ d.owner.missing|join(', ') }}.</li>{% endif %}
-      <li>Return if the value gap closes over 5 years: {{ pct(d.return_gap) }} a year (model discount rate {{ pct(d.discount) }}, adjusted for price vs central value).</li>
-      <li>Return from cash yield plus growth (multiple unchanged): {{ pct(d.return_yield_growth) }} a year.</li>
+      <li>Value gap closing over 5 years: {{ pct(d.return_gap) }} a year (model discount rate {{ pct(d.discount) }}).</li>
+      <li>Cash yield plus growth, multiple unchanged: {{ pct(d.return_yield_growth) }} a year.</li>
       <li>The lower of the two is used. Buy zone needs the hurdle plus 3 points and a price at or below the conservative value.</li>
-      {% if d.bear and d.bull %}<li>DCF bear / bull cases: {{ usd(d.bear) }} / {{ usd(d.bull) }}.</li>{% endif %}
+      {% if d.bear and d.bull %}<li>DCF bear / bull: {{ usd(d.bear) }} / {{ usd(d.bull) }}.</li>{% endif %}
     </ul>
-    {% if d.confidence and d.confidence.reasons %}<p class="vz-note">Holding confidence down: {{ d.confidence.reasons|join('; ') }}.</p>{% endif %}
-    {% for n in d.notes %}<p class="vz-note">{{ n }}</p>{% endfor %}
+    {% if d.confidence and d.confidence.reasons %}<p class="bdx-note">Holding confidence down: {{ d.confidence.reasons|join('; ') }}.</p>{% endif %}
+    {% for n in d.notes %}<p class="bdx-note">{{ n }}</p>{% endfor %}
   </details>
   {% endif %}
 
-  <form class="bd-hurdle" data-bd-hurdle>
-    <label for="bd-h">Hurdle rate — the minimum yearly return worth buying for</label>
-    <div><input id="bd-h" name="hurdle" type="number" min="4" max="25" step="0.5" value="{{ '%.1f'|format(d.hurdle * 100) }}"><span>%</span><button type="submit">Update</button></div>
+  <form class="bdx-hurdle" data-bd-hurdle>
+    <label for="bd-h">Hurdle rate</label>
+    <input id="bd-h" name="hurdle" type="number" min="4" max="25" step="0.5" value="{{ '%.1f'|format(d.hurdle * 100) }}" aria-describedby="bd-h-help"><span>%</span>
+    <button type="submit">Update</button>
+    <small id="bd-h-help">The minimum yearly return worth buying for.</small>
   </form>
-  <p class="vz-note">Research tool, not financial advice. A low price alone is never a reason to buy more.</p>
+  <p class="bdx-note">Research tool, not financial advice. A lower price alone is never a reason to buy more.</p>
 </div>

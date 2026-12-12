@@ -21,7 +21,7 @@
       <div><b>{{ r.counts.withheld + r.counts.nodata }}</b><span>Withheld or not built</span></div>
     </div>
   </section>
-  <section class="th-section wa-card">
+  <section class="th-section wa-card bd-slot rk-slot">
     <div class="hm-wrap" tabindex="0" role="region" aria-label="Watchlist ranked by expected return">
     <table class="hm-table rk-table">
       <thead><tr><th scope="col">Company</th><th scope="col">Verdict</th><th scope="col">Expected 5-yr return</th><th scope="col">Per $1 of value</th><th scope="col">Price</th><th scope="col">Clears hurdle below</th><th scope="col">Confidence</th></tr></thead>
@@ -29,11 +29,11 @@
         <tr class="rk-{{ d.verdict }}{% if not (d.actionable and lvl in ('medium','high')) %} rk-research{% endif %}">
           <th scope="row"><a href="{{ url_for('thesis_view', ticker=d.ticker) }}">{{ d.ticker }}</a></th>
           <td><span class="rk-verdict">{{ d.verdict_label }}</span></td>
-          <td>{{ pct(d.expected) }}</td>
+          <td class="rk-ret">{% if d.expected is defined and d.expected is not none %}{{ pct(d.expected) }}{% set cap = [r.hurdle * 2, 0.3]|max %}<i class="rk-bar" aria-hidden="true"><i style="width:{{ '%.0f'|format(([[d.expected, 0]|max, cap]|min) / cap * 100) }}%"></i><em style="left:{{ '%.0f'|format(r.hurdle / cap * 100) }}%"></em></i>{% else %}—{% endif %}</td>
           <td>{% if d.cents_central %}{{ '%.0f'|format(d.cents_central) }}¢{% else %}—{% endif %}</td>
           <td>{{ usd(d.price) }}</td>
           <td>{{ usd(d.buy_below) }}</td>
-          <td>{% if d.verdict == 'nodata' %}—{% else %}<span class="bd-conf bd-conf--{{ lvl }}">{{ 'Moderate' if lvl == 'medium' else lvl|capitalize }}</span>{% endif %}</td></tr>{% else %}
+          <td>{% if d.verdict == 'nodata' %}—{% else %}<span class="bdx-conf bdx-conf--{{ lvl }}"><i class="bdx-dots" aria-hidden="true"><b></b><b class="{{ 'on' if lvl in ('medium','high') }}"></b><b class="{{ 'on' if lvl == 'high' }}"></b></i>{{ 'Moderate' if lvl == 'medium' else lvl|capitalize }}</span>{% endif %}</td></tr>{% else %}
         <tr><td colspan="7">No watchlist companies yet.</td></tr>{% endfor %}</tbody>
     </table></div>
     <p class="vz-note">Saved models only — open a company's Thesis page to build or refresh its model. Owner-earnings values are included; price-to-tangible-book for financials appears on each Thesis page. <a href="{{ url_for('valuation_confidence_view') }}">Why is confidence low?</a></p>

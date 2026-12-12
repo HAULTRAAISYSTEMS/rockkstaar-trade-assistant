@@ -128,7 +128,7 @@ def _route_checks(legacy, client, ctx, saved, patch):
             patch.object(legacy, "set_user_setting", side_effect=lambda u, k, v: saved.__setitem__(k, v)), \
             patch.object(legacy, "get_user_setting", side_effect=lambda u, k, d=None: saved.get(k, d)):
         r = client.get("/api/thesis/decision/ACME").get_json()
-        assert r["ok"] and "Is this a good price to buy?" in r["html"] and "bd-ladder__price" in r["html"] and "bd-coin" in r["html"] and r["decision"]["hurdle"] == .10
+        assert r["ok"] and "5+ year buy signal" in r["html"] and "bdx-ladder__now" in r["html"] and "bdx-ring" in r["html"] and r["decision"]["hurdle"] == .10
         r = client.post("/api/thesis/decision/ACME", json={"hurdle": 14}).get_json()
         assert r["decision"]["hurdle"] == .14 and saved[bd.HURDLE_SETTING] == "0.14"
         bad = client.post("/api/thesis/decision/ACME", json={"hurdle": 40})
@@ -158,3 +158,17 @@ def test_ranking_page_renders():
             patch("intrinsic_research.latest", side_effect=lambda c, t: full_for(oe) if t == "ACME" else None):
         html = client.get("/valuation/ranking").get_data(as_text=True)
     assert "works hardest" in html and "ACME" in html and "NEWCO" in html and "Not enough data yet" in html
+
+
+def test_what_you_have_to_believe_uses_the_reverse_dcf():
+    _, data = filed_data("KLAC")
+    model = research.result(data, {"price": 60.0, "current": True})
+    b = bd.believe(60.0, data, model["defaults"]["base"], model["defaults"]["base"]["growth"])
+    import intrinsic_value as iv
+    implied = iv.reverse(60.0, data, model["defaults"]["base"])
+    if implied is None:
+        assert b is None
+    else:
+        assert b["implied"] == pytest.approx(implied) and "the price assumes revenue growth" in b["sentence"]
+        assert b["tone"] in ("pos", "warn", "neg", "neutral")
+    assert bd.believe(60.0, {}, {}, .1) is None
