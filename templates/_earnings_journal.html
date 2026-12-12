@@ -1,0 +1,36 @@
+{% macro chg(c) %}{% if c is none %}—{% elif c.kind == 'pts' %}{{ '%+.1f'|format(c.value) }} pts{% else %}{{ '%+.1f'|format(c.value) }}%{% endif %}{% endmacro %}
+{% macro amt(k, v) %}{% if v is none %}—{% elif 'margin' in k %}{{ '%.1f'|format(v * 100) }}%{% elif k == 'eps' %}${{ '%.2f'|format(v) }}{% elif v|abs >= 1e9 %}${{ '%.2f'|format(v / 1e9) }}B{% else %}${{ '%.0f'|format(v / 1e6) }}M{% endif %}{% endmacro %}
+<div class="ej">
+  <div class="th-section__head"><div><span>After every earnings report</span><h2>Valuation journal</h2></div>
+    <small>Saved models, compared report to report</small></div>
+  {% if j.comparison and j.comparison.rows %}
+  <div class="hm-wrap" tabindex="0" role="region" aria-label="Latest quarter vs prior quarter and prior year">
+  <table class="hm-table ej-table">
+    <thead><tr><th scope="col">{{ j.comparison.latest }}</th><th scope="col">Now</th><th scope="col">vs {{ j.comparison.previous or 'prior qtr' }}</th><th scope="col">vs {{ j.comparison.year_ago or 'year ago' }}</th></tr></thead>
+    <tbody>{% for r in j.comparison.rows %}{% if r.current is not none %}
+      <tr><th scope="row">{{ {'revenue':'Revenue','gross_margin':'Gross margin','operating_margin':'Operating margin','net_income':'Net income','eps':'EPS','fcf':'Free cash flow','fcf_margin':'FCF margin','debt':'Debt'}[r.key] }}</th>
+        <td>{{ amt(r.key, r.current) }}</td><td>{{ chg(r.qoq) }}</td><td>{{ chg(r.yoy) }}</td></tr>{% endif %}{% endfor %}</tbody>
+  </table></div>
+  {% endif %}
+  {% if j.guidance %}
+  <h3 class="ej-h">Guidance vs reported</h3>
+  <ul class="ej-guide">{% for g in j.guidance %}<li><b>{{ g.period }}</b> {{ g.metric }}: guided {% if g.guided_low is not none %}{{ g.guided_low }}–{{ g.guided_high }}{% else %}{{ g.guided_mid }}{% endif %}, reported {{ g.actual }} — <span class="ej-{{ g.outcome }}">{{ g.outcome }}</span></li>{% endfor %}</ul>
+  {% endif %}
+  {% if not j.available %}
+    <p class="vz-note">No saved valuation yet. The first model is saved the first time {{ ticker }} is valued; each later filing adds an entry here.</p>
+  {% else %}
+  <ol class="ej-list">
+    {% for e in j.entries %}
+    <li class="ej-entry ej-{{ e.direction }}">
+      <div class="ej-top"><b>Period ending {{ e.period_end }}</b><span>{{ e.previous_fmt }} → {{ e.current_fmt }} · {{ e.direction }}</span><small>recorded {{ e.recorded }}</small></div>
+      <p>{{ e.text }}</p>
+      {% if e.delivered %}<ul class="ej-delivered">{% for d in e.delivered %}<li>{{ d.metric }}: delivered <b>{{ d.delivered_fmt }}</b> vs {{ d.assumed_fmt }} assumed{% if d.verdict %} — {{ d.verdict }} the model{% endif %}</li>{% endfor %}</ul>{% endif %}
+      {% if e.inputs %}<details><summary>Filed inputs that changed ({{ e.inputs|length }})</summary><ul>{% for i in e.inputs %}<li>{{ i.label }}: {{ i.before }} → {{ i.after }}</li>{% endfor %}</ul></details>{% endif %}
+      {% if e.assumptions %}<details><summary>Assumptions that changed ({{ e.assumptions|length }})</summary><ul>{% for a in e.assumptions %}<li>{{ a.field }}: {{ a.before }} → {{ a.after }}</li>{% endfor %}</ul></details>{% endif %}
+    </li>
+    {% endfor %}
+    {% if j.first %}<li class="ej-entry"><div class="ej-top"><b>First model · period ending {{ j.first.period_end }}</b><span>{{ j.first.value_fmt }}</span><small>recorded {{ j.first.recorded }}</small></div></li>{% endif %}
+  </ol>
+  {% endif %}
+  <p class="vz-note">{{ j.note }}</p>
+</div>

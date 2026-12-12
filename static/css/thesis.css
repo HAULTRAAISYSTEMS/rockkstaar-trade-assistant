@@ -648,3 +648,15 @@ dialog.ins::backdrop{background:rgba(0,0,0,.6)}
 .ti-sections{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-top:10px}
 .ti-sec h4{margin:0 0 4px;font:700 12.5px var(--font-ui);color:#7fe9ff}.ti-sec ul{margin:0;padding-left:16px;display:grid;gap:4px}
 .ti-sec li{font:500 12.5px var(--font-ui);color:#d8dee6}.ti-src{color:#7fe9ff;font-size:10.5px;text-decoration:none}
+/* Valuation journal */
+.ej-table{min-width:520px}.ej-h{font:800 13px var(--font-ui);color:#f1efe9;margin:12px 0 6px}
+.ej-guide{margin:0 0 10px;padding-left:16px;font:500 12.5px var(--font-ui);color:#d8dee6}
+.ej-above{color:#46e39a}.ej-below{color:#ff6b7a}.ej-within{color:#ffc048}
+.ej-list{list-style:none;margin:12px 0 0;padding:0;display:grid;gap:10px}
+.ej-entry{border-left:3px solid #7c8794;padding:6px 10px;background:rgba(255,255,255,.02);border-radius:0 10px 10px 0}
+.ej-increased{border-color:#46e39a}.ej-decreased{border-color:#ff6b7a}.ej-unchanged{border-color:#ffc048}
+.ej-top{display:flex;gap:10px;flex-wrap:wrap;align-items:baseline}.ej-top b{color:#f1efe9;font-size:13px}
+.ej-top span{font:700 12px var(--font-mono);color:#7fe9ff}.ej-top small{color:#8d97a3}
+.ej-entry p{margin:4px 0;font:500 12.5px var(--font-ui);color:#d8dee6}
+.ej-delivered,.ej-entry details ul{margin:4px 0;padding-left:16px;font:500 12px var(--font-ui);color:#c9d1da}
+.ej-entry summary{cursor:pointer;color:#9aa4b0;font:600 12px var(--font-ui)}
