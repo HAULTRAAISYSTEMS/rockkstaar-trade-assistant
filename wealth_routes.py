@@ -2835,10 +2835,21 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             profile_limit = _num((p or {}).get("max_position_pct"))
             if profile_limit is not None and 1 <= profile_limit <= 100:
                 position_limit = min(position_limit, profile_limit)
+            objective = _num(d.get("return_objective"))
+            if objective is not None:
+                objective = objective / 100 if objective > 1 else objective
+                if not 0.01 <= objective <= 1:
+                    return jsonify({"ok": False, "error": "Return objective must be 1–100%"}), 400
+                set_user_setting(user_id, "capital_return_objective", str(objective))
+            else:
+                try:
+                    objective = float(get_user_setting(user_id, "capital_return_objective", "0.20") or 0.20)
+                except (TypeError, ValueError):
+                    objective = 0.20
             result = wealth_capital.balanced_rank(
                 amount, candidates, state, position_limit=position_limit,
                 sector_limit=sector_limit, cash_is_existing=bool(d.get("existing_cash")),
-                cash_reserve=_num(d.get("cash_reserve")) or 0)
+                cash_reserve=_num(d.get("cash_reserve")) or 0, return_objective=objective)
         except ValueError as exc:
             return jsonify({"ok": False, "error": str(exc)}), 400
         import wealth_portfolio_intelligence as intelligence

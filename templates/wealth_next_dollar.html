@@ -51,6 +51,7 @@
       <form id="capital-form" class="wa-form" data-portfolio="{{ current.id }}" style="grid-template-columns:1fr 1fr">
         <input type="hidden" name="mode" value="balanced">
         <label>Max position %<input name="position_limit" type="number" value="{{ (current.max_position_pct|int) if current.max_position_pct else 25 }}" min="1" max="100"></label>
+        <label title="A hurdle each candidate is compared against — never used to set a valuation.">Return objective %<input name="return_objective" type="number" value="20" min="1" max="100" step="0.5"></label>
         <label>Max sector %<input name="sector_limit" type="number" value="40" min="1" max="100"></label>
         <label>Keep in cash $<input name="cash_reserve" type="number" value="0" min="0"></label>
         <label class="nd-check"><input name="existing_cash" type="checkbox"> Use cash already in {{ current.name }}</label>

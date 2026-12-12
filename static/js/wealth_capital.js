@@ -29,21 +29,25 @@ form.addEventListener('submit',async e=>{
  if(!tickers.length){status.textContent='Pick at least one candidate.';return}
  const data={amount,portfolio_id:form.dataset.portfolio?Number(form.dataset.portfolio):null,position_limit:form.elements.position_limit.value,
  sector_limit:form.elements.sector_limit.value,cash_reserve:form.elements.cash_reserve.value,
- existing_cash:form.elements.existing_cash.checked,tickers};
+ existing_cash:form.elements.existing_cash.checked,tickers,
+ return_objective:form.elements.return_objective?form.elements.return_objective.value:undefined};
  try{
  const r=await WA.api('/api/wealth/capital/rank','POST',data);
  if(!r.ok){status.textContent=r.error||'Analysis unavailable';return}
  latest=r;status.textContent=r.verdict;
  $('capital-results').innerHTML='<p class="lab-muted">Portfolio value: '+money(r.portfolio_value)+' · '+(r.assumed_new_money?'New contribution':'Existing cash')+'</p>'+
+ (r.objective_note?'<p class="lab-muted">'+esc(r.objective_note)+'</p>':'')+
  (r.warnings||[]).map(x=>'<p class="lab-negative">'+esc(x)+'</p>').join('')+
  r.rows.map(x=>'<article class="lab-comparison" style="margin:10px 0"><div style="display:flex;justify-content:space-between;gap:12px"><b>'+esc(x.ticker)+'</b><b class="nd-score">'+ (x.score==null?'Unscored':x.score+'/100')+'</b></div>'+
  '<p>'+esc(x.score_label||'Research score')+' · '+esc(x.status||'Unverified')+' · '+(x.eligible?'ELIGIBLE':'NOT ELIGIBLE')+' · Evidence coverage '+x.coverage_pct+'%</p>'+
  '<p>Position weight: '+(x.weight_before_pct==null?'Unknown':x.weight_before_pct+'%')+' → '+(x.weight_after_pct==null?'Unknown':x.weight_after_pct+'%')+' · Sector after: '+(x.sector_after_pct==null?'Unknown':x.sector_after_pct+'%')+'</p>'+
  '<p>Valuation: '+(x.valuation_verified?esc(x.zone||'Not available'):'UNVERIFIED — open M.C.F.F. to verify valuation')+' · Quote date: '+esc(x.valuation_as_of||'unknown')+'</p>'+ '<p>Maximum deployment within configured concentration limits: '+money(x.max_allocation)+'</p>'+
+ (x.zone_name?'<p>Zone: <b>'+esc(x.zone_name)+'</b> · deploy '+Math.round((x.zone_deploy_share||0)*100)+'% of the room'+(x.zone_allocation!=null?' = '+money(x.zone_allocation):'')+'</p>':'')+
+ (x.expected_return!=null?'<p>Expected annualized return '+(x.expected_return*100).toFixed(1)+'% ('+esc(x.expected_return_basis)+') · '+(x.meets_objective?'meets':'below')+' your '+(x.return_objective*100).toFixed(0)+'% objective</p>':'<p class="lab-muted">Expected return withheld: needs a current intrinsic value with Moderate+ confidence.</p>')+
  (x.intrinsic?'<p>Intrinsic '+money(x.intrinsic.value)+' · Market '+money(x.intrinsic.price)+' · '+esc(x.intrinsic.class||'Comparison pending')+
   (x.intrinsic.margin_of_safety==null?'':' · '+(x.intrinsic.margin_of_safety*100).toFixed(1)+'% margin of safety')+
   ' · M.C.F.F. '+esc(x.intrinsic.quality)+'</p>':'')+
- '<p class="lab-muted">Moat '+(x.components.quality??'—')+' · Financials '+(x.components.financials??'—')+' · Growth '+(x.components.growth??'—')+' · Valuation '+(x.components.valuation??'—')+' · Diversification '+(x.components.diversification==null?'—':Math.round(x.components.diversification))+'</p>'+
+ '<p class="lab-muted">Moat '+(x.components.quality??'—')+' · Financials '+(x.components.financials??'—')+' · Growth '+(x.components.growth??'—')+' · Valuation '+(x.components.valuation??'—')+' · Confidence '+(x.components.confidence??'—')+' · Return '+(x.components['return']??'—')+' · Diversification '+(x.components.diversification==null?'—':Math.round(x.components.diversification))+'</p>'+
  '<details><summary style="cursor:pointer;color:#ff9da4">'+(x.blocks||[]).length+' eligibility checks need attention</summary>'+(x.blocks||[]).map(b=>'<p class="lab-negative">'+esc(b)+'</p>').join('')+'</details>'+
  '<button class="lab-button" type="button" data-journal-ticker="'+esc(x.ticker)+'">Journal this candidate</button></article>').join('');
  const exposure=r.exposure||{};
