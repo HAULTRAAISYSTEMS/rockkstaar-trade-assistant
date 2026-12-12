@@ -130,6 +130,30 @@ def hurdle_price(central, conservative, discount, h, owner_per_share, growth_1_5
     return min(prices) if prices else None
 
 
+def believe(price, inputs, base, model_growth):
+    """'What you have to believe': the starting growth today's price implies
+    (reverse DCF on the saved model), next to what the company has delivered."""
+    try:
+        import intrinsic_value as iv
+        if not (price and inputs and base) or "missing" not in inputs:
+            return None
+        implied = iv.reverse(price, inputs, base)
+        hist = [x for x in (inputs.get("revenue_growths") or []) if _n(x) is not None]
+        b = iv.reverse_plausibility(implied, hist, 10)
+    except Exception:
+        return None
+    if not b:
+        return None
+    parts = [f"At ${price:,.2f}, the price assumes revenue growth of about {b['implied']:.0%} a year to start, "
+             f"fading over 10 years."]
+    if b.get("historical") is not None:
+        parts.append(f"The company has grown about {b['historical']:.0%} a year recently")
+        parts[-1] += f"; the model's base case uses {model_growth:.0%}." if model_growth is not None else "."
+    b["sentence"] = " ".join(parts)
+    b["model_growth"] = model_growth
+    return b
+
+
 def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT):
     """point: portfolio_view row; full: saved model point; methods: valuation_router.build output."""
     h = hurdle_rate
@@ -211,6 +235,8 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT):
     expected = min(lenses) if lenses else None
     out.update(return_gap=gap, return_yield_growth=yg, expected=expected,
                buy_below=hurdle_price(central, conservative, r, h, oe.get("owner_per_share"), oe.get("growth_1_5")))
+
+    out["belief"] = believe(price, inputs, base, g) if point.get("method") == "fcff" else None
 
     if quality == "Does not qualify":
         verdict = "quality"
