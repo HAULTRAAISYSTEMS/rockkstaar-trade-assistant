@@ -301,6 +301,8 @@ def _fetch_fundamentals_bg(ticker: str) -> None:
                 "short_float":       info.get("shortPercentOfFloat"),
                 "institutional_pct": info.get("heldPercentInstitutions"),
                 "insider_pct":       info.get("heldPercentInsiders"),
+                "float_shares":      info.get("floatShares"),
+                "quote_identity":    info.get("symbol"),
                 # Same units as the intel card - a percentage, computed from
                 # the rate and the price rather than trusting a field whose
                 # convention changed upstream. This one was passed through

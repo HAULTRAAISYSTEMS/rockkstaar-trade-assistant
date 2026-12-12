@@ -477,6 +477,15 @@ def parse(doc: str) -> dict:
     q, fy = fiscal_from_text(text)
     reported_end = period_end_from_text(text)
     out = _tables(p, reported_end, quarterly=bool(q or re.search(r"\bquarter\b", text, re.I)))
+    lead = " ".join(text.split())[:800]
+    # Keep the public announcement date separate from the SEC filing date,
+    # the reported period, and any suggested earnings-calendar date.
+    dateline = re.search(_DATE.pattern + r"\s*(?:—|–|--|-)\s*[^.]{0,180}?"
+                         r"\b(?:reported|reports|announced|announces)\b", lead, re.I)
+    if announced := (_date_of(dateline) if dateline else None):
+        out["public_release_date"] = announced.isoformat()
+    if re.search(r"\bpreliminary (?:financial |earnings )?results\b", lead, re.I):
+        out["preliminary_results"] = True
     prose = _prose(text)
     issues = validation_issues(out, prose, "Statement and headline figures disagree")
     for k, v in prose.items():
