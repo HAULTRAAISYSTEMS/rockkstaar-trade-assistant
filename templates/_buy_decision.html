@@ -94,6 +94,8 @@
   </div>
   {% endif %}
 
+  {% if d.verdict != 'nodata' %}<div class="bdx-peers-slot" data-bd-peers><p class="bdx-note">Loading peers…</p></div>{% endif %}
+
   {% if d.belief and d.belief.sentence %}
   <div class="bdx-believe bdx-believe--{{ d.belief.tone }}">
     <span>What you have to believe</span>

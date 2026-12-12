@@ -298,3 +298,33 @@ def test_portfolio_mix_groups_money_by_verdict():
     dear = bd.decide(point=pts["DEAR"], full=fulls["DEAR"])["expected"]
     assert mix["expected"] == pytest.approx((1000 * cheap + 3000 * dear) / 4000)
     assert bd.portfolio_mix({}, {}, {})["expected"] is None
+
+
+def test_peer_table_ranks_saved_models_and_lists_the_rest():
+    oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
+    pts = {"AAA": point(value=oe * 1.05, price=oe * .6), "BBB": point(value=oe * 1.05, price=oe * 1.3),
+           "LOW": point(value=oe * 1.05, price=oe * .5, level="low")}
+    fulls = {t: full_for(oe) for t in pts}
+    subj = bd.decide(point=point(value=oe * 1.05, price=oe * .9), full=full_for(oe))
+    t = bd.peer_table("SUBJ", subj, ["AAA", "BBB", "LOW", "NEW", "SUBJ"], pts, fulls)
+    order = [r["ticker"] for r in t["rows"]]
+    assert order[0] == "LOW" and order.index("AAA") < order.index("SUBJ") < order.index("BBB")
+    assert t["unvalued"] == ["NEW"] and t["count"] == 4
+    assert t["cheaper_live"] == ["AAA"]            # LOW is cheaper but not trustworthy
+    assert next(r for r in t["rows"] if r["ticker"] == "SUBJ")["subject"]
+
+
+def test_peers_route_renders():
+    from unittest.mock import patch
+    import test_value_zones as tvz
+    legacy, client = tvz._client()
+    oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
+    pts = {"ACME": point(value=oe * 1.05, price=oe * .9), "PEER": point(value=oe * 1.05, price=oe * .6)}
+    legacy._THESIS_PEERS.pop("ACME", None)
+    with patch.object(legacy, "_auth_required", return_value=False), \
+            patch("thesis.fetch_peers", return_value=["PEER", "NEWCO"]), \
+            patch("wealth_service.default_price_lookup", return_value={}), \
+            patch("intrinsic_research.portfolio_view", return_value=pts), \
+            patch("intrinsic_research.latest", side_effect=lambda c, tk: full_for(oe) if tk in pts else None):
+        r = client.get("/api/thesis/decision/ACME/peers").get_json()
+    assert r["ok"] and "Vs. its peers" in r["html"] and "PEER" in r["html"] and "NEWCO" in r["html"]

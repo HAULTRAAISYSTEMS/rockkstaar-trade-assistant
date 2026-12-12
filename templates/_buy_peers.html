@@ -1,0 +1,21 @@
+{% macro pct(v) %}{% if v is not defined or v is none %}—{% else %}{{ '%.1f'|format(v * 100) }}%{% endif %}{% endmacro %}
+<div class="bdx-peers">
+  <span class="bdx-sy__label">Vs. its peers · per $1 of value</span>
+  {% if t.count > 1 %}
+  <ol class="bdx-peers__list">
+    {% set top = (t.rows|selectattr('cents')|map(attribute='cents')|max) or 1 %}
+    {% for r in t.rows if r.cents is not none %}
+    <li class="{{ 'is-subject' if r.subject }}{{ ' is-live' if r.live else ' is-research' }}">
+      <a href="/thesis?ticker={{ r.ticker }}">{{ r.ticker }}</a>
+      <i class="bdx-peers__bar" aria-hidden="true"><i style="width:{{ '%.0f'|format([r.cents / [top, 1]|max * 100, 100]|min) }}%"></i><em style="left:{{ '%.0f'|format([100 / [top, 1]|max * 100, 100]|min) }}%"></em></i>
+      <b>{{ '%.0f'|format(r.cents) }}¢</b>
+      <small>{{ pct(r.expected) }} · {{ r.verdict_label }}{% if not r.live %} · research{% endif %}</small>
+    </li>
+    {% endfor %}
+  </ol>
+  <p class="bdx-note">The white line marks $1 of value for $1 paid. Lower is cheaper.{% if t.cheaper_live %} Cheaper with a trustworthy valuation: {{ t.cheaper_live|join(', ') }}.{% endif %}</p>
+  {% else %}
+  <p class="bdx-note">No peer has a saved valuation yet.</p>
+  {% endif %}
+  {% if t.unvalued %}<p class="bdx-note">Not valued yet: {% for p in t.unvalued %}<a href="/thesis?ticker={{ p }}">{{ p }}</a>{{ ', ' if not loop.last }}{% endfor %}. Open one to value it.</p>{% endif %}
+</div>
