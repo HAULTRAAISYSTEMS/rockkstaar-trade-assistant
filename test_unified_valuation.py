@@ -116,3 +116,44 @@ def test_thesis_decision_refreshes_mcff(monkeypatch):
             patch.object(legacy, "_thesis_methods_context", return_value=ctx):
         client.get("/api/thesis/decision/ADSK?attempt=9")
     assert seen == ["ADSK"]
+
+
+# ── Aligning the methods ──────────────────────────────────────────────────
+def _klac():
+    import intrinsic_research as research
+    from test_valuation_filing_regression import filed_data
+    _, data = filed_data("KLAC")
+    return research, data
+
+
+def test_dcf_credits_cash_conversion_above_operating_profit_but_not_forever():
+    research, data = _klac()
+    nopat = data["operating_income"] * (1 - data["tax_rate"])
+    base = research.result({**data, "fcff": nopat}, {"price": 100.0, "current": True})
+    rich = research.result({**data, "fcff": nopat * 1.5}, {"price": 100.0, "current": True})
+    huge = research.result({**data, "fcff": nopat * 5}, {"price": 100.0, "current": True})
+    v0, v1, v2 = (m["scenarios"]["base"]["value"] for m in (base, rich, huge))
+    assert v1 > v0                                   # the extra cash is credited
+    assert v2 < v0 * 1.6                             # capped at 15% of revenue, fading out
+    last0 = base["scenarios"]["base"]["forecast"][-1]["cash_flow"]
+    last1 = rich["scenarios"]["base"]["forecast"][-1]["cash_flow"]
+    assert last1 == pytest.approx(last0)             # gone by the final year: terminal unaffected
+
+
+def test_owner_earnings_use_the_median_margin_across_years():
+    inputs = {**tb.INPUTS, "revenue": 4000.0, "fcf_margin": .30,
+              "historical": [{"fcf_margin": .20}, {"fcf_margin": .22}, {"fcf_margin": .21}]}
+    oe = bd.owner_earnings_value(inputs, .09, .10)
+    assert oe["normalized_margin"] == pytest.approx(.215) and oe["margins_used"] == 4
+    assert oe["owner_per_share"] == pytest.approx((4000 * .215 - 200) / 100)
+    plain = bd.owner_earnings_value({**tb.INPUTS, "historical": [{"fcf_margin": .2}]}, .09, .10)
+    assert plain["normalized_margin"] is None and plain["owner_per_share"] == pytest.approx(10.0)
+
+
+def test_gap_reason_explains_cash_above_profit():
+    inputs = {**tb.INPUTS, "revenue": 1000.0, "operating_income": 200.0, "tax_rate": .2}
+    oe = bd.owner_earnings_value(inputs, .09, .10)
+    r = bd.gap_reason(inputs, {"margin": .22}, oe["value"] / 2, oe)
+    assert "Owner earnings start from cash: 100% of revenue" in r and "16% after-tax operating margin" in r
+    r2 = bd.gap_reason(inputs, {"margin": .40}, oe["value"] * 2, oe)
+    assert r2.startswith("The DCF expects margins to reach 40%")

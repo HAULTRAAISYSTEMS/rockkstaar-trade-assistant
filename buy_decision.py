@@ -89,6 +89,16 @@ def owner_earnings_value(inputs, discount, growth):
                                     ("discount rate", r), ("growth assumption", g)) if v is None]
     if missing:
         return {"value": None, "missing": missing}
+    # Normalize free cash flow over the business cycle: the median free cash flow
+    # margin of the trailing year and up to four filed years, applied to trailing
+    # revenue. One peak year (or one heavy-investment year) no longer sets the value.
+    rev = _n(d.get("revenue"))
+    margins = [m for m in ([_n(d.get("fcf_margin"))] + [_n(h.get("fcf_margin")) for h in (d.get("historical") or [])[:4]])
+               if m is not None and -1 < m < 1]
+    normalized = None
+    if rev and rev > 0 and len(margins) >= 3:
+        normalized = median(margins)
+        fcf = rev * normalized
     owner = fcf - sbc
     if owner <= 0:
         return {"value": None, "missing": ["positive free cash flow after stock pay"]}
@@ -110,6 +120,7 @@ def owner_earnings_value(inputs, discount, growth):
     if value <= 0:
         return {"value": None, "missing": ["positive value after net debt"]}
     return {"value": value, "owner_per_share": per, "growth_1_5": g1, "discount": r,
+            "normalized_margin": normalized, "margins_used": len(margins) if normalized is not None else 1,
             "terminal_share": terminal / (pv + terminal), "net_cash_per_share": net_cash,
             "formula": "Free cash flow after stock pay per share, grown 5 years, faded to 3% by year 10, "
                        "discounted at the model rate, plus net cash per share"}
@@ -171,6 +182,26 @@ def shareholder_yield(price, inputs):
                      "and buybacks.")
     out["notes"] = notes
     return out
+
+
+def gap_reason(inputs, base, dcf, oe):
+    """One plain sentence on why the DCF and owner earnings disagree."""
+    oev = (oe or {}).get("value")
+    rev, opi, tax = _n(inputs.get("revenue")), _n(inputs.get("operating_income")), _n(inputs.get("tax_rate"))
+    if not (dcf and oev and rev and opi is not None and tax is not None):
+        return None
+    nopat_m = opi * (1 - tax) / rev
+    owner_m = (oe["owner_per_share"] * _n(inputs.get("shares"))) / rev if _n(inputs.get("shares")) else None
+    if owner_m is None:
+        return None
+    if oev > dcf:
+        return (f"Owner earnings start from cash: {owner_m:.0%} of revenue left after capital spending and stock pay. "
+                f"The DCF starts from accounting profit: a {nopat_m:.0%} after-tax operating margin moving to "
+                f"{_n(base.get('margin')) or 0:.0%}. When cash keeps running above profit (prepaid subscriptions, "
+                f"non-cash amortization), owner earnings is the better guide; when it's a one-off, the DCF is.")
+    return (f"The DCF expects margins to reach {_n(base.get('margin')) or 0:.0%}, while today's owner cash is only "
+            f"{owner_m:.0%} of revenue after capital spending and stock pay — heavy investment now, or margins "
+            f"the business has not yet shown.")
 
 
 def plain_reasons(reasons):
@@ -384,6 +415,7 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT):
     out.update(return_gap=gap, return_yield_growth=yg, expected=expected,
                buy_below=hurdle_price(central, conservative, r, h, oe.get("owner_per_share"), oe.get("growth_1_5")))
 
+    out["gap_reason"] = gap_reason(inputs, base, dcf, oe) if spread is not None and spread > HIGH_SPREAD else None
     out["young"] = young_outlook(point, full, h, price)
     if out["young"] and out.get("buy_below"):
         # Young companies: the buy price carries an extra risk premium on top of the hurdle.
