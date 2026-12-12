@@ -1,0 +1,27 @@
+<div class="vm">
+  <div class="th-section__head"><div><span>How {{ ticker }} is valued</span><h2>Valuation methods, chosen for this business</h2></div>
+    {% if vm.available %}<small>{{ vm.profile.kind_label }}{% if vm.profile.maturity %} · {{ vm.profile.maturity }}{% endif %}{% if vm.profile.profitable is sameas false %} · unprofitable{% elif vm.profile.profitable %} · profitable{% endif %} · {{ vm.profile.structure }}</small>{% endif %}</div>
+  {% if not vm.available %}
+    <p class="vz-note">Method selection is unavailable right now.</p>
+  {% else %}
+  <p class="vm-why">{{ vm.profile.why }}{% if vm.profile.facts %} <span>({{ vm.profile.facts|join(' · ') }})</span>{% endif %}
+    Primary: <b>{{ vm.primary|join(' + ') or 'none available' }}</b>.</p>
+  {% if vm.divergent %}<p class="bt-withheld"><b>Methods disagree by {{ vm.spread_fmt }}.</b> When intrinsic estimates diverge this much, accumulation zones should be treated as withheld until the gap is explained.</p>{% endif %}
+  <div class="hm-wrap" tabindex="0" role="region" aria-label="Valuation methods for {{ ticker }}">
+  <table class="hm-table vm-table">
+    <thead><tr><th scope="col">Method</th><th scope="col">Role</th><th scope="col">Value</th><th scope="col">Why / basis</th></tr></thead>
+    <tbody>
+    {% for r in vm.rows %}
+      <tr class="vm-{{ r.role }}">
+        <th scope="row">{{ r.label }}</th>
+        <td><span class="vm-role vm-role--{{ r.role }}">{{ r.role_label }}</span></td>
+        <td>{% if r.inspect %}<button type="button" class="hm-ins" data-inspect='{{ r.inspect|tojson }}'>{{ r.value_fmt }}</button>{% else %}{{ r.value_fmt }}{% endif %}{% if r.vs_price_fmt %}<small>{{ r.vs_price_fmt }}</small>{% endif %}</td>
+        <td><small>{{ r.reason }}</small>{% if r.note %}<small class="vm-note">{{ r.note }}</small>{% endif %}</td>
+      </tr>
+    {% endfor %}
+    </tbody>
+  </table>
+  </div>
+  <p class="vz-note">"Comparative only" rows rest on historical multiples: context, never intrinsic value. Assumptions: {{ vm.assumptions|join('; ') }}. Not investment advice.</p>
+  {% endif %}
+</div>

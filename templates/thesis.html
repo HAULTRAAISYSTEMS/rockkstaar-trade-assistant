@@ -56,6 +56,10 @@
     <p class="vz-note">Loading buy targets — M.C.F.F. gates, valuation confidence and your position…</p>
   </section>
 
+  <section class="th-section wa-card vm-slot" id="vm-slot" data-ticker="{{ thesis.ticker }}" aria-live="polite">
+    <p class="vz-note">Choosing the valuation methods that fit {{ thesis.ticker }}…</p>
+  </section>
+
   <section class="th-section wa-card dcf-slot" id="dcf-slot" data-ticker="{{ thesis.ticker }}"{% if thesis.price %} data-price="{{ '%.4f'|format(thesis.price) }}"{% endif %} aria-live="polite">
     <p class="vz-note">The DCF and its sensitivity heatmap load when you scroll here.</p>
   </section>
@@ -427,6 +431,7 @@
 {% if thesis %}
 {% include "_dollar_assets.html" %}
 <script src="{{ url_for('static', filename='js/buy_targets.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/valuation_methods.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/inspect.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/dcf_card.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/sotp.js') }}" defer></script>

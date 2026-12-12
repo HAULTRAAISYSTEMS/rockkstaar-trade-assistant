@@ -615,3 +615,11 @@ dialog.ins::backdrop{background:rgba(0,0,0,.6)}
 .bt-ladder.is-research .bt-here{color:#d8dee6}
 .bt-withheld{border:1px solid rgba(255,192,72,.35);background:rgba(255,192,72,.06);border-radius:12px;padding:12px 14px;margin:8px 0 12px;color:#e9dcc2;font:500 13px var(--font-ui)}
 .bt-withheld b{color:#ffc048}
+/* Valuation methods */
+.vm-why{font:500 13px var(--font-ui);color:#cfd6de;margin:4px 0 12px}.vm-why span{color:#8d97a3}
+.vm-table{min-width:720px}.vm-table td small,.vm-table th small{display:block;color:#9aa4b0;font:500 11.5px var(--font-ui)}
+.vm-table .vm-note{color:#c9d1da;margin-top:3px}
+.vm-role{display:inline-block;border-radius:999px;padding:2px 9px;font:700 10.5px var(--font-mono);letter-spacing:.04em;white-space:nowrap}
+.vm-role--primary{background:rgba(53,224,255,.15);color:#7fe9ff}.vm-role--cross{background:rgba(70,227,154,.12);color:#8ff0bd}
+.vm-role--comparative{background:rgba(255,192,72,.12);color:#ffd27f}.vm-role--na{background:rgba(255,255,255,.05);color:#7c8794}
+.vm-na th,.vm-na td{opacity:.62}
