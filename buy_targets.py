@@ -28,18 +28,19 @@ The investor's personal return goal is not a discount rate and is not used here.
 """
 from __future__ import annotations
 
-DEFAULTS = {"pricey": 1.10, "fair_low": 0.90, "accumulate_low": 0.75, "strong_low": 0.60}
+DEFAULTS = {"pricey": 1.10, "fair_low": 0.90, "accumulate_low": 0.80, "strong_low": 0.70, "significant": 1.30}
 LIMITS = (0.20, 1.60)
 DEFAULT_POSITION_LIMIT = 15.0      # % of the portfolio, when the investor hasn't set one
 FAMILY = {"model": "today", "history": "today", "peers": "today", "forward": "forward"}
 CONFIDENCE_LABEL = {"high": "High", "medium": "Moderate", "low": "Low", "insufficient": "Insufficient data"}
 
 ZONES = (
-    ("pricey", "Pricey", "Above fair value. Wait — the business may be great, but this price isn't a research entry."),
-    ("fair", "Fair value", "Around fair value. Hold; a starter only if conviction is high and the thesis is fresh."),
-    ("accumulate", "Accumulate", "10–25% under fair value. A research entry for a qualified business."),
-    ("strong", "Strong buy zone", "25–40% under fair value. A meaningful margin of safety if the value estimate holds."),
-    ("load", "Load the boat", "Over 40% under fair value — only with all seven qualifications below."),
+    ("significant", "Significantly overvalued", "Far above the estimated value. The price assumes a lot goes right; wait."),
+    ("pricey", "Overvalued", "Above the estimated value. New money pays for growth that hasn't happened yet."),
+    ("fair", "Fair value", "Around what the business is worth. Hold; new money earns roughly the business's own return."),
+    ("accumulate", "Gradual accumulation", "A modest discount. Build slowly; leave room to add if it gets cheaper."),
+    ("strong", "Strong buy", "A meaningful margin of safety — room to be wrong about the value and still do well."),
+    ("load", "Aggressive accumulation", "A deep discount — the largest buys, and only with all seven qualifications below."),
 )
 
 
@@ -61,8 +62,8 @@ def clean_settings(raw: dict | None) -> tuple[dict, list[str]]:
             notes.append(f"{k} must be between {LIMITS[0]:.0%} and {LIMITS[1]:.0%}; using {default:.0%}.")
             continue
         out[k] = round(v, 4)
-    if not out["strong_low"] < out["accumulate_low"] < out["fair_low"] < 1.0 < out["pricey"]:
-        notes.append("Boundaries must run load < strong < accumulate < fair < 100% < pricey; using the defaults.")
+    if not out["strong_low"] < out["accumulate_low"] < out["fair_low"] < 1.0 < out["pricey"] < out["significant"]:
+        notes.append("Boundaries must run aggressive < strong < gradual < fair < 100% < overvalued < significant; using the defaults.")
         out = dict(DEFAULTS)
     return out, notes
 
@@ -72,11 +73,13 @@ def _money(v):
 
 
 def bands(fair: float, s: dict) -> list[dict]:
-    """The five zones as price ranges, highest first."""
-    cuts = {"pricey": (fair * s["pricey"], None), "fair": (fair * s["fair_low"], fair * s["pricey"]),
+    """The six zones as price ranges, highest first."""
+    cuts = {"significant": (fair * s["significant"], None), "pricey": (fair * s["pricey"], fair * s["significant"]),
+            "fair": (fair * s["fair_low"], fair * s["pricey"]),
             "accumulate": (fair * s["accumulate_low"], fair * s["fair_low"]),
             "strong": (fair * s["strong_low"], fair * s["accumulate_low"]), "load": (None, fair * s["strong_low"])}
-    pct = {"pricey": f"above {s['pricey']:.0%}", "fair": f"{s['fair_low']:.0%}–{s['pricey']:.0%}",
+    pct = {"significant": f"above {s['significant']:.0%}", "pricey": f"{s['pricey']:.0%}–{s['significant']:.0%}",
+           "fair": f"{s['fair_low']:.0%}–{s['pricey']:.0%}",
            "accumulate": f"{s['accumulate_low']:.0%}–{s['fair_low']:.0%}",
            "strong": f"{s['strong_low']:.0%}–{s['accumulate_low']:.0%}", "load": f"below {s['strong_low']:.0%}"}
     out = []
@@ -91,6 +94,8 @@ def bands(fair: float, s: dict) -> list[dict]:
 
 def zone_for(price: float, fair: float, s: dict) -> str:
     r = price / fair
+    if r > s["significant"]:
+        return "significant"
     if r > s["pricey"]:
         return "pricey"
     if r >= s["fair_low"]:
@@ -100,6 +105,63 @@ def zone_for(price: float, fair: float, s: dict) -> str:
     if r >= s["strong_low"]:
         return "strong"
     return "load"
+
+
+LEGACY_KEY = {"aggressive": "load", "strong": "strong", "gradual": "accumulate", "fair": "fair",
+              "over": "pricey", "significant": "significant"}
+NEUTRAL_LABEL = {"aggressive": "30%+ below the estimate", "strong": "20–30% below", "gradual": "10–20% below",
+                 "fair": "Near the estimate", "over": "10–30% above", "significant": "30%+ above"}
+
+
+def _mos_text(lo, hi):
+    def p(x):
+        return f"{abs(x):.0%}"
+    if lo is None:
+        return f"{p(hi)}+ margin of safety"
+    if hi is None:
+        return f"{p(lo)}+ premium"
+    if lo > 0 and hi > 0:
+        return f"{p(hi)}–{p(lo)} margin of safety"
+    if lo < 0 and hi < 0:
+        return f"{p(lo)}–{p(hi)} premium"
+    return f"within {p(hi)} below to {p(lo)} above"
+
+
+def strategic(price, fair, z, research_only=False):
+    """The six strategic zones as dollar ranges, with margin of safety, where
+    today's price sits, and what each zone means. With Low confidence the zones
+    keep their prices but lose their buy words and colours: research levels."""
+    import intrinsic_value as iv
+    rows = []
+    for r in iv.zone_ranges(fair, z):
+        lo, hi = r["from"], r["to"]
+        rng = (f"Above {_money(lo)}" if hi is None else f"Under {_money(hi)}" if not lo else f"{_money(lo)} – {_money(hi)}")
+        rows.append({"key": LEGACY_KEY[r["key"]], "zone": r["key"],
+                     "label": NEUTRAL_LABEL[r["key"]] if research_only else r["label"],
+                     "text": "Research level — valuation confidence is too low to call this a buy or a sell."
+                     if research_only else r["text"],
+                     "lo": lo or None, "hi": hi, "range_fmt": rng, "pct_of_fair": _mos_text(r["mos_from"], r["mos_to"]),
+                     "current": False})
+    for r in rows:
+        r["current"] = (r["lo"] is None or price > r["lo"]) and (r["hi"] is None or price <= r["hi"])
+    return rows
+
+
+def _z6_pct(settings):
+    import intrinsic_value as iv
+    try:
+        z = iv.zones((settings or {}).get("zones6"))
+    except ValueError:
+        z = iv.zones()
+    return {k: round(v * 100, 2) for k, v in z.items()}
+
+
+def position_text(price, fair):
+    gap = price / fair - 1
+    if abs(gap) < 0.005:
+        return f"Today's price {_money(price)} is at the estimated value {_money(fair)}."
+    return (f"Today's price {_money(price)} is {abs(gap):.0%} {'below' if gap < 0 else 'above'} "
+            f"the estimated value of {_money(fair)}.")
 
 
 def _check(key, label, ok, detail):
@@ -224,16 +286,15 @@ def build(*, price, fair, fair_source="", bear=None, methods=None, confidence=No
         missing = [r for r in conf.get("reasons") or []] or ["no supported base-case fair value"]
         return {"available": False, "status": "Insufficient data", "tone": "none",
                 "confidence": {"level": "insufficient", "label": CONFIDENCE_LABEL["insufficient"], "reasons": missing},
-                "text": "No buy targets: " + "; ".join(missing) + ".", "settings": s, "notes": notes}
+                "text": "No buy targets: " + "; ".join(missing) + ".", "settings": s, "notes": notes,
+                "zones6": _z6_pct(settings) if intrinsic else None, "zones_withheld": bool(intrinsic)}
     zone = zone_for(price, fair, s)
     rows = bands(fair, s)
     if intrinsic:
-        zone = ("pricey" if price > fair * s["pricey"] else "fair" if price > fair * s["fair_low"] else
-                "accumulate" if price > fair * s["accumulate_low"] else "strong")
-        rows = [r for r in rows if r["key"] != "load"]
-        strong = rows[-1]
-        strong.update(lo=0, range_fmt=f"Up to {_money(strong['hi'])}",
-                      pct_of_fair=f"up to {s['accumulate_low']:.0%} of base intrinsic value")
+        import intrinsic_value as iv
+        z6 = iv.zones((settings or {}).get("zones6"))
+        rows = strategic(price, fair, z6)
+        zone = next(r["key"] for r in rows if r["current"])
     for r in rows:
         r["current"] = r["key"] == zone
     checks = qualifications(price=price, fair=fair, bear=bear, methods=methods, confidence=conf, mcff=mcff,
@@ -273,16 +334,17 @@ def build(*, price, fair, fair_source="", bear=None, methods=None, confidence=No
         research_only = True
         status, tone = "Research only", "wait"
         text = "An entry requires reliable valuation data and all four M.C.F.F. gates."
-    if intrinsic and research_only:
-        labels = {"accumulate": "Discount band", "strong": "Large discount band", "load": "Deep discount band"}
-        label = labels.get(zone, label)
-        for row in rows:
-            row["label"] = labels.get(row["key"], row["label"])
-        status, tone = "Research only · entry withheld", "wait"
-        text = "Entry requires reliable financial inputs, a current quote and all four M.C.F.F. gates."
     if intrinsic:
-        for row in rows:
-            row["text"] = row["pct_of_fair"]
+        label = next(r["label"] for r in rows if r["key"] == zone)
+    if intrinsic and research_only:
+        status, tone = "Research only · entry withheld", "wait"
+        why = []
+        if level == "low":
+            why.append("valuation confidence is Low: " + "; ".join((conf.get("reasons") or [])[:3]))
+        why += [c["label"] + " — " + c["detail"] for c in checks
+                if c["key"] in ("mcff", "data", "thesis", "position") and c["ok"] is not True]
+        text = ("Accumulation zones are withheld because " + "; ".join(why[:4]) + "." if why else
+                "Entry requires reliable financial inputs, a current quote and all four M.C.F.F. gates.")
     f = facts or {}
     scen = scenarios(price, bear, fair, bull)
     if withheld_comparison:
@@ -308,7 +370,10 @@ def build(*, price, fair, fair_source="", bear=None, methods=None, confidence=No
     for x in scen:
         inspect[x["key"]] = _inspect(f"{x['label']} case", ("Discounted scenario cash flows" if intrinsic else x["what"]), [x["value_fmt"], f"{x['move_fmt']} from {_money(price)}" if x["move_fmt"] else None],
                                      fair_source or "", "Scenario values depend on the growth and multiple assumed.")
+    z6_out = _z6_pct(settings) if intrinsic else None
     return {"available": True, "price": price, "price_fmt": _money(price), "fair": fair, "fair_fmt": _money(fair),
+            "position_text": position_text(price, fair), "zones6": z6_out,
+            "zones_withheld": bool(intrinsic and level == "low"),
             "scenarios": scen, "entry": entry, "entry_fmt": _money(entry), "entry_move_fmt": f"{entry / price - 1:+.0%}",
             "mcff_pass": mcff_pass, "mcff_known": any((gates.get(g) or {}).get("passed") is not None for g in ("moat", "ceo", "financials", "future")), "facts": f, "inspect": inspect,
             "ladder": ladder(price, rows, scen), "study": study(methods, fair_source, s),

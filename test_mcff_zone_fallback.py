@@ -30,4 +30,4 @@ def test_intrinsic_model_wins_when_current(env, monkeypatch):
     a = client(app, 1)
     _save(a)
     ev = a.get("/api/wealth/mcff/KLAC").get_json()["evaluation"]
-    assert ev["valuation"]["zone_text"].startswith("Intrinsic value model: Undervalued")
+    assert ev["valuation"]["zone_text"].startswith("Intrinsic value model: Gradual accumulation")

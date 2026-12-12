@@ -102,7 +102,7 @@ def test_one_point_discount_shift_can_move_base_from_premium_to_fair():
     alternate = result["discount_zone_changes"][0]
     assert alternate["discount"] == pytest.approx(baseline["assumptions"]["discount"] - .01)
     assert alternate["value"] > baseline["value"]
-    assert alternate["zone"] == "Fairly valued"
+    assert alternate["zone"] == "Fair value"
     assert iv.calculate(report, None)["discount_zone_changes"] == []
 
 
@@ -186,12 +186,22 @@ def test_alternatives_use_cost_of_equity_and_require_appropriate_inputs():
 
 def test_price_zones_and_invested_exposure():
     rules = iv.zones()
-    assert [iv.classify(p, 100, rules)["class"] for p in (65, 75, 100, 120, 140)] == [
-        "Deeply undervalued", "Undervalued", "Fairly valued", "Overvalued", "Significantly overvalued"]
+    assert [iv.classify(p, 100, rules)["class"] for p in (65, 75, 85, 100, 120, 140)] == list(iv.ZONE_CLASSES)
+    # Boundaries belong to the cheaper zone: exactly 30% / 20% / 10% below, 10% / 30% above.
+    assert [iv.classify(p, 100, rules)["class"] for p in (70, 80, 90, 110, 130)] == [
+        "Aggressive accumulation", "Strong buy", "Gradual accumulation", "Fair value", "Overvalued"]
+    ranges = iv.zone_ranges(200, rules)
+    assert [r["from"] for r in ranges] == pytest.approx([0, 140, 160, 180, 220, 260])
+    assert [r["to"] for r in ranges[:-1]] == pytest.approx([140, 160, 180, 220, 260]) and ranges[-1]["to"] is None
     assert iv.classify(75, 100, rules)["upside"] == pytest.approx(1/3)
     assert iv.classify(75, 100, rules)["margin_of_safety"] == .25
     with pytest.raises(ValueError):
-        iv.zones({"strong": .15})
+        iv.zones({"strong": .35})            # strong must sit inside aggressive
+    with pytest.raises(ValueError):
+        iv.zones({"significant": .05})
+    # Settings saved under the old five-zone keys are translated, not lost.
+    assert iv.zones({"strong": .40, "accumulate": .25, "fair": .08, "premium": .45}) == {
+        "aggressive": .40, "strong": .25, "gradual": .10, "premium": .08, "significant": .45}
     v = research.exposure({"FIX": 600, "OTHER": 400}, {"FIX": {"class": "Overvalued"}})
     assert v["covered_pct"] == v["overvalued_pct"] == .60
 
@@ -264,12 +274,12 @@ def test_route_edits_only_signed_model_and_preferences_are_private(db, monkeypat
     initial = a.get(url).get_json()
     assert initial["ok"] and initial["model"]["available"] and initial["revision"]
     config = {"revision": initial["revision"], "assumptions": {"base": {"years": 5}},
-              "zones": {"accumulate": .21}, "save_zones": True}
+              "zones": {"strong": .21}, "save_zones": True}
     assert b.post(url, json=config).status_code == 409
     edited = a.post(url, json=config).get_json()
     assert edited["model"]["scenarios"]["base"]["assumptions"]["years"] == 5
-    assert a.get(url).get_json()["model"]["zones"]["accumulate"] == .21
-    assert b.get(url).get_json()["model"]["zones"]["accumulate"] == .20
+    assert a.get(url).get_json()["model"]["zones"]["strong"] == .21
+    assert b.get(url).get_json()["model"]["zones"]["strong"] == .20
     quote["price"] = 25
     current = a.get(url).get_json()["model"]
     assert current["quote"]["price"] == 25 and current["scenarios"]["base"]["value"] == initial["model"]["scenarios"]["base"]["value"]

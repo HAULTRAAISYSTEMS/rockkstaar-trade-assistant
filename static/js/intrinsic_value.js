@@ -11,7 +11,7 @@
   const amount = value => available(value) ? compact.format(value) : '—';
   const signed = value => available(value) ? (value > 0 ? '+' : '') + money(value) : '—';
   const cases = ['bear', 'base', 'bull'];
-  const zoneFields = {strong: 'Strong discount', accumulate: 'Accumulation discount', fair: 'Fair premium', premium: 'Significant premium'};
+  const zoneFields = {aggressive: 'Aggressive accumulation discount', strong: 'Strong buy discount', gradual: 'Gradual accumulation discount', premium: 'Fair value premium', significant: 'Significantly overvalued premium'};
   const scenarioFields = {growth: 'Starting growth', margin: 'Terminal FCFF margin', discount: 'Discount rate', terminal: 'Terminal growth', reinvestment_rate: 'Investment per $1 of added revenue', terminal_roic: 'Terminal return on invested capital', operating_tax_rate: 'Operating tax rate'};
   const labels = {initial_margin: 'Starting FCFF margin', cfo: 'Operating cash flow', fcf: 'Free cash flow',
     fcf_margin: 'FCF margin', operating_margin: 'Operating margin', gross_margin: 'Gross margin', eps: 'GAAP diluted EPS'};
@@ -159,7 +159,7 @@
     write('model-date', d.period_end ? 'Financials through ' + d.period_end : 'Fiscal period unavailable');
     const sensitivity = model.discount_zone_changes || [];
     const zoneNote = get('zone-note');
-    const nearFair = comparison.class === 'Fairly valued' || sensitivity.some(row => row.zone === 'Fairly valued');
+    const nearFair = ['Fair value', 'Fairly valued'].includes(comparison.class) || sensitivity.some(row => ['Fair value', 'Fairly valued'].includes(row.zone));
     zoneNote.replaceChildren();
     zoneNote.hidden = researchOnly || !sensitivity.length;
     if (!zoneNote.hidden) {

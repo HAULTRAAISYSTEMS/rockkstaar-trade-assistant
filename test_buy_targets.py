@@ -31,11 +31,13 @@ def _build(price, **kw):
 
 def test_default_zone_boundaries_relative_to_fair_value():
     s = bt.DEFAULTS
-    assert [bt.zone_for(p, 100, s) for p in (111, 110, 90, 89.99, 75, 74.99, 60, 59.99)] == \
-        ["pricey", "fair", "fair", "accumulate", "accumulate", "strong", "strong", "load"]
+    assert [bt.zone_for(p, 100, s) for p in (131, 130, 111, 110, 90, 89.99, 80, 79.99, 70, 69.99)] == \
+        ["significant", "pricey", "pricey", "fair", "fair", "accumulate", "accumulate", "strong", "strong", "load"]
     rows = {r["key"]: r for r in bt.bands(100.0, s)}
-    assert rows["fair"]["range_fmt"] == "$90.00 – $110.00" and rows["load"]["range_fmt"] == "Under $60.00"
-    assert rows["pricey"]["pct_of_fair"] == "above 110% of fair value"
+    assert rows["fair"]["range_fmt"] == "$90.00 – $110.00" and rows["load"]["range_fmt"] == "Under $70.00"
+    assert rows["pricey"]["pct_of_fair"] == "110%–130% of fair value"
+    assert [r["label"] for r in bt.bands(100.0, s)] == ["Significantly overvalued", "Overvalued", "Fair value",
+                                                        "Gradual accumulation", "Strong buy", "Aggressive accumulation"]
 
 
 def test_load_the_boat_needs_all_seven():
@@ -80,12 +82,12 @@ def test_insufficient_data_shows_no_targets():
 
 def test_a_weak_business_in_range_is_research_first():
     out = _build(80.0, mcff={"gates": {"moat": {"passed": None}}})
-    assert out["zone"] == "accumulate" and out["status"] == "Accumulate — research the business first"
+    assert out["zone"] == "accumulate" and out["status"] == "Gradual accumulation — research the business first"
 
 
 def test_settings_are_customizable_and_validated():
     s, notes = bt.clean_settings({"pricey": 115, "fair_low": 92, "accumulate_low": 0.8, "strong_low": 65})
-    assert s == {"pricey": 1.15, "fair_low": 0.92, "accumulate_low": 0.8, "strong_low": 0.65} and not notes
+    assert s == {"pricey": 1.15, "fair_low": 0.92, "accumulate_low": 0.8, "strong_low": 0.65, "significant": 1.3} and not notes
     bad, notes = bt.clean_settings({"fair_low": 0.5, "accumulate_low": 0.7})
     assert bad == bt.DEFAULTS and notes
     out = _build(88.0, settings={"fair_low": 0.85})
@@ -93,8 +95,9 @@ def test_settings_are_customizable_and_validated():
 
 
 def test_pricey_says_where_research_entry_starts():
-    out = _build(150.0)
+    out = _build(120.0)
     assert out["zone"] == "pricey" and "First research entry under $90.00" in out["text"]
+    assert _build(150.0)["zone"] == "significant"
 
 
 def test_endpoint_renders_card_and_saves_zone_settings(db, monkeypatch):
@@ -210,3 +213,64 @@ def test_low_confidence_intrinsic_hides_discount_based_safeguards():
     assert out["research_only"] and out["entry_target"] is None and out["margin_of_safety"] is None
     assert all(c["ok"] is None for c in out["checks"] if c["key"] in ("bear", "independent"))
     assert all(s["move_fmt"] is None for s in out["scenarios"])
+
+
+SIX = {"pricey": 1.1, "fair_low": .9, "accumulate_low": .8, "strong_low": .7, "significant": 1.3}
+
+
+def _six(price, level="medium", **kw):
+    import intrinsic_value as iv
+    return _build(price, intrinsic=True, settings={**SIX, "zones6": iv.zones()},
+                  confidence={"level": level, "reasons": ["Scenario spread is wide"]}, **kw)
+
+
+def test_six_strategic_zones_with_dollar_ranges_margin_and_position():
+    out = _six(76.0)
+    rows = out["rows"]
+    assert [r["label"] for r in rows] == ["Aggressive accumulation", "Strong buy", "Gradual accumulation",
+                                          "Fair value", "Overvalued", "Significantly overvalued"]
+    assert [r["range_fmt"] for r in rows] == ["Under $70.00", "$70.00 – $80.00", "$80.00 – $90.00",
+                                              "$90.00 – $110.00", "$110.00 – $130.00", "Above $130.00"]
+    assert rows[0]["pct_of_fair"] == "30%+ margin of safety" and rows[1]["pct_of_fair"] == "20%–30% margin of safety"
+    assert rows[-1]["pct_of_fair"] == "30%+ premium" and all(r["text"] for r in rows)
+    assert [r["current"] for r in rows] == [False, True, False, False, False, False]
+    assert out["zone_label"] == "Strong buy" and "24% below the estimated value of $100.00" in out["position_text"]
+
+
+def test_low_confidence_withholds_the_accumulation_zones_and_says_why():
+    out = _six(60.0, level="low")
+    assert out["zones_withheld"] and out["research_only"] and out["margin_of_safety"] is None
+    assert "withheld" in out["text"] and "Scenario spread is wide" in out["text"]
+    from flask import Flask, render_template
+    import os
+    app = Flask(__name__, template_folder=os.path.join(os.path.dirname(__file__), "templates"))
+    with app.test_request_context():
+        html = render_template("_buy_targets.html", bt=dict(out, intrinsic=True), ticker="TEST")
+    assert "Accumulation zones withheld" in html and 'class="bt-ladder' not in html and "is-pos" not in html
+
+
+def test_a_qualified_business_without_mcff_still_sees_zones_but_no_entry():
+    out = _six(76.0, mcff={"gates": {"moat": {"passed": None}}})
+    assert not out["zones_withheld"] and out["research_only"] and out["entry_target"] is None
+    assert any(r["current"] for r in out["rows"])
+
+
+def test_zone_customization_saves_to_the_one_store_every_view_reads(db):
+    from flask import Flask, session
+    import intrinsic_research
+    import wealth_routes
+    app = Flask(__name__)
+    app.secret_key = "test-z6"
+    app.register_blueprint(wealth_routes.create_wealth_blueprint(
+        current_user=lambda: {"id": session["user_id"]} if "user_id" in session else None,
+        fundamentals_lookup=lambda _: ({}, None), price_lookup=lambda ts: {}))
+    c = app.test_client()
+    with c.session_transaction() as s:
+        s["user_id"] = 1
+    r = c.post("/api/wealth/buy-targets/settings", json={"aggressive": 35, "strong": 25, "gradual": 12,
+                                                         "premium": 8, "significant": 40}).get_json()
+    assert r["ok"] and intrinsic_research.zone_settings(1) == {"aggressive": .35, "strong": .25, "gradual": .12,
+                                                                "premium": .08, "significant": .40}
+    bad = c.post("/api/wealth/buy-targets/settings", json={"aggressive": 10, "strong": 25})
+    assert bad.status_code == 400
+    assert c.post("/api/wealth/buy-targets/settings", json={"reset": True}).get_json()["settings"]["aggressive"] == .30

@@ -696,7 +696,7 @@ def cached(conn, tickers, quotes=None, *, today=None, zone_settings=None):
                            "operating_margin", "normalized_operating_margin", "reported_diluted_shares")}),
                        "class": z["class"], "margin_of_safety": z["margin_of_safety"],
                        "method": point["method"], "method_label": data["method_label"],
-                       "accumulation": z["class"] in ("Deeply undervalued", "Undervalued"),
+                       "accumulation": iv.zone_class(z["class"]) in iv.ACCUMULATION_CLASSES,
                        "fcf": data["fcf"], "fcf_margin": data["fcf_margin"], "growth": point["assumptions"]["base"]["growth"]}
     return out
 
@@ -709,7 +709,7 @@ def exposure(positions, valuations):
         zone = (valuations.get(t) or {}).get("class")
         if value is not None and zone:
             covered += value
-            if zone in ("Overvalued", "Significantly overvalued"):
+            if iv.zone_class(zone) in iv.OVERVALUED_CLASSES:
                 overpriced += value
     return {"invested": total, "covered": covered, "overvalued": overpriced,
             "covered_pct": iv.ratio(covered, total), "overvalued_pct": iv.ratio(overpriced, total)}
