@@ -623,3 +623,28 @@ dialog.ins::backdrop{background:rgba(0,0,0,.6)}
 .vm-role--primary{background:rgba(53,224,255,.15);color:#7fe9ff}.vm-role--cross{background:rgba(70,227,154,.12);color:#8ff0bd}
 .vm-role--comparative{background:rgba(255,192,72,.12);color:#ffd27f}.vm-role--na{background:rgba(255,255,255,.05);color:#7c8794}
 .vm-na th,.vm-na td{opacity:.62}
+/* Investment thesis */
+.ti-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:14px;margin:6px 0 16px}
+.ti-card{border:1px solid rgba(255,255,255,.07);border-radius:14px;padding:12px 14px;background:rgba(255,255,255,.02)}
+.ti-card h3,.ti-ai h3{font:800 14px var(--font-ui);color:#f1efe9;margin:0 0 8px}.ti-card h3 small{color:#8d97a3;font-weight:500}
+.ti-dl{margin:0;display:grid;gap:6px}.ti-dl div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid rgba(255,255,255,.04);padding-bottom:4px}
+.ti-dl dt{color:#9aa4b0;font:500 12px var(--font-ui)}.ti-dl dd{margin:0;text-align:right;font:700 12.5px var(--font-mono);color:#e6ebf0}
+.ti-dl dd small{display:block;color:#8d97a3;font:500 10.5px var(--font-ui)}
+.ti-flag{color:#ffc048;font:600 12px var(--font-ui);margin:6px 0}
+.ti-mix{width:100%;border-collapse:collapse;font:500 12px var(--font-ui)}.ti-mix th{color:#8d97a3;text-align:left;font:700 10px var(--font-mono);text-transform:uppercase}
+.ti-mix td{padding:4px 2px;border-bottom:1px solid rgba(255,255,255,.04)}
+.ti-gates,.ti-trip{list-style:none;margin:0;padding:0;display:grid;gap:7px}
+.ti-gates li{border-left:3px solid #7c8794;padding-left:8px}.ti-gates li.is-ok{border-color:#46e39a}.ti-gates li.is-no{border-color:#ff6b7a}
+.ti-gates b{color:#f1efe9;font-size:12.5px}.ti-gates span{color:#7fe9ff;font:700 11px var(--font-mono)}
+.ti-gates small,.ti-trip small{display:block;color:#9aa4b0;font:500 11.5px var(--font-ui)}.ti-risk{color:#ffb4a8!important}
+.ti-trip li{font:500 12.5px var(--font-ui);color:#d8dee6}
+.ti-trip li span{display:inline-block;min-width:68px;margin-right:6px;font:700 10px var(--font-mono);text-transform:uppercase;color:#9aa4b0}
+.ti-trip--breached span{color:#ff6b7a!important}.ti-trip--holding span{color:#46e39a!important}
+.ti-ai{border-top:1px solid rgba(255,255,255,.07);padding-top:12px}
+.ti-ai__head{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap}
+.ti-ai__actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.ti-ai__actions small{color:#8d97a3}
+.ti-status{color:#ffc048;font:600 12px var(--font-ui)}
+.ti-badge{font:700 10px var(--font-mono);color:#ffc048;border:1px solid rgba(255,192,72,.4);border-radius:999px;padding:2px 8px;margin-left:6px}
+.ti-sections{display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:12px;margin-top:10px}
+.ti-sec h4{margin:0 0 4px;font:700 12.5px var(--font-ui);color:#7fe9ff}.ti-sec ul{margin:0;padding-left:16px;display:grid;gap:4px}
+.ti-sec li{font:500 12.5px var(--font-ui);color:#d8dee6}.ti-src{color:#7fe9ff;font-size:10.5px;text-decoration:none}
