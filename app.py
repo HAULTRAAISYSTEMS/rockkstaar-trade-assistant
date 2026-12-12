@@ -13013,6 +13013,16 @@ def api_thesis_decision(ticker):
         d = buy_decision.decide(point=point, full=ctx["full"], methods=ctx["methods"], hurdle_rate=h)
         alert_price = pae.hurdle_target(point, ctx["full"], h) if d.get("live") else None
         try:
+            import verdict_watch
+            from database import get_db as _get_db
+            _c = _get_db()
+            try:
+                verdict_watch.evaluate(_c, user, ticker, d, ctx["point"])
+            finally:
+                _c.close()
+        except Exception:
+            logger.debug("verdict watch %s", ticker, exc_info=True)
+        try:
             import history_check
             d["history"] = history_check.check(ctx.get("data") or {}, ctx.get("bars"), d.get("price"), h)
         except Exception:

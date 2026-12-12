@@ -204,6 +204,11 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
         ticker = event["ticker"]
         # The Intelligence Hub refresh consumer has already loaded the facts.
         compute(conn, ticker, fetch_quarters=False)
+        try:
+            import verdict_watch
+            verdict_watch.sweep(conn, ticker)
+        except Exception as exc:
+            logger.info("verdict sweep %s: %s", ticker, exc)
 
     hub.register("earnings.verified", on_earnings, name="intrinsic_earnings")
 
