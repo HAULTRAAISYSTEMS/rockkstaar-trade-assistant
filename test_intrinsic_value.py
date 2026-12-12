@@ -420,6 +420,46 @@ def test_schema_bump_does_not_force_a_rebuild_of_every_company(db, monkeypatch):
     assert "valuation_refresh_pending" not in got and queued == []
 
 
+def test_earnings_journal_explains_each_revision(db):
+    import earnings_journal
+    before = data(quarters(OLD_ENDS[-1:] + ENDS[:3]))
+    q = research.market(QUOTE, TODAY)
+    research.observe(db, "FIX", before, q, now=datetime(2026, 11, 1, tzinfo=timezone.utc))
+    release = {"period_end": ENDS[-1], "filed": "2026-11-12", "fiscal_label": "Q3", "revenue": 250}
+    after = research.inputs("FIX", FUND, source(quarters(OLD_ENDS) + quarters(cfo=65)), release, today=TODAY)
+    research.observe(db, "FIX", after, q, release={"event_id": "q3", "pending": False},
+                     now=datetime(2026, 12, 1, tzinfo=timezone.utc))
+    points = research.history(db, "FIX")
+    j = earnings_journal.build(points, comparison={"latest": "Q3", "rows": []})
+    assert j["available"] and len(j["entries"]) == 1 and j["first"]["period_end"] == points[0]["period_end"]
+    e = j["entries"][0]
+    ch = research.change(points[0], points[-1])
+    assert e["direction"] == ch["direction"] == "increased"
+    assert e["text"].startswith("Intrinsic value increased from") and "from new filed results" in e["text"]
+    assert any(i["label"] == "Free cash flow" for i in e["inputs"])
+    # Delivered growth is annualised between the two period ends and set against the earlier model's assumption.
+    rev = next((d for d in e["delivered"] if d["metric"].startswith("Revenue")), None)
+    if rev:
+        assert rev["assumed"] == points[0]["assumptions"]["base"]["growth"]
+
+
+def test_earnings_journal_route_renders(db):
+    from flask import Flask, session
+    import intrinsic_routes
+    from flask import Blueprint
+    research.observe(db, "FIX", data(quarters(OLD_ENDS[-1:] + ENDS[:3])), research.market(QUOTE, TODAY),
+                     now=datetime(2026, 11, 1, tzinfo=timezone.utc))
+    bp = Blueprint("w", __name__, template_folder="templates")
+    intrinsic_routes.install(bp, uid=lambda: 1, fundamentals_lookup=lambda t: (FUND, None),
+                             price_lookup=lambda ts: {}, bars_lookup=lambda t: None,
+                             mcff_for=lambda *a, **k: {}, intel_routes=None)
+    import os
+    app = Flask(__name__, template_folder=os.path.join(os.path.dirname(__file__), "templates"))
+    app.register_blueprint(bp)
+    html = app.test_client().get("/api/wealth/intrinsic/FIX/journal").get_json()["html"]
+    assert "Valuation journal" in html and "First model" in html
+
+
 # ── Hand-calculated references (Valuation audit, Dec 2026) ─────────────────
 import intrinsic_value as _iv
 

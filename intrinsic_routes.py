@@ -337,6 +337,26 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
         finally:
             conn.close()
 
+    @bp.get("/api/wealth/intrinsic/<ticker>/journal")
+    def intrinsic_journal(ticker):
+        """Earnings valuation journal for the Thesis & Valuation page. Reads saved
+        models and cached filings only; never starts an SEC download."""
+        import earnings_journal
+        from flask import render_template
+        ticker = _ticker(ticker)
+        conn = get_db()
+        try:
+            points = research.history(conn, ticker)
+            snap = hub.get_snapshot(conn, ticker, "quarters", "latest")
+            q = hub._shape_q(snap) if snap else {}
+            rels = hub.releases(conn, ticker)
+            rows = [r for r in q.get("quarters") or [] if not r.get("release_only")]
+            comp = hub.comparisons(rows) if rows else None
+            journal = earnings_journal.build(points, rows, rels, comparison=comp, guidance=hub.guidance_track(rels))
+        finally:
+            conn.close()
+        return jsonify(ok=True, html=render_template("_earnings_journal.html", j=journal, ticker=ticker))
+
     @bp.post("/api/wealth/intrinsic/<ticker>/brief")
     def intrinsic_brief(ticker):
         ticker, user = _ticker(ticker), uid()
