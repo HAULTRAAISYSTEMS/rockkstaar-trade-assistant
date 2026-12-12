@@ -14,16 +14,22 @@
     <div class="bdx-verdict">
       <h2>{{ d.verdict_label }}</h2>
       <p>{{ d.verdict_text }}</p>
+      {% set plain = (d.confidence or {}).plain or [] %}
+      {% if lvl == 'low' and plain %}
+      <ul class="bdx-why" aria-label="Why confidence is low">
+        {% for r in plain[:3] %}<li class="bdx-why--{{ r.kind }}"><b>{{ 'Data gap' if r.kind == 'data' else 'Business limit' }}</b>{{ r.text }}</li>{% endfor %}
+      </ul>
+      {% endif %}
     </div>
     {% if d.expected is defined and d.expected is not none %}
     {% set cap = [d.hurdle * 2, 0.3]|max %}{% set frac = ([[d.expected, 0]|max, cap]|min) / cap %}{% set hfrac = d.hurdle / cap %}
     <figure class="bdx-ring" aria-label="Expected 5-year return {{ pct(d.expected) }} a year against a {{ pct(d.hurdle) }} hurdle">
       <svg viewBox="0 0 120 120" aria-hidden="true">
         <circle class="bdx-ring__bg" cx="60" cy="60" r="50"/>
-        <circle class="bdx-ring__val" cx="60" cy="60" r="50" pathLength="100" stroke-dasharray="{{ '%.1f'|format(frac * 100) }} 100"/>
+        {% if frac > 0 %}<circle class="bdx-ring__val" cx="60" cy="60" r="50" pathLength="100" stroke-dasharray="{{ '%.1f'|format(frac * 100) }} 100"/>{% endif %}
         <line class="bdx-ring__hurdle" x1="60" y1="4" x2="60" y2="18" transform="rotate({{ '%.1f'|format(hfrac * 360) }} 60 60)"/>
       </svg>
-      <figcaption><b>{{ pct(d.expected) }}</b><span>a year · 5 yrs</span><small>hurdle {{ pct(d.hurdle) }}</small></figcaption>
+      <figcaption><b>{{ pct(d.expected) }}</b><span>{{ 'a year · 5 yrs' if act else 'research only' }}</span><small>hurdle {{ pct(d.hurdle) }}</small></figcaption>
     </figure>
     {% endif %}
   </div>
@@ -31,19 +37,22 @@
   {% if d.verdict == 'nodata' %}
     <p class="bdx-note">Missing: {{ d.missing|join('; ') }}.</p>
   {% else %}
-  {% set pts = [d.price, d.conservative, d.optimistic] + ([d.buy_below] if d.buy_below else []) %}
-  {% set lo = (pts|min) * 0.85 %}{% set hi = (pts|max) * 1.08 %}
-  {% macro at(v) %}{{ '%.1f'|format(((v - lo) / (hi - lo) * 100)|round(1)) }}%{% endmacro %}
-  <div class="bdx-ladder" role="img" aria-label="Price {{ usd(d.price) }} against a value range of {{ usd(d.conservative) }} to {{ usd(d.optimistic) }}{% if d.buy_below %}; clears your hurdle below {{ usd(d.buy_below) }}{% endif %}">
+  {% set L = d.ladder %}
+  {% if L %}
+  <div class="bdx-ladder" style="--rows-a:{{ L.rows_above }};--rows-b:{{ L.rows_below }}" role="img" aria-label="Price {{ usd(d.price) }} against values of {% for m in L.below %}{{ m.label }} {{ usd(m.value) }}{{ ', ' if not loop.last }}{% endfor %}{% if act and d.buy_below %}; clears your hurdle below {{ usd(d.buy_below) }}{% endif %}">
     <div class="bdx-ladder__rail"></div>
-    <div class="bdx-ladder__band" style="left:{{ at(d.conservative) }};width:calc({{ at(d.optimistic) }} - {{ at(d.conservative) }})"></div>
-    <div class="bdx-ladder__mid" style="left:{{ at(d.central) }}"></div>
-    {% if d.buy_below %}<div class="bdx-ladder__hurdle" style="left:{{ at(d.buy_below) }}"><span>buy below {{ usd(d.buy_below) }}</span></div>{% endif %}
-    <div class="bdx-ladder__now" style="left:{{ at(d.price) }}"><span>now {{ usd(d.price) }}</span></div>
+    <div class="bdx-ladder__band" style="left:{{ L.band_from }}%;width:{{ [L.band_to - L.band_from, 0.6]|max }}%"></div>
+    <div class="bdx-ladder__mid" style="left:{{ L.central }}%"></div>
+    {% for a in L.above %}
+      {% if a.kind == 'hurdle' %}<div class="bdx-ladder__hurdle" style="left:{{ a.pos }}%;--row:{{ a.row }}"><span>buy below {{ usd(a.value) }}</span></div>
+      {% else %}<div class="bdx-ladder__now" style="left:{{ a.pos }}%;--row:{{ a.row }}"><span>now {{ usd(a.value) }}</span></div>{% endif %}
+    {% endfor %}
+    {% for m in L.below %}<div class="bdx-ladder__method" style="left:{{ m.pos }}%;--row:{{ m.row }}"><i></i><span>{{ m.label }} <b>{{ usd(m.value) }}</b></span></div>{% endfor %}
   </div>
-  <div class="bdx-legend"><span>conservative <b>{{ usd(d.conservative) }}</b></span><span>central <b>{{ usd(d.central) }}</b></span><span>optimistic <b>{{ usd(d.optimistic) }}</b></span></div>
+  <p class="bdx-range">Value range {{ usd(d.conservative) }}{% if d.optimistic != d.conservative %} – {{ usd(d.optimistic) }} · central {{ usd(d.central) }}{% endif %}{% if not act %} · <em>research only</em>{% endif %}</p>
+  {% endif %}
 
-  <div class="bdx-stats">
+  <div class="bdx-stats{% if not act %} is-muted{% endif %}">
     <div><span>Per $1 of value</span><b>{{ '%.0f'|format(d.cents_central) }}<i>¢</i></b><small>{{ '%.0f'|format(d.cents_conservative) }}¢ vs conservative</small></div>
     <div><span>Worth owning</span><b class="bdx-q">{{ d.quality }}</b><small>{% if d.quality == 'Qualifies' %}M.C.F.F. passed{% elif d.quality == 'Does not qualify' %}M.C.F.F. failed{% else %}<a href="/wealth/research/{{ ticker }}">Run M.C.F.F.</a> to unlock Buy zone{% endif %}</small></div>
     <div><span>Methods agree</span><b>{% if d.spread is not none %}{{ '%.0f'|format(d.spread * 100) }}<i>% apart</i>{% else %}1<i> method</i>{% endif %}</b><small>{{ d.methods|map(attribute='label')|join(' · ') }}</small></div>
@@ -79,7 +88,7 @@
       {% if hc.baseline_median is not none %}<div class="bdx-sy__vs"><b>{{ pct(hc.baseline_median) }}</b><small>any month, median</small></div>{% endif %}
     </div>
     {% else %}
-    <p>{{ hc.reason }}</p>
+    <p>{% if hc.months == 0 and hc.metric %}It has never been this cheap on {{ hc.metric }} with five years of price history after it, so there's nothing to compare.{% else %}{{ hc.reason }}{% endif %}</p>
     {% endif %}
     <p class="bdx-note">{{ hc.limits or '' }}</p>
   </div>

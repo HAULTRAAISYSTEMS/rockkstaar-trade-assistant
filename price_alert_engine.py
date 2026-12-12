@@ -124,8 +124,7 @@ def hurdle_of(row) -> float | None:
 def hurdle_target(point, full, hurdle):
     """Price that clears the hurdle, only when the buy decision is trustworthy."""
     import buy_decision
-    if (not point or not point.get("financial_current") or point.get("quality") != "Qualifies"
-            or (point.get("confidence") or {}).get("level") not in ("medium", "high")):
+    if not point or not point.get("financial_current") or point.get("quality") != "Qualifies":
         return None
     d = buy_decision.decide(point={**point, "decision_current": True}, full=full, hurdle_rate=hurdle)
     if (d.get("confidence") or {}).get("level") not in ("medium", "high") or not d.get("buy_below"):

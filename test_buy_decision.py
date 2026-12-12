@@ -128,7 +128,7 @@ def _route_checks(legacy, client, ctx, saved, patch):
             patch.object(legacy, "set_user_setting", side_effect=lambda u, k, v: saved.__setitem__(k, v)), \
             patch.object(legacy, "get_user_setting", side_effect=lambda u, k, d=None: saved.get(k, d)):
         r = client.get("/api/thesis/decision/ACME").get_json()
-        assert r["ok"] and "5+ year buy signal" in r["html"] and "bdx-ladder__now" in r["html"] and "bdx-ring" in r["html"] and r["decision"]["hurdle"] == .10
+        assert r["ok"] and "5+ year buy signal" in r["html"] and "bdx-ladder__now" in r["html"] and "bdx-ladder__method" in r["html"] and r["decision"]["hurdle"] == .10
         r = client.post("/api/thesis/decision/ACME", json={"hurdle": 14}).get_json()
         assert r["decision"]["hurdle"] == .14 and saved[bd.HURDLE_SETTING] == "0.14"
         bad = client.post("/api/thesis/decision/ACME", json={"hurdle": 40})
@@ -185,3 +185,51 @@ def test_shareholder_yield_counts_dividends_buybacks_and_dilution():
     unknown = bd.shareholder_yield(50.0, {**base, "dividends": 100.0})
     assert unknown["total"] is None and any("isn't available" in n for n in unknown["notes"])
     assert bd.shareholder_yield(None, base) is None
+
+
+def test_scenario_spread_alone_no_longer_blocks_when_methods_agree():
+    oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
+    p = point(value=oe * 1.05, price=oe * 1.4, level="low")
+    p["confidence"] = {"level": "low", "reasons": ["Scenario spread is wide or scenario order needs review"]}
+    p["bear"], p["bull"] = oe * .3, oe * 1.8          # bear under a third of bull, but in order
+    d = bd.decide(point=p, full=full_for(oe))
+    assert d["confidence"]["level"] == "high" and d["verdict"] in ("wait", "avoid")
+    assert any("no longer blocks" in n for n in d["notes"])
+    # Out of order, or methods disagreeing, keeps it low.
+    p2 = dict(p, bear=oe * 1.2)
+    assert bd.decide(point=p2, full=full_for(oe))["confidence"]["level"] == "low"
+    p3 = dict(p, value=oe * 2.5, bull=oe * 3)
+    assert bd.decide(point=p3, full=full_for(oe))["confidence"]["level"] == "low"
+    # Any other reason still blocks.
+    p4 = dict(p, confidence={"level": "low", "reasons": ["Scenario spread is wide", "Debt composition has not been verified"]})
+    low = bd.decide(point=p4, full=full_for(oe))
+    assert low["confidence"]["level"] == "low"
+    assert [r["kind"] for r in low["confidence"]["plain"]] == ["data"]
+
+
+def test_single_method_without_a_dcf_is_low_and_ladder_hides_research_buy_price():
+    oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
+    p = {**point(value=oe, price=oe * 8), "value": None, "bear": None, "bull": None}
+    d = bd.decide(point=p, full=full_for(oe))
+    assert d["confidence"]["level"] == "low" and d["verdict"] == "withheld" and not d["live"]
+    assert any("Only one valuation method" in r for r in d["confidence"]["reasons"])
+    assert all(a["kind"] == "now" for a in d["ladder"]["above"])          # no buy-below on research cards
+    live = bd.decide(point=point(value=oe * 1.05, price=oe * .6), full=full_for(oe))
+    kinds = [a["kind"] for a in live["ladder"]["above"]]
+    assert live["live"] and kinds == ["now", "hurdle"]
+    labels = [m["label"] for m in live["ladder"]["below"]]
+    assert sorted(labels) == ["DCF", "Owner earnings"]
+    assert all(0 <= m["pos"] <= 100 for m in live["ladder"]["below"])
+
+
+def test_decision_uses_the_live_header_price():
+    from unittest.mock import patch
+    import test_value_zones as tvz
+    legacy, client = tvz._client()
+    oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
+    ctx = {"point": point(value=oe, price=oe * .6), "full": full_for(oe), "methods": {"rows": []},
+           "price": round(oe * .62, 2), "live": {"as_of": "2026-12-12T19:57Z"}}
+    with patch.object(legacy, "_auth_required", return_value=False), \
+            patch.object(legacy, "_thesis_methods_context", return_value=ctx):
+        d = client.get("/api/thesis/decision/ACME").get_json()["decision"]
+    assert d["price"] == ctx["price"] and d["price_as_of"] == "2026-12-12T19:57Z"
