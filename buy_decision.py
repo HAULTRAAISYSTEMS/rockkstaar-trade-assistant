@@ -334,6 +334,9 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT):
 
     out["belief"] = believe(price, inputs, base, g) if point.get("method") == "fcff" else None
     out["shareholder"] = shareholder_yield(price, inputs)
+    if point.get("method") == "fcff" and full.get("capital_cost") and base:
+        out["case_base"] = {"growth": _n(base.get("growth")), "margin": _n(base.get("margin")),
+                            "discount": _n(base.get("discount"))}
 
     if quality == "Does not qualify":
         verdict = "quality"
@@ -382,3 +385,49 @@ def rank(points, fulls, *, hurdle_rate=HURDLE_DEFAULT):
                              d["ticker"]))
     counts = {k: sum(1 for d in rows if d["verdict"] == k) for k in ORDER}
     return {"rows": rows, "counts": counts, "hurdle": hurdle_rate, "total": len(rows)}
+
+
+CASE_LIMITS = {"growth": (-0.10, 0.50), "margin": (0.0, 0.60), "discount": (0.06, 0.15)}
+
+
+def own_case(*, point, full, hurdle_rate, overrides):
+    """'Make your own case': rerun the saved model with the user's starting
+    growth, long-run margin and discount rate, then the same buy decision.
+
+    Uses intrinsic_research.result (the model's own math) on the saved filed
+    inputs; nothing is saved. Returns the decision for the user's case and the
+    model's, so the card can show both side by side.
+    """
+    import intrinsic_research as research
+    point, full = point or {}, full or {}
+    data, baseline, costs = full.get("inputs"), full.get("assumptions"), full.get("capital_cost")
+    if not (data and baseline and costs and point.get("price")) or data.get("method") != "fcff":
+        raise ValueError("Your own case needs a saved cash-flow model and a current price.")
+    base = dict(baseline["base"])
+    for key, (lo, hi) in CASE_LIMITS.items():
+        v = _n((overrides or {}).get(key))
+        if v is None:
+            continue
+        if abs(v) > 1:
+            v /= 100
+        if not lo <= v <= hi:
+            raise ValueError(f"Keep {key} between {lo:.0%} and {hi:.0%}.")
+        if key == "margin" and "margin" not in base:
+            continue
+        base[key] = v
+    if base["discount"] - base.get("terminal", 0.025) < 0.01:
+        raise ValueError("Keep the discount rate at least 1 point above long-run growth.")
+    quote = {"price": point["price"], "as_of": point.get("price_as_of"), "current": True}
+    model = research.result(data, quote, assumptions={"base": base}, baseline=baseline, costs=costs)
+    value = model["scenarios"]["base"]["value"]
+    if not value or value <= 0:
+        raise ValueError("These settings give no positive value.")
+    mine_point = {**point, "value": value, "assumptions": {**baseline, "base": base}}
+    mine_full = {**full, "assumptions": {**baseline, "base": base},
+                 "terminal_share": model["scenarios"]["base"].get("terminal_share")}
+    mine = decide(point=mine_point, full=mine_full, hurdle_rate=hurdle_rate)
+    keep = ("verdict", "verdict_label", "central", "conservative", "optimistic", "cents_central",
+            "cents_conservative", "expected", "buy_below", "spread", "live")
+    return {"settings": {k: base.get(k) for k in CASE_LIMITS}, "dcf": value,
+            "mine": {k: mine.get(k) for k in keep},
+            "note": "Your case reruns the saved model with your settings. It is not saved and does not change alerts."}

@@ -36,6 +36,51 @@
       })
       .catch(function () { if (msg) msg.textContent = 'Could not set the alert.'; btn.disabled = false; });
   });
+  var caseTimer = null;
+  function fmtPct(v) { return v == null ? '—' : (v * 100).toFixed(1) + '%'; }
+  function fmtUsd(v) { return v == null ? '—' : '$' + Number(v).toLocaleString(undefined, {minimumFractionDigits: 2, maximumFractionDigits: 2}); }
+  function runCase(box) {
+    var body = {};
+    box.querySelectorAll('input[type=range]').forEach(function (r) { body[r.name] = parseFloat(r.value); });
+    var headers = {'Content-Type': 'application/json', Accept: 'application/json'};
+    if (csrf) headers['X-CSRFToken'] = csrf;
+    var msg = box.querySelector('[data-case-msg]');
+    fetch(url + '/case', {method: 'POST', credentials: 'same-origin', headers: headers, body: JSON.stringify(body)})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.ok) { if (msg) msg.textContent = d.error || 'Could not run your case.'; return; }
+        if (msg) msg.textContent = '';
+        var m = d.mine || {};
+        var set = function (k, txt) { var el = box.querySelector('[data-k="' + k + '"]'); if (el) el.textContent = txt; };
+        set('verdict_label', m.verdict_label || '—');
+        set('central', fmtUsd(m.central));
+        set('cents_central', m.cents_central == null ? '—' : Math.round(m.cents_central) + '¢');
+        set('expected', fmtPct(m.expected));
+        set('buy_below', fmtUsd(m.buy_below));
+        box.classList.toggle('is-live', !!m.live);
+      })
+      .catch(function () { if (msg) msg.textContent = 'Could not run your case.'; });
+  }
+  slot.addEventListener('input', function (e) {
+    var r = e.target.closest('[data-bd-case] input[type=range]');
+    if (!r) return;
+    var box = r.closest('[data-bd-case]');
+    var out = box.querySelector('[data-out="' + r.name + '"]');
+    if (out) out.textContent = parseFloat(r.value).toFixed(1) + '%';
+    clearTimeout(caseTimer);
+    caseTimer = setTimeout(function () { runCase(box); }, 250);
+  });
+  slot.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-case-reset]');
+    if (!b) return;
+    var box = b.closest('[data-bd-case]');
+    box.querySelectorAll('input[type=range]').forEach(function (r) {
+      r.value = r.getAttribute('data-model');
+      var out = box.querySelector('[data-out="' + r.name + '"]');
+      if (out) out.textContent = parseFloat(r.value).toFixed(1) + '%';
+    });
+    runCase(box);
+  });
   document.addEventListener('tradestaar:intrinsic-ready', function () { load(); });
   load();
 })();
