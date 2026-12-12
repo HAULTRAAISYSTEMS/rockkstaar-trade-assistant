@@ -3194,6 +3194,9 @@ def score_fundamentals(raw: dict) -> dict:
                           if isinstance(x, (int, float))), None),
             "debt": _total_borrowings(raw),
             "equity": next((x for x in (raw.get("total_equity") or []) if isinstance(x, (int, float))), None),
+            # For price-to-tangible-book (banks, insurers). None = not reported, not zero.
+            "goodwill": next((x for x in (raw.get("goodwill") or []) if isinstance(x, (int, float))), None),
+            "intangibles": next((x for x in (raw.get("intangible_assets") or []) if isinstance(x, (int, float))), None),
             "diluted_shares": [x if isinstance(x, (int, float)) and x > 0 else None
                                for x in (raw.get("diluted_shares") or [])],
         },

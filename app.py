@@ -12866,6 +12866,66 @@ def thesis_view():
                            error=error, suggestions=suggestions, bp=bp, bp_basis=basis)
 
 
+@app.route("/api/thesis/methods/<ticker>")
+def api_thesis_methods(ticker):
+    """Which valuation methods fit this business, with values (valuation_router)."""
+    ticker = (ticker or "").strip().upper()[:12]
+    if not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,11}", ticker):
+        return jsonify({"ok": False, "error": "Invalid ticker"}), 400
+    try:
+        import historical_multiples
+        import industry_models
+        import intrinsic_research
+        import valuation_router
+        from fundamentals_engine import get_fundamentals
+        data = get_fundamentals(ticker)
+        live = _thesis_live_price(ticker)
+        price = (live or {}).get("price") or (data.get("valuation") or {}).get("price")
+        ath = _thesis_ath_bars(ticker)
+        hm = historical_multiples.build(data, ath, price)
+        im = industry_models.build(data, ticker, price, ath)
+        user = current_user_id()
+        quotes = {ticker: {"price": price, "as_of": (live or {}).get("as_of"), "source": (live or {}).get("source")}} if price else {}
+        point = (intrinsic_research.portfolio_view([ticker], user, quotes=quotes) or {}).get(ticker) or {}
+        full = None
+        try:
+            from database import get_db as _get_db
+            conn = _get_db()
+            full = intrinsic_research.latest(conn, ticker)
+        except Exception:
+            logger.debug("methods: latest model %s", ticker, exc_info=True)
+        segments = 0
+        try:
+            import intel_hub
+            seg = intel_hub.segments(ticker, background=True) or {}
+            axis = next((a for a in seg.get("axes") or [] if a.get("axis") == "Segments" and a.get("years")), None)
+            segments = len(axis["years"][0]["members"]) if axis else 0
+        except Exception:
+            logger.debug("methods: segments %s", ticker, exc_info=True)
+        etf_snapshot, holdings = None, None
+        if valuation_router.is_etf(ticker, data):
+            try:
+                import wealth_etf_lookthrough
+                import wealth_etf_refresh
+                etf_snapshot = (wealth_etf_lookthrough.load_snapshots([ticker]) or {}).get(ticker)
+                if not etf_snapshot:
+                    fetched, _, _ = wealth_etf_refresh.refresh([ticker], include_public=True)
+                    etf_snapshot = fetched.get(ticker)
+                if etf_snapshot:
+                    members = [c["ticker"] for c in etf_snapshot.get("constituents") or []][:100]
+                    import wealth_service
+                    holdings = intrinsic_research.portfolio_view(members, user,
+                                                                 quotes=wealth_service.default_price_lookup(members))
+            except Exception:
+                logger.debug("methods: ETF holdings %s", ticker, exc_info=True)
+        out = valuation_router.build(ticker, data, price=price, point=point, point_full=full, hm=hm, im=im,
+                                     segments=segments, etf_snapshot=etf_snapshot, holdings_points=holdings)
+        return jsonify({"ok": True, "html": render_template("_valuation_methods.html", vm=out, ticker=ticker)})
+    except Exception as exc:
+        logger.exception("valuation methods failed for %s", ticker)
+        return jsonify({"ok": False, "error": str(exc)[:200]}), 500
+
+
 @app.route("/api/thesis/buy-price/<ticker>")
 def api_thesis_buy_price(ticker):
     """The buy-price card, complete: forward estimates (FMP, cached 12 h),
