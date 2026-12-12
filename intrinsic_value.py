@@ -5,7 +5,7 @@ from datetime import date
 from math import isfinite
 from statistics import median
 
-VERSION = 4
+VERSION = 5   # credit owner cash flow above NOPAT (fading) in the staged FCFF
 SCENARIOS = ("bear", "base", "bull")
 # Six strategic valuation zones (discounts/premiums to base intrinsic value).
 # Every boundary is the investor's to customise.
@@ -293,8 +293,17 @@ def project(data, s):
                 reported_fcf = data.get("fcff")
                 if reported_fcf is not None and data["operating_income"] > 0:
                     trailing_nopat = data["operating_income"] * (1 - data["tax_rate"])
-                    trailing_rate = clamp((trailing_nopat - reported_fcf) / data["revenue"], 0, .60)
-                    weight = max(0, 1 - year / 4)
+                    raw_rate = (trailing_nopat - reported_fcf) / data["revenue"]
+                    if raw_rate < 0:
+                        # Owner cash flow above after-tax operating profit: deferred revenue
+                        # collected ahead of the work, non-cash amortization of acquired
+                        # intangibles. Credit it, capped at 15% of revenue, fading to zero by
+                        # the final forecast year so the terminal value assumes none of it.
+                        trailing_rate = max(raw_rate, -.15)
+                        weight = max(0, 1 - year / years)
+                    else:
+                        trailing_rate = clamp(raw_rate, 0, .60)
+                        weight = max(0, 1 - year / 4)
                     reinvestment = reinvestment * (1 - weight) + rev * trailing_rate * weight
                 flow = nopat - reinvestment
                 row.update(operating_income=ebit, nopat=nopat, reinvestment=reinvestment)

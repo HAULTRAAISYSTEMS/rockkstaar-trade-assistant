@@ -846,3 +846,5 @@ dialog.ins::backdrop{background:rgba(0,0,0,.6)}
 .bdx-young__grid b{display:block;margin:4px 0 2px;font:800 17px var(--font-mono);color:var(--bx-ink)}
 .is-live .bdx-young--base b{color:var(--bx)}
 .bdx-young__grid small{font:500 11px var(--font-ui);color:#9aa4b0}
+.bdx-gap{margin:10px 0 0;max-width:720px;font:500 12.5px/1.5 var(--font-ui);color:#c9d1da}
+.bdx-gap b{display:block;font:700 9.5px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--bx-dim);margin-bottom:2px}

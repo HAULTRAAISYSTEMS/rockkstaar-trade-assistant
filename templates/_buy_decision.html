@@ -19,6 +19,7 @@
       <h2>{{ d.verdict_label }}</h2>
       <p>{{ d.verdict_text }}</p>
       {% endif %}
+      {% if d.gap_reason %}<p class="bdx-gap"><b>Why the methods differ</b> {{ d.gap_reason }}</p>{% endif %}
       {% set plain = (d.confidence or {}).plain or [] %}
       {% if lvl == 'low' and plain %}
       <ul class="bdx-why" aria-label="Why confidence is low">
@@ -157,7 +158,7 @@
     <summary>How this was worked out</summary>
     <ul>
       {% for m in d.methods %}<li><b>{{ m.label }}</b> {{ usd(m.value) }} <small>{{ m.source }}</small></li>{% endfor %}
-      {% if d.owner and d.owner.value %}<li>Owner earnings: {{ usd(d.owner.owner_per_share) }} free cash flow after stock pay per share, growing {{ pct(d.owner.growth_1_5) }} for 5 years, fading to 3% by year 10, discounted at {{ pct(d.owner.discount) }}, plus {{ usd(d.owner.net_cash_per_share) }} net cash per share.</li>
+      {% if d.owner and d.owner.value %}<li>Owner earnings: {{ usd(d.owner.owner_per_share) }} free cash flow after stock pay per share{% if d.owner.normalized_margin is not none %} (at the {{ pct(d.owner.normalized_margin) }} median free cash flow margin of {{ d.owner.margins_used }} years, so one unusual year doesn't set the value){% endif %}, growing {{ pct(d.owner.growth_1_5) }} for 5 years, fading to 3% by year 10, discounted at {{ pct(d.owner.discount) }}, plus {{ usd(d.owner.net_cash_per_share) }} net cash per share.</li>
       {% elif d.owner and d.owner.missing %}<li>Owner earnings not used — missing {{ d.owner.missing|join(', ') }}.</li>{% endif %}
       <li>Value gap closing over 5 years: {{ pct(d.return_gap) }} a year (model discount rate {{ pct(d.discount) }}).</li>
       <li>Cash yield plus growth, multiple unchanged: {{ pct(d.return_yield_growth) }} a year.</li>
