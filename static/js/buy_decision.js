@@ -5,7 +5,24 @@
   if (!slot) return;
   var url = '/api/thesis/decision/' + encodeURIComponent(slot.getAttribute('data-ticker'));
   var csrf = (document.querySelector('meta[name="csrf-token"]') || {}).content;
-  function show(d) { slot.innerHTML = d && d.ok ? d.html : '<p class="vz-note">' + ((d && d.error) || 'The buy decision is unavailable right now.') + '</p>'; }
+  var peersHtml = null;
+  function loadPeers() {
+    var box = slot.querySelector('[data-bd-peers]');
+    if (!box) return;
+    if (peersHtml) { box.innerHTML = peersHtml; return; }
+    fetch(url + '/peers', {credentials: 'same-origin', headers: {Accept: 'application/json'}})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var b = slot.querySelector('[data-bd-peers]');
+        if (!b) return;
+        if (d && d.ok) { peersHtml = d.html; b.innerHTML = d.html; } else { b.remove(); }
+      })
+      .catch(function () { var b = slot.querySelector('[data-bd-peers]'); if (b) b.remove(); });
+  }
+  function show(d) {
+    slot.innerHTML = d && d.ok ? d.html : '<p class="vz-note">' + ((d && d.error) || 'The buy decision is unavailable right now.') + '</p>';
+    loadPeers();
+  }
   function load(opts) {
     return fetch(url, Object.assign({credentials: 'same-origin', headers: {Accept: 'application/json'}}, opts || {}))
       .then(function (r) { return r.json(); }).then(show)

@@ -13058,6 +13058,43 @@ def api_thesis_own_case(ticker):
     return jsonify({"ok": True, **out})
 
 
+@app.route("/api/thesis/decision/<ticker>/peers")
+def api_thesis_decision_peers(ticker):
+    """The buy decision next to industry peers (saved models only)."""
+    import buy_decision
+    import intrinsic_research
+    import wealth_service
+    from thesis import fetch_peers
+    from database import get_db as _get_db
+    ticker = _thesis_ticker(ticker)
+    if not ticker:
+        return jsonify({"ok": False, "error": "Invalid ticker"}), 400
+    user = current_user_id()
+    try:
+        hit = _THESIS_PEERS.get(ticker)
+        if hit and _time.time() - hit[0] < _THESIS_PEERS_TTL:
+            peers = hit[1]
+        else:
+            peers = fetch_peers(ticker)
+            _THESIS_PEERS[ticker] = (_time.time(), peers)
+        peers = [p for p in (peers or []) if p and p != ticker][:8]
+        names = [ticker] + peers
+        quotes = wealth_service.default_price_lookup(names)
+        points = intrinsic_research.portfolio_view(names, user, quotes=quotes) or {}
+        conn = _get_db()
+        try:
+            fulls = {t: intrinsic_research.latest(conn, t) for t in names}
+        finally:
+            conn.close()
+        h = _buy_hurdle(user)
+        subject = buy_decision.decide(point=points.get(ticker), full=fulls.get(ticker), hurdle_rate=h)
+        table = buy_decision.peer_table(ticker, subject, peers, points, fulls, hurdle_rate=h)
+        return jsonify({"ok": True, "html": render_template("_buy_peers.html", t=table, ticker=ticker)})
+    except Exception as exc:
+        logger.exception("peer decision failed for %s", ticker)
+        return jsonify({"ok": False, "error": str(exc)[:200]}), 500
+
+
 @app.route("/api/thesis/decision/<ticker>/alert", methods=["POST"])
 def api_thesis_decision_alert(ticker):
     """Alert when a qualifying company trades below its hurdle-clearing price."""

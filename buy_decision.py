@@ -474,3 +474,36 @@ def portfolio_mix(values, points, fulls, *, hurdle_rate=HURDLE_DEFAULT):
     return {"groups": out, "total": total, "hurdle": hurdle_rate,
             "expected": weighted / rated_value if rated_value else None,
             "rated_share": rated_value / total if total else 0.0}
+
+
+def peer_table(subject, subject_decision, peers, points, fulls, *, hurdle_rate=HURDLE_DEFAULT):
+    """The subject next to its industry peers on cents per $1 and expected
+    5-year return. Saved models only: peers without one are listed, not
+    valued, so opening this view never spends data calls on eight companies."""
+    rows = []
+    sd = subject_decision or {}
+    rows.append({"ticker": subject, "subject": True, "verdict_label": sd.get("verdict_label"),
+                 "cents": sd.get("cents_central"), "expected": sd.get("expected"),
+                 "level": (sd.get("confidence") or {}).get("level"), "live": sd.get("live")})
+    unvalued = []
+    for t in peers or []:
+        if t == subject:
+            continue
+        p, f = (points or {}).get(t), (fulls or {}).get(t)
+        if not p or not f or not p.get("value"):
+            unvalued.append(t)
+            continue
+        d = decide(point=p, full=f, hurdle_rate=hurdle_rate)
+        if d["verdict"] == "nodata":
+            unvalued.append(t)
+            continue
+        rows.append({"ticker": t, "subject": False, "verdict_label": d["verdict_label"],
+                     "cents": d.get("cents_central"), "expected": d.get("expected"),
+                     "level": (d.get("confidence") or {}).get("level"), "live": d.get("live")})
+    ranked = sorted(rows, key=lambda r: (r["cents"] is None, r["cents"] if r["cents"] is not None else 0))
+    for i, r in enumerate(ranked, 1):
+        r["rank"] = i if r["cents"] is not None else None
+    valued = [r for r in ranked if r["cents"] is not None]
+    cheaper = [r["ticker"] for r in valued if not r["subject"] and sd.get("cents_central") is not None
+               and r["cents"] < sd["cents_central"] and r["live"]]
+    return {"rows": ranked, "unvalued": unvalued, "cheaper_live": cheaper, "count": len(valued)}
