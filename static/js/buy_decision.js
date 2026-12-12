@@ -20,6 +20,22 @@
     if (csrf) headers['X-CSRFToken'] = csrf;
     load({method: 'POST', headers: headers, body: JSON.stringify({hurdle: h})});
   });
+  slot.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-bd-alert]');
+    if (!btn) return;
+    var msg = slot.querySelector('[data-bd-alert-msg]');
+    var headers = {'Content-Type': 'application/json', Accept: 'application/json'};
+    if (csrf) headers['X-CSRFToken'] = csrf;
+    btn.disabled = true;
+    fetch(url + '/alert', {method: 'POST', credentials: 'same-origin', headers: headers,
+      body: JSON.stringify({expected_price: parseFloat(btn.getAttribute('data-bd-alert'))})})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (msg) msg.textContent = d.ok ? 'Alert set at $' + d.price.toFixed(2) + '. Manage it in Watchlists.' : (d.error || 'Could not set the alert.');
+        if (!d.ok) btn.disabled = false;
+      })
+      .catch(function () { if (msg) msg.textContent = 'Could not set the alert.'; btn.disabled = false; });
+  });
   document.addEventListener('tradestaar:intrinsic-ready', function () { load(); });
   load();
 })();

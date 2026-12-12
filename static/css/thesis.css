@@ -753,3 +753,9 @@ dialog.ins::backdrop{background:rgba(0,0,0,.6)}
   .bdx-stats{grid-template-columns:1fr}.bdx-stats>div+div{border-left:0;border-top:1px solid rgba(255,255,255,.07)}
   .bdx-stats b{font-size:22px}.bdx-legend{font-size:10px}}
 @media (prefers-reduced-motion:reduce){.bdx-pulse{animation:none}.bdx-ring__val{transition:none}}
+.bdx-alert{display:flex;flex-wrap:wrap;align-items:center;gap:8px 12px;margin-top:16px}
+.bdx-alert button{display:inline-flex;align-items:center;gap:8px;padding:9px 16px;border-radius:999px;border:1px solid var(--bx);background:rgba(var(--bx-rgb),.12);color:var(--bx);font:800 12.5px var(--font-ui);cursor:pointer;box-shadow:0 0 22px -6px rgba(var(--bx-rgb),.6)}
+.bdx-alert button:hover{background:rgba(var(--bx-rgb),.22)}.bdx-alert button:disabled{opacity:.55;cursor:default}
+.bdx-alert button i{font-style:normal;font-size:11px}
+.bdx-alert small{flex:1 1 240px;font:500 11.5px/1.45 var(--font-ui);color:var(--bx-dim)}
+.bdx-alert output{flex-basis:100%;font:600 12px var(--font-ui);color:var(--bx)}

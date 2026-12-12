@@ -129,3 +129,67 @@ def test_distinct_discount_levels_can_share_a_rounded_alert_price(client, monkey
     url = "/api/wealth/intrinsic/FIX/dollar-value"
     for discount in (2000, 2001):
         assert client.post(url, json={"discount_bps": discount, "expected_price": .80}).status_code == 201
+
+
+def test_hurdle_alert_follows_the_buy_decision_and_fires_once(client, db, monkeypatch):
+    """5-year hurdle alert: set from the Thesis card, follows new filings, gated on
+    quality and confidence, fires on a fresh print under the hurdle price."""
+    from datetime import datetime, timezone
+    from unittest.mock import patch
+    import app as legacy
+    import buy_decision as bd
+    import intrinsic_research as ir
+    import notify_inbox
+    import price_alert_engine as pae
+    import test_buy_decision as tb
+
+    oe = bd.owner_earnings_value(tb.INPUTS, .09, .10)["value"]
+    full = tb.full_for(oe)
+    state = {**tb.point(value=oe * 1.05, price=oe * 1.2), "as_of": "2026-09-30", "current": True,
+             "financial_current": True, "evidence": "model-a", "financial_revision": "filing-a"}
+    monkeypatch.setattr(ir, "cached", lambda *a, **kw: {"ACME": dict(state)})
+    monkeypatch.setattr(ir, "saved_quality", lambda *a, **kw: {"ACME": ("Qualifies", 36)})
+    monkeypatch.setattr(ir, "latest", lambda conn, t: full)
+    changes, fired = [], []
+    monkeypatch.setattr(notify_inbox, "add", lambda *a, **kw: changes.append(a))
+    monkeypatch.setattr(pae, "_deliver", lambda r, p, conn: fired.append((r["target_price"], p, r.get("hurdle"))))
+    expected = pae.hurdle_target(state, full, .10)
+    assert expected and expected < state["price"]
+
+    ctx = {"point": state, "full": full, "methods": {"rows": []}}
+    with patch.object(legacy, "_thesis_methods_context", return_value=ctx):
+        url = "/api/thesis/decision/ACME/alert"
+        assert client.post(url, json={"expected_price": expected + 1}).status_code == 409
+        assert client.post(url, json={"expected_price": expected}).status_code == 201
+        assert client.post(url, json={"expected_price": expected}).status_code == 409      # one per company
+        card = client.get("/api/thesis/decision/ACME").get_json()["html"]
+        assert "Alert me below" in card
+    row = db.get_price_alerts(1)[0]
+    assert row["direction"] == "below" and row["source"] == "hurdle" and row["target_price"] == expected
+
+    now = datetime(2026, 12, 8, 21, tzinfo=timezone.utc)
+    quote = {"ACME": {"price": expected + 0.5, "as_of": now.isoformat()}}
+    assert not pae.check_once(quotes=quote, now=now)["fired"]
+    state.update(confidence={"level": "low", "reasons": ["x"]})               # low confidence pauses it
+    quote["ACME"]["price"] = expected - 1
+    assert not pae.check_once(quotes=quote, now=now)["fired"]
+    state.update(confidence={"level": "medium", "reasons": []}, value=oe * 1.1,
+                 evidence="model-b", financial_revision="filing-b")           # new filing moves the target
+    new_target = pae.hurdle_target(state, full, .10)
+    quote["ACME"]["price"] = new_target - 0.01
+    assert pae.check_once(quotes=quote, now=now)["fired"]
+    assert fired[0][0] == new_target and fired[0][2] == .10
+    assert len(changes) == (1 if new_target != expected else 0)
+    assert not pae.check_once(quotes=quote, now=now)["fired"]
+
+
+def test_hurdle_alert_refused_without_quality(client, monkeypatch):
+    from unittest.mock import patch
+    import app as legacy
+    import buy_decision as bd
+    import test_buy_decision as tb
+    oe = bd.owner_earnings_value(tb.INPUTS, .09, .10)["value"]
+    p = {**tb.point(value=oe, price=oe, quality="Insufficient evidence"), "financial_current": True,
+         "evidence": "e", "financial_revision": "f"}
+    with patch.object(legacy, "_thesis_methods_context", return_value={"point": p, "full": tb.full_for(oe), "methods": {}}):
+        assert client.post("/api/thesis/decision/ACME/alert", json={"expected_price": 1}).status_code == 409
