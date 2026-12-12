@@ -12956,7 +12956,8 @@ def _thesis_methods_context(ticker):
             logger.debug("methods: ETF holdings %s", ticker, exc_info=True)
     out = valuation_router.build(ticker, data, price=price, point=point, point_full=full, hm=hm, im=im,
                                  segments=segments, etf_snapshot=etf_snapshot, holdings_points=holdings)
-    return {"data": data, "price": price, "point": point, "full": full, "methods": out, "user": user, "bars": ath}
+    return {"data": data, "price": price, "live": live, "point": point, "full": full, "methods": out, "user": user,
+            "bars": ath}
 
 
 def _thesis_ticker(ticker):
@@ -13004,8 +13005,13 @@ def api_thesis_decision(ticker):
         ctx = _thesis_methods_context(ticker)
         import price_alert_engine as pae
         h = _buy_hurdle(user)
-        d = buy_decision.decide(point=ctx["point"], full=ctx["full"], methods=ctx["methods"], hurdle_rate=h)
-        alert_price = pae.hurdle_target(ctx["point"], ctx["full"], h) if d.get("actionable") else None
+        point = dict(ctx["point"] or {})
+        if ctx.get("price"):
+            # One price on the page: the live quote shown in the header, not the saved model's.
+            point["price"] = ctx["price"]
+            point["price_as_of"] = (ctx.get("live") or {}).get("as_of") or point.get("price_as_of")
+        d = buy_decision.decide(point=point, full=ctx["full"], methods=ctx["methods"], hurdle_rate=h)
+        alert_price = pae.hurdle_target(point, ctx["full"], h) if d.get("live") else None
         try:
             import history_check
             d["history"] = history_check.check(ctx.get("data") or {}, ctx.get("bars"), d.get("price"), h)

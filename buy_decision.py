@@ -30,6 +30,7 @@ LONG_RUN = 0.03            # owner-earnings: growth after year 10
 HIGH_SPREAD = 0.15         # independent methods within 15% of each other -> can be high
 MEDIUM_SPREAD = 0.35       # beyond 35% the methods disagree -> low
 TERMINAL_MAX_HIGH = 0.75
+SPREAD_REASON = "Scenario spread is wide"
 BUY_MARGIN = 0.03          # Buy zone needs the hurdle plus three points
 
 VERDICTS = {
@@ -166,6 +167,48 @@ def shareholder_yield(price, inputs):
     return out
 
 
+def plain_reasons(reasons):
+    """Each reason in plain words, tagged as a fixable data gap or a business limit."""
+    import confidence_audit as ca
+    out = []
+    for r in reasons or []:
+        kind, text = ca.classify(r)
+        if kind == ca.REVIEW:
+            kind = ca.BUSINESS if ("disagree" in r or "one valuation method" in r) else ca.DATA
+        out.append({"kind": kind, "text": text})
+    return out
+
+
+def ladder(d):
+    """Positions (0-100) for the price ladder, with label rows so nothing overlaps."""
+    act = d.get("actionable") and (d.get("confidence") or {}).get("level") in ("medium", "high")
+    price = _n(d.get("price"))
+    methods = [m for m in d.get("methods") or [] if _n(m.get("value"))]
+    if not price or not methods:
+        return None
+    pts = [price] + [m["value"] for m in methods]
+    if act and _n(d.get("buy_below")):
+        pts.append(d["buy_below"])
+    lo, hi = min(pts) * 0.85, max(pts) * 1.08
+    pos = lambda v: round((v - lo) / (hi - lo) * 100, 1)
+    vals = sorted(m["value"] for m in methods)
+    short = {"dcf": "DCF", "owner": "Owner earnings", "residual_income": "Residual income", "ptbv": "P/TBV"}
+    below, last = [], {}
+    for m in sorted(methods, key=lambda m: m["value"]):
+        p = pos(m["value"])
+        row = 0 if p - last.get(0, -99) >= 22 else (1 if p - last.get(1, -99) >= 22 else 0)
+        last[row] = p
+        below.append({"label": short.get(m["key"], m["label"]), "value": m["value"], "pos": p, "row": row})
+    above = [{"kind": "now", "value": price, "pos": pos(price), "row": 0}]
+    if act and _n(d.get("buy_below")):
+        bp = pos(d["buy_below"])
+        above.append({"kind": "hurdle", "value": d["buy_below"], "pos": bp,
+                      "row": 1 if abs(bp - above[0]["pos"]) < 20 else 0})
+    return {"band_from": pos(vals[0]), "band_to": pos(vals[-1]), "central": pos(median(vals)),
+            "above": above, "below": below, "rows_below": 1 + max(b["row"] for b in below),
+            "rows_above": 1 + max(a["row"] for a in above)}
+
+
 def believe(price, inputs, base, model_growth):
     """'What you have to believe': the starting growth today's price implies
     (reverse DCF on the saved model), next to what the company has delivered."""
@@ -241,10 +284,27 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT):
                cents_central=price / central * 100, cents_conservative=price / conservative * 100)
 
     # Confidence: verified data AND agreement between independent methods.
-    level = saved.get("level") if saved.get("level") in ("medium", "high") else "low"
+    # The saved model's "bear below a third of bull" test measures how sensitive
+    # one model is to its own assumptions, and it fires for nearly every growth
+    # company. Agreement between independent methods is the better test, so when
+    # the cases are in order and the methods agree, that reason no longer blocks.
+    bear, bull = _n(point.get("bear")), _n(point.get("bull"))
+    in_order = bool(bear and bull and dcf and bear <= dcf <= bull)
+    agree = spread is not None and spread <= MEDIUM_SPREAD
+    if in_order and agree and any(SPREAD_REASON in r for r in reasons):
+        reasons = [r for r in reasons if SPREAD_REASON not in r]
+        out["notes"].append(f"The DCF's bear and bull cases are far apart (${bear:,.2f} to ${bull:,.2f}). "
+                            f"Independent methods agree within {spread:.0%}, so that no longer blocks the signal.")
+    if saved.get("level") in ("medium", "high"):
+        level = saved["level"]
+    else:
+        level = "low" if reasons or not saved.get("level") else "medium"
     if spread is not None and spread > MEDIUM_SPREAD:
         level = "low"
         reasons.append(f"Independent methods disagree by {spread:.0%}")
+    if spread is None and not (dcf and dcf > 0):
+        level = "low"
+        reasons.append("Only one valuation method fits this company right now")
     if not point.get("decision_current"):
         level = "low"
         reasons.append("The model or the quote is not current enough to act on")
@@ -264,7 +324,7 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT):
         if terminal is not None and terminal >= TERMINAL_MAX_HIGH:
             why.append(f"{terminal:.0%} of the DCF value sits beyond year 10")
         out["notes"].append("Not high because " + "; ".join(why) + "." if why else "")
-    out["confidence"] = {"level": level, "reasons": reasons}
+    out["confidence"] = {"level": level, "reasons": reasons, "plain": plain_reasons(reasons)}
 
     gap, yg = expected_returns(price, central, r, oe.get("owner_per_share"), oe.get("growth_1_5"))
     lenses = [x for x in (gap, yg) if x is not None]
@@ -297,6 +357,8 @@ def _finish(out):
     label, text = VERDICTS[out["verdict"]]
     out["verdict_label"], out["verdict_text"] = label, text
     out["actionable"] = out["verdict"] in ("buy", "accumulate", "wait", "avoid")
+    out["live"] = out["actionable"] and (out.get("confidence") or {}).get("level") in ("medium", "high")
+    out["ladder"] = ladder(out)
     out["notes"] = [n for n in out.get("notes") or [] if n]
     return out
 
