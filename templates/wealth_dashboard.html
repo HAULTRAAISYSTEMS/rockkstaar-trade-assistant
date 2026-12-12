@@ -75,8 +75,19 @@
   <div class="ov-cardhead">
     <h2>Holdings <small>{{ rows|length }} position{{ '' if rows|length == 1 else 's' }}{% if unrecorded %} · <span class="ov-flagcount">{{ unrecorded|length }} not in your ledger yet</span>{% endif %}</small></h2>
   </div>
-  {% if intrinsic_exposure.covered_pct %}
-    <p class="wa-note">{{ wa.pct(100 * intrinsic_exposure.overvalued_pct, False, 1) }} of priced holdings are potentially overvalued · valuations cover {{ wa.pct(100 * intrinsic_exposure.covered_pct, False, 1) }} by market value.</p>
+  {% if verdict_mix and verdict_mix.total %}
+  <div class="vmx" aria-label="Portfolio by 5-year buy verdict">
+    <div class="vmx-head"><span>Your money by 5-year verdict</span>
+      {% if verdict_mix.expected is not none %}<b>{{ '%.1f'|format(verdict_mix.expected * 100) }}% <i>expected a year on rated holdings ({{ '%.0f'|format(verdict_mix.rated_share * 100) }}% of value) · hurdle {{ '%.0f'|format(verdict_mix.hurdle * 100) }}%</i></b>{% endif %}</div>
+    <div class="vmx-bar" role="img" aria-label="{% for g in verdict_mix.groups if g.value %}{{ g.label }} {{ '%.0f'|format(g.share * 100) }}%{{ ', ' if not loop.last }}{% endfor %}">
+      {% for g in verdict_mix.groups if g.value %}<i class="vmx-{{ g.key }}" style="width:{{ '%.2f'|format(g.share * 100) }}%"></i>{% endfor %}
+    </div>
+    <ul class="vmx-legend">{% for g in verdict_mix.groups if g.value %}
+      <li class="vmx-{{ g.key }}"><em></em><b>{{ g.label }}</b> {{ '%.0f'|format(g.share * 100) }}% · {{ wa.money(g.value) }}
+        <small>{% for t in g.tickers[:6] %}<a href="/thesis?ticker={{ t.ticker }}">{{ t.ticker }}</a>{{ ' ' if not loop.last }}{% endfor %}{% if g.tickers|length > 6 %} +{{ g.tickers|length - 6 }}{% endif %}</small></li>{% endfor %}
+    </ul>
+    <p class="wa-note">"Not rated yet" means the valuation isn't confident enough to give a verdict — see <a href="/valuation/confidence">why</a>. Ranked by expected return at <a href="/valuation/ranking">Where your next dollar works hardest</a>.</p>
+  </div>
   {% endif %}
   <details class="dvi">
     <summary>Best Value Per Dollar</summary>

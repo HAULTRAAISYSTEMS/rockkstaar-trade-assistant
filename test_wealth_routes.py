@@ -376,6 +376,8 @@ def test_overview_merges_schwab_snapshot_into_one_holdings_table(monkeypatch):
     assert html.count('class="ov-src is-schwab"') == 2 and "$3,700.00" in html        # snapshot total
     assert html.index(">KLAC<") < html.index(">SKHY<")                                 # largest first
     assert "tab=mcff" in html and "Start with a portfolio" in html
+    # No saved models yet: both holdings sit in "Not rated yet", never forced into a verdict.
+    assert "Your money by 5-year verdict" in html and "Not rated yet</b> 100%" in html
 
 
 def test_fundamentals_analyzer_has_the_mcff_tab(monkeypatch):

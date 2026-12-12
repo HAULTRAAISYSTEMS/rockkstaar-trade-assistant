@@ -430,11 +430,29 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         limit = position_limit([current] if current else portfolios)
         value_ranking = dollar_value.rank(points, {row["ticker"]: row.get("weight_pct") for row in rows}, limit)
         valuation_exposure = intrinsic_research.exposure({r["ticker"]: r["market_value"] for r in rows}, points)
+        verdict_mix = None
+        try:
+            import buy_decision
+            from database import get_db as _get_db, get_user_setting as _gus
+            _c = _get_db()
+            try:
+                fulls = {r["ticker"]: intrinsic_research.latest(_c, r["ticker"]) for r in rows}
+            finally:
+                _c.close()
+            try:
+                _h = buy_decision.hurdle(_gus(user_id, buy_decision.HURDLE_SETTING, None))
+            except ValueError:
+                _h = buy_decision.HURDLE_DEFAULT
+            verdict_mix = buy_decision.portfolio_mix({r["ticker"]: r["market_value"] for r in rows}, points,
+                                                     {t: f for t, f in fulls.items() if f}, hurdle_rate=_h)
+        except Exception:
+            logger.info("verdict mix unavailable", exc_info=True)
         return render_template("wealth_dashboard.html", portfolios=wealth_store.visible_portfolio_tabs(user_id, portfolios), current=current,
                                s=s, rows=rows, balance=position, balance_source=balance_source_label(scope, sync),
                                share_gaps=share_gaps, unrecorded=unrecorded, ledger_sectors=ledger_sectors,
                                broker_subtotal=subtotal,
                                intrinsic_points=points, intrinsic_exposure=valuation_exposure, value_ranking=value_ranking,
+                               verdict_mix=verdict_mix,
                                broker_as_of=observed_at, schwab_in_scope=bool(scope["schwab"]),
                                ring=sector_ring((s or {}).get("sectors") or []),
                                kinds=wealth_store.KIND_LABELS, quick_start=QUICK_START)
