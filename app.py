@@ -13025,6 +13025,29 @@ def api_thesis_decision(ticker):
         return jsonify({"ok": False, "error": str(exc)[:200]}), 500
 
 
+@app.route("/api/thesis/decision/<ticker>/case", methods=["POST"])
+def api_thesis_own_case(ticker):
+    """'Make your own case': the buy decision under the user's growth, margin and discount."""
+    import buy_decision
+    ticker = _thesis_ticker(ticker)
+    if not ticker:
+        return jsonify({"ok": False, "error": "Invalid ticker"}), 400
+    body = request.get_json(silent=True)
+    if not isinstance(body, dict) or set(body) - set(buy_decision.CASE_LIMITS):
+        return jsonify({"ok": False, "error": "Send growth, margin and discount only."}), 400
+    ctx = _thesis_methods_context(ticker)
+    point = dict(ctx["point"] or {})
+    if ctx.get("price"):
+        point["price"] = ctx["price"]
+        point["price_as_of"] = (ctx.get("live") or {}).get("as_of") or point.get("price_as_of")
+    try:
+        out = buy_decision.own_case(point=point, full=ctx["full"], hurdle_rate=_buy_hurdle(current_user_id()),
+                                    overrides=body)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify({"ok": True, **out})
+
+
 @app.route("/api/thesis/decision/<ticker>/alert", methods=["POST"])
 def api_thesis_decision_alert(ticker):
     """Alert when a qualifying company trades below its hurdle-clearing price."""

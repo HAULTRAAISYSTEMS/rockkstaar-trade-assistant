@@ -233,3 +233,50 @@ def test_decision_uses_the_live_header_price():
             patch.object(legacy, "_thesis_methods_context", return_value=ctx):
         d = client.get("/api/thesis/decision/ACME").get_json()["decision"]
     assert d["price"] == ctx["price"] and d["price_as_of"] == "2026-12-12T19:57Z"
+
+
+def _klac_case():
+    _, data = filed_data("KLAC")
+    model = research.result(data, {"price": 140.0, "current": True})
+    full = {"inputs": data, "assumptions": model["defaults"], "capital_cost": model["capital_cost"],
+            "terminal_share": model["scenarios"]["base"]["terminal_share"]}
+    p = {"value": model["scenarios"]["base"]["value"], "price": 140.0, "method": "fcff",
+         "assumptions": model["defaults"], "confidence": {"level": "medium", "reasons": []}, "quality": "Qualifies",
+         "decision_current": True, "bear": model["scenarios"]["bear"]["value"], "bull": model["scenarios"]["bull"]["value"]}
+    return p, full, model
+
+
+def test_own_case_reruns_the_saved_model():
+    p, full, model = _klac_case()
+    base = model["defaults"]["base"]
+    same = bd.own_case(point=p, full=full, hurdle_rate=.10, overrides={})
+    assert same["dcf"] == pytest.approx(p["value"])
+    faster = bd.own_case(point=p, full=full, hurdle_rate=.10, overrides={"growth": (base["growth"] + .10) * 100})
+    assert faster["dcf"] > p["value"] and faster["settings"]["growth"] == pytest.approx(base["growth"] + .10)
+    dearer = bd.own_case(point=p, full=full, hurdle_rate=.10, overrides={"discount": 12})
+    assert dearer["dcf"] < p["value"]
+    for bad in ({"growth": 80}, {"discount": 3}):
+        with pytest.raises(ValueError):
+            bd.own_case(point=p, full=full, hurdle_rate=.10, overrides=bad)
+    d = bd.decide(point=p, full=full)
+    assert d["case_base"]["growth"] == pytest.approx(base["growth"])
+
+
+def test_own_case_route():
+    from unittest.mock import patch
+    import test_value_zones as tvz
+    legacy, client = tvz._client()
+    p, full, model = _klac_case()
+    ctx = {"point": p, "full": full, "methods": {"rows": []}, "price": 140.0, "live": {"as_of": "2026-12-12T19:57Z"}}
+    legacy.app.config["WTF_CSRF_ENABLED"] = False
+    try:
+        with patch.object(legacy, "_auth_required", return_value=False), \
+                patch.object(legacy, "_thesis_methods_context", return_value=ctx):
+            r = client.post("/api/thesis/decision/KLAC/case", json={"growth": 20, "discount": 9}).get_json()
+            assert r["ok"] and r["mine"]["central"] and "not saved" in r["note"]
+            assert client.post("/api/thesis/decision/KLAC/case", json={"oops": 1}).status_code == 400
+            assert client.post("/api/thesis/decision/KLAC/case", json={"growth": 90}).status_code == 400
+            html = client.get("/api/thesis/decision/KLAC").get_json()["html"]
+            assert "Make your own case" in html and 'name="growth"' in html
+    finally:
+        legacy.app.config["WTF_CSRF_ENABLED"] = True

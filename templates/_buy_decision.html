@@ -102,6 +102,30 @@
   </div>
   {% endif %}
 
+  {% set fb = ((d.case_base or {})) %}
+  {% if d.case_base %}
+  <details class="bdx-case" data-bd-case>
+    <summary>Make your own case</summary>
+    <p class="bdx-note">Drag the three assumptions that matter most. The saved model reruns with your numbers; nothing is saved.</p>
+    <div class="bdx-case__sliders">
+      <label><span>Starting growth <output data-out="growth">{{ pct(fb.growth) }}</output></span>
+        <input type="range" name="growth" min="-10" max="50" step="0.5" value="{{ '%.1f'|format(fb.growth * 100) }}" data-model="{{ '%.1f'|format(fb.growth * 100) }}"></label>
+      {% if fb.margin is not none %}<label><span>Long-run margin <output data-out="margin">{{ pct(fb.margin) }}</output></span>
+        <input type="range" name="margin" min="0" max="60" step="0.5" value="{{ '%.1f'|format(fb.margin * 100) }}" data-model="{{ '%.1f'|format(fb.margin * 100) }}"></label>{% endif %}
+      <label><span>Discount rate <output data-out="discount">{{ pct(fb.discount) }}</output></span>
+        <input type="range" name="discount" min="6" max="15" step="0.25" value="{{ '%.2f'|format(fb.discount * 100) }}" data-model="{{ '%.2f'|format(fb.discount * 100) }}"></label>
+    </div>
+    <div class="bdx-case__out" data-case-out>
+      <div><span>Your verdict</span><b data-k="verdict_label">{{ d.verdict_label }}</b></div>
+      <div><span>Central value</span><b data-k="central">{{ usd(d.central) }}</b></div>
+      <div><span>Per $1</span><b data-k="cents_central">{% if d.cents_central %}{{ '%.0f'|format(d.cents_central) }}¢{% else %}—{% endif %}</b></div>
+      <div><span>5-yr return</span><b data-k="expected">{{ pct(d.expected) }}</b></div>
+      <div><span>Buy below</span><b data-k="buy_below">{{ usd(d.buy_below) }}</b></div>
+    </div>
+    <div class="bdx-case__foot"><button type="button" data-case-reset>Reset to model</button><output data-case-msg aria-live="polite"></output></div>
+  </details>
+  {% endif %}
+
   <details class="bdx-detail">
     <summary>How this was worked out</summary>
     <ul>
