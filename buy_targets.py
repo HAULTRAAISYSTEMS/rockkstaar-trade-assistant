@@ -273,7 +273,8 @@ def ladder(price, rows, scen):
 
 
 def build(*, price, fair, fair_source="", bear=None, methods=None, confidence=None, mcff=None,
-          data_issues=None, thesis=None, position=None, settings=None, bull=None, facts=None, intrinsic=False) -> dict:
+          data_issues=None, thesis=None, position=None, settings=None, bull=None, facts=None, intrinsic=False,
+          scenario_base=None) -> dict:
     """Everything the Buy targets card shows. Never raises on missing inputs."""
     s, notes = (settings, []) if intrinsic else clean_settings(settings)
     conf = dict(confidence or {})
@@ -346,7 +347,9 @@ def build(*, price, fair, fair_source="", bear=None, methods=None, confidence=No
         text = ("Accumulation zones are withheld because " + "; ".join(why[:4]) + "." if why else
                 "Entry requires reliable financial inputs, a current quote and all four M.C.F.F. gates.")
     f = facts or {}
-    scen = scenarios(price, bear, fair, bull)
+    # Bear/base/bull are one model's cases; when the headline value combines
+    # several methods, the scenario row keeps that model's own base case.
+    scen = scenarios(price, bear, scenario_base or fair, bull)
     if withheld_comparison:
         for scenario in scen:
             scenario.update(move=None, move_fmt=None)
