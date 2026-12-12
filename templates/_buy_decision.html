@@ -63,7 +63,7 @@
 
   <div class="bdx-stats{% if not act %} is-muted{% endif %}">
     <div><span>Per $1 of value</span><b>{{ '%.0f'|format(d.cents_central) }}<i>¢</i></b><small>{{ '%.0f'|format(d.cents_conservative) }}¢ vs conservative</small></div>
-    <div><span>Worth owning</span><b class="bdx-q">{{ d.quality }}</b><small>{% if d.quality == 'Qualifies' %}M.C.F.F. passed{% elif d.quality == 'Does not qualify' %}M.C.F.F. failed{% else %}<a href="/wealth/research/{{ ticker }}">Run M.C.F.F.</a> to unlock Buy zone{% endif %}</small></div>
+    <div><span>Worth owning</span><b class="bdx-q">{{ d.quality }}</b><small>{% if d.quality == 'Qualifies' %}M.C.F.F. passed{% elif d.quality == 'Does not qualify' %}<a href="/wealth/research/{{ ticker }}">An M.C.F.F. gate failed — see which</a>{% else %}<a href="/wealth/research/{{ ticker }}">Run M.C.F.F.</a> to unlock Buy zone{% endif %}</small></div>
     <div><span>Methods agree</span><b>{% if d.spread is not none %}{{ '%.0f'|format(d.spread * 100) }}<i>% apart</i>{% else %}1<i> method</i>{% endif %}</b><small>{{ d.methods|map(attribute='label')|join(' · ') }}</small></div>
   </div>
 

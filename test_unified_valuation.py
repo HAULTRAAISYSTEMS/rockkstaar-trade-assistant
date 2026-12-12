@@ -157,3 +157,25 @@ def test_gap_reason_explains_cash_above_profit():
     assert "Owner earnings start from cash: 100% of revenue" in r and "16% after-tax operating margin" in r
     r2 = bd.gap_reason(inputs, {"margin": .40}, oe["value"] * 2, oe)
     assert r2.startswith("The DCF expects margins to reach 40%")
+
+
+def test_old_compliance_notices_on_a_cached_scorecard_are_history():
+    fund = dict(FUND, fiscal_period_ends=["2026-01-31"], red_flags=[
+        {"key": "late_filing", "label": "The company told the SEC it could not file a periodic report on time. Filed 2024-04-01."},
+        {"key": "delisting_notice", "label": "Listing-standard notice (8-K item 3.01). Filed 2024-04-25."},
+        {"key": "current_ratio_below_1", "label": "Current ratio is below 1.0"}])
+    g = mc.financials_gate(fund)
+    assert g["passed"] is True and len(g["resolved_events"]) == 2 and g["warnings"] == ["Current ratio is below 1.0"]
+    fresh = dict(fund, red_flags=[{"key": "late_filing", "label": "Late filing. Filed 2025-12-01."}])
+    assert mc.financials_gate(fresh)["passed"] is False          # no later period filed yet
+    restated = dict(fund, red_flags=[{"key": "restated_financials", "label": "Non-reliance. Filed 2024-04-01."}])
+    assert mc.financials_gate(restated)["passed"] is False       # never auto-resolved
+
+
+def test_thesis_intel_summarises_the_financials_gate():
+    import thesis_intel
+    fin = mc.financials_gate(dict(FUND, red_flags=[{"key": "restated_financials", "label": "Non-reliance filed."}]))
+    s = thesis_intel.mcff_summary({"gates": {"financials": fin}})
+    row = next(r for r in s["rows"] if r["gate"].lower().startswith("financ"))
+    assert "checks pass" in row["evidence"] and "{'section'" not in row["evidence"]
+    assert row["risks"] == "Non-reliance filed." and row["passed"] is False

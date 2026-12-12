@@ -135,9 +135,23 @@ def mcff_summary(evaluation):
         ok = e.get("passed")
         known += ok is not None
         passed += ok is True
+        evidence, risks = e.get("evidence") or e.get("detail") or "", e.get("risks") or ""
+        if isinstance(evidence, list):
+            # The Financials gate carries scored rows, not prose: summarise them.
+            rows_ok = [r for r in evidence if isinstance(r, dict)]
+            failing = [r.get("label") for r in rows_ok if r.get("passed") is False]
+            evidence = (f"{e.get('coverage') or str(len(rows_ok)) + ' metrics scored'} from SEC filings · "
+                        f"{len(rows_ok) - len(failing)} of {len(rows_ok)} checks pass"
+                        + (f" (misses: {', '.join(str(x) for x in failing[:4])})" if failing else "") + ".")
+            hard = [x for x in (e.get("risks") or []) if x not in (e.get("warnings") or [])]
+            risks = "; ".join(hard) if hard else ""
+            if e.get("note"):
+                evidence += " " + e["note"]
+        elif isinstance(risks, list):
+            risks = "; ".join(str(x) for x in risks)
         rows.append({"gate": GATE_LABELS[g], "passed": ok, "score": e.get("score"),
-                     "evidence": e.get("evidence") or e.get("detail") or "",
-                     "risks": e.get("risks") or "", "sources": e.get("sources") or [],
+                     "evidence": evidence,
+                     "risks": risks, "sources": e.get("sources") or [],
                      "origin": e.get("origin") or ("filings" if g == "financials" else None)})
     return {"passed": passed, "known": known, "status": (evaluation or {}).get("status"), "rows": rows}
 
