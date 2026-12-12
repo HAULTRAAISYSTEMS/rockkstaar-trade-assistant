@@ -5,7 +5,26 @@ No trade execution, no ledger writes. Unknown evidence never becomes zero.
 from __future__ import annotations
 import math
 
-WEIGHTS = {"quality": 25, "valuation": 25, "financials": 20, "growth": 15, "diversification": 15}
+WEIGHTS = {"quality": 20, "valuation": 20, "financials": 15, "growth": 10, "confidence": 10,
+           "return": 10, "diversification": 15}
+DEFAULT_RETURN_OBJECTIVE = 0.20
+CONVERGENCE_YEARS = 10
+# Share of the room left in a position that each zone justifies deploying.
+ZONE_DEPLOY = {"Aggressive accumulation": 1.0, "Strong buy": 2 / 3, "Gradual accumulation": 1 / 3}
+CONFIDENCE_SCORE = {"high": 100, "medium": 70, "low": 0, "insufficient": 0}
+
+
+def expected_return(intrinsic, years=CONVERGENCE_YEARS):
+    """Expected annualized total return if price converges to intrinsic value
+    over `years` and the business then earns the model's own discount rate:
+        (1 + r) × (value / price) ^ (1 / years) − 1
+    r is the model's cost of capital; the investor's return goal is never used here."""
+    i = intrinsic or {}
+    value, price = number(i.get("value")), number(i.get("price"))
+    r = number(((i.get("assumptions") or {}).get("base") or {}).get("discount"))
+    if not value or not price or value <= 0 or price <= 0 or r is None:
+        return None
+    return {"annual": (1 + r) * (value / price) ** (1 / years) - 1, "discount": r, "years": years}
 
 
 def number(value):
@@ -42,7 +61,7 @@ def portfolio_state(ledger_summary, broker_positions, *, broker_cash=None):
 
 
 def balanced_rank(amount, candidates, state, *, position_limit=25, sector_limit=40,
-                  cash_is_existing=False, cash_reserve=0):
+                  cash_is_existing=False, cash_reserve=0, return_objective=DEFAULT_RETURN_OBJECTIVE):
     amount = number(amount)
     if amount is None or amount <= 0:
         raise ValueError("Investment amount must be positive")
@@ -66,9 +85,21 @@ def balanced_rank(amount, candidates, state, *, position_limit=25, sector_limit=
         for label, gate in (("quality", "moat"), ("financials", "financials"), ("growth", "future")):
             score = number((gates.get(gate) or {}).get("score"))
             components[label] = min(100, max(0, score * 10)) if score is not None else None
-        # Valuation is an eligibility gate, not a fabricated intrinsic-value estimate.
-        components["valuation"] = (100 if valuation.get("in_zone") is True
-                                    else 0 if valuation.get("in_zone") is False else None)
+        intrinsic = c.get("intrinsic") or {}
+        level = (intrinsic.get("confidence") or {}).get("level")
+        trusted = intrinsic.get("current") and level in ("medium", "high")
+        mos = number(intrinsic.get("margin_of_safety")) if trusted else None
+        # Valuation: margin of safety against a trusted intrinsic value (30%+ = full
+        # marks); without one it stays the M.C.F.F. zone gate. Never a made-up value.
+        if mos is not None:
+            components["valuation"] = round(min(100, max(0, mos / 0.30 * 100)), 1)
+        else:
+            components["valuation"] = (100 if valuation.get("in_zone") is True
+                                        else 0 if valuation.get("in_zone") is False else None)
+        components["confidence"] = CONFIDENCE_SCORE.get(level) if intrinsic else None
+        er = expected_return(intrinsic) if trusted else None
+        hurdle = number(return_objective) or DEFAULT_RETURN_OBJECTIVE
+        components["return"] = (round(min(100, max(0, er["annual"] / hurdle * 100)), 1) if er else None)
         components["diversification"] = (max(0, 100 - max(0, pos_after - 10) * 4)
                                           if pos_after is not None else None)
         available = sum(WEIGHTS[k] for k, v in components.items() if v is not None)
@@ -93,8 +124,11 @@ def balanced_rank(amount, candidates, state, *, position_limit=25, sector_limit=
             blocks.append("Insufficient verified evidence for a confident balanced ranking")
         if not c.get("valuation_verified"):
             blocks.append("Valuation source or freshness unverified")
-        intrinsic = c.get("intrinsic") or {}
-        if intrinsic.get("current") and intrinsic.get("class") in ("Overvalued", "Significantly overvalued"):
+        zone_name = None
+        if intrinsic.get("class"):
+            import intrinsic_value as _iv
+            zone_name = _iv.zone_class(intrinsic["class"])
+        if intrinsic.get("current") and zone_name in ("Overvalued", "Significantly overvalued"):
             blocks.append("Current intrinsic valuation is above the configured fair-value range")
         if not c.get("sector_verified"):
             blocks.append("Sector classification unverified")
@@ -104,7 +138,15 @@ def balanced_rank(amount, candidates, state, *, position_limit=25, sector_limit=
         sector_room = (max(0.0, ((sector_limit / 100.0) * total - sector_value) / (1 if cash_is_existing else (1 - sector_limit / 100.0))) if sector_value is not None and (sector_limit < 100 or cash_is_existing) else None)
         caps = [x for x in (position_room, sector_room, cash - reserve if cash_is_existing else None) if x is not None]
         max_amount = min(caps) if caps else None
+        deploy_share = ZONE_DEPLOY.get(zone_name, 0.0) if trusted else 0.0
+        zone_allocation = (round(max(0.0, max_amount) * deploy_share, 2) if max_amount is not None and not blocks else None)
         rows.append({"ticker": c["ticker"], "company": c.get("company"), "sector": sec,
+                     "zone_name": zone_name if trusted else None, "margin_of_safety": mos,
+                     "confidence": level, "expected_return": er["annual"] if er else None,
+                     "expected_return_basis": (f"converges to value over {er['years']} years, then earns the "
+                                               f"model's {er['discount']:.1%} cost of capital") if er else None,
+                     "meets_objective": (er["annual"] >= hurdle) if er else None, "return_objective": hurdle,
+                     "zone_deploy_share": round(deploy_share, 4), "zone_allocation": zone_allocation,
                      "price": c.get("price"), "status": ev.get("status"), "eligible": not blocks,
                      "score": score, "score_label": "Provisional research score" if available < 100 else "Research score", "coverage_pct": available, "components": components,
                      "max_allocation": round(max(0.0, max_amount), 2) if max_amount is not None else None, "sector_verified": bool(c.get("sector_verified")),
@@ -114,11 +156,15 @@ def balanced_rank(amount, candidates, state, *, position_limit=25, sector_limit=
                      "sector_after_pct": round(sector_after, 2) if sector_after is not None else None,
                      "zone": valuation.get("zone_text"), "intrinsic": c.get("intrinsic"), "blocks": blocks,
                      "reasons": ev.get("reasons") or []})
-    rows.sort(key=lambda r: (not r["eligible"], -(r["score"] if r["score"] is not None else -1), r["ticker"]))
+    rows.sort(key=lambda r: (not r["eligible"], -(r["score"] if r["score"] is not None else -1),
+                             -(r["expected_return"] if r["expected_return"] is not None else -9), r["ticker"]))
     return {"amount": amount, "mode": "balanced", "portfolio_value": total,
             "assumed_new_money": not cash_is_existing,
             "rows": rows, "verdict": (rows[0]["ticker"] + " leads eligible candidates"
                       if rows and rows[0]["eligible"] else "HOLD CASH — no candidate passes all controls"),
             "limits": {"position_pct": position_limit, "sector_pct": sector_limit},
+            "return_objective": number(return_objective) or DEFAULT_RETURN_OBJECTIVE,
+            "objective_note": "Your return objective is a hurdle each candidate is compared against. It is never "
+                              "used as a discount rate and never changes a valuation.",
             "warnings": (["Broker market values missing: allocation may be incomplete"]
                          if state.get("unknown_market_values") else [])}
