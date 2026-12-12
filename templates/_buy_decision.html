@@ -11,9 +11,14 @@
   </header>
 
   <div class="bdx-hero">
-    <div class="bdx-verdict">
+    <div class="bdx-verdict"{% if d.building %} data-bd-building{% endif %}>
+      {% if d.building %}
+      <h2>Building the valuation</h2>
+      <p>Loading this company's SEC filings and running the model. This card updates by itself in about a minute.</p>
+      {% else %}
       <h2>{{ d.verdict_label }}</h2>
       <p>{{ d.verdict_text }}</p>
+      {% endif %}
       {% set plain = (d.confidence or {}).plain or [] %}
       {% if lvl == 'low' and plain %}
       <ul class="bdx-why" aria-label="Why confidence is low">
@@ -35,7 +40,7 @@
   </div>
 
   {% if d.verdict == 'nodata' %}
-    <p class="bdx-note">Missing: {{ d.missing|join('; ') }}.</p>
+    {% if not d.building %}<p class="bdx-note">Missing: {{ d.missing|join('; ') }}.</p>{% endif %}
   {% else %}
   {% set L = d.ladder %}
   {% if L %}

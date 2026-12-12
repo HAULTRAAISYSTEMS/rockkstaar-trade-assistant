@@ -31,6 +31,7 @@ HIGH_SPREAD = 0.15         # independent methods within 15% of each other -> can
 MEDIUM_SPREAD = 0.35       # beyond 35% the methods disagree -> low
 TERMINAL_MAX_HIGH = 0.75
 SPREAD_REASON = "Scenario spread is wide"
+DIRECTION_MARGIN = 0.05    # price this far outside every method's value: direction is clear
 BUY_MARGIN = 0.03          # Buy zone needs the hurdle plus three points
 
 VERDICTS = {
@@ -174,7 +175,9 @@ def plain_reasons(reasons):
     for r in reasons or []:
         kind, text = ca.classify(r)
         if kind == ca.REVIEW:
-            kind = ca.BUSINESS if ("disagree" in r or "one valuation method" in r) else ca.DATA
+            low = r.lower()
+            business = ("disagree", "one valuation method", "must be positive", "negative", "loss")
+            kind = ca.BUSINESS if any(w in low for w in business) else ca.DATA
         out.append({"kind": kind, "text": text})
     return out
 
@@ -300,8 +303,20 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT):
     else:
         level = "low" if reasons or not saved.get("level") else "medium"
     if spread is not None and spread > MEDIUM_SPREAD:
-        level = "low"
-        reasons.append(f"Independent methods disagree by {spread:.0%}")
+        # The methods disagree on how much the business is worth. When the
+        # price sits clearly outside every method's value, they still agree on
+        # the direction, and that answer is worth giving.
+        if price >= optimistic * (1 + DIRECTION_MARGIN):
+            out["direction"] = "above"
+            out["notes"].append(f"The methods are {spread:.0%} apart on value, but the price is above every one of "
+                                f"them (highest ${optimistic:,.2f}), so they agree it is expensive.")
+        elif price <= conservative * (1 - DIRECTION_MARGIN):
+            out["direction"] = "below"
+            out["notes"].append(f"The methods are {spread:.0%} apart on value, but the price is below every one of "
+                                f"them (lowest ${conservative:,.2f}), so they agree it is cheap.")
+        else:
+            level = "low"
+            reasons.append(f"Independent methods disagree by {spread:.0%}")
     if spread is None and not (dcf and dcf > 0):
         level = "low"
         reasons.append("Only one valuation method fits this company right now")

@@ -19,12 +19,18 @@
       })
       .catch(function () { var b = slot.querySelector('[data-bd-peers]'); if (b) b.remove(); });
   }
+  var attempt = 0, buildTimer = null;
   function show(d) {
     slot.innerHTML = d && d.ok ? d.html : '<p class="vz-note">' + ((d && d.error) || 'The buy decision is unavailable right now.') + '</p>';
     loadPeers();
+    clearTimeout(buildTimer);
+    if (slot.querySelector('[data-bd-building]')) {
+      // First visit: the model is being built from SEC filings. Check again shortly.
+      buildTimer = setTimeout(function () { attempt += 1; load(); }, 10000);
+    }
   }
   function load(opts) {
-    return fetch(url, Object.assign({credentials: 'same-origin', headers: {Accept: 'application/json'}}, opts || {}))
+    return fetch(url + (opts ? '' : '?attempt=' + attempt), Object.assign({credentials: 'same-origin', headers: {Accept: 'application/json'}}, opts || {}))
       .then(function (r) { return r.json(); }).then(show)
       .catch(function () { show(null); });
   }

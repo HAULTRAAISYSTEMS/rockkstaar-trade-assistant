@@ -22,6 +22,7 @@ HORIZON_YEARS = 5
 TOLERANCE = 0.10        # "as cheap": a yield at least 90% of today's
 MIN_MONTHS = 6
 MIN_EPISODES = 2
+SINGLE_STRETCH_MONTHS = 24   # one long cheap stretch can still be shown, with a warning
 
 
 def _yield_at(close, fy, key):
@@ -84,10 +85,17 @@ def check(data: dict, bars: dict | None, price: float | None, hurdle: float, tod
            "months": len(matches), "episodes": episodes, "compared": len(baseline),
            "limits": "Split-adjusted closes, dividends excluded. Months overlap, so the real sample is smaller "
                      "than the count. Past returns are evidence, not a forecast."}
-    if len(matches) < MIN_MONTHS or episodes < MIN_EPISODES:
-        out["reason"] = (f"It has been this cheap on {label} in only {len(matches)} month(s) with five years of "
-                         f"history after them — too few to learn from.")
+    one_long_stretch = episodes == 1 and len(matches) >= SINGLE_STRETCH_MONTHS
+    if len(matches) < MIN_MONTHS or (episodes < MIN_EPISODES and not one_long_stretch):
+        if len(matches) >= MIN_MONTHS:
+            out["reason"] = (f"It was this cheap on {label} in {len(matches)} months, but all in one short stretch — "
+                             f"one period isn't enough to learn from.")
+        else:
+            out["reason"] = (f"It has been this cheap on {label} in only {len(matches)} month(s) with five years of "
+                             f"history after them — too few to learn from.")
         return out
+    if one_long_stretch:
+        out["limits"] = "All from one stretch of time, so treat it with extra care. " + out["limits"]
     rets = sorted(m["ret"] for m in matches)
     out.update(available=True, median=median(rets), worst=rets[0], best=rets[-1],
                hit_rate=sum(1 for r in rets if r >= hurdle) / len(rets),

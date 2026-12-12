@@ -12979,6 +12979,25 @@ def api_thesis_methods(ticker):
         return jsonify({"ok": False, "error": str(exc)[:200]}), 500
 
 
+def _ensure_thesis_model(ticker):
+    """Build or refresh the saved valuation when it is missing or out of date.
+    Fast: SEC quarters load in the background and refresh the model when they land."""
+    from flask import current_app
+    bp = current_app.blueprints.get("wealth")
+    fn = getattr(bp, "intrinsic_ensure_model", None) if bp else None
+    if not fn:
+        return
+    try:
+        from database import get_db as _get_db
+        conn = _get_db()
+        try:
+            fn(conn, ticker)
+        finally:
+            conn.close()
+    except Exception:
+        logger.debug("thesis model build %s", ticker, exc_info=True)
+
+
 def _buy_hurdle(user):
     import buy_decision
     try:
@@ -12995,6 +13014,7 @@ def api_thesis_decision(ticker):
     if not ticker:
         return jsonify({"ok": False, "error": "Invalid ticker"}), 400
     user = current_user_id()
+    _ensure_thesis_model(ticker)
     if request.method == "POST":
         try:
             h = buy_decision.hurdle((request.get_json(silent=True) or {}).get("hurdle"))
@@ -13011,6 +13031,15 @@ def api_thesis_decision(ticker):
             point["price"] = ctx["price"]
             point["price_as_of"] = (ctx.get("live") or {}).get("as_of") or point.get("price_as_of")
         d = buy_decision.decide(point=point, full=ctx["full"], methods=ctx["methods"], hurdle_rate=h)
+        try:
+            attempt = int(request.args.get("attempt", "0"))
+        except ValueError:
+            attempt = 0
+        missing = ((ctx["full"] or {}).get("inputs") or {}).get("missing") or []
+        if d["verdict"] == "nodata":
+            d["missing"] = list(d.get("missing") or []) + [m for m in missing if m not in (d.get("missing") or [])]
+            # A first visit builds the model while SEC filings load in the background.
+            d["building"] = attempt < 8 and (not ctx["full"] or bool(missing))
         alert_price = pae.hurdle_target(point, ctx["full"], h) if d.get("live") else None
         try:
             import verdict_watch

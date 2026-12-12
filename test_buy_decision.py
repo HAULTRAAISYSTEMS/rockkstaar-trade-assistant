@@ -60,9 +60,25 @@ def test_agreeing_methods_and_cheap_price_give_buy_zone_with_high_confidence():
 
 def test_disagreeing_methods_withhold_the_signal():
     oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
-    d = bd.decide(point=point(value=oe * 2.0, price=oe * .5), full=full_for(oe))
+    d = bd.decide(point=point(value=oe * 2.0, price=oe * 1.4), full=full_for(oe))
     assert d["confidence"]["level"] == "low" and d["verdict"] == "withheld" and not d["actionable"]
     assert any("disagree" in r for r in d["confidence"]["reasons"])
+
+
+def test_disagreeing_methods_still_agree_on_direction_when_price_is_outside_both():
+    oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
+    dear = bd.decide(point=point(value=oe * 1.6, price=oe * 2.2), full=full_for(oe))
+    assert dear["direction"] == "above" and dear["confidence"]["level"] == "medium"
+    assert dear["verdict"] == "avoid" and any("above every one" in n for n in dear["notes"])
+    cheap = bd.decide(point=point(value=oe * 1.6, price=oe * .6), full=full_for(oe))
+    assert cheap["direction"] == "below" and cheap["verdict"] in ("buy", "accumulate")
+    edge = bd.decide(point=point(value=oe * 1.6, price=oe * 1.62), full=full_for(oe))   # within 5% of the top
+    assert edge["verdict"] == "withheld"
+
+
+def test_failure_reasons_are_business_limits():
+    plain = bd.plain_reasons(["Terminal owner cash flow must be positive.", "Saved valuation uses an older model version"])
+    assert [p["kind"] for p in plain][0] == "business"
 
 
 def test_quality_and_price_drive_the_verdict():
@@ -328,3 +344,24 @@ def test_peers_route_renders():
             patch("intrinsic_research.latest", side_effect=lambda c, tk: full_for(oe) if tk in pts else None):
         r = client.get("/api/thesis/decision/ACME/peers").get_json()
     assert r["ok"] and "Vs. its peers" in r["html"] and "PEER" in r["html"] and "NEWCO" in r["html"]
+
+
+def test_first_visit_builds_the_model_and_says_so():
+    from unittest.mock import patch
+    import test_value_zones as tvz
+    legacy, client = tvz._client()
+    built = []
+    ctx = {"point": {}, "full": None, "methods": {"rows": []}, "price": 190.57, "live": {"as_of": "2026-12-12T19:59Z"}}
+    with patch.object(legacy, "_auth_required", return_value=False), \
+            patch.object(legacy, "_ensure_thesis_model", side_effect=lambda t: built.append(t)), \
+            patch.object(legacy, "_thesis_methods_context", return_value=ctx):
+        r = client.get("/api/thesis/decision/ANET").get_json()
+        assert built == ["ANET"] and r["decision"]["building"] and "Building the valuation" in r["html"]
+        late = client.get("/api/thesis/decision/ANET?attempt=8").get_json()
+        assert not late["decision"]["building"] and "Not enough data yet" in late["html"]
+    ctx["full"] = {"inputs": {"missing": ["Four consecutive comparable reported quarters"]}}
+    with patch.object(legacy, "_auth_required", return_value=False), \
+            patch.object(legacy, "_ensure_thesis_model", lambda t: None), \
+            patch.object(legacy, "_thesis_methods_context", return_value=ctx):
+        r = client.get("/api/thesis/decision/ANET?attempt=9").get_json()
+        assert "Four consecutive comparable reported quarters" in r["html"]
