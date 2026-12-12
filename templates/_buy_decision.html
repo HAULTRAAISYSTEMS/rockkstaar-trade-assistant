@@ -1,0 +1,49 @@
+{% macro usd(v) %}{% if v is none %}—{% else %}${{ '{:,.2f}'.format(v) }}{% endif %}{% endmacro %}
+{% macro pct(v) %}{% if v is none %}—{% else %}{{ '%.1f'|format(v * 100) }}%{% endif %}{% endmacro %}
+{% set lvl = (d.confidence or {}).level or 'low' %}
+{% set act = d.actionable and lvl in ('medium', 'high') %}
+<div class="bd bd--{{ d.verdict }}{% if not act %} bd--research{% endif %}">
+  <div class="th-section__head"><div><span>5+ year owner</span><h2>Is this a good price to buy?</h2></div>
+    <small>{% if d.price_as_of %}Price as of {{ d.price_as_of[:10] }}{% endif %}</small></div>
+
+  <div class="bd-verdict">
+    <div><b>{{ d.verdict_label }}</b><p>{{ d.verdict_text }}</p></div>
+    <span class="bd-conf bd-conf--{{ lvl }}">{{ 'Moderate' if lvl == 'medium' else lvl|capitalize }} confidence</span>
+  </div>
+
+  {% if d.verdict == 'nodata' %}
+    <p class="vz-note">Missing: {{ d.missing|join('; ') }}.</p>
+  {% else %}
+  <div class="bd-grid">
+    <article><span>1 · Worth owning?</span><b>{{ d.quality }}</b>
+      <small>{% if d.quality == 'Qualifies' %}Passed the M.C.F.F. check.{% elif d.quality == 'Does not qualify' %}Failed at least one M.C.F.F. gate.{% else %}<a href="/wealth/research/{{ ticker }}">Run the M.C.F.F. check</a> to unlock a Buy zone.{% endif %}</small></article>
+    <article><span>2 · Worth per share</span><b>{{ usd(d.conservative) }} – {{ usd(d.optimistic) }}</b>
+      <small>Central {{ usd(d.central) }} from {{ d.methods|length }} method{{ '' if d.methods|length == 1 else 's' }}{% if d.spread is not none %} · {{ '%.0f'|format(d.spread * 100) }}% apart{% endif %}</small></article>
+    <article><span>3 · Per $1 of value you pay</span><b>{{ '%.0f'|format(d.cents_central) }}¢</b>
+      <small>{{ '%.0f'|format(d.cents_conservative) }}¢ against the conservative value · price {{ usd(d.price) }}</small></article>
+    <article><span>4 · Expected 5-year return</span><b>{{ pct(d.expected) }} a year</b>
+      <small>Your hurdle {{ pct(d.hurdle) }}{% if d.buy_below %} · clears it below <b>{{ usd(d.buy_below) }}</b>{% endif %}</small></article>
+  </div>
+
+  <details class="bd-detail">
+    <summary>How this was worked out</summary>
+    <ul>
+      {% for m in d.methods %}<li><b>{{ m.label }}</b>: {{ usd(m.value) }} <small>({{ m.source }})</small></li>{% endfor %}
+      {% if d.owner and d.owner.value %}<li>Owner earnings: {{ usd(d.owner.owner_per_share) }} free cash flow after stock pay per share, growing {{ pct(d.owner.growth_1_5) }} for 5 years, fading to 3% by year 10, discounted at {{ pct(d.owner.discount) }}, plus {{ usd(d.owner.net_cash_per_share) }} net cash per share.</li>
+      {% elif d.owner and d.owner.missing %}<li>Owner earnings not used — missing {{ d.owner.missing|join(', ') }}.</li>{% endif %}
+      <li>Return if the value gap closes over 5 years: {{ pct(d.return_gap) }} a year (model discount rate {{ pct(d.discount) }}, adjusted for price vs central value).</li>
+      <li>Return from cash yield plus growth (multiple unchanged): {{ pct(d.return_yield_growth) }} a year.</li>
+      <li>The lower of the two is used. Buy zone needs the hurdle plus 3 points and a price at or below the conservative value.</li>
+      {% if d.bear and d.bull %}<li>DCF bear / bull cases: {{ usd(d.bear) }} / {{ usd(d.bull) }}.</li>{% endif %}
+    </ul>
+    {% if d.confidence and d.confidence.reasons %}<p class="vz-note">Holding confidence down: {{ d.confidence.reasons|join('; ') }}.</p>{% endif %}
+    {% for n in d.notes %}<p class="vz-note">{{ n }}</p>{% endfor %}
+  </details>
+  {% endif %}
+
+  <form class="bd-hurdle" data-bd-hurdle>
+    <label for="bd-h">Hurdle rate — the minimum yearly return worth buying for</label>
+    <div><input id="bd-h" name="hurdle" type="number" min="4" max="25" step="0.5" value="{{ '%.1f'|format(d.hurdle * 100) }}"><span>%</span><button type="submit">Update</button></div>
+  </form>
+  <p class="vz-note">Research tool, not financial advice. A low price alone is never a reason to buy more.</p>
+</div>

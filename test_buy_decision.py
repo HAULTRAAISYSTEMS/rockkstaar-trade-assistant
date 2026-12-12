@@ -1,0 +1,135 @@
+"""Long-term buy decision: value range, cents per $1, 5-year return vs hurdle."""
+import pytest
+
+import buy_decision as bd
+import intrinsic_research as research
+from test_valuation_filing_regression import filed_data
+
+BASE = {"discount": .09, "growth": .10, "terminal": .025}
+INPUTS = {"fcf": 1_200.0, "sbc": 200.0, "shares": 100.0, "cash": 300.0, "debt": 100.0, "short_term_investments": 0.0}
+
+
+def point(value=100.0, price=80.0, level="medium", quality="Qualifies", current=True, **kw):
+    return {"value": value, "price": price, "method": "fcff", "assumptions": {"base": BASE},
+            "confidence": {"level": level, "reasons": [] if level == "medium" else ["x"]},
+            "quality": quality, "decision_current": current, "bear": value * .6, "bull": value * 1.6,
+            "price_as_of": "2026-12-11", **kw}
+
+
+def test_hurdle_validation():
+    assert bd.hurdle(None) == .10 and bd.hurdle(12) == .12 and bd.hurdle(.08) == .08
+    for bad in (2, 30, .5):
+        with pytest.raises(ValueError):
+            bd.hurdle(bad)
+
+
+def test_owner_earnings_value_by_hand():
+    oe = bd.owner_earnings_value(INPUTS, .09, .10)
+    per, r, g1, f, pv = 10.0, .09, .10, 10.0, 0.0
+    for t in range(1, 11):
+        gt = g1 if t <= 5 else g1 + (.03 - g1) * (t - 5) / 5
+        f *= 1 + gt
+        pv += f / (1 + r) ** t
+    expected = pv + f * 1.03 / (r - .03) / (1 + r) ** 10 + 2.0
+    assert oe["owner_per_share"] == per and oe["value"] == pytest.approx(expected)
+    assert bd.owner_earnings_value({**INPUTS, "sbc": 1_300.0}, .09, .10)["value"] is None   # negative after stock pay
+    assert bd.owner_earnings_value({**INPUTS, "fcf": None}, .09, .10)["missing"] == ["free cash flow"]
+    assert bd.owner_earnings_value(INPUTS, .09, .60)["growth_1_5"] == bd.GROWTH_CAP
+
+
+def test_expected_return_lenses_and_hurdle_price():
+    gap, yg = bd.expected_returns(80, 100, .09, 4.0, .08)
+    assert gap == pytest.approx(1.09 * 1.25 ** .2 - 1) and yg == pytest.approx(.13)
+    # At the hurdle price both lenses return at least the hurdle.
+    p = bd.hurdle_price(100, 90, .09, .10, 4.0, .08)
+    gap, yg = bd.expected_returns(p, 90, .09, 4.0, .08)
+    assert min(gap, yg) == pytest.approx(.10, abs=1e-9)
+
+
+def full_for(value):
+    return {"inputs": INPUTS, "assumptions": {"base": BASE}, "terminal_share": .6}
+
+
+def test_agreeing_methods_and_cheap_price_give_buy_zone_with_high_confidence():
+    oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
+    d = bd.decide(point=point(value=oe * 1.05, price=oe * .6), full=full_for(oe), hurdle_rate=.10)
+    assert d["confidence"]["level"] == "high" and d["verdict"] == "buy"
+    assert d["cents_central"] == pytest.approx(d["price"] / d["central"] * 100)
+    assert d["conservative"] == pytest.approx(oe) and len(d["methods"]) == 2
+
+
+def test_disagreeing_methods_withhold_the_signal():
+    oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
+    d = bd.decide(point=point(value=oe * 2.0, price=oe * .5), full=full_for(oe))
+    assert d["confidence"]["level"] == "low" and d["verdict"] == "withheld" and not d["actionable"]
+    assert any("disagree" in r for r in d["confidence"]["reasons"])
+
+
+def test_quality_and_price_drive_the_verdict():
+    oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
+    full = full_for(oe)
+    assert bd.decide(point=point(value=oe, price=oe * .6, quality="Does not qualify"), full=full)["verdict"] == "quality"
+    unchecked = bd.decide(point=point(value=oe, price=oe * .6, quality="Insufficient evidence"), full=full)
+    assert unchecked["verdict"] == "accumulate" and any("M.C.F.F." in n for n in unchecked["notes"])
+    assert bd.decide(point=point(value=oe, price=oe * 1.6), full=full)["verdict"] == "avoid"
+    wait = bd.decide(point=point(value=oe, price=oe * 1.08), full=full)
+    assert wait["verdict"] in ("wait", "avoid") and wait["buy_below"] < wait["price"]
+
+
+def test_low_saved_confidence_or_stale_data_never_acts():
+    oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
+    assert bd.decide(point=point(value=oe, price=oe * .5, level="low"), full=full_for(oe))["verdict"] == "withheld"
+    assert bd.decide(point=point(value=oe, price=oe * .5, current=False), full=full_for(oe))["verdict"] == "withheld"
+    nodata = bd.decide(point={"price": None}, full=None)
+    assert nodata["verdict"] == "nodata" and "a current price" in nodata["missing"]
+
+
+def test_financials_use_method_table_values():
+    p = {**point(value=60.0, price=50.0), "method": "residual_income"}
+    methods = {"rows": [{"key": "ptbv", "label": "Price to tangible book", "role": "primary", "value": 62.0}]}
+    d = bd.decide(point=p, full={"inputs": {}, "assumptions": {"base": BASE}}, methods=methods)
+    assert [m["key"] for m in d["methods"]] == ["residual_income", "ptbv"]
+    assert d["spread"] == pytest.approx(62 / 60 - 1)
+
+
+@pytest.mark.parametrize("ticker", ["NVDA", "KLAC", "GOOG", "PLTR", "TSLA"])
+def test_filed_companies_produce_a_traceable_decision(ticker):
+    _, data = filed_data(ticker)
+    model = research.result(data, {"price": 100.0, "current": True})
+    full = {"inputs": data, "assumptions": model["defaults"], "terminal_share": model["scenarios"]["base"]["terminal_share"]}
+    p = {"value": model["scenarios"]["base"]["value"], "price": 100.0, "method": data["method"],
+         "assumptions": model["defaults"], "confidence": model["confidence"], "quality": "Qualifies",
+         "decision_current": True, "bear": model["scenarios"]["bear"]["value"], "bull": model["scenarios"]["bull"]["value"]}
+    d = bd.decide(point=p, full=full)
+    assert d["methods"] and d["methods"][0]["value"] == p["value"]
+    if data["fcf"] - (data["sbc"] or 0) <= 0:
+        assert all(m["key"] != "owner" for m in d["methods"])        # GOOG, TSLA: negative after stock pay
+    # These filings resolve to low saved confidence, so no buy signal is given.
+    assert d["verdict"] == "withheld"
+
+
+def test_decision_route_renders_and_saves_hurdle():
+    from unittest.mock import patch
+    import test_value_zones as tvz
+    legacy, client = tvz._client()
+    oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
+    ctx = {"point": point(value=oe, price=oe * .6), "full": full_for(oe), "methods": {"rows": []}}
+    saved = {}
+    legacy.app.config["WTF_CSRF_ENABLED"] = False
+    try:
+        _route_checks(legacy, client, ctx, saved, patch)
+    finally:
+        legacy.app.config["WTF_CSRF_ENABLED"] = True
+
+
+def _route_checks(legacy, client, ctx, saved, patch):
+    with patch.object(legacy, "_auth_required", return_value=False), \
+            patch.object(legacy, "_thesis_methods_context", return_value=ctx), \
+            patch.object(legacy, "set_user_setting", side_effect=lambda u, k, v: saved.__setitem__(k, v)), \
+            patch.object(legacy, "get_user_setting", side_effect=lambda u, k, d=None: saved.get(k, d)):
+        r = client.get("/api/thesis/decision/ACME").get_json()
+        assert r["ok"] and "Is this a good price to buy?" in r["html"] and r["decision"]["hurdle"] == .10
+        r = client.post("/api/thesis/decision/ACME", json={"hurdle": 14}).get_json()
+        assert r["decision"]["hurdle"] == .14 and saved[bd.HURDLE_SETTING] == "0.14"
+        bad = client.post("/api/thesis/decision/ACME", json={"hurdle": 40})
+        assert bad.status_code == 400

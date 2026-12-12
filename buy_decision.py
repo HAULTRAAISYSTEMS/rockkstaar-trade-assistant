@@ -1,0 +1,238 @@
+"""Long-term buy decision: is this a good price for a 5+ year owner?
+
+Answers four questions from data the app already holds:
+
+1. Is the business worth owning?  The saved M.C.F.F. quality verdict.
+2. What is it worth?  A value range from independent intrinsic methods that
+   fit the business: the saved multi-stage DCF, an owner-earnings value built
+   from today's free cash flow after stock pay, and for financial companies
+   residual income and justified price to tangible book.
+3. Am I getting a discount?  Cents paid per $1 of value, against the central
+   value and against the conservative (lowest) value.
+4. Is now a good time?  Expected 5-year annual return through two lenses —
+   the value gap closing over five years, and cash yield plus growth — and
+   the lower of the two compared with the hurdle rate the user sets.
+
+Nothing here is invented: every number traces to the saved model, the filed
+inputs or the method table, and missing inputs are named. Confidence is
+"high" only when the data is verified AND the independent methods agree.
+"""
+from __future__ import annotations
+
+from statistics import median
+
+HURDLE_DEFAULT = 0.10
+HURDLE_MIN, HURDLE_MAX = 0.04, 0.25
+HURDLE_SETTING = "buy_hurdle_rate"
+YEARS = 5
+GROWTH_CAP = 0.25          # owner-earnings: years 1-5 growth is capped here
+LONG_RUN = 0.03            # owner-earnings: growth after year 10
+HIGH_SPREAD = 0.15         # independent methods within 15% of each other -> can be high
+MEDIUM_SPREAD = 0.35       # beyond 35% the methods disagree -> low
+TERMINAL_MAX_HIGH = 0.75
+BUY_MARGIN = 0.03          # Buy zone needs the hurdle plus three points
+
+VERDICTS = {
+    "buy": ("Buy zone", "The expected 5-year return clears your hurdle with room to spare, and the price is at or "
+                        "below the conservative value."),
+    "accumulate": ("Accumulate slowly", "The expected return clears your hurdle, but without much margin. "
+                                        "Spreading purchases over time limits the cost of being early."),
+    "wait": ("Wait for a lower price", "The business may be worth owning, but at this price the expected return is "
+                                       "below your hurdle."),
+    "avoid": ("Overpriced at this price", "The price is well above what the cash flows support for a 5-year owner."),
+    "quality": ("Fails the quality check", "The M.C.F.F. check did not pass. A cheap price does not fix a weak business."),
+    "withheld": ("Not enough agreement to act", "The data or the methods do not agree well enough to give a buy signal. "
+                                                "The numbers below are research only."),
+    "nodata": ("Not enough data yet", "A verified model and a current price are needed first."),
+}
+
+
+def _n(x):
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if v == v and abs(v) != float("inf") else None
+
+
+def hurdle(raw=None):
+    """Validated hurdle rate as a fraction. Accepts 10 or 0.10."""
+    v = _n(raw)
+    if v is None:
+        return HURDLE_DEFAULT
+    if v > 1:
+        v /= 100
+    if not HURDLE_MIN <= v <= HURDLE_MAX:
+        raise ValueError(f"Set a hurdle between {HURDLE_MIN:.0%} and {HURDLE_MAX:.0%}.")
+    return round(v, 4)
+
+
+def owner_earnings_value(inputs, discount, growth):
+    """Per-share value of today's free cash flow after stock pay.
+
+    Years 1-5 grow at the model's base growth less share dilution, capped at
+    25%; years 6-10 fade in a straight line to 3%; 3% after that. Discounted
+    at the model's own rate. Net cash (cash + short-term investments - debt)
+    is added per share.
+    """
+    d = inputs or {}
+    fcf, sbc, shares = _n(d.get("fcf")), _n(d.get("sbc")) or 0.0, _n(d.get("shares"))
+    r, g = _n(discount), _n(growth)
+    missing = [name for name, v in (("free cash flow", fcf), ("share count", shares),
+                                    ("discount rate", r), ("growth assumption", g)) if v is None]
+    if missing:
+        return {"value": None, "missing": missing}
+    owner = fcf - sbc
+    if owner <= 0:
+        return {"value": None, "missing": ["positive free cash flow after stock pay"]}
+    if r <= LONG_RUN + 0.01:
+        return {"value": None, "missing": ["a discount rate above long-run growth"]}
+    dilution = max(_n(d.get("dilution")) or 0.0, 0.0)
+    g1 = max(min(g - dilution, GROWTH_CAP), 0.0)
+    per = owner / shares
+    pv, f = 0.0, per
+    path = []
+    for t in range(1, 11):
+        gt = g1 if t <= 5 else g1 + (LONG_RUN - g1) * (t - 5) / 5
+        f *= 1 + gt
+        pv += f / (1 + r) ** t
+        path.append(gt)
+    terminal = f * (1 + LONG_RUN) / (r - LONG_RUN) / (1 + r) ** 10
+    net_cash = ((_n(d.get("cash")) or 0) + (_n(d.get("short_term_investments")) or 0) - (_n(d.get("debt")) or 0)) / shares
+    value = pv + terminal + net_cash
+    if value <= 0:
+        return {"value": None, "missing": ["positive value after net debt"]}
+    return {"value": value, "owner_per_share": per, "growth_1_5": g1, "discount": r,
+            "terminal_share": terminal / (pv + terminal), "net_cash_per_share": net_cash,
+            "formula": "Free cash flow after stock pay per share, grown 5 years, faded to 3% by year 10, "
+                       "discounted at the model rate, plus net cash per share"}
+
+
+def expected_returns(price, central, discount, owner_per_share, growth_1_5, dividend_yield=0.0):
+    """Two 5-year annual return lenses. Returns (value_gap, yield_growth)."""
+    p, v, r = _n(price), _n(central), _n(discount)
+    gap = (1 + r) * (v / p) ** (1 / YEARS) - 1 if p and v and r is not None and p > 0 and v > 0 else None
+    yg = None
+    if p and owner_per_share is not None and growth_1_5 is not None:
+        yg = owner_per_share / p + growth_1_5
+    return gap, yg
+
+
+def hurdle_price(central, conservative, discount, h, owner_per_share, growth_1_5):
+    """Highest price at which both lenses still return the hurdle."""
+    prices = []
+    r = _n(discount)
+    v = _n(conservative) or _n(central)
+    if v and r is not None:
+        prices.append(v * ((1 + r) / (1 + h)) ** YEARS)
+    if owner_per_share and growth_1_5 is not None and h > growth_1_5:
+        prices.append(owner_per_share / (h - growth_1_5))
+    return min(prices) if prices else None
+
+
+def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT):
+    """point: portfolio_view row; full: saved model point; methods: valuation_router.build output."""
+    h = hurdle_rate
+    point = point or {}
+    full = full or {}
+    inputs = full.get("inputs") or {}
+    base = (point.get("assumptions") or full.get("assumptions") or {}).get("base") or {}
+    r, g = _n(base.get("discount")), _n(base.get("growth"))
+    price = _n(point.get("price"))
+    quality = point.get("quality") or "Insufficient evidence"
+    saved = point.get("confidence") or {}
+    reasons = list(saved.get("reasons") or [])
+    out = {"hurdle": h, "price": price, "price_as_of": point.get("price_as_of"), "quality": quality,
+           "methods": [], "notes": [], "discount": r}
+
+    estimates = []
+    dcf = _n(point.get("value"))
+    if dcf and dcf > 0 and point.get("method") in ("fcff", "ddm", "residual_income"):
+        label = {"fcff": "Multi-stage DCF", "ddm": "Dividend discount model",
+                 "residual_income": "Residual income"}[point["method"]]
+        estimates.append({"key": "dcf" if point["method"] != "residual_income" else "residual_income",
+                          "label": label, "value": dcf, "source": "Saved institutional model"})
+    oe = owner_earnings_value(inputs, r, g) if point.get("method") == "fcff" else {"value": None, "missing": []}
+    if oe.get("value"):
+        estimates.append({"key": "owner", "label": "Owner earnings", "value": oe["value"],
+                          "source": "Filed free cash flow after stock pay"})
+    for row in (methods or {}).get("rows") or []:
+        if row.get("role") in ("primary", "cross") and row.get("key") in ("ptbv", "residual_income") \
+                and _n(row.get("value")) and not any(e["key"] == row["key"] for e in estimates):
+            estimates.append({"key": row["key"], "label": row["label"], "value": _n(row["value"]),
+                              "source": "Method table"})
+    out["methods"] = estimates
+    out["owner"] = oe
+
+    if not estimates or not price:
+        missing = []
+        if not estimates:
+            missing.append("a verified intrinsic value")
+        if not price:
+            missing.append("a current price")
+        out.update(verdict="nodata", missing=missing + (oe.get("missing") or []))
+        return _finish(out)
+
+    vals = sorted(e["value"] for e in estimates)
+    central, conservative, optimistic = median(vals), vals[0], vals[-1]
+    spread = vals[-1] / vals[0] - 1 if len(vals) > 1 else None
+    out.update(central=central, conservative=conservative, optimistic=optimistic, spread=spread,
+               bear=_n(point.get("bear")), bull=_n(point.get("bull")),
+               cents_central=price / central * 100, cents_conservative=price / conservative * 100)
+
+    # Confidence: verified data AND agreement between independent methods.
+    level = saved.get("level") if saved.get("level") in ("medium", "high") else "low"
+    if spread is not None and spread > MEDIUM_SPREAD:
+        level = "low"
+        reasons.append(f"Independent methods disagree by {spread:.0%}")
+    if not point.get("decision_current"):
+        level = "low"
+        reasons.append("The model or the quote is not current enough to act on")
+    terminal = _n(full.get("terminal_share"))
+    can_high = (level == "medium" and spread is not None and spread <= HIGH_SPREAD
+                and oe.get("value") is not None and (terminal is None or terminal < TERMINAL_MAX_HIGH))
+    if can_high:
+        level = "high"
+    elif level == "medium":
+        why = []
+        if spread is None:
+            why.append("only one independent method has a value")
+        elif spread > HIGH_SPREAD:
+            why.append(f"methods are {spread:.0%} apart (high needs 15% or less)")
+        if oe.get("value") is None and point.get("method") == "fcff":
+            why.append("free cash flow after stock pay is not positive")
+        if terminal is not None and terminal >= TERMINAL_MAX_HIGH:
+            why.append(f"{terminal:.0%} of the DCF value sits beyond year 10")
+        out["notes"].append("Not high because " + "; ".join(why) + "." if why else "")
+    out["confidence"] = {"level": level, "reasons": reasons}
+
+    gap, yg = expected_returns(price, central, r, oe.get("owner_per_share"), oe.get("growth_1_5"))
+    lenses = [x for x in (gap, yg) if x is not None]
+    expected = min(lenses) if lenses else None
+    out.update(return_gap=gap, return_yield_growth=yg, expected=expected,
+               buy_below=hurdle_price(central, conservative, r, h, oe.get("owner_per_share"), oe.get("growth_1_5")))
+
+    if quality == "Does not qualify":
+        verdict = "quality"
+    elif level == "low" or expected is None:
+        verdict = "withheld"
+    elif expected >= h + BUY_MARGIN and price <= conservative and quality == "Qualifies":
+        verdict = "buy"
+    elif expected >= h:
+        verdict = "accumulate"
+        if quality != "Qualifies":
+            out["notes"].append("Run the M.C.F.F. quality check to unlock a Buy zone signal.")
+    elif expected >= h - 0.04:
+        verdict = "wait"
+    else:
+        verdict = "avoid"
+    out["verdict"] = verdict
+    return _finish(out)
+
+
+def _finish(out):
+    label, text = VERDICTS[out["verdict"]]
+    out["verdict_label"], out["verdict_text"] = label, text
+    out["actionable"] = out["verdict"] in ("buy", "accumulate", "wait", "avoid")
+    out["notes"] = [n for n in out.get("notes") or [] if n]
+    return out
