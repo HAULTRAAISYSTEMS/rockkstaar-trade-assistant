@@ -246,7 +246,11 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
         method = "ddm"
     elif business in ("bank", "insurer") or any(s in industry for s in ("capital markets", "brokerage", "asset management", "credit services")):
         method = "residual_income"
-    elif business == "captive" or "etf" in industry or "fund" in industry and "exchange" in industry:
+    elif business == "captive":
+        # The lending arm's debt funds customer loans, not the factory: an enterprise
+        # DCF would subtract it from the industrial's value. Value common equity instead.
+        method = "residual_income"
+    elif "etf" in industry or "fund" in industry and "exchange" in industry:
         method = "unsupported"
     else:
         method = "fcff"
@@ -369,7 +373,11 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
                              (abs(earnings - stage_ebit * (1 - tax)) > .10 * revenue or
                               (stage_ebit <= 0 < earnings)))
     roe = iv.ratio(earnings, equity)
-    if method == "residual_income" and (not iv.positive(roe) or roe > .50 or dividends is None or dividends < 0):
+    roe_ceiling = .60 if business == "captive" else .50
+    if business == "captive" and method == "residual_income":
+        notes.append("Industrial with a lending arm: most of its debt funds customer loans, so it is valued on "
+                     "common equity and the returns it earns, not as an enterprise DCF.")
+    if method == "residual_income" and (not iv.positive(roe) or roe > roe_ceiling or dividends is None or dividends < 0):
         missing.append("Positive common book equity, sustainable trailing ROE and common dividends")
     if method == "ddm" and not iv.positive(dividends):
         missing.append("Reported recurring common cash dividends")
