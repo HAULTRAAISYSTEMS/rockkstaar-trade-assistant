@@ -89,3 +89,30 @@ def test_unify_leaves_points_without_a_saved_model(monkeypatch):
     p = {"value": 100.0, "price": 90.0}
     ir.unify(None, 1, "ACME", p)
     assert "model_value" not in p and p["value"] == 100.0
+
+
+def test_buy_targets_keeps_the_models_own_base_case_in_scenarios():
+    import buy_targets
+    out = buy_targets.build(price=230.0, fair=199.03, bear=72.07, bull=189.79, scenario_base=124.75,
+                            fair_source="Combined estimate · Multi-stage DCF $124.75 · Owner earnings $273.32",
+                            confidence={"level": "low", "reasons": ["x"]}, intrinsic=True,
+                            settings={"pricey": 1.10, "fair_low": .90, "accumulate_low": .80, "strong_low": .70, "significant": 1.30,
+                                      "zones6": {"aggressive": .30, "strong": .20, "gradual": .10, "premium": .10,
+                                                 "significant": .30}})
+    base = next(s for s in out["scenarios"] if s["key"] == "base" or s.get("name") == "Base")
+    assert base["value"] == pytest.approx(124.75)
+    assert out["fair"] == pytest.approx(199.03) and out["fair_source"].startswith("Combined estimate")
+
+
+def test_thesis_decision_refreshes_mcff(monkeypatch):
+    from unittest.mock import patch
+    import test_value_zones as tvz
+    legacy, client = tvz._client()
+    seen = []
+    ctx = {"point": {}, "full": None, "methods": {"rows": []}, "price": 230.0, "live": {}}
+    with patch.object(legacy, "_auth_required", return_value=False), \
+            patch.object(legacy, "_ensure_thesis_model", lambda t: None), \
+            patch.object(legacy, "_refresh_thesis_mcff", side_effect=lambda u, t: seen.append(t)), \
+            patch.object(legacy, "_thesis_methods_context", return_value=ctx):
+        client.get("/api/thesis/decision/ADSK?attempt=9")
+    assert seen == ["ADSK"]

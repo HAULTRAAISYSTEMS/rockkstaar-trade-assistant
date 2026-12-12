@@ -1818,6 +1818,15 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         return jsonify({"ok": True, "accounts": choices, "account": acct.get("account_number"), **rec})
 
     # ── M.C.F.F. research ────────────────────────────────────────────────
+    def mcff_refresh(user_id, ticker):
+        """Re-evaluate and record M.C.F.F. so saved quality follows the current gate rules."""
+        try:
+            mcff_for(user_id, ticker, record="review")
+        except Exception as exc:
+            logger.debug("mcff refresh %s: %s", ticker, exc)
+
+    bp.mcff_refresh = mcff_refresh
+
     def mcff_for(user_id, ticker, research=None, fair=False, record=False, force=False):
         research = research if research is not None else (wealth_store.get_research(user_id, ticker) or {})
         try:
@@ -2204,9 +2213,14 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             issues.append("The model or timestamped quote requires a refresh")
         if evaluation.get("status") in ("DO NOT BUY", "INSUFFICIENT EVIDENCE"):
             issues.append("M.C.F.F. qualification evidence is incomplete")
+        decision = point.get("decision") or {}
+        combined = point.get("model_value") is not None and len(decision.get("methods") or []) > 1
+        fair_source = ("Combined estimate · " + " · ".join(f"{m['label']} ${m['value']:,.2f}" for m in decision["methods"])
+                       if combined else point.get("method_label") or "")
         out = buy_targets.build(
             price=point.get("price"), fair=point.get("value"), bear=point.get("bear"), bull=point.get("bull"),
-            fair_source=point.get("method_label") or "", confidence=conf, mcff=evaluation, data_issues=issues,
+            scenario_base=point.get("model_value") if combined else None,
+            fair_source=fair_source, confidence=conf, mcff=evaluation, data_issues=issues,
             thesis=thesis, position=_bt_position(user_id, ticker) if position is False and point.get("decision_current") else
             position if position is not False else None,
             settings=ladder, intrinsic=True,

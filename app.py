@@ -13015,6 +13015,15 @@ def _ensure_thesis_model(ticker):
         logger.debug("thesis model build %s", ticker, exc_info=True)
 
 
+def _refresh_thesis_mcff(user, ticker):
+    """Keep the saved M.C.F.F. verdict in step with the current gate rules and filings."""
+    from flask import current_app
+    bp = current_app.blueprints.get("wealth")
+    fn = getattr(bp, "mcff_refresh", None) if bp else None
+    if fn and user:
+        fn(user, ticker)
+
+
 def _buy_hurdle(user):
     import buy_decision
     try:
@@ -13032,6 +13041,7 @@ def api_thesis_decision(ticker):
         return jsonify({"ok": False, "error": "Invalid ticker"}), 400
     user = current_user_id()
     _ensure_thesis_model(ticker)
+    _refresh_thesis_mcff(user, ticker)
     if request.method == "POST":
         try:
             h = buy_decision.hurdle((request.get_json(silent=True) or {}).get("hurdle"))
