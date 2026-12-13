@@ -242,3 +242,14 @@
 .rd-story-why{flex-basis:100%;font-size:.78rem;color:#a9b6c8}
 .rd-story-why ul{margin:.3rem 0;padding-left:1.1rem}
 .rd-story-sum,.rd-story-ai{margin:.3rem 0;color:#c7d3e3}
+/* Scanner tabs, alert performance (Dec 2026) */
+.rd-tabs{display:flex;flex-wrap:wrap;gap:.4rem;margin:.8rem 0}
+.rd-tab{background:rgba(255,255,255,.04);border:1px solid rgba(53,224,255,.18);color:#c7d3e3;border-radius:999px;padding:.35rem .85rem;cursor:pointer;font:inherit}
+.rd-tab b{margin-left:.35rem;color:#46e39a;font-variant-numeric:tabular-nums}
+.rd-tab.is-on{background:rgba(53,224,255,.14);border-color:#35e0ff;color:#e8f4ff}
+.rd-perf-sum{display:flex;flex-wrap:wrap;gap:.5rem 1.4rem;margin-bottom:.8rem}
+.rd-perf-stat small{display:block;color:#8d9bb0;font-size:.72rem}
+.rd-perf-stat b{font-variant-numeric:tabular-nums}
+.rd-perf-groups{flex-basis:100%;display:flex;flex-wrap:wrap;gap:1.4rem;font-size:.78rem;color:#a9b6c8}
+.rd-perf-group h3{margin:.2rem 0;font-size:.8rem;color:#e8f4ff}
+.rd-perf-group ul{margin:0;padding-left:1rem}

@@ -10,7 +10,32 @@
   var WORD = {pass: 'PASS', fail: 'FAIL', nodata: 'UNKNOWN'};
   var SPREADWORD = {ok: '', wide: 'wide', unreliable: 'unreliable quote', extended: 'extended hours',
                     closed: 'market closed', stale: 'stale quote', none: ''};
-  var RUNWORD = {spike: 'RUNNING', hod: 'NEW HIGH', halt_up: 'HALT UP'};
+  var RUNWORD = {spike: 'RUNNING', hod: 'NEW HIGH', halt_up: 'HALT UP', fast_60: 'FAST MOVE', fast_120: 'FAST MOVE',
+                 pm_high: 'PM HIGH BREAK', volume_surge: 'VOLUME SURGE', resumed: 'RESUMED'};
+  var LABELS = {early: 'Early Detection', developing: 'Developing Momentum', five: 'Five-Pillar'};
+  var crit = {};
+  try { crit = JSON.parse(root.getAttribute('data-criteria') || '{}'); } catch (e) { crit = {}; }
+  var mode = 'five';
+  try { mode = localStorage.getItem('rdMode') || 'five'; } catch (e) {}
+  if (!LABELS[mode]) mode = 'five';
+  var known = {}, firstRender = true;
+  function modeCrit(m) { return m === 'five' ? crit : ((crit.modes || {})[m] || {}); }
+  function soundOn(m) { try { return localStorage.getItem('rdSound_' + m) === '1'; } catch (e) { return false; } }
+  function beep(freq) {
+    try {
+      var C = window.AudioContext || window.webkitAudioContext, ctx = new C(), o = ctx.createOscillator(), g = ctx.createGain();
+      o.frequency.value = freq || 660; g.gain.value = 0.05; o.connect(g); g.connect(ctx.destination); o.start(); o.stop(ctx.currentTime + 0.2);
+    } catch (e) {}
+  }
+  function notify(title, body, sym) {
+    if (!('Notification' in window) || Notification.permission !== 'granted') return;
+    try {
+      var n = new Notification(title, {body: body, tag: 'radar-' + sym});
+      n.onclick = function () { window.focus(); if (window.RadarPanel) window.RadarPanel.open(sym); };
+    } catch (e) {}
+  }
+  window.RadarNotify = notify;
+  window.RadarBeep = beep;
 
   function el(tag, cls, text) {
     var n = document.createElement(tag);
@@ -159,6 +184,25 @@
 
   function render(d) {
     var now = Date.now();
+    var sc = d.scanners || {};
+    Object.keys(LABELS).forEach(function (m) {
+      var b = root.querySelector('[data-count="' + m + '"]');
+      if (b && sc[m]) { b.textContent = sc[m].full + (sc[m].partial ? ' · ' + sc[m].partial + ' partial' : ''); }
+    });
+    if (d.criteria) crit = d.criteria;
+    // Desktop notification + sound for new full matches and new moves (while the page is open).
+    var fresh = [];
+    (d.rows || []).forEach(function (r) {
+      var k = (d.scanner || mode) + '|' + r.symbol;
+      if (r.full_match && !known[k]) { known[k] = 1; if (!firstRender) fresh.push(r); }
+    });
+    (d.running || []).forEach(function (x) {
+      var k = 'run|' + x.symbol + '|' + x.kind + '|' + Math.floor(x.since);
+      if (!known[k]) { known[k] = 1; if (!firstRender) notify('⚡ ' + x.symbol + ' ' + (RUNWORD[x.kind] || 'moving'), money(x.price) + ' · ' + pct(x.pct), x.symbol); }
+    });
+    fresh.forEach(function (r) { notify('📡 ' + LABELS[d.scanner || mode] + ' · ' + r.symbol, money(r.price) + ' · ' + pct(r.gain_pct) + ' · ' + r.score + '/5', r.symbol); });
+    if (fresh.length && soundOn(d.scanner || mode)) beep();
+    firstRender = false;
     var s = d.session || {};
     $('rd-session').textContent = s.label || 'Session';
     var f = d.freshness || {level: 'red'};
@@ -204,8 +248,8 @@
   }
 
   function poll() {
-    var only = $('rd-only').checked ? '?only=1' : '';
-    fetch('/api/radar/scan' + only, {credentials: 'same-origin', headers: {Accept: 'application/json'}})
+    var q = '?mode=' + encodeURIComponent(mode) + ($('rd-only').checked ? '&only=1' : '');
+    fetch('/api/radar/scan' + q, {credentials: 'same-origin', headers: {Accept: 'application/json'}})
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) { if (d) render(d); })
       .catch(function () { /* keep the last view; the age column shows it growing */ });
@@ -216,13 +260,20 @@
       headers: {'Content-Type': 'application/json', Accept: 'application/json'}, body: JSON.stringify(body)})
       .then(function (r) { return r.ok ? r.json() : null; });
   }
-  function showCrit(c) {
+  function showCrit(all) {
+    if (all) crit = all;
+    var c = modeCrit(mode);
     var f = $('rd-crit-form');
-    Object.keys(c).forEach(function (k) {
+    f.elements.mode.value = mode;
+    ['price_min', 'price_max', 'gain_min', 'rvol_min', 'float_max_m', 'news_hours', 'alerts'].forEach(function (k) {
       var i = f.elements[k];
-      if (!i) return;
+      if (!i || c[k] === undefined) return;
       if (i.type === 'checkbox') i.checked = !!c[k]; else i.value = c[k];
     });
+    $('rd-sound-mode').checked = soundOn(mode);
+    $('rd-crit-label').textContent = LABELS[mode];
+    $('rd-grid-label').textContent = LABELS[mode];
+    root.dataset.priceMin = c.price_min; root.dataset.priceMax = c.price_max;
     $('rd-crit-sum').textContent = '$' + c.price_min + '–$' + c.price_max + ' · +' + c.gain_min + '% · ' + c.rvol_min +
       'x vol · float < ' + c.float_max_m + 'M · news ' + c.news_hours + 'h';
   }
@@ -231,18 +282,59 @@
     var f = e.target, body = {};
     ['price_min', 'price_max', 'gain_min', 'rvol_min', 'float_max_m', 'news_hours'].forEach(function (k) { body[k] = f.elements[k].value; });
     body.alerts = f.elements.alerts.checked;
+    body.mode = mode;
     save(body).then(function (d) {
       $('rd-saved').textContent = d ? 'Saved' : 'Could not save';
       if (d) { showCrit(d.criteria); poll(); }
     });
   });
   $('rd-reset').addEventListener('click', function () {
-    save({reset: true}).then(function (d) {
+    save({reset: true, mode: mode}).then(function (d) {
       $('rd-saved').textContent = d ? 'Defaults restored' : 'Could not save';
       if (d) { showCrit(d.criteria); poll(); }
     });
   });
   $('rd-only').addEventListener('change', poll);
+  function setMode(m) {
+    mode = m;
+    try { localStorage.setItem('rdMode', m); } catch (e) {}
+    Array.prototype.forEach.call(root.querySelectorAll('.rd-tab'), function (t) {
+      var on = t.getAttribute('data-mode') === m;
+      t.classList.toggle('is-on', on);
+      t.setAttribute('aria-selected', on ? 'true' : 'false');
+    });
+    showCrit();
+    poll();
+  }
+  Array.prototype.forEach.call(root.querySelectorAll('.rd-tab'), function (t) {
+    t.addEventListener('click', function () { setMode(t.getAttribute('data-mode')); });
+  });
+  $('rd-sound-mode').addEventListener('change', function () {
+    try { localStorage.setItem('rdSound_' + mode, this.checked ? '1' : '0'); } catch (e) {}
+    if (this.checked) beep();
+  });
+  var af = $('rd-alert-form');
+  if (af) af.addEventListener('submit', function (e) {
+    e.preventDefault();
+    var body = {};
+    ['cooldown_min', 'fast60_pct', 'fast120_pct', 'fast_vol_x', 'news_min_score'].forEach(function (k) { body[k] = af.elements[k].value; });
+    body.news_alerts = af.elements.news_alerts.checked;
+    body.momentum_alerts = af.elements.momentum_alerts.checked;
+    save(body).then(function (d) {
+      $('rd-alert-saved').textContent = d ? 'Saved' : 'Could not save';
+      if (d) { crit = d.criteria; poll(); }
+    });
+  });
+  var nb = $('rd-notify-btn');
+  function nbState() {
+    if (!nb) return;
+    if (!('Notification' in window)) { nb.textContent = 'Desktop notifications not supported here'; nb.disabled = true; }
+    else if (Notification.permission === 'granted') { nb.textContent = 'Desktop notifications on'; nb.disabled = true; }
+    else if (Notification.permission === 'denied') { nb.textContent = 'Notifications blocked in browser settings'; nb.disabled = true; }
+  }
+  if (nb) nb.addEventListener('click', function () { Notification.requestPermission().then(nbState); });
+  nbState();
+  setMode(mode);
 
   // Pop out: a mini Radar that floats over other apps. Chrome and Edge on a
   // computer support an always-on-top window (Document Picture-in-Picture);
@@ -267,7 +359,6 @@
     }
   });
 
-  poll();
   setInterval(function () { if (!document.hidden) poll(); }, 3000);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) poll(); });
 })();

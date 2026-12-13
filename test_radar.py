@@ -18,6 +18,9 @@ NOW = datetime(2026, 12, 8, 15, 0, tzinfo=timezone.utc)      # 10:00 ET, 30 min 
 def _tmp(tmp_path, monkeypatch):
     import radar_data
     monkeypatch.setattr(radar, "DIR", tmp_path / "radar")
+    # Each test gets its own database (alert logs must not leak between tests).
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "radar-test.db"))
+    database.init_db()
     radar._news_cache.clear()
     radar_data._float_cache.clear()
     radar_data._profile_cache.clear()
@@ -495,8 +498,11 @@ def test_detect_running_spike_hod_and_quiet():
     trail = [(now - 120, 3.00, 1_000_000), (now - 60, 3.03, 1_004_000), (now, 3.06, 1_008_000)]
     hit = radar.detect_running(trail, _rrow(price=3.06, volume=1_008_000, high=3.06), now)
     assert hit["kind"] == "hod" and hit["vol_x"] == 4.0
-    # Same move below the day's high: not a breakout, not big enough for a spike.
-    assert radar.detect_running(trail, _rrow(price=3.06, volume=1_008_000, high=3.50), now) is None
+    # Same move below the day's high: not a breakout or a spike. It is a +2% two-minute
+    # move, detected at the floor but under the default 3% setting, so not shown.
+    hit = radar.detect_running(trail, _rrow(price=3.06, volume=1_008_000, high=3.50), now)
+    assert hit["kind"] == "fast_120" and not radar.running_for(hit, radar.clean_criteria({}))
+    assert radar.running_for(hit, radar.clean_criteria({"fast120_pct": 2.0}))
     # Big move on thin volume, too little history, or a wide spread: nothing.
     thin = [(now - 120, 3.00, 1_000_000), (now, 3.20, 1_000_500)]
     assert radar.detect_running(thin, _rrow(price=3.20, volume=1_000_500), now) is None
@@ -529,7 +535,9 @@ def test_scanner_flags_and_alerts_a_runner_once(monkeypatch):
     v = radar.view(users[1], snap)
     assert v["running"][0]["symbol"] == "ABCD" and v["rows"][0]["symbol"] == "ABCD"
     runs = [a for a in added if a[0].startswith("⚡ ABCD")]
-    assert len(runs) == 1 and "+4.0% in 2 min on 12x normal volume" in runs[0][1]
+    # Caught at the first minute (+2% in 60 s), before it became a spike; the spike
+    # a minute later is the same move, so it doesn't alert again within the cooldown.
+    assert len(runs) == 1 and "+2.0% in 60 s on 12x normal volume" in runs[0][1] and "fast move" in runs[0][0]
     t[0] += 5
     sc.full_at = 0
     sc.tick()

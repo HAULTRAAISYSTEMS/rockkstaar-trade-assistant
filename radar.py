@@ -65,7 +65,20 @@ RUN = {
     "keep": 180,            # a running flag stays this long after the last hit
     "alert_every": 900,     # one alert per stock per kind per 15 minutes
     "max_spread": 3.0,      # wider spreads aren't tradable moves
+    # Early momentum (detected at these floors; each user's settings narrow them).
+    "fast60_pct": 1.0,      # up this much within ~60 seconds …
+    "fast120_pct": 1.5,     # … or within ~2 minutes
+    "fast_vol_x": 1.0,      # on at least normal volume for the window
+    "surge_x": 4.0,         # last minute's volume rate vs. the minutes before …
+    "surge_min_x": 3.0,     # … and vs. a normal minute
 }
+# One alert per stock per family per cooldown: a fast move that becomes a spike
+# is one story, not two alerts.
+RUN_FAMILY = {"fast_60": "move", "fast_120": "move", "spike": "move", "hod": "breakout", "pm_high": "breakout",
+              "volume_surge": "volume", "halt_up": "halt", "resumed": "halt"}
+RUN_KINDS = {"spike": "RUNNING", "fast_120": "FAST MOVE", "fast_60": "FAST MOVE", "hod": "NEW HIGH",
+             "pm_high": "PREMARKET HIGH BREAK", "volume_surge": "VOLUME SURGE", "halt_up": "HALT UP",
+             "resumed": "RESUMED"}
 TRAIL_KEEP = 300            # seconds of price/volume history kept per symbol
 
 FULL_EVERY = 90                     # seconds between whole-market passes
@@ -87,8 +100,24 @@ SNAPSHOT_KEEP = 400                 # rows written for the API (loosest filter)
 # and the whole market within 3 minutes. Red stops alerts.
 FRESH = {"hot_green": 20, "hot_amber": 60, "full_green": 180, "full_amber": 420}
 
+# The three scanners. The top-level criteria are the Five-Pillar scanner (the
+# original Radar); Early Detection and Developing Momentum sit under "modes".
+MODE_KEYS = ("early", "developing", "five")
+MODE_LABELS = {"early": "Early Detection", "developing": "Developing Momentum", "five": "Five-Pillar Momentum"}
+MODE_DEFAULTS = {
+    "early": {"price_min": 2.0, "price_max": 20.0, "gain_min": 2.0, "rvol_min": 2.0,
+              "float_max_m": 20.0, "news_hours": 24, "alerts": False},
+    "developing": {"price_min": 2.0, "price_max": 20.0, "gain_min": 5.0, "rvol_min": 3.0,
+                   "float_max_m": 20.0, "news_hours": 24, "alerts": False},
+}
+# Alert and early-momentum settings (per user).
+ALERT_DEFAULTS = {"cooldown_min": 15, "news_alerts": True, "news_min_score": 60, "momentum_alerts": True,
+                  "fast60_pct": 2.0, "fast120_pct": 3.0, "fast_vol_x": 1.5}
+ALERT_LIMITS = {"cooldown_min": (1, 240), "news_min_score": (0, 100), "fast60_pct": (1.0, 50),
+                "fast120_pct": (1.5, 50), "fast_vol_x": (1.0, 100)}
 DEFAULTS = {"price_min": 2.0, "price_max": 20.0, "gain_min": 10.0, "rvol_min": 5.0,
-            "float_max_m": 20.0, "news_hours": 24, "alerts": True}
+            "float_max_m": 20.0, "news_hours": 24, "alerts": True,
+            "modes": {k: dict(v) for k, v in MODE_DEFAULTS.items()}, **ALERT_DEFAULTS}
 # Price tops out at $100: the snapshot keeps $0.50–$100 movers (Radar is a
 # small-cap tool), so a wider setting would promise rows that never arrive.
 LIMITS = {"price_min": (0.1, 100), "price_max": (0.1, 100), "gain_min": (0, 500),
@@ -113,9 +142,12 @@ _news_cache: dict[str, tuple[float, dict | None]] = {}
 
 # ── settings ────────────────────────────────────────────────────────────────
 
-def clean_criteria(raw: dict | None) -> dict:
-    """Defaults overlaid with whatever valid numbers `raw` carries."""
-    out = dict(DEFAULTS)
+def _flag(v) -> bool:
+    return bool(v) and str(v).lower() not in ("0", "false", "off", "no")
+
+
+def _clean_scanner(raw: dict | None, base: dict) -> dict:
+    out = {k: base[k] for k in ("price_min", "price_max", "gain_min", "rvol_min", "float_max_m", "news_hours", "alerts")}
     for k, (lo, hi) in LIMITS.items():
         try:
             v = float((raw or {}).get(k))
@@ -126,8 +158,53 @@ def clean_criteria(raw: dict | None) -> dict:
     if out["price_max"] < out["price_min"]:
         out["price_min"], out["price_max"] = out["price_max"], out["price_min"]
     if raw and "alerts" in raw:
-        out["alerts"] = bool(raw.get("alerts")) and str(raw.get("alerts")).lower() not in ("0", "false", "off")
+        out["alerts"] = _flag(raw.get("alerts"))
     return out
+
+
+def clean_criteria(raw: dict | None) -> dict:
+    """Defaults overlaid with whatever valid numbers `raw` carries."""
+    raw = raw or {}
+    out = _clean_scanner(raw, DEFAULTS)
+    modes = raw.get("modes") if isinstance(raw.get("modes"), dict) else {}
+    out["modes"] = {k: _clean_scanner(modes.get(k), MODE_DEFAULTS[k]) for k in MODE_DEFAULTS}
+    for k, default in ALERT_DEFAULTS.items():
+        if isinstance(default, bool):
+            out[k] = _flag(raw[k]) if k in raw else default
+            continue
+        lo, hi = ALERT_LIMITS[k]
+        try:
+            v = float(raw.get(k))
+            out[k] = (int(v) if isinstance(default, int) else round(v, 2)) if lo <= v <= hi else default
+        except (TypeError, ValueError):
+            out[k] = default
+    return out
+
+
+def mode_criteria(crit: dict, mode: str) -> dict:
+    """The flat criteria one scanner scores with."""
+    if mode in MODE_DEFAULTS:
+        return dict((crit.get("modes") or {}).get(mode) or MODE_DEFAULTS[mode])
+    return {k: crit[k] for k in ("price_min", "price_max", "gain_min", "rvol_min", "float_max_m", "news_hours", "alerts")}
+
+
+def update_criteria(current: dict, raw: dict) -> dict:
+    """Merge a settings form into the stored criteria. `raw["mode"]` picks the scanner."""
+    cur = clean_criteria(current)
+    mode = raw.get("mode")
+    if mode in MODE_DEFAULTS:
+        merged = dict(cur["modes"][mode])
+        if raw.get("reset"):
+            merged = dict(MODE_DEFAULTS[mode])
+        else:
+            merged.update({k: v for k, v in raw.items() if k != "mode"})
+        cur["modes"][mode] = merged
+        return clean_criteria(cur)
+    if raw.get("reset"):
+        keep = {"modes": cur["modes"]}
+        return clean_criteria(keep)
+    cur.update({k: v for k, v in raw.items() if k != "mode"})
+    return clean_criteria(cur)
 
 
 def _create_tables(conn) -> None:
@@ -156,7 +233,7 @@ def get_criteria(user_id: int, conn=None) -> dict:
         try:
             return clean_criteria(json.loads(r[0]) if r else None)
         except (TypeError, ValueError):
-            return dict(DEFAULTS)
+            return clean_criteria(None)
     finally:
         if owns:
             conn.close()
@@ -195,7 +272,9 @@ def alert_users(conn=None) -> dict[int, dict]:
                 c = clean_criteria(json.loads(raw))
             except (TypeError, ValueError):
                 continue
-            if c["alerts"]:
+            # Radar alerts reach users with at least one scanner's alerts on; news and
+            # momentum alerts then follow their own switches.
+            if c["alerts"] or any(m["alerts"] for m in c["modes"].values()):
                 out[int(uid)] = c
         return out
     finally:
@@ -379,12 +458,53 @@ def detect_running(trail: list[tuple[float, float, int]], row: dict, now: float)
     out = {"pct": round(pct, 2), "minutes": round(span_min, 1), "vol_x": round(vol_x, 1), "price": price}
     if pct >= RUN["spike_pct"] and vol_x >= RUN["spike_vol_x"]:
         return dict(out, kind="spike")
+    normal = avg10 / 390
+    # Fast moves: +x% inside ~60 s and ~2 min (the 2-minute look uses the base above).
+    b60 = next((pt for pt in trail if now - pt[0] <= 70), None)
+    if b60 and now - b60[0] >= 40 and b60[1] > 0:
+        m60 = (now - b60[0]) / 60
+        p60 = (price / b60[1] - 1) * 100
+        v60 = (max(vol - b60[2], 0) / m60) / normal
+        if p60 >= RUN["fast60_pct"] and v60 >= RUN["fast_vol_x"]:
+            fast60 = {"pct": round(p60, 2), "minutes": round(m60, 1), "vol_x": round(v60, 1), "price": price}
+        else:
+            fast60 = None
+    else:
+        fast60 = None
+    # Breakouts first: a fast move that makes a new high is reported as the breakout.
     older = [pt[1] for pt in trail if now - pt[0] >= 30]
     high = row.get("high") or 0
     if (pct >= RUN["hod_pct"] and vol_x >= RUN["hod_vol_x"] and high and price >= high * 0.999
             and older and price > max(older)):
         return dict(out, kind="hod")
+    pm = row.get("pm_high")
+    if pm and row.get("session") == "regular" and price > pm and older and max(older) <= pm and vol_x >= RUN["hod_vol_x"]:
+        return dict(out, kind="pm_high", level=pm)
+    fast120 = span_min <= 2.5 and pct >= RUN["fast120_pct"] and vol_x >= RUN["fast_vol_x"]
+    if fast120 or fast60:
+        # Both windows are kept: each user's settings decide which one counts.
+        hit = dict(fast60 or out, kind="fast_60" if fast60 else "fast_120",
+                   pct60=(fast60 or {}).get("pct"), vol60=(fast60 or {}).get("vol_x"),
+                   pct120=out["pct"] if span_min <= 2.5 else None, vol120=out["vol_x"] if span_min <= 2.5 else None)
+        return hit
+    # Volume surge: the last minute traded far faster than the minutes before it.
+    last = next((pt for pt in trail if now - pt[0] <= 65), None)
+    if last and base and last is not base and now - last[0] >= 40 and last[0] - base[0] >= 40:
+        rate_now = max(vol - last[2], 0) / ((now - last[0]) / 60)
+        rate_before = max(last[2] - base[2], 0) / ((last[0] - base[0]) / 60)
+        if rate_now >= RUN["surge_min_x"] * normal and rate_now >= RUN["surge_x"] * max(rate_before, normal * 0.25):
+            return dict(out, kind="volume_surge", vol_x=round(rate_now / normal, 1))
     return None
+
+
+def running_for(x: dict, crit: dict) -> bool:
+    """Does a detected move clear this user's early-momentum settings?"""
+    if x.get("kind") not in ("fast_60", "fast_120"):
+        return True
+    vx = crit.get("fast_vol_x", 1.5)
+    ok60 = (x.get("pct60") or 0) >= crit.get("fast60_pct", 2.0) and (x.get("vol60") or 0) >= vx
+    ok120 = (x.get("pct120") or 0) >= crit.get("fast120_pct", 3.0) and (x.get("vol120") or 0) >= vx
+    return ok60 or ok120
 
 
 def _loose_price(row: dict) -> bool:
@@ -601,12 +721,25 @@ def freshness(snap: dict, now: float | None = None) -> dict:
             "full_age": round(full_age, 1) if full_age is not None else None}
 
 
-def view(crit: dict, snap: dict | None = None, *, only_matches: bool = False, limit: int = 80) -> dict:
-    """What /api/radar/scan returns: the snapshot scored against `crit`."""
+def view(crit: dict, snap: dict | None = None, *, only_matches: bool = False, limit: int = 80,
+         mode: str = "five") -> dict:
+    """What /api/radar/scan returns: the snapshot scored against one scanner's criteria."""
     snap = snapshot() if snap is None else snap
+    crit = crit if "modes" in crit else clean_criteria(crit)
+    mode = mode if mode in MODE_KEYS else "five"
+    mc = mode_criteria(crit, mode)
     halts = snap.get("halts") or []
     active = {h["symbol"] for h in halts if h.get("active")}
-    rows = [score(r, crit, active) for r in snap.get("rows") or []]
+    every = snap.get("rows") or []
+    counts = {}
+    for m in MODE_KEYS:
+        scored_m = [score(r, mode_criteria(crit, m), active) for r in every] if m != mode else None
+        if scored_m is not None:
+            counts[m] = {"label": MODE_LABELS[m], "full": sum(1 for r in scored_m if r["full_match"]),
+                         "partial": sum(1 for r in scored_m if r["partial_match"])}
+    rows = [score(r, mc, active) for r in every]
+    counts[mode] = {"label": MODE_LABELS[mode], "full": sum(1 for r in rows if r["full_match"]),
+                    "partial": sum(1 for r in rows if r["partial_match"])}
     rows = [r for r in rows if r["score"] >= 2 or r["halted"] or r.get("running")]
     if only_matches:
         rows = [r for r in rows if r["full_match"]]
@@ -634,11 +767,13 @@ def view(crit: dict, snap: dict | None = None, *, only_matches: bool = False, li
         "full_at": snap.get("full_at"), "hot_at": snap.get("hot_at"),
         "universe": snap.get("universe_count") or 0, "quoted": snap.get("quoted_count") or 0,
         "status": snap.get("status") or ("waiting for the first scan" if not snap else "ok"),
-        "criteria": crit, "rows": rows[:limit], "matches": sum(1 for r in rows if r["full_match"]),
+        "criteria": crit, "scanner": mode, "scanner_criteria": mc, "scanners": {m: counts[m] for m in MODE_KEYS},
+        "rows": rows[:limit], "matches": sum(1 for r in rows if r["full_match"]),
         "halts": sorted(halts, key=lambda h: h.get("halted_at") or "", reverse=True)[:30],
         "float_source": snap.get("float_source"),
         "running": [x for x in snap.get("running") or []
-                    if x.get("price") is not None and crit["price_min"] <= x["price"] <= crit["price_max"]][:12],
+                    if x.get("price") is not None and mc["price_min"] <= x["price"] <= mc["price_max"]
+                    and running_for(x, crit)][:12],
     }
 
 
@@ -681,6 +816,10 @@ class Scanner:
         self.health = radar_data.Health(clock)
         self.enrich_fns = {}                 # tests inject float / profile fetchers
         self.news_index = None               # live loop: radar_news.index (stream stories)
+        self.pm_high: dict[str, float] = {}  # premarket high seen per symbol (reset daily)
+        self.pm_day = ""
+        self.perf_at = 0.0
+        self._tracked: tuple[float, set] = (0.0, set())
         self._enrich_thread: threading.Thread | None = None
         # A short gap between Schwab batches keeps a whole-market pass (~28
         # calls) well inside the 120/minute limit the rest of the app shares.
@@ -751,13 +890,44 @@ class Scanner:
             return n, True
         return n, False
 
+    def tracked(self) -> set[str]:
+        """Symbols with an alert under an hour old: kept on the fast re-quote list
+        so their 1/5/15/30/60-minute results are measured."""
+        at, syms = self._tracked
+        if self.clock() - at >= 30:
+            try:
+                import radar_alerts
+                syms = radar_alerts.tracked_symbols(self.clock())
+            except Exception as exc:
+                logger.debug("radar tracked: %s", exc)
+                syms = set()
+            self._tracked = (self.clock(), syms)
+        return syms
+
+    def measure(self) -> int:
+        """Fill alert checkpoints from the prices just seen (every 15 s)."""
+        if self.clock() - self.perf_at < 15:
+            return 0
+        self.perf_at = self.clock()
+        syms = self.tracked()
+        if not syms:
+            return 0
+        try:
+            import radar_alerts
+            prices = {s: self.rows[s]["price"] for s in syms if s in self.rows and self.rows[s].get("price")}
+            return radar_alerts.update(prices, self.clock())
+        except Exception as exc:
+            logger.debug("radar measure: %s", exc)
+            return 0
+
     def hot_pass(self) -> int:
         hot = sorted((r for r in self.rows.values() if _loose(r)),
                      key=lambda r: -(r.get("gain_pct") or 0))[:HOT_MAX]
-        if not hot:
+        extra = [s for s in self.tracked() if s not in {r["symbol"] for r in hot}][:50]
+        if not hot and not extra:
             self.hot_at = self.clock()
             return 0
-        n = self._quote([r["symbol"] for r in hot], datetime.now(timezone.utc))
+        n = self._quote([r["symbol"] for r in hot] + extra, datetime.now(timezone.utc))
         if n:
             self.hot_at = self.clock()
         return n
@@ -878,6 +1048,9 @@ class Scanner:
     def track(self, syms) -> None:
         """Add the latest price/volume of `syms` to their trails; flag runners."""
         now = self.clock()
+        day = datetime.now(ET).date().isoformat()
+        if day != self.pm_day:
+            self.pm_day, self.pm_high = day, {}
         for sym in syms:
             row = self.rows.get(sym)
             if not row or not row.get("price") or not _loose_price(row):
@@ -889,6 +1062,10 @@ class Scanner:
                 tr.append((now, row["price"], int(row.get("volume") or 0)))
             while tr and now - tr[0][0] > TRAIL_KEEP:
                 tr.pop(0)
+            if row.get("session") == "pre_market":
+                self.pm_high[sym] = max(self.pm_high.get(sym) or 0, row["price"])
+            if self.pm_high.get(sym):
+                row["pm_high"] = self.pm_high[sym]
             hit = detect_running(tr, row, now)
             if hit:
                 prev = self.running.get(sym)
@@ -903,6 +1080,16 @@ class Scanner:
                 self.running[row["symbol"]] = {"kind": "halt_up", "pct": row.get("gain_pct"), "minutes": None,
                                                "vol_x": None, "price": row.get("price"),
                                                "since": prev["since"] if prev else now, "at": now}
+            resumed = h.get("resumed_at") and not h.get("active")
+            if resumed and row and _loose_price(row):
+                rt = _parse(h["resumed_at"])
+                if rt and 0 <= datetime.now(timezone.utc).timestamp() - rt.timestamp() <= 300:
+                    prev = self.running.get(row["symbol"])
+                    if not prev or prev.get("kind") in ("halt_up", "resumed"):
+                        self.running[row["symbol"]] = {"kind": "resumed", "pct": row.get("gain_pct"), "minutes": None,
+                                                       "vol_x": None, "price": row.get("price"),
+                                                       "reason": h.get("reason"),
+                                                       "since": prev["since"] if prev else now, "at": now}
         for sym in [k for k, v in self.running.items() if now - v["at"] > RUN["keep"]]:
             del self.running[sym]
 
@@ -956,61 +1143,98 @@ class Scanner:
         add = self.add or notify_inbox.add
         users = alert_users() if users is None else users
         sent = 0
+        day = notify_inbox._et_day(datetime.now(timezone.utc))
         for uid, crit in users.items():
-            for r in view(crit, snap, only_matches=True)["rows"]:
-                if r["halted"]:
+            for mode in MODE_KEYS:
+                if not mode_criteria(crit, mode).get("alerts"):
                     continue
-                gain = f"{r['gain_pct']:+.1f}%" if r.get("gain_pct") is not None else ""
-                why = f"{r['score']}/5 pillars"
-                title = f"📡 {r['symbol']} {gain} · ${r['price']:.2f} · {why}"
-                cat = (r.get("catalyst") or {}).get("headline") or ""
-                rv = r.get("rvol")
-                body = (f"Rel. volume {rv:.1f}x. " if rv is not None else "") + cat
-                key = f"radar|{r['symbol']}|{notify_inbox._et_day(datetime.now(timezone.utc))}"
-                if add("radar", title, body, url=f"/radar?focus={r['symbol']}", ticker=r["symbol"],
-                       severity="watch", user_id=uid, key=key):
-                    sent += 1
-                    try:
-                        push = self.push
-                        if push is None:
-                            import browser_push
-                            push = lambda u, p: browser_push.send_to_user(int(u), p, record=False)
-                        push(uid, {"title": f"📡 Radar · {r['symbol']} {gain}", "body": f"${r['price']:.2f} · {why}",
-                                   "url": f"/radar?focus={r['symbol']}", "tag": f"radar-{r['symbol']}"})
-                    except Exception as exc:
-                        logger.debug("radar push: %s", exc)
-            sent += self._alert_running(uid, crit, snap, add)
+                for r in view(crit, snap, only_matches=True, mode=mode)["rows"]:
+                    if r["halted"]:
+                        continue
+                    sent += self._alert_match(uid, mode, r, day, add)
+            if crit.get("momentum_alerts", True):
+                sent += self._alert_running(uid, crit, snap, add)
         return sent
 
+    def _deliver(self, uid, title, body, sym, key, add, payload) -> bool:
+        if not add("radar", title, body, url=f"/radar?focus={sym}", ticker=sym, severity="watch", user_id=uid, key=key):
+            return False
+        try:
+            push = self.push
+            if push is None:
+                import browser_push
+                push = lambda u, p: browser_push.send_to_user(int(u), p, record=False)
+            push(uid, payload)
+        except Exception as exc:
+            logger.debug("radar push: %s", exc)
+        return True
+
+    def _log(self, uid, kind, mode, r, title, key, extra=None) -> None:
+        try:
+            import radar_alerts
+            cat = r.get("catalyst") or {}
+            radar_alerts.record(user_id=uid, kind=kind, mode=mode, symbol=r["symbol"], price=r.get("price"),
+                                at=self.clock(), title=title, session=r.get("session"), rvol=r.get("rvol"),
+                                spread_pct=r.get("spread_pct"), catalyst=cat.get("label") or ("news" if cat.get("headline") else None),
+                                catalyst_score=cat.get("score"), pillar_score=r.get("score"), key=key,
+                                **(extra or {}))
+        except Exception as exc:
+            logger.debug("radar alert log: %s", exc)
+
+    def _alert_match(self, uid, mode, r, day, add) -> int:
+        gain = f"{r['gain_pct']:+.1f}%" if r.get("gain_pct") is not None else ""
+        why = f"{r['score']}/5 pillars"
+        label = MODE_LABELS[mode]
+        title = (f"📡 {r['symbol']} {gain} · ${r['price']:.2f} · {why}" if mode == "five"
+                 else f"📡 {label} · {r['symbol']} {gain} · ${r['price']:.2f} · {why}")
+        cat = (r.get("catalyst") or {}).get("headline") or ""
+        rv = r.get("rvol")
+        body = (f"Rel. volume {rv:.1f}x. " if rv is not None else "") + cat
+        key = f"radar|{r['symbol']}|{day}" if mode == "five" else f"radar|{mode}|{r['symbol']}|{day}"
+        payload = {"title": f"📡 {label} · {r['symbol']} {gain}", "body": f"${r['price']:.2f} · {why}",
+                   "url": f"/radar?focus={r['symbol']}", "tag": f"radar-{mode}-{r['symbol']}"}
+        if self._deliver(uid, title, body, r["symbol"], key, add, payload):
+            self._log(uid, "match", mode, r, title, key)
+            return 1
+        return 0
+
     def _alert_running(self, uid, crit, snap, add) -> int:
-        """⚡ alerts for stocks moving right now (at most one per stock per kind per 15 min)."""
+        """⚡ alerts for stocks moving right now: at most one per stock per kind per cooldown."""
         import notify_inbox
         sent = 0
         now = self.clock()
-        bucket = int(now // RUN["alert_every"])
+        cooldown = max(60, int(crit.get("cooldown_min", 15)) * 60)
+        bucket = int(now // cooldown)
+        rows = {r["symbol"]: r for r in snap.get("rows") or []}
         for x in view(crit, snap)["running"]:
             sym, kind = x["symbol"], x["kind"]
-            if now - (self.run_alerted.get(f"{uid}|{sym}|{kind}") or 0) < RUN["alert_every"]:
+            fam = RUN_FAMILY.get(kind, kind)
+            if now - (self.run_alerted.get(f"{uid}|{sym}|{fam}") or 0) < cooldown:
                 continue
             if kind == "halt_up":
                 what = f"halted on the way up (volatility pause) · {x['pct']:+.1f}% today"
+            elif kind == "resumed":
+                what = f"trading resumed after a halt ({x.get('reason') or 'halt'}) · {(x.get('pct') or 0):+.1f}% today"
+            elif kind == "pm_high":
+                what = (f"broke the premarket high ${x.get('level', 0):.2f} · {x['pct']:+.1f}% in {x['minutes']:.0f} min "
+                        f"on {x['vol_x']:.0f}x normal volume")
+            elif kind == "volume_surge":
+                what = f"volume surge: last minute at {x['vol_x']:.0f}x a normal minute"
             else:
-                what = (f"{x['pct']:+.1f}% in {x['minutes']:.0f} min on {x['vol_x']:.0f}x normal volume"
+                mins = x["minutes"] * 60
+                span = f"{mins:.0f} s" if mins < 90 else f"{x['minutes']:.0f} min"
+                what = (f"{x['pct']:+.1f}% in {span} on {x['vol_x']:.0f}x normal volume"
                         + (" · new high of day" if kind == "hod" else ""))
-            title = f"⚡ {sym} running · ${x['price']:.2f}"
-            key = f"radar-run|{sym}|{kind}|{notify_inbox._et_day(datetime.now(timezone.utc))}|{bucket}"
-            if add("radar", title, what[:1].upper() + what[1:], url=f"/radar?focus={sym}", ticker=sym,
-                   severity="watch", user_id=uid, key=key):
-                self.run_alerted[f"{uid}|{sym}|{kind}"] = now
+            title = f"⚡ {sym} {RUN_KINDS.get(kind, 'running').lower()} · ${x['price']:.2f}"
+            if kind == "spike":
+                title = f"⚡ {sym} running · ${x['price']:.2f}"
+            key = f"radar-run|{sym}|{fam}|{notify_inbox._et_day(datetime.now(timezone.utc))}|{bucket}"
+            payload = {"title": title, "body": what, "url": f"/radar?focus={sym}", "tag": f"radar-run-{sym}"}
+            if self._deliver(uid, title, what[:1].upper() + what[1:], sym, key, add, payload):
+                self.run_alerted[f"{uid}|{sym}|{fam}"] = now
                 sent += 1
-                try:
-                    push = self.push
-                    if push is None:
-                        import browser_push
-                        push = lambda u, p: browser_push.send_to_user(int(u), p, record=False)
-                    push(uid, {"title": title, "body": what, "url": f"/radar?focus={sym}", "tag": f"radar-run-{sym}"})
-                except Exception as exc:
-                    logger.debug("radar push: %s", exc)
+                r = dict(rows.get(sym) or {"symbol": sym}, price=x["price"])
+                self._log(uid, kind, None, r, title, key)
         return sent
 
     def tick(self) -> dict | None:
@@ -1058,6 +1282,7 @@ class Scanner:
             self.alert(snap)
         except Exception as exc:
             logger.debug("radar alert: %s", exc)
+        self.measure()
         return snap
 
 
@@ -1086,9 +1311,86 @@ def loop() -> None:
         time.sleep(1)
 
 
-def _on_news(story: dict) -> None:
-    """A new story from the stream: AI review in the background (if enabled)."""
+def news_alert_text(item: dict) -> tuple[str, str]:
+    """Title and body in the BREAKING NEWS format. Unknowns are written as unknown."""
+    def money(v):
+        return f"${v:.2f}" if v is not None else "unknown"
+    fl = item.get("float") or None
+    flt = (f"{fl / 1e6:.1f}M" if fl else
+           f"≤{item['outstanding'] / 1e6:.1f}M (shares outstanding)" if item.get("outstanding") else "unknown")
+    age = item.get("age_s")
+    title = f"BREAKING NEWS · {item['lead']} · {item.get('label') or 'News'} · {item.get('score')}/100"
+    lines = [f"Price: {money(item.get('price'))}",
+             f"Change: {item['gain_pct']:+.1f}%" if item.get("gain_pct") is not None else "Change: unknown",
+             f"Relative volume: {item['rvol']:.1f}x" if item.get("rvol") is not None else "Relative volume: unknown",
+             f"Free float: {flt}",
+             f"News age: {age}s" if age is not None and age < 120 else (f"News age: {age // 60} min" if age is not None else "News age: unknown"),
+             f"Catalyst: {item.get('label')} ({item.get('direction')})",
+             f"Spread: {item['spread_pct']:.2f}%" if item.get("spread_pct") is not None else "Spread: unknown",
+             f"Dilution risk: {item.get('dilution') or 'unknown'}",
+             item.get("headline") or ""]
+    return title, " · ".join(lines)
+
+
+def alert_news(story: dict, *, users=None, add=None, push=None, snap=None, now=None) -> int:
+    """Alert users whose settings this fresh story clears. Never waits on AI."""
     import radar_news
+    import notify_inbox
+    a = story.get("analysis") or {}
+    if story.get("recycled_of") or story.get("commentary") or not story.get("symbols"):
+        return 0
+    now = now or datetime.now(timezone.utc)
+    snap = snapshot() if snap is None else snap
+    rows = {r["symbol"]: r for r in snap.get("rows") or []}
+    item = radar_news.feed_item(story, rows, now)
+    if item["price"] is None:
+        p0 = ((story.get("prices") or {}).get(item["lead"]) or {})
+        item["price"], item["gain_pct"] = p0.get("price"), p0.get("gain_pct")
+    users = alert_users() if users is None else users
+    add = add or notify_inbox.add
+    sent = 0
+    for uid, crit in users.items():
+        if not crit.get("news_alerts") or (a.get("score") or 0) < crit.get("news_min_score", 60):
+            continue
+        p = item["price"]
+        ranges = [mode_criteria(crit, m) for m in MODE_KEYS]
+        if p is None or not any(m["price_min"] <= p <= m["price_max"] for m in ranges):
+            continue
+        title, body = news_alert_text(item)
+        key = f"radar-news|{story['id']}"
+        if add("radar", title, body, url=f"/radar?focus={item['lead']}", ticker=item["lead"], severity="watch",
+               user_id=uid, key=key):
+            sent += 1
+            try:
+                if push is None:
+                    import browser_push
+                    push = lambda u, pl: browser_push.send_to_user(int(u), pl, record=False)
+                push(uid, {"title": title, "body": body[:180], "url": f"/radar?focus={item['lead']}",
+                           "tag": f"radar-news-{story['id']}"})
+            except Exception as exc:
+                logger.debug("radar news push: %s", exc)
+            try:
+                import radar_alerts
+                p0 = ((story.get("prices") or {}).get(item["lead"]) or {})
+                radar_alerts.record(user_id=uid, kind="news", mode=None, symbol=item["lead"], price=p,
+                                    at=now.timestamp(), title=title, session=(rows.get(item["lead"]) or {}).get("session"),
+                                    news={"price": p0.get("price") if p0.get("at_publication") else None,
+                                          "published_at": story.get("published_at"), "id": story["id"],
+                                          "latency_s": (story.get("prices") or {}).get("_latency_s")},
+                                    rvol=item.get("rvol"), spread_pct=item.get("spread_pct"), catalyst=a.get("label"),
+                                    catalyst_score=a.get("score"), key=key)
+            except Exception as exc:
+                logger.debug("radar news log: %s", exc)
+    return sent
+
+
+def _on_news(story: dict) -> None:
+    """A new story from the stream: alert at once, then AI review in the background (if enabled)."""
+    import radar_news
+    try:
+        alert_news(story)
+    except Exception as exc:
+        logger.debug("radar news alert: %s", exc)
     radar_news.review_later(story)
 
 
