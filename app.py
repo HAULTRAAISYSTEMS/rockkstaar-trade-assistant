@@ -14053,6 +14053,32 @@ def api_radar_detail(ticker):
     return jsonify(radar.detail(sym, radar.get_criteria(current_user_id())))
 
 
+@app.route("/api/radar/news")
+def api_radar_news():
+    """Breaking News live feed + Breaking Before the Move, scored, with the
+    board's current price, move since detection, rel. volume, float, spread."""
+    import radar
+    import radar_news
+    try:
+        crit = radar.get_criteria(current_user_id())
+        now = datetime.now(timezone.utc)
+        rows = {r["symbol"]: r for r in (radar.snapshot().get("rows") or [])}
+        hours = min(max(float(request.args.get("hours", 24) or 24), 1), 72)
+        items = [radar_news.feed_item(s, rows, now) for s in radar_news.recent(hours, limit=150)]
+        if request.args.get("all") != "1":
+            items_shown = [i for i in items if not i["commentary"]]
+        else:
+            items_shown = items
+        return jsonify({"ok": True, "items": items_shown[:100],
+                        "before": radar_news.before_the_move(items, crit)[:20],
+                        "status": radar_news.status(), "ai_enabled": radar_news.ai_enabled(),
+                        "note": "Catalyst scores measure the strength of the news by the rules shown; "
+                                "they are not a probability that the price rises."})
+    except Exception as exc:
+        logger.warning("radar news api: %s", exc)
+        return jsonify({"ok": False, "items": [], "before": [], "error": type(exc).__name__}), 500
+
+
 @app.route("/api/radar/settings", methods=["POST"])
 def api_radar_settings():
     import radar
