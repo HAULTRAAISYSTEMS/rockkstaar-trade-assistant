@@ -77,7 +77,10 @@ HALTS_EVERY = 15                    # LULD pauses are an early "it's moving" sig
 FULL_STEP = 6                       # whole-market batches per tick, so movers never wait a full pass
 UNIVERSE_TTL = 20 * 3600
 NEWS_TTL = 300
-NEWS_PER_PASS = 15
+NEWS_PER_PASS = 40
+NEWS_RETRY = 60                     # seconds before a failed news lookup is retried
+ENRICH_PER_PASS = 8                 # float / volume-profile lookups per background round
+ENRICH_TOP = 60                     # candidates kept enriched
 SNAPSHOT_KEEP = 400                 # rows written for the API (loosest filter)
 
 # Freshness for the free path. Green: the movers were re-quoted within 20 s
@@ -271,13 +274,10 @@ def load_universe(fetch=None) -> list[dict]:
 # ── quotes → rows ───────────────────────────────────────────────────────────
 
 def session_fraction(now: datetime) -> float | None:
-    """Share of the regular session elapsed (0..1); None before the open.
-    Floored at 5% so the first minutes don't explode the pace."""
-    et = now.astimezone(ET)
-    m = et.hour * 60 + et.minute + et.second / 60
-    if m < 570:
-        return None
-    return max(0.05, min(1.0, (m - 570) / 390))
+    """Share of a typical session's volume done by `now` (see radar_data.curve_fraction):
+    None in the premarket, 1.0 after the session and on days the market is closed."""
+    import radar_data
+    return radar_data.curve_fraction(now)
 
 
 def row_from_quote(sym: str, entry: dict, now: datetime, meta: dict | None = None) -> dict | None:
@@ -295,25 +295,22 @@ def row_from_quote(sym: str, entry: dict, now: datetime, meta: dict | None = Non
         avg10 = float(fund.get("avg10DaysVolume") or 0)
     except (TypeError, ValueError):
         avg10 = 0.0
-    frac = session_fraction(now)
-    rvol_day = vol / avg10 if avg10 > 0 else None
-    # Before the open there is no session to pace against: premarket volume
-    # is compared with a whole average day, which understates it — never
-    # overstates.
-    rvol = (rvol_day / frac if frac else rvol_day) if rvol_day is not None else None
+    import radar_data
+    rvol, basis = radar_data.relative_volume(vol, avg10, now, radar_data.cached_profile(sym, now))
+    session = radar_data.session_of(now)["session"]
     bid, ask = q.get("bid"), q.get("ask")
-    spread_pct = round((ask - bid) / ((ask + bid) / 2) * 100, 2) if bid and ask and ask >= bid else None
+    sp = radar_data.spread(bid, ask, session=session, quote_epoch=q.get("epoch"), now=now.timestamp())
     status = str(quote.get("securityStatus") or (entry or {}).get("securityStatus") or "").strip()
     meta = meta or {}
+    fl = radar_data.cached_float(sym)
     return {
         "symbol": sym, "name": meta.get("name") or "", "exchange": meta.get("exchange") or "",
         "price": q["price"], "prev_close": q["prev_close"], "gain_pct": q.get("change_pct"),
         "high": q.get("day_high"), "volume": int(vol), "avg10_volume": int(avg10) if avg10 else None,
-        "rvol": round(rvol, 2) if rvol is not None else None,
-        "rvol_basis": "paced" if frac else "premarket vs. full-day average",
-        "bid": bid, "ask": ask, "spread_pct": spread_pct,
+        "rvol": rvol, "rvol_basis": basis, "session": session,
+        "bid": bid, "ask": ask, "spread_pct": sp["pct"], "spread_state": sp["state"],
         "quote_epoch": q.get("epoch"), "status": status,
-        "float_shares": None, "catalyst": None,
+        "float_info": fl, "float_shares": (fl or {}).get("float"), "catalyst": None,
     }
 
 
@@ -344,15 +341,18 @@ def apply_stream(row: dict, q: dict, now: datetime) -> bool:
         row["high"] = max(float(q["high"]), row.get("high") or 0)
     if q.get("volume"):
         row["volume"] = int(q["volume"])
-        avg10 = row.get("avg10_volume")
-        if avg10:
-            frac = session_fraction(now)
-            rv = row["volume"] / avg10
-            row["rvol"] = round(rv / frac if frac else rv, 2)
-    bid, ask = row.get("bid"), row.get("ask")
-    row["spread_pct"] = round((ask - bid) / ((ask + bid) / 2) * 100, 2) if bid and ask and ask >= bid else None
+        import radar_data
+        rv, basis = radar_data.relative_volume(row["volume"], row.get("avg10_volume"), now,
+                                               radar_data.cached_profile(row["symbol"], now))
+        if rv is not None:
+            row["rvol"], row["rvol_basis"] = rv, basis
     if t:
         row["quote_epoch"] = t / 1000
+    import radar_data
+    session = radar_data.session_of(now)["session"]
+    sp = radar_data.spread(row.get("bid"), row.get("ask"), session=session,
+                           quote_epoch=row.get("quote_epoch"), now=now.timestamp())
+    row["spread_pct"], row["spread_state"], row["session"] = sp["pct"], sp["state"], session
     row["streamed"] = True
     return True
 
@@ -367,7 +367,7 @@ def detect_running(trail: list[tuple[float, float, int]], row: dict, now: float)
     price, avg10 = row.get("price"), row.get("avg10_volume")
     if not price or not avg10 or not trail:
         return None
-    if (row.get("spread_pct") or 0) > RUN["max_spread"]:
+    if row.get("spread_state") in ("unreliable", "closed", "stale") or (row.get("spread_pct") or 0) > RUN["max_spread"]:
         return None
     base = next((pt for pt in trail if now - pt[0] <= RUN["window"] + 30), None)
     if not base or now - base[0] < RUN["min_span"] or base[1] <= 0:
@@ -407,10 +407,14 @@ def score(row: dict, crit: dict, halted: set[str] | None = None) -> dict:
     pills["gain"] = "nodata" if g is None else ("pass" if g >= c["gain_min"] else "fail")
     r = row.get("rvol")
     pills["rvol"] = "nodata" if r is None else ("pass" if r >= c["rvol_min"] else "fail")
-    f = row.get("float_shares")
-    pills["float"] = "nodata" if not f else ("pass" if f / 1e6 < c["float_max_m"] else "fail")
+    import radar_data
+    info = row.get("float_info") or ({"float": row["float_shares"]} if row.get("float_shares") else None)
+    fp = radar_data.float_pillar(info, c["float_max_m"])
+    pills["float"] = fp["state"]
     cat = row.get("catalyst")
-    if cat and cat.get("roundup_only"):
+    if cat and cat.get("lookup_failed"):
+        pills["catalyst"] = "nodata"
+    elif cat and cat.get("roundup_only"):
         pills["catalyst"] = "fail"
     elif cat is None:
         pills["catalyst"] = "nodata" if row.get("catalyst_checked") is None else "fail"
@@ -418,18 +422,22 @@ def score(row: dict, crit: dict, halted: set[str] | None = None) -> dict:
         ts = _parse(cat.get("published_at"))
         fresh = ts and datetime.now(timezone.utc) - ts <= timedelta(hours=c["news_hours"])
         pills["catalyst"] = "pass" if fresh else "fail"
-    scored = [k for k in PILLARS if pills[k] != "nodata"]
-    passed = [k for k in scored if pills[k] == "pass"]
+    passed = [k for k in PILLARS if pills[k] == "pass"]
     out = dict(row)
     out["pillars"] = pills
+    out["float_basis"] = fp["basis"]
+    out["float_display"] = fp["shares"]
+    # Always out of five: a pillar with no data is shown as unknown and never
+    # counts as a pass.
     out["score"] = len(passed)
-    out["scored"] = len(scored)
-    # A full match needs the three price/volume pillars AND a checked catalyst;
-    # float counts only once a float source exists.
+    out["scored"] = len(PILLARS)
+    out["unknown"] = [k for k in PILLARS if pills[k] == "nodata"]
     out["halted"] = bool(halted and row["symbol"] in halted) or row.get("status", "").lower() == "halted"
     # A halted stock can't be traded: it keeps its pillars but is never a match.
-    out["full_match"] = not out["halted"] and len(passed) == len(scored) and all(
-        pills[k] == "pass" for k in ("price", "gain", "rvol", "catalyst"))
+    out["full_match"] = not out["halted"] and len(passed) == len(PILLARS)
+    out["partial_match"] = not out["full_match"] and all(
+        pills[k] == "pass" for k in ("price", "gain", "rvol")) and not any(
+        pills[k] == "fail" for k in ("float", "catalyst"))
     return out
 
 
@@ -497,7 +505,8 @@ def catalyst_for(sym: str, *, news_for=None, now: datetime | None = None, hours:
                         "url": s.get("url") or "", "published_at": ts.isoformat()}
     except Exception as exc:
         logger.debug("radar news %s: %s", sym, exc)
-        return None          # not cached: try again next pass
+        # Not cached: retried after NEWS_RETRY. Shown as "lookup failed", never as "no news".
+        return {"lookup_failed": True, "error": type(exc).__name__}
     if best is None and roundups:
         # Say why there is no catalyst: it only showed up in mover lists.
         best = {"roundup_only": True, "count": roundups}
@@ -603,9 +612,15 @@ def view(crit: dict, snap: dict | None = None, *, only_matches: bool = False, li
         rows = [r for r in rows if r["full_match"]]
     rows.sort(key=lambda r: (not r["full_match"], not r.get("running"), -r["score"], -(r.get("gain_pct") or 0)))
     from exchange_schedule import session_status
+    import radar_data
+    sess = session_status()
+    configured = {"news_stream": bool(snap.get("news_stream_configured", True))}
     return {
         "mode": snap.get("mode") or MODE, "source": snap.get("source") or SOURCE_LABEL,
-        "session": session_status(), "freshness": freshness(snap),
+        "session": sess, "freshness": freshness(snap),
+        "board": radar_data.board_state(snap, session=sess.get("session")),
+        "sources": radar_data.source_states(snap.get("health"), session=sess.get("session"), configured=configured),
+        "partials": sum(1 for r in rows if r.get("partial_match")),
         "full_at": snap.get("full_at"), "hot_at": snap.get("hot_at"),
         "universe": snap.get("universe_count") or 0, "quoted": snap.get("quoted_count") or 0,
         "status": snap.get("status") or ("waiting for the first scan" if not snap else "ok"),
@@ -652,6 +667,10 @@ class Scanner:
         self._news_thread: threading.Thread | None = None
         self.halts: list[dict] = []
         self.status = "starting"
+        import radar_data
+        self.health = radar_data.Health(clock)
+        self.enrich_fns = {}                 # tests inject float / profile fetchers
+        self._enrich_thread: threading.Thread | None = None
         # A short gap between Schwab batches keeps a whole-market pass (~28
         # calls) well inside the 120/minute limit the rest of the app shares.
         self.pace = (0.25 if quotes is None else 0.0) if pace is None else pace
@@ -661,15 +680,24 @@ class Scanner:
         for i in range(0, len(syms), BATCH):
             if i and self.pace:
                 time.sleep(self.pace)
-            got = self.quotes(syms[i:i + BATCH]) or {}
+            try:
+                got = self.quotes(syms[i:i + BATCH]) or {}
+            except Exception as exc:
+                self.health.fail("quotes", f"{type(exc).__name__}: {exc}")
+                got = {}
             if not got and i == 0:
+                self.health.fail("quotes", "Schwab returned no quotes (backing off or not connected)")
                 return 0          # Schwab is backing off: don't spin through the rest
+            self.health.ok("quotes")
             for sym, entry in got.items():
                 row = row_from_quote(sym, entry, now, self.meta.get(sym))
                 if row:
                     old = self.rows.get(sym)
-                    if old:      # keep the catalyst found earlier
+                    if old:      # keep the catalyst and float found earlier
                         row["catalyst"], row["catalyst_checked"] = old.get("catalyst"), old.get("catalyst_checked")
+                        row["catalyst_failed"] = old.get("catalyst_failed")
+                        if not row.get("float_info") and old.get("float_info"):
+                            row["float_info"], row["float_shares"] = old["float_info"], old.get("float_shares")
                     self.rows[sym] = row
                     self._touched.add(sym)
                     n += 1
@@ -729,17 +757,79 @@ class Scanner:
         now = self.clock()
         # Only stocks never checked or checked more than NEWS_TTL ago: each lookup
         # is a network call, and re-checking all of them every pass slowed Radar.
+        # Every stock in the price range that is stirring (gain or volume),
+        # not only the ones already up big: news is checked before the move.
         todo = [r for r in list(self.rows.values())
-                if score(r, crit)["pillars"]["price"] == "pass" and (r.get("gain_pct") or 0) >= crit["gain_min"] / 2
-                and now - (r.get("catalyst_checked") or 0) >= NEWS_TTL]
+                if score(r, crit)["pillars"]["price"] == "pass"
+                and ((r.get("gain_pct") or 0) >= min(2.0, crit["gain_min"] / 2) or (r.get("rvol") or 0) >= 2)
+                and now - (r.get("catalyst_checked") or 0) >= NEWS_TTL
+                and now - (r.get("catalyst_failed") or 0) >= NEWS_RETRY]
         todo.sort(key=lambda r: -(r.get("gain_pct") or 0))
         n = 0
         for r in todo[:NEWS_PER_PASS]:
             cat = catalyst_for(r["symbol"], news_for=self.news_for)
             live = self.rows.get(r["symbol"], r)      # a quote pass may have replaced the row meanwhile
-            live["catalyst"], live["catalyst_checked"] = cat, self.clock()
+            if cat and cat.get("lookup_failed"):
+                live["catalyst_failed"] = self.clock()
+                if not live.get("catalyst_checked"):
+                    live["catalyst"] = cat
+                self.health.fail("news_lookup", f"{r['symbol']}: {cat.get('error')}")
+            else:
+                live["catalyst"], live["catalyst_checked"] = cat, self.clock()
+                self.health.ok("news_lookup")
             n += 1
         return n
+
+    def candidates(self) -> list[dict]:
+        """Stocks worth enriching: in the loose price band and stirring."""
+        rows = [r for r in self.rows.values() if _loose(r) or r["symbol"] in self.running]
+        rows.sort(key=lambda r: -((r.get("gain_pct") or 0) + 3 * min(r.get("rvol") or 0, 10)))
+        return rows[:ENRICH_TOP]
+
+    def enrich(self) -> int:
+        """Float / shares outstanding and same-time-of-day volume for candidates."""
+        import radar_data
+        float_fn = self.enrich_fns.get("float") or radar_data.float_for
+        profile_fn = self.enrich_fns.get("profile") or radar_data.profile_for
+        now = datetime.now(timezone.utc)
+        done = 0
+        need_float = [r for r in self.candidates() if not r.get("float_info")][:ENRICH_PER_PASS]
+        for r in need_float:
+            info = float_fn(r["symbol"])
+            live = self.rows.get(r["symbol"], r)
+            live["float_info"], live["float_shares"] = info, (info or {}).get("float")
+            if info and (info.get("float") or info.get("outstanding")):
+                self.health.ok("float", info.get("source") or info.get("outstanding_source") or "")
+            elif info is not None:
+                self.health.fail("float", f"{r['symbol']}: no float or shares outstanding found")
+            done += 1
+        need_prof = [r for r in self.candidates() if not r.get("profile_checked")][:ENRICH_PER_PASS]
+        for r in need_prof:
+            prof = profile_fn(r["symbol"], now)
+            live = self.rows.get(r["symbol"], r)
+            live["profile_checked"] = self.clock()
+            if prof:
+                rv, basis = radar_data.relative_volume(live.get("volume"), live.get("avg10_volume"), now, prof)
+                if rv is not None:
+                    live["rvol"], live["rvol_basis"] = rv, basis
+                self.health.ok("profile", f"{prof['sessions']} sessions")
+            done += 1
+        return done
+
+    def kick_enrich(self) -> None:
+        if not self.news_async:
+            self.enrich()
+            return
+        if self._enrich_thread and self._enrich_thread.is_alive():
+            return
+
+        def run():
+            try:
+                self.enrich()
+            except Exception as exc:
+                logger.debug("radar enrich: %s", exc)
+        self._enrich_thread = threading.Thread(target=run, name="radar-enrich", daemon=True)
+        self._enrich_thread.start()
 
     def stream_hot(self) -> int:
         """Hand the movers to the shared streamer; fold its quotes into the rows."""
@@ -752,6 +842,8 @@ class Scanner:
             market_depth.ensure_started()
         d = market_depth.radar_quotes(STREAM_FRESH)
         quotes = d.get("quotes") or {}
+        if quotes:
+            self.health.ok("stream", f"{len(quotes)} symbols")
         now = datetime.now(timezone.utc)
         hits = [sym for sym, q in quotes.items() if sym in self.rows and apply_stream(self.rows[sym], q, now)]
         self._touched.update(hits)
@@ -813,8 +905,10 @@ class Scanner:
         self.halts_at = self.clock()
         try:
             self.halts = parse_halts(self.halts_fetch())
+            self.health.ok("halts")
         except Exception as exc:
             logger.debug("radar halts: %s", exc)
+            self.health.fail("halts", f"{type(exc).__name__}: {exc}")
 
     def write(self) -> dict:
         keep = sorted((r for r in self.rows.values() if _loose(r) or r["symbol"] in self.running),
@@ -825,7 +919,8 @@ class Scanner:
         snap = {"mode": MODE, "source": STREAM_LABEL if live else SOURCE_LABEL, "full_at": self.full_at or None,
                 "hot_at": hot_at or None, "streaming": bool(live), "universe_count": len(self.meta),
                 "quoted_count": len(self.rows), "status": self.status, "rows": keep,
-                "halts": self.halts, "float_source": None, "written_at": self.clock(),
+                "halts": self.halts, "float_source": "Yahoo float, else SEC shares outstanding",
+                "health": self.health.dump(), "written_at": self.clock(),
                 "running": [dict(v, symbol=k) for k, v in sorted(self.running.items(), key=lambda kv: -kv[1]["at"])]}
         _write(DIR / SNAPSHOT, snap)
         return snap
@@ -843,7 +938,7 @@ class Scanner:
                 if r["halted"]:
                     continue
                 gain = f"{r['gain_pct']:+.1f}%" if r.get("gain_pct") is not None else ""
-                why = f"{r['score']}/{r['scored']} pillars" + ("" if r["scored"] == 5 else " (float not loaded)")
+                why = f"{r['score']}/5 pillars"
                 title = f"📡 {r['symbol']} {gain} · ${r['price']:.2f} · {why}"
                 cat = (r.get("catalyst") or {}).get("headline") or ""
                 rv = r.get("rvol")
@@ -907,6 +1002,7 @@ class Scanner:
                 if self.full_pass():
                     self.poll_halts()
                     self.check_news()
+                    self.kick_enrich()
             if self.rows:
                 at = datetime.fromtimestamp(self.full_at, ET).strftime("%-I:%M %p") if self.full_at else ""
                 self.status = "market closed · board from " + at + " ET" if at else "market closed"
@@ -933,6 +1029,7 @@ class Scanner:
         self.track(self._touched)
         self._touched = set()
         self.kick_news()
+        self.kick_enrich()
         snap = self.write()
         try:
             self.alert(snap)
