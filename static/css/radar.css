@@ -253,3 +253,15 @@
 .rd-perf-groups{flex-basis:100%;display:flex;flex-wrap:wrap;gap:1.4rem;font-size:.78rem;color:#a9b6c8}
 .rd-perf-group h3{margin:.2rem 0;font-size:.8rem;color:#e8f4ff}
 .rd-perf-group ul{margin:0;padding-left:1rem}
+/* Session clock, top gainers, risk warnings, sortable columns (Dec 2026) */
+.rd-clock{font-variant-numeric:tabular-nums}
+.rd-top{list-style:none;margin:0 0 1rem;padding:0;display:grid;gap:.25rem}
+.rd-top-btn{width:100%;display:grid;grid-template-columns:3.6rem 4rem 4rem 1fr;gap:.4rem;align-items:center;background:rgba(255,255,255,.03);border:0;border-radius:8px;padding:.3rem .5rem;color:#e8f4ff;cursor:pointer;font:inherit;font-size:.8rem;text-align:left}
+.rd-top-btn small{color:#8d9bb0;text-align:right}
+.rd-risk{list-style:none;margin:0 0 .4rem;padding:0;display:grid;gap:.35rem;font-size:.78rem}
+.rd-risk li{padding-left:.5rem;border-left:2px solid #ffb547}
+.rd-risk li.is-danger{border-left-color:#ff6b7a}
+.rd-risk a{color:#c7d3e3}
+th.rd-sortable{cursor:pointer}
+th[aria-sort="ascending"]::after{content:" ▲";font-size:.7em}
+th[aria-sort="descending"]::after{content:" ▼";font-size:.7em}

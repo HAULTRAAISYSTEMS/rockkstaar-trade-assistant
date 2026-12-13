@@ -182,8 +182,77 @@
     });
   }
 
+  var sortKey = null, sortDir = -1;
+  Array.prototype.forEach.call(root.querySelectorAll('th[data-sort]'), function (th) {
+    th.tabIndex = 0;
+    th.classList.add('rd-sortable');
+    function go() {
+      var k = th.getAttribute('data-sort');
+      if (sortKey === k) { sortDir = -sortDir; if (sortDir === -1) sortKey = null; } else { sortKey = k; sortDir = k === 'symbol' ? 1 : -1; }
+      Array.prototype.forEach.call(root.querySelectorAll('th[data-sort]'), function (h) { h.removeAttribute('aria-sort'); });
+      if (sortKey) th.setAttribute('aria-sort', sortDir > 0 ? 'ascending' : 'descending');
+      poll();
+    }
+    th.addEventListener('click', go);
+    th.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+  });
+  var SESSWORD = {pre_market: 'premarket gainers', regular: 'gainers today', after_hours: 'after-hours gainers', closed: 'gainers (last session)'};
+  function renderTop(list) {
+    var ol = $('rd-top');
+    if (!ol) return;
+    ol.textContent = '';
+    if (!list.length) { ol.appendChild(el('li', 'rd-empty', 'No gainers in this price range yet.')); return; }
+    list.forEach(function (g) {
+      var li = el('li', 'rd-top-item');
+      var b = el('button', 'rd-top-btn');
+      b.type = 'button';
+      b.appendChild(el('b', null, g.symbol));
+      b.appendChild(el('span', 'up', pct(g.gain_pct)));
+      b.appendChild(el('span', 'rd-muted', money(g.price)));
+      b.appendChild(el('small', null, (g.rvol !== null && g.rvol !== undefined ? Number(g.rvol).toFixed(1) + 'x' : '') + (g.has_news ? ' · news' : '')));
+      b.addEventListener('click', function () { if (window.RadarPanel) window.RadarPanel.open(g.symbol); });
+      li.appendChild(b);
+      ol.appendChild(li);
+    });
+  }
+  function renderRiskBoard(list) {
+    var ul = $('rd-risk');
+    if (!ul) return;
+    Array.prototype.slice.call(ul.querySelectorAll('.rd-risk-board, .rd-empty')).forEach(function (n) { n.remove(); });
+    list.forEach(function (x) {
+      x.flags.forEach(function (f) {
+        var li = el('li', 'rd-risk-board is-' + f.level);
+        var b = el('button', 'rd-story-sym', x.symbol);
+        b.type = 'button';
+        b.addEventListener('click', function () { if (window.RadarPanel) window.RadarPanel.open(x.symbol); });
+        li.appendChild(b);
+        li.appendChild(el('span', null, ' ' + f.why));
+        ul.appendChild(li);
+      });
+    });
+    if (!ul.children.length) ul.appendChild(el('li', 'rd-empty', 'No risk flags on the board right now.'));
+  }
+  function tickClock(sess) {
+    var c = $('rd-clock');
+    if (!c) return;
+    var now = new Date();
+    var et = new Date(now.toLocaleString('en-US', {timeZone: 'America/New_York'}));
+    var m = et.getHours() * 60 + et.getMinutes(), dow = et.getDay();
+    var marks = [[240, 'premarket opens'], [570, 'market opens'], [960, 'market closes'], [1200, 'after hours end']];
+    var next = null;
+    if (dow > 0 && dow < 6) { for (var i = 0; i < marks.length; i++) { if (m < marks[i][0]) { next = marks[i]; break; } } }
+    var t = et.toLocaleTimeString([], {hour: 'numeric', minute: '2-digit', second: '2-digit'});
+    var left = next ? next[0] * 60 - (m * 60 + et.getSeconds()) : null;
+    c.textContent = t + ' ET' + (next ? ' · ' + next[1] + ' in ' + Math.floor(left / 3600) + 'h ' + Math.floor(left % 3600 / 60) + 'm' : '');
+    if (sess) { var ts = $('rd-top-session'); if (ts) ts.textContent = SESSWORD[sess] || 'gainers'; }
+  }
+  var lastSess = null;
+  setInterval(function () { tickClock(lastSess); }, 1000);
+
   function render(d) {
     var now = Date.now();
+    lastSess = (d.session || {}).session || null;
+    tickClock(lastSess);
     var sc = d.scanners || {};
     Object.keys(LABELS).forEach(function (m) {
       var b = root.querySelector('[data-count="' + m + '"]');
@@ -226,7 +295,17 @@
       td.colSpan = 9;
       var tr = el('tr'); tr.appendChild(td); body.appendChild(tr);
     }
+    if (sortKey) {
+      rows = rows.slice().sort(function (a, b) {
+        var x = a[sortKey], y = b[sortKey];
+        if (x === null || x === undefined) return 1;
+        if (y === null || y === undefined) return -1;
+        return (x > y ? 1 : x < y ? -1 : 0) * sortDir;
+      });
+    }
     rows.forEach(function (r) { body.appendChild(row(r, now)); });
+    renderTop(d.top_gainers || []);
+    renderRiskBoard(d.risk_board || []);
     window.RadarRows = rows;
     document.dispatchEvent(new CustomEvent('radar:rows', {detail: rows}));
     var next = {};

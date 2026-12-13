@@ -113,12 +113,17 @@
     var r = d.row || {};
     if (r.halted || (d.halts || []).some(function (h) { return h.active; })) box.appendChild(el('span', 'rp-badge is-danger', 'HALTED'));
     if (r.full_match) box.appendChild(el('span', 'rp-badge is-match', '★ Full match'));
-    if (r.score != null) box.appendChild(el('span', 'rp-badge', r.score + '/' + r.scored + ' pillars'));
+    if (r.score != null) box.appendChild(el('span', 'rp-badge', r.score + '/5 pillars'));
     if (r.rvol != null) box.appendChild(el('span', 'rp-badge', 'Rel vol ' + Number(r.rvol).toFixed(1) + 'x'));
-    if (r.spread_pct != null) box.appendChild(el('span', 'rp-badge' + (r.spread_pct > 1.5 ? ' is-watch' : ''), 'Spread ' + Number(r.spread_pct).toFixed(2) + '%'));
-    var dl = d.dilution || {};
-    if (dl.level === 'danger') box.appendChild(el('span', 'rp-badge is-danger', 'Recent offering'));
-    else if (dl.level === 'watch') box.appendChild(el('span', 'rp-badge is-watch', 'Shelf / registration on file'));
+    if (r.spread_pct != null) box.appendChild(el('span', 'rp-badge' + (r.spread_pct > 1.5 || r.spread_state === 'unreliable' ? ' is-watch' : ''), 'Spread ' + Number(r.spread_pct).toFixed(2) + '%' + (r.spread_state && r.spread_state !== 'ok' && r.spread_state !== 'wide' ? ' (' + r.spread_state + ')' : '')));
+    var rk = d.risk || {};
+    var DW = {confirmed: 'Dilution confirmed', potential: 'Possible dilution', unknown: 'Dilution risk unknown', none_found: 'No offering filings found'};
+    if (rk.dilution) box.appendChild(el('span', 'rp-badge' + (rk.dilution === 'confirmed' ? ' is-danger' : rk.dilution === 'none_found' ? '' : ' is-watch'), DW[rk.dilution] || rk.dilution));
+    else {
+      var dl = d.dilution || {};
+      if (dl.level === 'danger') box.appendChild(el('span', 'rp-badge is-danger', 'Recent offering'));
+      else if (dl.level === 'watch') box.appendChild(el('span', 'rp-badge is-watch', 'Shelf / registration on file'));
+    }
   }
   function catalyst(d) {
     var c = (d.row || {}).catalyst, box = $('rp-catalyst');
@@ -131,8 +136,22 @@
     box.appendChild(el('small', null, ' ' + (c.source || '') + ' · ' + ago(c.published_at)));
   }
   function dilution(d) {
-    var ul = $('rp-dilution'), dl = d.dilution || {};
+    var ul = $('rp-dilution'), dl = d.dilution || {}, rk = d.risk;
     ul.textContent = '';
+    if (rk) {
+      if (!rk.available) ul.appendChild(el('li', 'is-watch', 'Couldn’t check SEC filings' + (rk.reason ? ' (' + rk.reason + ')' : '') + ' — dilution risk unknown, not low.'));
+      (rk.items || []).forEach(function (i) {
+        var li = el('li', 'is-' + (i.level || 'watch'));
+        var tag = i.dilution === 'confirmed' ? 'CONFIRMED · ' : i.dilution === 'potential' ? 'POTENTIAL · ' : '';
+        if (i.url) { var a = el('a', null, i.form || 'source'); a.href = i.url; a.target = '_blank'; a.rel = 'noopener'; li.appendChild(a); li.appendChild(document.createTextNode(' ')); }
+        else if (i.form) li.appendChild(el('b', null, i.form + ' '));
+        li.appendChild(el('span', null, tag + i.why + (i.filed ? ' · ' + i.filed + (i.days_ago !== undefined && i.days_ago !== null ? ' (' + i.days_ago + 'd ago)' : '') : '')));
+        ul.appendChild(li);
+      });
+      if (rk.available && !(rk.items || []).length) ul.appendChild(el('li', 'rd-muted', 'No offering filings, warrants, convertibles or going-concern language found in the windows checked.'));
+      if (rk.note) ul.appendChild(el('li', 'rd-fine', rk.note));
+      return;
+    }
     if (!dl.available) { ul.appendChild(el('li', 'rd-muted', 'Couldn’t check SEC filings' + (dl.reason ? ' (' + dl.reason + ')' : '') + '.')); return; }
     if (!dl.items || !dl.items.length) { ul.appendChild(el('li', 'rd-muted', 'No shelf, registration or prospectus filings in the windows checked.')); return; }
     dl.items.forEach(function (i) {
