@@ -7,7 +7,9 @@
   var last = {};
   var PILLARS = ['price', 'gain', 'rvol', 'float', 'catalyst'];
   var NAMES = {price: 'Price', gain: 'Gain', rvol: 'Relative volume', float: 'Float', catalyst: 'Catalyst'};
-  var WORD = {pass: 'pass', fail: 'fail', nodata: 'no data'};
+  var WORD = {pass: 'PASS', fail: 'FAIL', nodata: 'UNKNOWN'};
+  var SPREADWORD = {ok: '', wide: 'wide', unreliable: 'unreliable quote', extended: 'extended hours',
+                    closed: 'market closed', stale: 'stale quote', none: ''};
   var RUNWORD = {spike: 'RUNNING', hod: 'NEW HIGH', halt_up: 'HALT UP'};
 
   function el(tag, cls, text) {
@@ -61,7 +63,12 @@
     var rv = el('td', 'rd-num', r.rvol === null || r.rvol === undefined ? '—' : Number(r.rvol).toFixed(1) + 'x');
     rv.title = 'Volume ' + shares(r.volume) + ' vs 10-day average ' + shares(r.avg10_volume) + ' (' + (r.rvol_basis || '') + ')';
     tr.appendChild(rv);
-    tr.appendChild(el('td', 'rd-num rd-muted', r.float_shares ? shares(r.float_shares) : 'no data'));
+    var fl = el('td', 'rd-num rd-muted');
+    if (r.float_basis === 'float') { fl.textContent = shares(r.float_display); fl.title = 'Float (Yahoo Finance)'; }
+    else if (r.float_basis === 'outstanding') { fl.textContent = '≤' + shares(r.float_display); fl.title = 'Float unavailable; shares outstanding (SEC cover page) is ' + shares(r.float_display) + ', and float can only be lower'; }
+    else if (r.float_basis === 'outstanding_over') { fl.textContent = '? (' + shares(r.float_display) + ' out.)'; fl.title = 'Float unknown; ' + shares(r.float_display) + ' shares outstanding (SEC). Unknown never counts as a pass.'; }
+    else { fl.textContent = 'unknown'; fl.title = 'Float not loaded yet. Unknown never counts as a pass.'; }
+    tr.appendChild(fl);
     var cat = el('td', 'rd-cat');
     if (r.catalyst && r.catalyst.roundup_only) {
       cat.appendChild(el('span', 'rd-muted', 'only in mover lists — no company news'));
@@ -71,8 +78,10 @@
       cat.appendChild(link);
       var t = Date.parse(r.catalyst.published_at);
       cat.appendChild(el('small', null, ' ' + (r.catalyst.source || '') + (t ? ' · ' + age((now - t) / 1000) + ' ago' : '')));
+    } else if (r.catalyst && r.catalyst.lookup_failed) {
+      cat.appendChild(el('span', 'rd-warn', 'news lookup failed — retrying'));
     } else {
-      cat.appendChild(el('span', 'rd-muted', r.pillars && r.pillars.catalyst === 'fail' ? 'none found' : 'not checked'));
+      cat.appendChild(el('span', 'rd-muted', r.pillars && r.pillars.catalyst === 'fail' ? 'no news in window' : 'checking news…'));
     }
     tr.appendChild(cat);
     var cell = el('td', 'rd-pills');
@@ -85,11 +94,18 @@
       p.setAttribute('aria-label', NAMES[k] + ' ' + WORD[st]);
       pills.appendChild(p);
     });
-    pills.appendChild(el('b', 'rd-score', r.score + '/' + r.scored));
+    pills.appendChild(el('b', 'rd-score', r.score + '/5'));
+    if (r.partial_match) pills.appendChild(el('small', 'rd-partial', 'partial'));
+    cell.title = PILLARS.map(function (k) { return NAMES[k] + ': ' + WORD[(r.pillars || {})[k] || 'nodata']; }).join(' · ');
     tr.appendChild(cell);
-    tr.appendChild(el('td', 'rd-num rd-muted', r.spread_pct === null || r.spread_pct === undefined ? '—' : Number(r.spread_pct).toFixed(2) + '%'));
+    var sp = el('td', 'rd-num rd-muted rd-spread is-' + (r.spread_state || 'none'),
+      r.spread_pct === null || r.spread_pct === undefined ? '—' : Number(r.spread_pct).toFixed(2) + '%');
+    if (SPREADWORD[r.spread_state]) { sp.appendChild(el('small', null, ' ' + SPREADWORD[r.spread_state])); }
+    tr.appendChild(sp);
     var ageSec = r.quote_epoch ? now / 1000 - r.quote_epoch : null;
-    var ag = el('td', 'rd-num rd-age' + (ageSec !== null && ageSec > 120 ? ' is-stale' : ''), age(ageSec));
+    var closed = r.session === 'closed';
+    var ag = el('td', 'rd-num rd-age' + (closed ? ' is-closed' : ageSec !== null && ageSec > 120 ? ' is-stale' : ''),
+      closed ? 'closed · ' + age(ageSec) : age(ageSec));
     ag.title = 'Time since this quote last traded or updated';
     tr.appendChild(ag);
     return tr;
@@ -124,6 +140,23 @@
     });
   }
 
+  var STATEWORD = {live: 'Live', delayed: 'Delayed', stale: 'Stale', closed: 'Closed market', missing: 'No data yet',
+                   failed: 'Connection failed', off: 'Not configured'};
+  function renderSources(list) {
+    var ul = $('rd-sources');
+    if (!ul) return;
+    ul.textContent = '';
+    list.forEach(function (s) {
+      var li = el('li', 'rd-src is-' + s.state);
+      li.appendChild(el('i', 'rd-dot'));
+      li.appendChild(el('b', null, s.label));
+      li.appendChild(el('span', 'rd-src-state', STATEWORD[s.state] || s.state));
+      li.appendChild(el('small', null, s.last_ok ? 'last OK ' + new Date(s.last_ok * 1000).toLocaleString([], {weekday: 'short', hour: 'numeric', minute: '2-digit', second: '2-digit'}) : 'never succeeded'));
+      if (s.error) li.title = s.error;
+      ul.appendChild(li);
+    });
+  }
+
   function render(d) {
     var now = Date.now();
     var s = d.session || {};
@@ -136,7 +169,11 @@
       : (d.status && d.status !== 'ok' ? d.status : 'Stale — alerts paused');
     $('rd-source').textContent = d.source || 'Schwab quotes (polled)';
     $('rd-count').textContent = (d.quoted || 0).toLocaleString() + ' of ' + (d.universe || 0).toLocaleString() + ' stocks quoted';
-    $('rd-matches').textContent = (d.matches || 0) + ' full match' + (d.matches === 1 ? '' : 'es');
+    $('rd-matches').textContent = (d.matches || 0) + ' full (5/5) · ' + (d.partials || 0) + ' partial';
+    var b = d.board || {};
+    var bd = $('rd-board');
+    if (bd) { bd.dataset.state = b.state || 'missing'; bd.textContent = b.text || 'No data yet'; }
+    renderSources(d.sources || []);
     var body = $('rd-rows');
     body.textContent = '';
     var rows = d.rows || [];

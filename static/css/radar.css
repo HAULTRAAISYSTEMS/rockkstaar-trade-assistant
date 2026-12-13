@@ -197,3 +197,20 @@
 .rd-run-btn{flex-wrap:wrap;row-gap:.2rem}
 .rd-run-btn>*{white-space:nowrap}
 @media (max-width:640px){.rd-run-item,.rd-run-btn{width:100%}.rd-run-age{margin-left:auto}}
+/* Data states (Dec 2026): board state, per-source connection list, spread and float labels */
+.rd-board[data-state="live"]{color:#46e39a}
+.rd-board[data-state="delayed"]{color:#ffb547}
+.rd-board[data-state="stale"],.rd-board[data-state="failed"]{color:#ff6b7a}
+.rd-board[data-state="closed"],.rd-board[data-state="missing"]{color:#8d9bb0}
+.rd-sources{list-style:none;margin:0 0 1rem;padding:0;display:grid;gap:.35rem;font-size:.8rem}
+.rd-src{display:grid;grid-template-columns:.6rem 1fr auto;gap:.15rem .5rem;align-items:center}
+.rd-src small{grid-column:2/4;color:#8d9bb0}
+.rd-src .rd-dot{width:.5rem;height:.5rem;border-radius:50%;background:#8d9bb0}
+.rd-src.is-live .rd-dot{background:#46e39a}.rd-src.is-delayed .rd-dot{background:#ffb547}
+.rd-src.is-stale .rd-dot,.rd-src.is-failed .rd-dot{background:#ff6b7a}
+.rd-src.is-failed .rd-src-state,.rd-src.is-stale .rd-src-state{color:#ff6b7a}
+.rd-spread small{color:#8d9bb0;font-size:.7rem}
+.rd-spread.is-wide,.rd-spread.is-unreliable{color:#ff6b7a}
+.rd-age.is-closed{color:#8d9bb0}
+.rd-partial{margin-left:.35rem;color:#ffb547;font-size:.7rem;text-transform:uppercase;letter-spacing:.06em}
+.rd-warn{color:#ffb547}

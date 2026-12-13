@@ -16,8 +16,14 @@ NOW = datetime(2026, 12, 8, 15, 0, tzinfo=timezone.utc)      # 10:00 ET, 30 min 
 
 @pytest.fixture(autouse=True)
 def _tmp(tmp_path, monkeypatch):
+    import radar_data
     monkeypatch.setattr(radar, "DIR", tmp_path / "radar")
     radar._news_cache.clear()
+    radar_data._float_cache.clear()
+    radar_data._profile_cache.clear()
+    # No network in tests: float and volume-profile lookups find nothing.
+    monkeypatch.setattr(radar_data, "float_for", lambda sym, **kw: {"float": None, "outstanding": None})
+    monkeypatch.setattr(radar_data, "profile_for", lambda sym, now, **kw: None)
     yield
 
 
@@ -31,7 +37,7 @@ def db(tmp_path, monkeypatch):
 
 
 def quote(price, prev, vol, avg10, *, t=None, bid=None, ask=None, status="Normal"):
-    t = t or int(NOW.timestamp() * 1000)
+    t = t or int(time.time() * 1000)
     return {"quote": {"lastPrice": price, "closePrice": prev, "totalVolume": vol, "tradeTime": t,
                       "bidPrice": bid or price - 0.01, "askPrice": ask or price + 0.01, "securityStatus": status},
             "fundamental": {"avg10DaysVolume": avg10}}
@@ -71,8 +77,10 @@ def test_universe_keeps_the_last_good_list_when_a_refresh_fails(monkeypatch):
 def test_row_paces_relative_volume_to_the_session():
     r = radar.row_from_quote("ABCD", quote(4.40, 4.00, 3_000_000, 1_000_000), NOW, {"name": "Abcd"})
     assert r["gain_pct"] == 10.0 and r["volume"] == 3_000_000
-    # 30 of 390 minutes elapsed: 3x the whole-day average is ~39x the pace.
-    assert r["rvol"] == pytest.approx(3 / (30 / 390), rel=0.01) and r["rvol_basis"] == "paced"
+    # 30 minutes in, a typical session has done ~13% of its volume (heavy open):
+    # 3x the whole-day average is ~23x the pace (a straight line said 39x).
+    assert r["rvol"] == pytest.approx(3 / 0.13, rel=0.01) and r["rvol_basis"] == "paced to a typical intraday volume curve"
+    assert r["spread_state"] == "ok" and r["session"] == "regular"
     assert r["spread_pct"] == pytest.approx(0.02 / 4.40 * 100, abs=0.01)
     pre = radar.row_from_quote("ABCD", quote(4.4, 4.0, 300_000, 1_000_000), NOW - timedelta(hours=2))
     assert pre["rvol"] == 0.3 and pre["rvol_basis"].startswith("premarket")
@@ -86,12 +94,23 @@ def _row(**kw):
     return base
 
 
-def test_five_pillars_with_float_left_out_until_connected():
+def test_five_pillars_always_out_of_five_and_unknown_never_passes():
     crit = radar.clean_criteria({})
     fresh = {"headline": "Abcd wins FDA nod", "published_at": (datetime.now(timezone.utc) - timedelta(hours=2)).isoformat()}
     s = radar.score(_row(catalyst=fresh, catalyst_checked=1), crit)
     assert s["pillars"] == {"price": "pass", "gain": "pass", "rvol": "pass", "float": "nodata", "catalyst": "pass"}
-    assert (s["score"], s["scored"], s["full_match"]) == (4, 4, True)
+    # Float unknown: 4 of 5, a partial match, never a full one.
+    assert (s["score"], s["scored"], s["full_match"], s["partial_match"]) == (4, 5, False, True)
+    assert s["unknown"] == ["float"]
+    # Shares outstanding under the limit proves float is under it too.
+    s = radar.score(_row(catalyst=fresh, catalyst_checked=1, float_info={"float": None, "outstanding": 12e6}), crit)
+    assert s["pillars"]["float"] == "pass" and s["full_match"] and s["float_basis"] == "outstanding"
+    # Outstanding over the limit without a float figure: still unknown.
+    s = radar.score(_row(catalyst=fresh, catalyst_checked=1, float_info={"float": None, "outstanding": 60e6}), crit)
+    assert s["pillars"]["float"] == "nodata" and not s["full_match"]
+    # A news lookup that failed is unknown, not "no news".
+    s = radar.score(_row(catalyst={"lookup_failed": True, "error": "Timeout"}), crit)
+    assert s["pillars"]["catalyst"] == "nodata"
     # No catalyst checked yet: never a full match, whatever else passes.
     s = radar.score(_row(), crit)
     assert s["pillars"]["catalyst"] == "nodata" and not s["full_match"]
@@ -105,9 +124,9 @@ def test_five_pillars_with_float_left_out_until_connected():
     assert (s["score"], s["scored"], s["full_match"]) == (5, 5, True)
     assert not radar.score(_row(catalyst=fresh, catalyst_checked=1, float_shares=80e6), crit)["full_match"]
     # Halted: keeps its pillars, never a match (can't be traded).
-    h = radar.score(_row(catalyst=fresh, catalyst_checked=1, status="Halted"), crit)
-    assert h["halted"] and h["score"] == 4 and not h["full_match"]
-    assert not radar.score(_row(catalyst=fresh, catalyst_checked=1), crit, {"ABCD"})["full_match"]
+    h = radar.score(_row(catalyst=fresh, catalyst_checked=1, float_shares=8e6, status="Halted"), crit)
+    assert h["halted"] and h["score"] == 5 and not h["full_match"]
+    assert not radar.score(_row(catalyst=fresh, catalyst_checked=1, float_shares=8e6), crit, {"ABCD"})["full_match"]
     assert radar.score(_row(price=25.0), crit)["pillars"]["price"] == "fail"
 
 
@@ -165,11 +184,15 @@ def test_scanner_passes_snapshot_and_view(monkeypatch):
               "BIGG": quote(150.0, 120.0, 9e6, 1e6), "FLAT": quote(3.0, 3.0, 1e5, 1e6)}
     now = datetime.now(timezone.utc)
     news = lambda s: [{"headline": f"{s} news", "ticker": s, "published_at": (now - timedelta(hours=1)).isoformat()}] if s == "EFGH" else []
+    import radar_data
+    monkeypatch.setattr(radar_data, "float_for", lambda sym, **kw: {"float": None, "outstanding": 6e6})
     sc = _scanner(lambda: t[0], quotes, news)
     assert sc.full_pass() == 4 and sc.full_at == 1000.0
     sc.poll_halts()
     sc.check_news()
+    sc.enrich()
     snap = sc.write()
+    assert snap["health"]["quotes"]["last_ok"] and snap["health"]["float"]["last_ok"]
     assert {r["symbol"] for r in snap["rows"]} == {"ABCD", "EFGH"}     # FLAT isn't moving; BIGG is over $100
     v = radar.view(radar.clean_criteria({}), snap)
     syms = [r["symbol"] for r in v["rows"]]
@@ -202,12 +225,14 @@ def test_alerts_once_per_day_and_never_when_stale(monkeypatch, db):
     sent = []
     sc = _scanner(lambda: t[0], quotes, news, halts="<rss/>")
     sc.add = lambda kind, title, body, **k: sent.append((kind, title, k)) or (k["key"] not in [x[2]["key"] for x in sent[:-1]])
-    sc.full_pass(); sc.hot_at = t[0]; sc.check_news()
+    import radar_data
+    monkeypatch.setattr(radar_data, "float_for", lambda sym, **kw: {"float": 4e6, "outstanding": 6e6})
+    sc.full_pass(); sc.hot_at = t[0]; sc.check_news(); sc.enrich()
     snap = sc.write()
     users = {1: radar.clean_criteria({})}
     assert sc.alert(snap, users) == 1
     kind, title, k = sent[0]
-    assert kind == "radar" and "EFGH" in title and "float not loaded" in title and k["url"] == "/radar?focus=EFGH"
+    assert kind == "radar" and "EFGH" in title and "5/5 pillars" in title and k["url"] == "/radar?focus=EFGH"
     assert sc.alert(snap, users) == 0                              # same day: deduped
     stale = dict(snap, hot_at=t[0] - 600)
     sent.clear()
@@ -243,7 +268,7 @@ def test_routes(monkeypatch, db):
     import web_app
     snap = {"mode": "free", "source": "Schwab quotes (polled)", "full_at": time.time(), "hot_at": time.time(),
             "universe_count": 5400, "quoted_count": 5200, "status": "ok", "halts": [],
-            "rows": [dict(_row(symbol="EFGH", price=7.0, gain_pct=40.0, rvol=30.0, catalyst_checked=1,
+            "rows": [dict(_row(symbol="EFGH", price=7.0, gain_pct=40.0, rvol=30.0, catalyst_checked=1, float_shares=5e6,
                                 catalyst={"headline": "Efgh contract", "published_at": datetime.now(timezone.utc).isoformat()}))]}
     radar._write(radar.DIR / radar.SNAPSHOT, snap)
     c = web_app.app.test_client()
@@ -372,6 +397,8 @@ def _open(monkeypatch):
     import exchange_schedule
     monkeypatch.setattr(exchange_schedule, "session_status", lambda now=None: {"session": "premarket", "label": "PREMARKET"})
     monkeypatch.setattr(radar, "session_fraction", lambda now: 30 / 390)
+    import radar_data
+    monkeypatch.setattr(radar_data, "curve_fraction", lambda now: 30 / 390)
 
 
 def test_movers_are_requoted_in_the_middle_of_a_whole_market_pass(monkeypatch):
