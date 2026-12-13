@@ -614,12 +614,22 @@ def view(crit: dict, snap: dict | None = None, *, only_matches: bool = False, li
     from exchange_schedule import session_status
     import radar_data
     sess = session_status()
-    configured = {"news_stream": bool(snap.get("news_stream_configured", True))}
+    health = dict(snap.get("health") or {})
+    try:
+        import radar_news
+        st = radar_news.status()
+        configured = {"news_stream": st.get("configured", False)}
+        if st.get("last_ok") or st.get("last_error_at"):
+            health["news_stream"] = {"last_ok": st.get("last_ok"), "last_error": st.get("last_error_at"),
+                                     "error": st.get("error"),
+                                     "note": "connected" if st.get("connected") else "reconnecting"}
+    except Exception:
+        configured = {}
     return {
         "mode": snap.get("mode") or MODE, "source": snap.get("source") or SOURCE_LABEL,
         "session": sess, "freshness": freshness(snap),
         "board": radar_data.board_state(snap, session=sess.get("session")),
-        "sources": radar_data.source_states(snap.get("health"), session=sess.get("session"), configured=configured),
+        "sources": radar_data.source_states(health, session=sess.get("session"), configured=configured),
         "partials": sum(1 for r in rows if r.get("partial_match")),
         "full_at": snap.get("full_at"), "hot_at": snap.get("hot_at"),
         "universe": snap.get("universe_count") or 0, "quoted": snap.get("quoted_count") or 0,
@@ -670,6 +680,7 @@ class Scanner:
         import radar_data
         self.health = radar_data.Health(clock)
         self.enrich_fns = {}                 # tests inject float / profile fetchers
+        self.news_index = None               # live loop: radar_news.index (stream stories)
         self._enrich_thread: threading.Thread | None = None
         # A short gap between Schwab batches keeps a whole-market pass (~28
         # calls) well inside the 120/minute limit the rest of the app shares.
@@ -755,6 +766,18 @@ class Scanner:
         """Catalyst lookups for movers that already pass price, gain and volume."""
         crit = crit or DEFAULTS
         now = self.clock()
+        # Stories already received from the live news stream answer the catalyst
+        # pillar at once, for every stock on the board, with no lookup.
+        if self.news_index is not None:
+            try:
+                idx = self.news_index()
+            except Exception as exc:
+                logger.debug("radar news index: %s", exc)
+                idx = {}
+            for sym, cat in (idx or {}).items():
+                live = self.rows.get(sym)
+                if live is not None:
+                    live["catalyst"], live["catalyst_checked"] = cat, now
         # Only stocks never checked or checked more than NEWS_TTL ago: each lookup
         # is a network call, and re-checking all of them every pass slowed Radar.
         # Every stock in the price range that is stirring (gain or volume),
@@ -1049,12 +1072,24 @@ def loop() -> None:
         except OSError:
             time.sleep(30)
     scanner = Scanner(news_async=True)
+    try:
+        import radar_news
+        scanner.news_index = lambda: radar_news.index(72)
+        radar_news.start_background(on_new=_on_news)
+    except Exception as exc:
+        logger.warning("radar news stream: %s", exc)
     while True:
         try:
             scanner.tick()
         except Exception as exc:
             logger.warning("radar loop: %s", exc)
         time.sleep(1)
+
+
+def _on_news(story: dict) -> None:
+    """A new story from the stream: AI review in the background (if enabled)."""
+    import radar_news
+    radar_news.review_later(story)
 
 
 def start_background() -> None:
