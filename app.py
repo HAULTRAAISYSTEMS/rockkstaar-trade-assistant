@@ -14036,7 +14036,8 @@ def api_radar_scan():
     import radar
     try:
         crit = radar.get_criteria(current_user_id())
-        return jsonify(radar.view(crit, only_matches=request.args.get("only") == "1"))
+        return jsonify(radar.view(crit, only_matches=request.args.get("only") == "1",
+                                  mode=(request.args.get("mode") or "five")))
     except Exception as exc:
         logger.warning("radar scan api: %s", exc)
         return jsonify({"rows": [], "halts": [], "status": "error", "error": type(exc).__name__,
@@ -14083,10 +14084,22 @@ def api_radar_news():
 def api_radar_settings():
     import radar
     raw = request.get_json(silent=True) or request.form.to_dict()
-    if raw.get("reset"):
-        raw = dict(radar.DEFAULTS)
-    crit = radar.save_criteria(current_user_id(), raw)
+    uid = current_user_id()
+    crit = radar.save_criteria(uid, radar.update_criteria(radar.get_criteria(uid), raw))
     return jsonify({"ok": True, "criteria": crit})
+
+
+@app.route("/api/radar/alerts")
+def api_radar_alerts():
+    """Alert history with what happened after each alert, and the performance summary."""
+    import radar_alerts
+    uid = current_user_id()
+    try:
+        return jsonify({"ok": True, "history": radar_alerts.history(uid, 100), "stats": radar_alerts.stats(uid),
+                        "checkpoints": list(radar_alerts.CHECKPOINTS)})
+    except Exception as exc:
+        logger.warning("radar alerts api: %s", exc)
+        return jsonify({"ok": False, "history": [], "error": type(exc).__name__}), 500
 
 
 @app.route("/api/breaking")

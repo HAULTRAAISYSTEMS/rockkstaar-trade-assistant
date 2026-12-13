@@ -3,7 +3,7 @@
 {% block hx_content %}
 <link rel="stylesheet" href="{{ url_for('static', filename='css/radar.css') }}">
 <link rel="stylesheet" href="{{ url_for('static', filename='css/depth_panel.css') }}">
-<main class="rd" id="radar" data-focus="{{ focus }}" data-price-min="{{ criteria.price_min }}" data-price-max="{{ criteria.price_max }}">
+<main class="rd" id="radar" data-focus="{{ focus }}" data-criteria='{{ criteria|tojson }}' data-price-min="{{ criteria.price_min }}" data-price-max="{{ criteria.price_max }}">
   <header class="rd-head">
     <div class="rd-title">
       <span class="rd-badge">RADAR · DAY TRADING</span>
@@ -22,21 +22,48 @@
     </div>
   </header>
 
+  <nav class="rd-tabs" id="rd-tabs" role="tablist" aria-label="Scanners">
+    <button type="button" role="tab" class="rd-tab" data-mode="early" aria-selected="false">Early Detection <b data-count="early">0</b></button>
+    <button type="button" role="tab" class="rd-tab" data-mode="developing" aria-selected="false">Developing Momentum <b data-count="developing">0</b></button>
+    <button type="button" role="tab" class="rd-tab is-on" data-mode="five" aria-selected="true">Five-Pillar <b data-count="five">0</b></button>
+  </nav>
+
   <details class="rd-criteria" id="rd-criteria">
-    <summary>Criteria <span id="rd-crit-sum">${{ '%g'|format(criteria.price_min) }}–${{ '%g'|format(criteria.price_max) }} · +{{ '%g'|format(criteria.gain_min) }}% · {{ '%g'|format(criteria.rvol_min) }}x vol · float &lt; {{ '%g'|format(criteria.float_max_m) }}M · news {{ criteria.news_hours }}h</span></summary>
+    <summary><span id="rd-crit-label">Five-Pillar</span> criteria <span id="rd-crit-sum">${{ '%g'|format(criteria.price_min) }}–${{ '%g'|format(criteria.price_max) }} · +{{ '%g'|format(criteria.gain_min) }}% · {{ '%g'|format(criteria.rvol_min) }}x vol · float &lt; {{ '%g'|format(criteria.float_max_m) }}M · news {{ criteria.news_hours }}h</span></summary>
     <form id="rd-crit-form" class="rd-crit-grid">
+      <input type="hidden" name="mode" value="five">
       <label>Min price ($)<input type="number" step="0.01" name="price_min" value="{{ criteria.price_min }}"></label>
       <label>Max price ($)<input type="number" step="0.01" name="price_max" value="{{ criteria.price_max }}"></label>
       <label>Min gain (%)<input type="number" step="0.5" name="gain_min" value="{{ criteria.gain_min }}"></label>
       <label>Min rel. volume (x)<input type="number" step="0.5" name="rvol_min" value="{{ criteria.rvol_min }}"></label>
       <label>Max float (M shares)<input type="number" step="1" name="float_max_m" value="{{ criteria.float_max_m }}"></label>
       <label>News within (hours)<input type="number" step="1" name="news_hours" value="{{ criteria.news_hours }}"></label>
-      <label class="rd-check"><input type="checkbox" name="alerts" {% if criteria.alerts %}checked{% endif %}> Alert me on full matches</label>
+      <label class="rd-check"><input type="checkbox" name="alerts" {% if criteria.alerts %}checked{% endif %}> Alert me on full (5/5) matches in this scanner</label>
+      <label class="rd-check"><input type="checkbox" id="rd-sound-mode"> Sound for this scanner (this device)</label>
       <div class="rd-crit-actions">
         <button type="submit" class="rd-btn rd-btn--go">Save</button>
         <button type="button" class="rd-btn" id="rd-reset">Reset to defaults</button>
         <span class="rd-saved" id="rd-saved" role="status"></span>
       </div>
+    </form>
+  </details>
+
+  <details class="rd-criteria" id="rd-alert-settings">
+    <summary>Alerts &amp; early-momentum rules</summary>
+    <form id="rd-alert-form" class="rd-crit-grid">
+      <label>Cooldown per stock (min)<input type="number" step="1" min="1" max="240" name="cooldown_min" value="{{ criteria.cooldown_min }}"></label>
+      <label>Fast move: within 60 s (%)<input type="number" step="0.5" min="1" name="fast60_pct" value="{{ criteria.fast60_pct }}"></label>
+      <label>Fast move: within 2 min (%)<input type="number" step="0.5" min="1.5" name="fast120_pct" value="{{ criteria.fast120_pct }}"></label>
+      <label>Fast move: min volume (x normal)<input type="number" step="0.5" min="1" name="fast_vol_x" value="{{ criteria.fast_vol_x }}"></label>
+      <label>Breaking news: min catalyst score<input type="number" step="5" min="0" max="100" name="news_min_score" value="{{ criteria.news_min_score }}"></label>
+      <label class="rd-check"><input type="checkbox" name="news_alerts" {% if criteria.news_alerts %}checked{% endif %}> Breaking-news alerts</label>
+      <label class="rd-check"><input type="checkbox" name="momentum_alerts" {% if criteria.momentum_alerts %}checked{% endif %}> Early-momentum alerts (fast moves, breakouts, volume surges, halts)</label>
+      <div class="rd-crit-actions">
+        <button type="submit" class="rd-btn rd-btn--go">Save</button>
+        <button type="button" class="rd-btn" id="rd-notify-btn">Enable desktop notifications</button>
+        <span class="rd-saved" id="rd-alert-saved" role="status"></span>
+      </div>
+      <p class="rd-fine">Alerts go to your Tradestaar inbox and, if you've turned on phone/browser push, arrive even when Radar isn't open. Desktop notifications and sounds work while this page is open. These are experimental detection rules, not trading signals.</p>
     </form>
   </details>
 
@@ -70,7 +97,7 @@
   <div class="rd-layout">
     <section class="rd-grid-wrap" aria-labelledby="rd-grid-h">
       <div class="rd-grid-head">
-        <h2 id="rd-grid-h">Five-Pillar scan</h2>
+        <h2 id="rd-grid-h"><span id="rd-grid-label">Five-Pillar</span> scan</h2>
         <label class="rd-check"><input type="checkbox" id="rd-only"> Full matches only</label>
       </div>
       <div class="rd-table-wrap" tabindex="0" role="region" aria-label="Scanner results">
@@ -98,6 +125,23 @@
       <p class="rd-fine">From Nasdaq Trader's halt feed, checked once a minute.</p>
     </aside>
   </div>
+
+  <section class="rd-news rd-perf" id="rd-perf" aria-labelledby="rd-perf-h">
+    <div class="rd-news-head">
+      <h2 id="rd-perf-h">Alert history &amp; performance</h2>
+      <span class="rd-muted">What happened after every alert at 1, 5, 15, 30 and 60 minutes. Losers are kept and counted the same as winners.</span>
+    </div>
+    <div class="rd-perf-sum" id="rd-perf-sum"></div>
+    <div class="rd-table-wrap" tabindex="0" role="region" aria-label="Alert history">
+      <table class="rd-table rd-perf-table">
+        <thead><tr><th scope="col">Time</th><th scope="col">Symbol</th><th scope="col">Alert</th><th scope="col">Price</th>
+          <th scope="col">1m</th><th scope="col">5m</th><th scope="col">15m</th><th scope="col">30m</th><th scope="col">60m</th>
+          <th scope="col">Max gain</th><th scope="col">Max loss</th></tr></thead>
+        <tbody id="rd-perf-rows"><tr><td colspan="11" class="rd-empty">No alerts yet.</td></tr></tbody>
+      </table>
+    </div>
+    <p class="rd-fine" id="rd-perf-method"></p>
+  </section>
 
   <aside class="rp" id="rp" hidden aria-labelledby="rp-sym" tabindex="-1">
     <header class="rp-head">
@@ -141,4 +185,5 @@
 <script src="{{ url_for('static', filename='js/webull_link.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/radar_panel.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/radar_news.js') }}" defer></script>
+<script src="{{ url_for('static', filename='js/radar_alerts.js') }}" defer></script>
 {% endblock %}
