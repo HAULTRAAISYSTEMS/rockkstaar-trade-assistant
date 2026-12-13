@@ -225,6 +225,18 @@
       for (var q = 0; q < all.length; q++) { var o = all[q]; if (b[0] < o[2] + GAP && b[2] + GAP > o[0] && b[1] < o[3] + GAP && b[3] + GAP > o[1]) return true; }
       return false;
     }
+    // How much a spot overlaps what's already placed (controls count 4x):
+    // used only when no clear spot exists, to pick the least-crowded one.
+    function overlap(b) {
+      var tot = 0;
+      function ov(o, w) {
+        var x = Math.min(b[2] + GAP, o[2]) - Math.max(b[0] - GAP, o[0]), y = Math.min(b[3] + GAP, o[3]) - Math.max(b[1] - GAP, o[1]);
+        if (x > 0 && y > 0) tot += x * y * w;
+      }
+      obst.forEach(function (o) { ov(o, 4); });
+      rects.forEach(function (o) { ov(o, 1); });
+      return tot;
+    }
     var els = [];
     list.forEach(function (q, i) {
       var sym = String(q.symbol).toUpperCase(), chg = q.change_pct;
@@ -339,23 +351,31 @@
     }
     els.forEach(function (el, i) {
       var hw = el.offsetWidth / 2 + 6, hh = el.offsetHeight / 2 + 6;   // +6: the ★ and tag badges stick out
-      var base = mids && !narrow ? mids[i] : (-Math.PI / 2) + (i / Math.max(n, 1)) * Math.PI * 2 + 0.3, pick = null, first = null;
-      for (var t = 0; t < 13 && !pick; t++) {
-        var a = base + (t === 0 ? 0 : (t % 2 ? 1 : -1) * Math.ceil(t / 2) * 0.13);
-        var dx = Math.cos(a) * rx, dy = Math.sin(a) * ry;
-        for (var k = 0; k < 14; k++) {   // push out until the nearest corner clears the atmosphere
-          var nx = Math.max(0, Math.abs(dx) - hw), ny = Math.max(0, Math.abs(dy) - hh);
-          if (Math.sqrt(nx * nx + ny * ny) >= clear) break;
-          dx *= 1.06; dy *= 1.06;
+      var base = mids && !narrow ? mids[i] : (-Math.PI / 2) + (i / Math.max(n, 1)) * Math.PI * 2 + 0.3, pick = null, best = null, bestCost = Infinity;
+      // Nearest free spot to the chip's own angle: sweep outward around the
+      // whole ring, then on wider rings, so a crowded side never forces a chip
+      // on top of another one.
+      var steps = Math.ceil(Math.PI / 0.13);
+      for (var ring = 0; ring < 3 && !pick; ring++) {
+        var grow = 1 + ring * 0.12;
+        for (var t = 0; t <= steps * 2 && !pick; t++) {
+          var a = base + (t === 0 ? 0 : (t % 2 ? 1 : -1) * Math.ceil(t / 2) * 0.13);
+          var dx = Math.cos(a) * rx * grow, dy = Math.sin(a) * ry * grow;
+          for (var k = 0; k < 14; k++) {   // push out until the nearest corner clears the atmosphere
+            var nx = Math.max(0, Math.abs(dx) - hw), ny = Math.max(0, Math.abs(dy) - hh);
+            if (Math.sqrt(nx * nx + ny * ny) >= clear) break;
+            dx *= 1.06; dy *= 1.06;
+          }
+          var lim = Math.min(bw / 2 - hw - 2, half ? half - hw : Infinity);
+          dx = Math.max(-lim, Math.min(lim, dx));
+          dy = Math.max(-cyc + hh + 2 + clipT, Math.min(bh - cyc - hh - 2 - clipB, dy));
+          var r = [bw / 2 + dx - hw, cyc + dy - hh, bw / 2 + dx + hw, cyc + dy + hh];
+          if (!hit(r)) { pick = r; break; }
+          var cost = overlap(r) + t * 2;          // prefer spots near the chip's own angle
+          if (cost < bestCost) { bestCost = cost; best = r; }
         }
-        var lim = Math.min(bw / 2 - hw - 2, half ? half - hw : Infinity);
-        dx = Math.max(-lim, Math.min(lim, dx));
-        dy = Math.max(-cyc + hh + 2 + clipT, Math.min(bh - cyc - hh - 2 - clipB, dy));
-        var r = [bw / 2 + dx - hw, cyc + dy - hh, bw / 2 + dx + hw, cyc + dy + hh];
-        if (!first) first = r;
-        if (!hit(r)) pick = r;
       }
-      pick = pick || first;
+      pick = pick || best;
       rects.push(pick);
       // Chips in the lower part of the frame open their card upward.
       el.classList.toggle('is-low', (pick[1] + pick[3]) / 2 > bh * 0.58);
@@ -364,6 +384,19 @@
       el.style.visibility = '';
     });
     document.dispatchEvent(new CustomEvent('cmd27:chips', { detail: { tickers: list.map(function (q) { return String(q.symbol).toUpperCase(); }), rects: rects } }));
+    // A logo that finishes loading after placement widens its chip: place the
+    // chips again (once per render) so the wider chip doesn't run into a neighbour.
+    var widths = els.map(function (e) { return e.offsetWidth; }), redo = false;
+    els.forEach(function (e, j) {
+      Array.prototype.forEach.call(e.querySelectorAll('img'), function (img) {
+        if (img.complete) return;
+        img.addEventListener('load', function () {
+          if (redo || !e.isConnected || Math.abs(e.offsetWidth - widths[j]) < 3) return;
+          redo = true;
+          requestAnimationFrame(renderOrbit);
+        }, { once: true });
+      });
+    });
     orbitEl.classList.toggle('is-editing', editing && mine);
     if (bar) {
       var lbl = $('#cmd27-orbit-label', bar), reset = $('#cmd27-orbit-reset', bar), edit = $('#cmd27-orbit-edit', bar);
