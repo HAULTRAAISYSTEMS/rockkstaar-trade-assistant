@@ -738,7 +738,7 @@ def feed_item(s: dict, rows: dict, now: datetime) -> dict:
         "spread_pct": r.get("spread_pct"), "spread_state": r.get("spread_state"),
         "price_at_detect": p0.get("price"), "price_is_publication": bool(p0.get("at_publication")),
         "move_since_pct": since, "volume_since": vol_since,
-        "score": a.get("score"), "label": a.get("label"), "direction": a.get("direction"),
+        "score": a.get("score"), "label": a.get("label"), "direction": a.get("direction"), "category": a.get("category"),
         "confidence": a.get("confidence"), "parts": a.get("parts") or [], "dilution": a.get("dilution"),
         "deal_value": a.get("deal_value"), "significance": a.get("significance"), "flags": a.get("flags") or [],
         "recycled": bool(s.get("recycled_of")), "commentary": bool(s.get("commentary")),

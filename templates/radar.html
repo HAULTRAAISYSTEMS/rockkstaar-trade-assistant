@@ -11,6 +11,7 @@
       <p class="rd-sub">Every listed stock, scored on five pillars. Radar shows and scores; it never places an order.</p>
     </div>
     <div class="rd-bar" role="status" aria-live="polite">
+      <span class="rd-chip rd-clock" id="rd-clock" title="Eastern Time · US equity sessions: premarket 4:00, open 9:30, close 16:00, after hours to 20:00">ET —</span>
       <span class="rd-chip" id="rd-session">Session …</span>
       <span class="rd-chip rd-fresh" id="rd-fresh" data-level="red"><span class="rd-dot" aria-hidden="true"></span><span id="rd-fresh-text">Waiting for data</span></span>
       <span class="rd-chip" id="rd-source">Schwab quotes (polled)</span>
@@ -103,8 +104,8 @@
       <div class="rd-table-wrap" tabindex="0" role="region" aria-label="Scanner results">
         <table class="rd-table">
           <thead><tr>
-            <th scope="col">Symbol <small class="rd-hint">tap to trade view</small></th><th scope="col">Price</th><th scope="col">Gain</th><th scope="col">Rel vol</th>
-            <th scope="col">Float</th><th scope="col">Catalyst</th><th scope="col">Pillars</th><th scope="col">Spread</th><th scope="col">Age</th>
+            <th scope="col" data-sort="symbol">Symbol <small class="rd-hint">tap to trade view</small></th><th scope="col" data-sort="price">Price</th><th scope="col" data-sort="gain_pct">Gain</th><th scope="col" data-sort="rvol">Rel vol</th>
+            <th scope="col" data-sort="float_display">Float</th><th scope="col">Catalyst</th><th scope="col" data-sort="score">Pillars</th><th scope="col" data-sort="spread_pct">Spread</th><th scope="col">Age</th>
           </tr></thead>
           <tbody id="rd-rows"><tr><td colspan="9" class="rd-empty">Loading the scan…</td></tr></tbody>
         </table>
@@ -118,6 +119,11 @@
     </section>
 
     <aside class="rd-side" aria-labelledby="rd-halts-h">
+      <h2 id="rd-top-h">Top <span id="rd-top-session">gainers</span></h2>
+      <ol class="rd-top" id="rd-top" aria-labelledby="rd-top-h"><li class="rd-empty">Loading…</li></ol>
+      <h2 id="rd-risk-h">Dilution &amp; risk warnings</h2>
+      <ul class="rd-risk" id="rd-risk" aria-labelledby="rd-risk-h"><li class="rd-empty">Loading…</li></ul>
+      <p class="rd-fine">Offering, reverse-split and going-concern news from the stream, plus excessive spreads, thin trading and pump-and-dump patterns on the board. Open a stock for its SEC filings.</p>
       <h2 id="rd-src-h">Data connections</h2>
       <ul class="rd-sources" id="rd-sources" aria-labelledby="rd-src-h"><li class="rd-empty">Checking…</li></ul>
       <h2 id="rd-halts-h">Halts &amp; resumptions</h2>
@@ -173,7 +179,7 @@
     {% include "_depth_panel.html" %}
     <section class="rp-info">
       <h3>Catalyst</h3><div id="rp-catalyst" class="rp-text">—</div>
-      <h3>Offerings &amp; dilution <small>SEC filings</small></h3><ul id="rp-dilution" class="rp-dil"><li class="rd-muted">Checking SEC filings…</li></ul>
+      <h3>Dilution &amp; risk <small>SEC filings, news, quote data</small></h3><ul id="rp-dilution" class="rp-dil"><li class="rd-muted">Checking SEC filings…</li></ul>
     </section>
   </aside>
 

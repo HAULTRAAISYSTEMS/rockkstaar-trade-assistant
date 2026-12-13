@@ -134,6 +134,25 @@
       fl.appendChild(item(it, false));
     });
     if (fresh && $('rd-news-sound').checked) beep();
+    var rk = $('rd-risk');
+    if (rk) {
+      Array.prototype.slice.call(rk.querySelectorAll('.rd-risk-news')).forEach(function (n) { n.remove(); });
+      (d.items || []).filter(function (it) { return ['offering', 'reverse_split', 'going_concern'].indexOf(it.category) >= 0 && !it.recycled; })
+        .slice(0, 10).forEach(function (it) {
+          var li = el('li', 'rd-risk-news is-' + (it.category === 'reverse_split' ? 'watch' : 'danger'));
+          var b = el('button', 'rd-story-sym', it.lead);
+          b.type = 'button';
+          b.addEventListener('click', function () { if (window.RadarPanel) window.RadarPanel.open(it.lead); });
+          li.appendChild(b);
+          var a = el('a', null, ' ' + it.headline);
+          if (it.url) { a.href = it.url; a.target = '_blank'; a.rel = 'noopener'; }
+          li.appendChild(a);
+          li.appendChild(el('small', null, ' · ' + (DIL[it.dilution] || it.label) + ' · ' + age(it.age_s) + ' ago'));
+          rk.insertBefore(li, rk.firstChild);
+        });
+      var empty = rk.querySelector('.rd-empty');
+      if (empty && rk.children.length > 1) empty.remove();
+    }
     first = false;
   }
 

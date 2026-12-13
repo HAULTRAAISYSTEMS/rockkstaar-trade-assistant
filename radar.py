@@ -769,12 +769,39 @@ def view(crit: dict, snap: dict | None = None, *, only_matches: bool = False, li
         "status": snap.get("status") or ("waiting for the first scan" if not snap else "ok"),
         "criteria": crit, "scanner": mode, "scanner_criteria": mc, "scanners": {m: counts[m] for m in MODE_KEYS},
         "rows": rows[:limit], "matches": sum(1 for r in rows if r["full_match"]),
+        "top_gainers": _top_gainers(every, mc),
+        "risk_board": _risk_board(every, mc),
         "halts": sorted(halts, key=lambda h: h.get("halted_at") or "", reverse=True)[:30],
         "float_source": snap.get("float_source"),
         "running": [x for x in snap.get("running") or []
                     if x.get("price") is not None and mc["price_min"] <= x["price"] <= mc["price_max"]
                     and running_for(x, crit)][:12],
     }
+
+
+def _top_gainers(rows: list[dict], mc: dict, n: int = 10) -> list[dict]:
+    """Biggest gainers in the scanner's price range for the current session."""
+    keep = [r for r in rows if r.get("gain_pct") is not None and r.get("price") is not None
+            and mc["price_min"] <= r["price"] <= mc["price_max"]]
+    keep.sort(key=lambda r: -r["gain_pct"])
+    return [{"symbol": r["symbol"], "name": r.get("name") or "", "price": r["price"], "gain_pct": r["gain_pct"],
+             "rvol": r.get("rvol"), "volume": r.get("volume"), "session": r.get("session"),
+             "has_news": bool((r.get("catalyst") or {}).get("headline"))} for r in keep[:n]]
+
+
+def _risk_board(rows: list[dict], mc: dict, n: int = 12) -> list[dict]:
+    """Stocks on the board whose own quote data carries a risk flag."""
+    import radar_risk
+    out = []
+    for r in rows:
+        if r.get("price") is None or not mc["price_min"] <= r["price"] <= mc["price_max"]:
+            continue
+        flags = radar_risk.market_risks(r)
+        if flags:
+            out.append({"symbol": r["symbol"], "price": r["price"], "gain_pct": r.get("gain_pct"),
+                        "flags": [{"kind": f["kind"], "level": f["level"], "why": f["why"]} for f in flags]})
+    out.sort(key=lambda x: (not any(f["level"] == "danger" for f in x["flags"]), -(x["gain_pct"] or 0)))
+    return out[:n]
 
 
 # ── the loop (leader worker only) ───────────────────────────────────────────
@@ -1475,5 +1502,12 @@ def detail(sym: str, crit: dict, snap: dict | None = None) -> dict:
     halts = [h for h in (snap.get("halts") or []) if h.get("symbol") == sym]
     active = {h["symbol"] for h in halts if h.get("active")}
     row = next((r for r in snap.get("rows") or [] if r.get("symbol") == sym), None)
+    import radar_risk
+    try:
+        risk = radar_risk.assess(sym, row)
+    except Exception as exc:
+        logger.debug("radar risk %s: %s", sym, exc)
+        risk = {"available": False, "partial": True, "dilution": "unknown", "level": "unknown", "items": [],
+                "reason": f"risk check failed ({type(exc).__name__})"}
     return {"symbol": sym, "row": score(row, crit, active) if row else None, "halts": halts,
-            "dilution": dilution_for(sym)}
+            "dilution": dilution_for(sym), "risk": risk}
