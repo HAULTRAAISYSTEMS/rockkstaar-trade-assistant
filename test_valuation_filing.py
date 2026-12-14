@@ -71,3 +71,22 @@ def test_no_debt_phrasing_variant_is_recognised_but_facility_only_is_not():
         "As of September 30, 2026, we had no debt outstanding."
     assert vf.zero_debt_disclosure(
         "As of September 30, 2026, we had no debt outstanding under the revolving facility.", END) is None
+
+
+def test_archive_requests_do_not_carry_the_data_sec_host_header():
+    # Company-facts headers pin Host: data.sec.gov; the archive document is on www.sec.gov.
+    sent = []
+    html = f"<p>{STATEMENT}</p>".encode()
+    index = {"directory": {"item": [{"name": "form10q.htm", "type": "10-Q"}]}}
+
+    def get(url, headers=None, **kw):
+        sent.append(dict(headers or {}))
+        status, body, payload = {
+            DIR + "index.json": (200, b"", index), DIR + "form10q.htm": (200, html, None),
+        }.get(url, (404, b"", None))
+        return _Resp(status, body, payload)
+    headers = {"User-Agent": "x", "Accept-Encoding": "gzip", "Host": "data.sec.gov"}
+    out = vf.fetch_zero_debt("PLTR", {"url": DIR, "period_end": END}, get=get, headers=headers)
+    assert out is not None
+    assert sent and all("Host" not in h and "host" not in {k.lower() for k in h} for h in sent)
+    assert "Host" in headers  # caller's dict is not mutated

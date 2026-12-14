@@ -54,6 +54,9 @@ def fetch_zero_debt(ticker, row, *, get, headers):
     if (not re.fullmatch(r"https://www\.sec\.gov/Archives/edgar/data/\d+/\d{18}/", directory)
             or not re.fullmatch(r"[A-Z]{1,8}", ticker) or not end):
         return None
+    # The company-facts headers pin Host to data.sec.gov. A www.sec.gov
+    # archive request must not carry that, or SEC does not serve the document.
+    headers = {k: v for k, v in headers.items() if k.lower() != "host"}
     url = main_document_url(directory, get=get, headers=headers, end=end, ticker=ticker)
     try:
         with get(url, headers=headers, timeout=4, stream=True, allow_redirects=False) as response:

@@ -36,7 +36,8 @@ logger = logging.getLogger(__name__)
 
 QUARTERS_TTL = 24 * 3600          # quarter history refetched at most daily (or on an event)
 QUARTERS_KEEP = 12
-QUARTERS_SCHEMA = 6   # 6: debt read from LongTermDebtAndCapitalLeaseObligations filers too
+QUARTERS_SCHEMA = 7   # 7: explicit zero-debt filing lookup sends no Host header (it was failing for every filer)
+# 6: debt read from LongTermDebtAndCapitalLeaseObligations filers too
 # Oldest snapshot shape still served without a forced rebuild. Bumping
 # QUARTERS_SCHEMA must not make every cached company "obsolete" at once: on
 # deploy that queued a full SEC rebuild for every ticker in both web workers,
