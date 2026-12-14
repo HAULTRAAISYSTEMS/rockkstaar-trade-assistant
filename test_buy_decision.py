@@ -403,3 +403,55 @@ def test_structural_gap_is_shown_at_once_not_as_building():
             patch.object(legacy, "_thesis_methods_context", return_value=ctx):
         r = client.get("/api/thesis/decision/ADRX").get_json()
     assert not r["decision"]["building"] and "depositary" in r["html"]
+
+
+def test_worth_owning_shows_each_saved_gate_and_rebuild_route():
+    import json as _json
+    from unittest.mock import patch
+    import test_value_zones as tvz
+    import intrinsic_research as ir
+    from flask import current_app
+    legacy, client = tvz._client()
+    oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
+    ctx = {"point": point(value=oe, price=oe * .6), "full": full_for(oe), "methods": {"rows": []}}
+    gates = [{"key": "moat", "name": "Moat", "score": 6.5, "passed": False},
+             {"key": "ceo", "name": "CEO", "score": 7.0, "passed": True},
+             {"key": "financials", "name": "Financials", "score": 7.8, "passed": False},
+             {"key": "future", "name": "Future", "score": 7.5, "passed": True}]
+    with patch.object(legacy, "_auth_required", return_value=False), \
+            patch.object(legacy, "_thesis_methods_context", return_value=ctx), \
+            patch.object(ir, "saved_gates", return_value=gates):
+        html = client.get("/api/thesis/decision/ACME").get_json()["html"]
+    assert "2 of 4 M.C.F.F. gates pass" in html and "Moat 6.5 ✗" in html and "CEO 7 ✓" in html
+    legacy.app.config["WTF_CSRF_ENABLED"] = False
+    try:
+        with legacy.app.app_context():
+            bp = legacy.app.blueprints["wealth"]
+        with patch.object(legacy, "_auth_required", return_value=False), \
+                patch.object(bp, "intrinsic_rebuild", lambda conn, t: {"quarters": 8, "period_end": "2026-09-30",
+                                                                        "debt": 6991e6, "debt_basis": "x", "cash": 2315e6},
+                             create=True):
+            r = client.post("/api/thesis/decision/ACME/rebuild").get_json()
+        assert r["ok"] and r["debt"] == 6991e6
+    finally:
+        legacy.app.config["WTF_CSRF_ENABLED"] = True
+
+
+def test_saved_gates_reads_the_latest_mcff(tmp_path, monkeypatch):
+    import json as _json
+    import database
+    import intrinsic_research as ir
+    from wealth_store import MCFF_HISTORY_KEY
+    monkeypatch.setattr(database, "DB_PATH", str(tmp_path / "g.db"))
+    database.init_db()
+    c = database.get_db()
+    hist = [{"passed": {"moat": True}, "scores": {"moat": 8}},
+            {"passed": {"moat": False, "ceo": True, "financials": False, "future": True},
+             "scores": {"moat": 6.5, "ceo": 7, "financials": 7.8, "future": 7.5}}]
+    c.execute("INSERT INTO user_settings (user_id, key, value) VALUES (1, ?, ?)", (MCFF_HISTORY_KEY + "PWR", _json.dumps(hist)))
+    c.commit()
+    g = ir.saved_gates(c, 1, "pwr")
+    assert [(x["name"], x["score"], x["passed"]) for x in g] == [
+        ("Moat", 6.5, False), ("CEO", 7.0, True), ("Financials", 7.8, False), ("Future", 7.5, True)]
+    assert ir.saved_gates(c, 1, "NONE") == []
+    c.close()

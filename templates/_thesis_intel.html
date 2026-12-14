@@ -24,9 +24,20 @@
       <h3>M.C.F.F. · {{ ti.mcff.passed }} of 4 pass{% if ti.mcff.known < 4 %} <small>({{ 4 - ti.mcff.known }} not yet judged)</small>{% endif %}</h3>
       <ul class="ti-gates">{% for g in ti.mcff.rows %}
         <li class="{{ 'is-ok' if g.passed is sameas true else ('is-no' if g.passed is sameas false else 'is-unknown') }}">
+          {% set why = g.evidence or ('Not judged yet — open M.C.F.F. to research and confirm.' if g.passed is none else '') %}
+          {% if why|length > 120 or g.risks %}
+          <details class="ti-gate-more">
+            <summary><b>{{ g.gate }}</b>{% if g.score is not none %} <span>{{ '%g'|format(g.score) }}/10</span>{% endif %}
+              <em>{{ 'Pass' if g.passed is sameas true else ('Fail' if g.passed is sameas false else 'Not judged') }}</em>
+              <small>{{ why|truncate(110, true, '…') }}</small></summary>
+            <small>{{ why }}</small>
+            {% if g.risks %}<small class="ti-risk">Risk: {{ g.risks }}</small>{% endif %}
+          </details>
+          {% else %}
           <b>{{ g.gate }}</b>{% if g.score is not none %} <span>{{ '%g'|format(g.score) }}/10</span>{% endif %}
-          <small>{{ g.evidence or ('Not judged yet — open M.C.F.F. to research and confirm.' if g.passed is none else '') }}</small>
-          {% if g.risks %}<small class="ti-risk">Risk: {{ g.risks }}</small>{% endif %}
+          <em>{{ 'Pass' if g.passed is sameas true else ('Fail' if g.passed is sameas false else 'Not judged') }}</em>
+          {% if why %}<small>{{ why }}</small>{% endif %}
+          {% endif %}
         </li>{% endfor %}</ul>
       <a href="/wealth/research/{{ ticker }}">Open M.C.F.F.</a>
     </div>

@@ -848,3 +848,19 @@ dialog.ins::backdrop{background:rgba(0,0,0,.6)}
 .bdx-young__grid small{font:500 11px var(--font-ui);color:#9aa4b0}
 .bdx-gap{margin:10px 0 0;max-width:720px;font:500 12.5px/1.5 var(--font-ui);color:#c9d1da}
 .bdx-gap b{display:block;font:700 9.5px var(--font-mono);letter-spacing:.12em;text-transform:uppercase;color:var(--bx-dim);margin-bottom:2px}
+/* Compact M.C.F.F. gates (Dec 2026): one line each, full reasoning on tap */
+.ti-gates em{margin-left:6px;font:700 10px var(--font-mono);letter-spacing:.06em;text-transform:uppercase;font-style:normal;color:#9aa4b0}
+.ti-gates li.is-ok em{color:#46e39a}.ti-gates li.is-no em{color:#ff6b7a}
+.ti-gate-more summary{cursor:pointer;list-style:none}
+.ti-gate-more summary::-webkit-details-marker{display:none}
+.ti-gate-more[open] summary small{display:none}
+.ti-gate-more summary small:after{content:" more";color:#7fe9ff}
+/* Worth owning: gate chips */
+.bdx-gates{display:flex;flex-wrap:wrap;gap:4px 8px;align-items:center}
+.bdx-gate{font:700 11px var(--font-mono);text-decoration:none;padding:1px 6px;border-radius:6px;border:1px solid rgba(255,255,255,.12);color:#c7d3e3}
+.bdx-gate.is-ok{color:#46e39a;border-color:rgba(70,227,154,.4)}
+.bdx-gate.is-no{color:#ff6b7a;border-color:rgba(255,107,122,.4)}
+.bdx-rebuild{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;margin:8px 0 0}
+.bdx-btn{background:rgba(70,227,154,.1);border:1px solid rgba(70,227,154,.45);color:#46e39a;border-radius:10px;padding:6px 12px;font:700 12px var(--font-mono);cursor:pointer}
+.bdx-btn:disabled{opacity:.5;cursor:wait}
+.bdx-rebuild small{color:#9aa4b0;font:500 12px var(--font-ui)}
