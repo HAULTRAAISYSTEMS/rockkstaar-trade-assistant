@@ -1,0 +1,69 @@
+{% extends "base.html" %}
+{% block title %}Data coverage — Tradestaar Elite{% endblock %}
+{% block content %}
+<style>
+.dc{max-width:1100px;margin:24px auto;padding:0 18px;color:#dce3ea;font-family:"IBM Plex Sans",system-ui,sans-serif}
+.dc h1{font:700 30px Rajdhani,sans-serif;margin:0}.dc .muted{color:#8d97a4;font-size:13px;margin:4px 0 16px;line-height:1.55}
+.dc-sum{display:flex;flex-wrap:wrap;gap:10px;margin-bottom:16px}
+.dc-sum span{padding:6px 12px;border-radius:99px;font:700 11px "IBM Plex Mono",monospace;letter-spacing:.06em;border:1px solid}
+.dc-now{display:flex;gap:8px;margin:0 0 18px}
+.dc-now input{background:#0b1015;border:1px solid #1f2830;color:#dce3ea;border-radius:10px;padding:8px 12px;font:600 14px "IBM Plex Mono",monospace;width:120px}
+.dc-now button{background:#12302a;border:1px solid #2bf5a0;color:#2bf5a0;border-radius:10px;padding:8px 14px;font:700 12px "IBM Plex Mono",monospace;cursor:pointer}
+.dc-card{--c:#6f86a0;position:relative;padding:14px 16px 12px 20px;border-radius:14px;border:1px solid #1f2830;background:#0b1015;margin-bottom:10px;overflow:hidden}
+.dc-card:before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--c)}
+.dc-card.gaps{--c:#f4c45a}.dc-card.error{--c:#ff6973}.dc-card.ok{--c:#2bf5a0}
+.dc-card h2{margin:0 0 4px;font:700 16px "IBM Plex Sans",sans-serif;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline}
+.dc-card h2 a{color:#e8f4ff;text-decoration:none}
+.dc-card h2 small{color:#8d97a4;font:500 12px "IBM Plex Mono",monospace}
+.dc-card table{width:100%;border-collapse:collapse;font-size:12.5px}
+.dc-card td,.dc-card th{padding:5px 8px;border-top:1px solid #1a222a;text-align:left;vertical-align:top}
+.dc-card th{color:#6f86a0;font:600 11px "IBM Plex Mono",monospace;letter-spacing:.06em}
+.dc-card code{font:12px "IBM Plex Mono",monospace;color:#9fd8ff;display:inline-block;margin:0 6px 2px 0}
+.dc-ok{color:#8d97a4;font-size:12.5px}
+.dc-pending{color:#8d97a4;font:12px "IBM Plex Mono",monospace;line-height:1.7}
+</style>
+<div class="dc">
+  <h1>Data coverage</h1>
+  <p class="muted">Every stock in your watchlists, saved valuations and saved quarters is read from its own SEC filings each night (1–5 AM ET, free SEC data only). Any figure the Seven checks or the valuation couldn't read is listed with the concepts the company <em>did</em> file recently that look like it — usually the fix is mapping one of those. <a href="?format=json">JSON</a></p>
+  <div class="dc-sum">
+    <span style="color:#6f86a0;border-color:#6f86a0">{{ r.checked }} / {{ r.tracked }} TRACKED CHECKED</span>
+    {% if r.with_gaps %}<span style="color:#f4c45a;border-color:#f4c45a">{{ r.with_gaps }} WITH GAPS</span>{% endif %}
+    {% if r.errors %}<span style="color:#ff6973;border-color:#ff6973">{{ r.errors }} COULDN'T READ</span>{% endif %}
+    {% if r.ok %}<span style="color:#2bf5a0;border-color:#2bf5a0">{{ r.ok }} COMPLETE</span>{% endif %}
+  </div>
+  <form class="dc-now" method="post" action="{{ url_for('admin_data_coverage_check') }}">
+    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+    <input name="ticker" placeholder="Ticker" aria-label="Ticker to check now" required>
+    <button type="submit">Check now</button>
+  </form>
+  {% for i in r['items'] %}
+  <article class="dc-card {{ i.status }}" id="{{ i.ticker }}">
+    <h2><a href="/fundamentals?ticker={{ i.ticker }}">{{ i.ticker }}</a> <small>{{ i.company or '' }}{% if i.shape %} · read as {{ i.shape }}{% endif %}{% if i.period_end %} · quarter {{ i.period_end }}{% endif %} · checked <span class="dc-when" data-ts="{{ i.checked_at }}"></span></small></h2>
+    {% if i.status == 'error' %}
+      <p class="dc-ok">{{ i.error }}</p>
+    {% elif i.gaps %}
+      <table>
+        <thead><tr><th>Where</th><th>Figure</th><th>Why</th><th>Filed concepts that look like it</th></tr></thead>
+        <tbody>
+        {% for g in i.gaps %}
+          <tr><td>{{ g.area }}</td><td>{{ g.figure }}</td><td>{{ g.why }}</td>
+              <td>{% for c in g.candidates %}<code>{{ c }}</code>{% else %}<span class="dc-ok">none — the company may not file this line</span>{% endfor %}</td></tr>
+        {% endfor %}
+        </tbody>
+      </table>
+    {% else %}
+      <p class="dc-ok">Every figure read.</p>
+    {% endif %}
+  </article>
+  {% endfor %}
+  {% if r.pending %}
+  <p class="dc-pending">Not checked yet ({{ r.pending|length }}): {{ r.pending|join(' · ') }}</p>
+  {% endif %}
+</div>
+<script>
+document.querySelectorAll('.dc-when').forEach(function (n) {
+  var t = parseFloat(n.dataset.ts);
+  if (t) n.textContent = new Date(t * 1000).toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+});
+</script>
+{% endblock %}

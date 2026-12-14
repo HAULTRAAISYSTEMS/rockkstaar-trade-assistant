@@ -451,3 +451,13 @@ class TestAFinancialFirmsCashFlow:
         check = [c for c in result["checks"] if c["key"] == "cash_conversion"][0]
         assert check["applies"] is False
         assert check["verdict"] is None
+
+
+def test_a_self_insured_contractor_is_not_an_insurer():
+    # Quanta Services-style: claims reserves tagged, but a classified balance sheet.
+    contractor = facts(
+        "Self-Insured Contractor",
+        instant("LiabilityForClaimsAndClaimsAdjustmentExpense", [("2026-09-30", 1349e6, "2026-10-30")]),
+        instant("AssetsCurrent", [("2026-09-30", 15707e6, "2026-10-30")]),
+    )
+    assert qf.detect_shape(contractor) == "operating"
