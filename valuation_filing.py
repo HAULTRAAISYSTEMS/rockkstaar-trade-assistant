@@ -23,11 +23,30 @@ def zero_debt_disclosure(content, period_end):
     text = re.sub(r"\s+", " ", " ".join(parser.parts))
     # A statement limited to a named facility does not establish total debt.
     match = re.search(
-        rf"\bAs of {filed_date}, (?:we|the Company) had no outstanding (?:borrowings|debt(?: balances)?)"
+        rf"\bAs of {filed_date}, (?:we|the Company) had no (?:outstanding (?:borrowings|debt(?: balances)?)"
+        r"|(?:debt|borrowings) outstanding)"
         r"(?=\s*\.|\s+and (?:additional )?(?:available,? )?undrawn\b)[^.]{0,180}\.",
         text, re.IGNORECASE,
     )
     return match[0] if match else None
+
+
+def main_document_url(directory: str, *, get, headers, end: str, ticker: str) -> str | None:
+    """The filing's primary 10-Q / 10-K document, read from the filing's own index.
+
+    The index names the document, so filers whose file names do not follow
+    the ticker-and-date pattern are still found. Falls back to that pattern."""
+    try:
+        with get(directory + "index.json", headers=headers, timeout=4, allow_redirects=False) as response:
+            if response.status_code == 200:
+                items = (response.json().get("directory") or {}).get("item") or []
+                for item in items:
+                    name = str(item.get("name") or "")
+                    if str(item.get("type") or "").upper() in ("10-Q", "10-K") and re.fullmatch(r"[\w.\-]+\.html?", name):
+                        return directory + name
+    except (OSError, ValueError, AttributeError):
+        pass
+    return f"{directory}{ticker.lower()}-{end.replace('-', '')}.htm"
 
 
 def fetch_zero_debt(ticker, row, *, get, headers):
@@ -35,7 +54,7 @@ def fetch_zero_debt(ticker, row, *, get, headers):
     if (not re.fullmatch(r"https://www\.sec\.gov/Archives/edgar/data/\d+/\d{18}/", directory)
             or not re.fullmatch(r"[A-Z]{1,8}", ticker) or not end):
         return None
-    url = f"{directory}{ticker.lower()}-{end.replace('-', '')}.htm"
+    url = main_document_url(directory, get=get, headers=headers, end=end, ticker=ticker)
     try:
         with get(url, headers=headers, timeout=4, stream=True, allow_redirects=False) as response:
             if response.status_code != 200:
