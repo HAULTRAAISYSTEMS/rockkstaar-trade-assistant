@@ -78,7 +78,12 @@ def classify(ticker: str = "", sector: str | None = None, industry: str | None =
     # Filing evidence first: a balance sheet that is mostly deposits is a bank.
     if assets and deposits and deposits / assets >= 0.25:
         return "bank"
-    if premiums and premiums > 0 and (t in INSURERS or "insurance" in text or not text):
+    # Premiums make an insurer only when they are the business: a contractor or
+    # retailer with a small in-house (captive) insurance unit books some
+    # premiums too. Without industry text, premiums must be most of revenue.
+    revenue = h.get("revenue") or 0
+    material = premiums and premiums > 0 and (not revenue or premiums / revenue >= 0.5)
+    if premiums and premiums > 0 and (t in INSURERS or "insurance" in text or (not text and material)):
         return "insurer"
     if "bank" in text or t in BANKS:
         return "bank"

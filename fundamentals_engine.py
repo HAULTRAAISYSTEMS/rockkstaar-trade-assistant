@@ -345,6 +345,8 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
             "premiums": _latest_usd(["PremiumsEarnedNet", "PremiumsEarnedNetPropertyAndCasualty",
                                      "InsuranceRevenue", "RevenueFromInsuranceContracts"]),
             "total_assets": _latest_usd(["Assets"]),
+            "revenue": _latest_usd(["Revenues", "RevenueFromContractWithCustomerExcludingAssessedTax",
+                                    "RevenueFromContractWithCustomerIncludingAssessedTax", "SalesRevenueNet"]),
         }
     except Exception as exc:          # never let a hint break the fetch
         logger.debug("business hints %s: %s", ticker, exc)
@@ -3268,7 +3270,7 @@ def _total_borrowings(raw: dict):
     return lt
 
 
-SCORECARD_VERSION = "2026-12-12.1"   # resolved filing events (late filing, listing notice) are history, not red flags
+SCORECARD_VERSION = "2026-12-13.1"   # resolved filing events (late filing, listing notice) are history, not red flags
 
 # The unit buckets in EDGAR are keyed by currency. Everything read only "USD",
 # so a filer that reports in its own currency lost every figure with no USD

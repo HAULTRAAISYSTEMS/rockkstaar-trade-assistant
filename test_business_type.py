@@ -77,3 +77,9 @@ def test_bank_drafts_skip_gross_margin_and_use_roe():
     d = mcff_drafts.drafts(card)
     texts = " ".join(s["text"] for s in d["moat"]["signals"])
     assert "Gross margin" not in texts and "Return on equity 16.0% — the measure used for banks" in texts
+
+
+def test_a_small_captive_insurance_unit_does_not_make_an_insurer():
+    # Quanta Services-style contractor: some premiums booked, revenue far larger.
+    assert bt.classify("PWR", hints={"premiums": 40e6, "revenue": 7.6e9}) == "standard"
+    assert bt.classify("ZZZ", hints={"premiums": 5e9, "revenue": 6e9}) == "insurer"
