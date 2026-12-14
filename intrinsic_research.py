@@ -781,6 +781,29 @@ def saved_quality(conn, user, tickers, *, include_scores=False):
     return out
 
 
+GATE_NAMES = (("moat", "Moat"), ("ceo", "CEO"), ("financials", "Financials"), ("future", "Future"))
+
+
+def saved_gates(conn, user, ticker):
+    """The latest saved M.C.F.F. for one stock, gate by gate:
+    [{key, name, score, passed}], or [] when none is saved."""
+    from wealth_store import MCFF_HISTORY_KEY
+    row = conn.execute("SELECT value FROM user_settings WHERE user_id = ? AND key = ?",
+                       (user, MCFF_HISTORY_KEY + ticker.upper())).fetchone()
+    if not row:
+        return []
+    try:
+        history = json.loads(row["value"] if hasattr(row, "keys") else row[0])
+        entry = history[-1] if history and isinstance(history[-1], dict) else None
+    except (ValueError, TypeError, KeyError, IndexError):
+        return []
+    if not entry:
+        return []
+    passed, scores = entry.get("passed") or {}, entry.get("scores") or {}
+    return [{"key": k, "name": name, "score": iv.number(scores.get(k)), "passed": passed.get(k)}
+            for k, name in GATE_NAMES]
+
+
 def apply_quality(conn, user, points):
     quality = saved_quality(conn, user, points, include_scores=True)
     for ticker, point in points.items():

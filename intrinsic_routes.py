@@ -198,6 +198,18 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
 
     bp.intrinsic_ensure_model = ensure_model
 
+    def rebuild(conn, ticker):
+        """Re-read the SEC filings now and rebuild the saved model (one stock,
+        on request): for a card whose model was built on an older read."""
+        q = hub.quarters(ticker, conn=conn, refresh=True) or {}
+        compute(conn, ticker, fetch_quarters=False)
+        rows = q.get("quarters") or []
+        last = rows[-1] if rows else {}
+        return {"quarters": len(rows), "period_end": last.get("period_end"),
+                "debt": last.get("debt"), "debt_basis": last.get("debt_basis"), "cash": last.get("cash")}
+
+    bp.intrinsic_rebuild = rebuild
+
     def on_earnings(conn, event):
         if not event["payload"].get("result_id"):
             return

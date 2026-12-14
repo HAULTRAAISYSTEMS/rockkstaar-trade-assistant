@@ -44,6 +44,23 @@
     load({method: 'POST', headers: headers, body: JSON.stringify({hurdle: h})});
   });
   slot.addEventListener('click', function (e) {
+    var rb = e.target.closest('[data-bd-rebuild]');
+    if (!rb) return;
+    var note = slot.querySelector('[data-bd-rebuild-msg]');
+    var headers = {Accept: 'application/json'};
+    if (csrf) headers['X-CSRFToken'] = csrf;
+    rb.disabled = true;
+    if (note) note.textContent = 'Reading the SEC filings…';
+    fetch(url + '/rebuild', {method: 'POST', credentials: 'same-origin', headers: headers})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.ok) { if (note) note.textContent = d.error || 'Rebuild failed.'; rb.disabled = false; return; }
+        attempt = 0;
+        load();
+      })
+      .catch(function () { if (note) note.textContent = 'Rebuild failed — try again in a minute.'; rb.disabled = false; });
+  });
+  slot.addEventListener('click', function (e) {
     var btn = e.target.closest('[data-bd-alert]');
     if (!btn) return;
     var msg = slot.querySelector('[data-bd-alert-msg]');

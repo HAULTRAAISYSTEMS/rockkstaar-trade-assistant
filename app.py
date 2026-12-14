@@ -13062,6 +13062,30 @@ def _buy_hurdle(user):
         return buy_decision.HURDLE_DEFAULT
 
 
+@app.route("/api/thesis/decision/<ticker>/rebuild", methods=["POST"])
+def api_thesis_decision_rebuild(ticker):
+    """Re-read this company's SEC filings now and rebuild its valuation."""
+    ticker = _thesis_ticker(ticker)
+    if not ticker:
+        return jsonify({"ok": False, "error": "Invalid ticker"}), 400
+    from flask import current_app
+    bp = current_app.blueprints.get("wealth")
+    fn = getattr(bp, "intrinsic_rebuild", None) if bp else None
+    if not fn:
+        return jsonify({"ok": False, "error": "Rebuild unavailable"}), 503
+    try:
+        from database import get_db as _get_db
+        conn = _get_db()
+        try:
+            out = fn(conn, ticker)
+        finally:
+            conn.close()
+    except Exception as exc:
+        logger.warning("thesis rebuild %s: %s", ticker, exc)
+        return jsonify({"ok": False, "error": "Couldn't read the SEC filings right now — try again in a minute."}), 502
+    return jsonify({"ok": True, **out})
+
+
 @app.route("/api/thesis/decision/<ticker>", methods=["GET", "POST"])
 def api_thesis_decision(ticker):
     """Long-term buy decision: value range, cents per $1, 5-year return vs hurdle."""
@@ -13111,6 +13135,17 @@ def api_thesis_decision(ticker):
                 _c.close()
         except Exception:
             logger.debug("verdict watch %s", ticker, exc_info=True)
+        try:
+            import intrinsic_research as _ir
+            from database import get_db as _get_db
+            _c = _get_db()
+            try:
+                d["gates"] = _ir.saved_gates(_c, user, ticker)
+            finally:
+                _c.close()
+        except Exception:
+            logger.debug("mcff gates %s", ticker, exc_info=True)
+            d["gates"] = []
         try:
             import history_check
             d["history"] = history_check.check(ctx.get("data") or {}, ctx.get("bars"), d.get("price"), h)
