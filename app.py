@@ -633,6 +633,33 @@ def admin_data_health():
     return render_template("admin_data_health.html", providers=rows)
 
 
+@app.route("/admin/data-coverage")
+@app.route("/api/admin/data-coverage")
+@require_admin
+def admin_data_coverage():
+    """Nightly SEC data-coverage check: every tracked stock with a figure the
+    app couldn't read, and the concepts the company filed that look like it."""
+    import data_coverage
+    data = data_coverage.report()
+    if request.path.startswith("/api/") or request.args.get("format") == "json":
+        return jsonify(ok=True, **data)
+    return render_template("admin_data_coverage.html", r=data)
+
+
+@app.route("/admin/data-coverage/check", methods=["POST"])
+@require_admin
+def admin_data_coverage_check():
+    """Check one stock now (one SEC download)."""
+    import data_coverage
+    t = (request.form.get("ticker") or (request.get_json(silent=True) or {}).get("ticker") or "").strip().upper()
+    if not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,9}", t):
+        return jsonify(ok=False, error="Enter a valid ticker"), 400
+    result = data_coverage.check(t)
+    if request.accept_mimetypes.best == "application/json" or request.is_json:
+        return jsonify(ok=True, result=result)
+    return redirect(url_for("admin_data_coverage") + f"#{t}")
+
+
 @app.route("/admin/earnings-scanner")
 @app.route("/api/admin/earnings-scanner")
 @require_admin
@@ -991,6 +1018,9 @@ try:
         # Tradestaar Radar: the small-cap scan loop (free Schwab path in R1).
         import radar as _radar
         _radar.start_background()
+        # Nightly SEC data-coverage check (1-5 AM ET, leader only, SEC data only).
+        import data_coverage as _coverage
+        _coverage.start_background()
 except Exception as _loop_err:
     logger.error("intel alert loop failed to start: %s", _loop_err)
 

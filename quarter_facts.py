@@ -507,9 +507,32 @@ def _ever(facts: dict, tags) -> bool:
     return any(_facts_for(tag, facts) for tag in tags)
 
 
+def _classified_now(facts: dict) -> bool:
+    """Does the filer split its balance sheet into current and long-term in its
+    recent filings? Banks and insurers never do. A contractor or manufacturer
+    that self-insures tags claims reserves (LiabilityForClaimsAndClaimsAdjustment
+    Expense) too — Quanta Services does — and must not be read as an insurer."""
+    ca = _facts_for("AssetsCurrent", facts)
+    if not ca:
+        return False
+    newest = max(str(f.get("filed") or f.get("end") or "") for f in ca)
+    every = [str(f.get("filed") or f.get("end") or "")
+             for tag in ("Assets", "Liabilities", "StockholdersEquity") for f in _facts_for(tag, facts)]
+    latest = max(every + [newest])
+    try:
+        from datetime import date as _date
+        gap = (_date.fromisoformat(latest[:10]) - _date.fromisoformat(newest[:10])).days
+    except ValueError:
+        return True
+    return gap <= 3 * 366
+
+
 def detect_shape(facts: dict) -> str:
     """Which of the shapes above this filer is, from its own tag history."""
+    classified = _classified_now(facts)
     for shape, signature in SHAPE_SIGNATURES:
+        if shape in ("bank", "insurer") and classified:
+            continue        # banks and insurers have no current/long-term split
         if _ever(facts, signature):
             return shape
     for shape, signature in SHAPE_CONJUNCTIONS:
