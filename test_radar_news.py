@@ -182,8 +182,12 @@ def test_ai_review_is_capped_and_never_invents(monkeypatch):
 
 def test_news_route(monkeypatch, conn):
     import web_app
-    rn.ingest(msg(30, "XYZQ Awarded $40 Million Department of Defense Contract"), now=datetime.now(timezone.utc),
-              conn=conn, context=lambda syms: {"XYZQ": {"price": 4.0, "volume": 1000}})
+    # The route judges freshness against the real clock, so the story is stamped
+    # one minute before the real clock, not the fixed NOW used by the other tests.
+    real = datetime.now(timezone.utc)
+    m = msg(30, "XYZQ Awarded $40 Million Department of Defense Contract")
+    m["created_at"] = m["updated_at"] = (real - timedelta(minutes=1)).isoformat().replace("+00:00", "Z")
+    rn.ingest(m, now=real, conn=conn, context=lambda syms: {"XYZQ": {"price": 4.0, "volume": 1000}})
     radar._write(radar.DIR / radar.SNAPSHOT, {"rows": [{"symbol": "XYZQ", "price": 4.02, "volume": 5000, "gain_pct": 0.8}]})
     c = web_app.app.test_client()
     with c.session_transaction() as s:
