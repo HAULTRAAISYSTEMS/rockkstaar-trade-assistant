@@ -399,3 +399,16 @@ def test_background_builds_run_one_at_a_time(monkeypatch):
             break
         time.sleep(0.01)
     assert sorted(done) == ["AAA", "BBB", "CCC", "DDD"] and peak[0] == 1
+
+
+def test_debt_from_lease_inclusive_concepts():
+    # Quanta Services tags noncurrent debt as LongTermDebtAndCapitalLeaseObligations
+    # and the current portion as DebtCurrent; both are read and added.
+    f = facts()
+    us = f["facts"]["us-gaap"]
+    us.pop("LongTermDebt")
+    us["LongTermDebtAndCapitalLeaseObligations"] = {"units": {"USD": [fact(None, "2026-10-31", 6351.7)]}}
+    us["DebtCurrent"] = {"units": {"USD": [fact(None, "2026-10-31", 639.3)]}}
+    q = hub.build_quarters(f, cik="1234")[-1]
+    assert q["debt"] == pytest.approx(6991.0)
+    assert q["debt_basis"] == "LongTermDebtAndCapitalLeaseObligations + DebtCurrent"

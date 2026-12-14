@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 QUARTERS_TTL = 24 * 3600          # quarter history refetched at most daily (or on an event)
 QUARTERS_KEEP = 12
-QUARTERS_SCHEMA = 5   # 5: operating and capital structure evidence
+QUARTERS_SCHEMA = 6   # 6: debt read from LongTermDebtAndCapitalLeaseObligations filers too
 # Oldest snapshot shape still served without a forced rebuild. Bumping
 # QUARTERS_SCHEMA must not make every cached company "obsolete" at once: on
 # deploy that queued a full SEC rebuild for every ticker in both web workers,
@@ -259,8 +259,13 @@ TAGS = {
 }
 EPS_TAGS = ["EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted"]
 DILUTED_SHARES_TAGS = ["WeightedAverageNumberOfDilutedSharesOutstanding"]
-DEBT_TAGS = ["LongTermDebt", "LongTermDebtNoncurrent", "DebtInstrumentCarryingAmount"]
-DEBT_CURRENT_TAGS = ["LongTermDebtCurrent", "DebtCurrent"]
+# Totals (current portion included) come before the noncurrent-only concepts.
+# Filers that combine debt and finance leases (Quanta Services, among others)
+# tag the balance sheet with the LongTermDebtAndCapitalLeaseObligations family.
+DEBT_TAGS = ["LongTermDebt", "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities",
+             "LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations", "DebtInstrumentCarryingAmount"]
+DEBT_NONCURRENT_TAGS = {"LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations"}
+DEBT_CURRENT_TAGS = ["LongTermDebtCurrent", "DebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent"]
 INVESTMENT_TAGS = ["ShortTermInvestments", "MarketableSecuritiesCurrent", "DebtSecuritiesCurrent"]
 FINANCE_LEASE_TAGS = ("FinanceLeaseLiabilityCurrent", "FinanceLeaseLiabilityNoncurrent")
 NONCONTROLLING_TAGS = ("MinorityInterest", "RedeemableNoncontrollingInterestEquityCarryingAmount")
@@ -400,7 +405,7 @@ def build_quarters(facts: dict, cik: str | None = None, limit: int = QUARTERS_KE
         if dt is not None and dt["tag"] != "DebtInstrumentCarryingAmount":
             total_debt = dt["value"]
             debt_basis = dt["tag"]
-            if dc is not None and (dt["tag"] == "LongTermDebtNoncurrent" or dc["tag"] == "DebtCurrent"):
+            if dc is not None and (dt["tag"] in DEBT_NONCURRENT_TAGS or dc["tag"] == "DebtCurrent"):
                 total_debt += dc["value"]
                 debt_basis += " + " + dc["tag"]
             short = short_borrowings.get(end)

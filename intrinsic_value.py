@@ -5,7 +5,7 @@ from datetime import date
 from math import isfinite
 from statistics import median
 
-VERSION = 5   # credit owner cash flow above NOPAT (fading) in the staged FCFF
+VERSION = 6   # 6: rebuild models whose debt was missed (debt + finance-lease tags)
 SCENARIOS = ("bear", "base", "bull")
 # Six strategic valuation zones (discounts/premiums to base intrinsic value).
 # Every boundary is the investor's to customise.
