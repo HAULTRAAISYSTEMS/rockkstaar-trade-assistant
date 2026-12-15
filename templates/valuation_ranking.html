@@ -18,10 +18,12 @@
       <output data-va-msg aria-live="polite">Builds or refreshes every company's valuation, a few seconds apart (up to 40 per run, to stay inside free data limits).</output>
     </div>
     <div class="cf-stats">
-      <div><b>{{ r.counts.buy }}</b><span>Buy zone</span></div>
-      <div><b>{{ r.counts.accumulate }}</b><span>Accumulate slowly</span></div>
-      <div><b>{{ r.counts.wait }}</b><span>Wait for a lower price</span></div>
-      <div><b>{{ r.counts.avoid + r.counts.quality }}</b><span>Overpriced or fails quality</span></div>
+      <div><b>{{ r.counts.load }}</b><span>Load the boat</span></div>
+      <div><b>{{ r.counts.strong }}</b><span>Strong buy</span></div>
+      <div><b>{{ r.counts.accumulate }}</b><span>Accumulation</span></div>
+      <div><b>{{ r.counts.starter }}</b><span>Starter position</span></div>
+      <div><b>{{ r.counts.watch }}</b><span>Watchlist</span></div>
+      <div><b>{{ r.counts.overvalued + r.counts.quality }}</b><span>Overvalued or thesis compromised</span></div>
       <div><b>{{ r.counts.withheld + r.counts.nodata }}</b><span>Withheld or not built</span></div>
     </div>
   </section>

@@ -680,8 +680,8 @@ dialog.ins::backdrop{background:rgba(0,0,0,.6)}
 .rk-table td,.rk-table th{padding:11px 8px}.rk-table td{font:600 13px var(--font-mono);color:#e4e8ee}
 .rk-table th[scope=row] a{font:800 14px var(--font-mono);color:#f1efe9;text-decoration:none}
 .rk-verdict{font:700 12.5px var(--font-ui);color:#f1efe9}
-.rk-buy .rk-verdict,.rk-accumulate .rk-verdict{color:var(--cc-accent,#34f5a8)}
-.rk-buy th[scope=row] a{color:var(--cc-accent,#34f5a8);text-shadow:0 0 16px rgba(var(--cc-accent-rgb,52,245,168),.4)}
+.rk-load .rk-verdict,.rk-strong .rk-verdict,.rk-accumulate .rk-verdict,.rk-starter .rk-verdict{color:var(--cc-accent,#34f5a8)}
+.rk-load th[scope=row] a,.rk-strong th[scope=row] a{color:var(--cc-accent,#34f5a8);text-shadow:0 0 16px rgba(var(--cc-accent-rgb,52,245,168),.4)}
 .rk-research td,.rk-research .rk-verdict,.rk-research th[scope=row] a{color:#8c97a4}
 .rk-ret{white-space:nowrap}.rk-bar{position:relative;display:block;width:90px;height:3px;margin-top:5px;border-radius:2px;background:rgba(255,255,255,.08)}
 .rk-bar i{display:block;height:3px;border-radius:2px;background:var(--cc-accent,#34f5a8);box-shadow:0 0 8px rgba(var(--cc-accent-rgb,52,245,168),.6)}
@@ -700,7 +700,7 @@ dialog.ins::backdrop{background:rgba(0,0,0,.6)}
 .bdx-conf--high,.bdx-conf--medium{color:var(--bx)}
 .bdx-hero{display:flex;justify-content:space-between;align-items:center;gap:18px;margin:14px 0 6px}
 .bdx-verdict h2{margin:0;font:800 clamp(24px,4.2vw,34px)/1.05 var(--font-ui);letter-spacing:-.02em;color:var(--bx-ink)}
-.is-live.bdx--buy .bdx-verdict h2,.is-live.bdx--accumulate .bdx-verdict h2{color:var(--bx);text-shadow:0 0 28px rgba(var(--bx-rgb),.35)}
+.is-live.bdx--load .bdx-verdict h2,.is-live.bdx--strong .bdx-verdict h2,.is-live.bdx--accumulate .bdx-verdict h2,.is-live.bdx--starter .bdx-verdict h2{color:var(--bx);text-shadow:0 0 28px rgba(var(--bx-rgb),.35)}
 .bdx-verdict p{margin:8px 0 0;max-width:520px;font:500 13.5px/1.55 var(--font-ui);color:#aeb7c2}
 .bdx-ring{position:relative;flex:0 0 120px;width:120px;height:120px;margin:0}
 .bdx-ring svg{width:100%;height:100%;transform:rotate(-90deg)}
