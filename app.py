@@ -12988,13 +12988,18 @@ def _thesis_methods_context(ticker):
     im = industry_models.build(data, ticker, price, ath)
     user = current_user_id()
     quotes = {ticker: {"price": price, "as_of": (live or {}).get("as_of"), "source": (live or {}).get("source")}} if price else {}
-    point = (intrinsic_research.portfolio_view([ticker], user, quotes=quotes) or {}).get(ticker) or {}
-    full = None
+    point, full = {}, None
     try:
         from database import get_db as _get_db
         conn = _get_db()
         try:
             full = intrinsic_research.latest(conn, ticker)
+            if full:
+                snapshots = {ticker: full}
+                points = intrinsic_research.cached(conn, [ticker], quotes, snapshots=snapshots,
+                                                   zone_settings=intrinsic_research.zone_settings(user))
+                intrinsic_research.apply_quality(conn, user, points, snapshots=snapshots)
+                point = points[ticker]
         finally:
             conn.close()
     except Exception:
@@ -13021,10 +13026,8 @@ def _thesis_methods_context(ticker):
         if segments >= 2 and user and inputs.get("share_basis_verified") and not inputs.get("missing"):
             settings = get_user_setting(user, "sotp:" + ticker)
             if settings:
-                cap = data.get("capital") or {}
-                shares = (data.get("shares_outstanding") or {}).get("value") or (data.get("business_ttm") or {}).get("diluted_shares")
-                parts = sotp.build(ticker=ticker, segments=seg, price=price, shares=shares,
-                                   cash=cap.get("cash"), debt=cap.get("debt"), settings=_json.loads(settings))
+                parts = sotp.build(ticker=ticker, segments=seg, price=price,
+                                   **sotp.capital_basis(inputs, data), settings=_json.loads(settings))
     except Exception:
         logger.debug("segment comparison unavailable for %s", ticker, exc_info=True)
     etf_snapshot, holdings = None, None
@@ -13093,7 +13096,7 @@ def _refresh_thesis_mcff(user, ticker):
     bp = current_app.blueprints.get("wealth")
     fn = getattr(bp, "mcff_refresh", None) if bp else None
     if fn and user:
-        fn(user, ticker)
+        return fn(user, ticker)
 
 
 def _buy_hurdle(user):
@@ -13137,7 +13140,7 @@ def api_thesis_decision(ticker):
         return jsonify({"ok": False, "error": "Invalid ticker"}), 400
     user = current_user_id()
     _ensure_thesis_model(ticker)
-    _refresh_thesis_mcff(user, ticker)
+    evaluation = _refresh_thesis_mcff(user, ticker)
     if request.method == "POST":
         try:
             h = buy_decision.hurdle((request.get_json(silent=True) or {}).get("hurdle"))
@@ -13153,7 +13156,13 @@ def api_thesis_decision(ticker):
             # One price on the page: the live quote shown in the header, not the saved model's.
             point["price"] = ctx["price"]
             point["price_as_of"] = (ctx.get("live") or {}).get("as_of") or point.get("price_as_of")
+        import valuation_review
+        review = valuation_review.quality(evaluation)
+        if review:
+            point["quality"] = review["quality"]
         d = buy_decision.decide(point=point, full=ctx["full"], methods=ctx["methods"], hurdle_rate=h)
+        d["audit"] = valuation_review.audit(ctx["full"], point.get("price"))
+        d["snapshot_id"] = point.get("model_id")
         try:
             attempt = int(request.args.get("attempt", "0"))
         except ValueError:
@@ -13188,6 +13197,13 @@ def api_thesis_decision(ticker):
         except Exception:
             logger.debug("mcff gates %s", ticker, exc_info=True)
             d["gates"] = []
+        if review:
+            d["gates"] = review["gates"]
+            d["financial_review"] = review["financial"]
+        if d.get("thesis_compromised") and any(
+                g.get("key") == "financials" and g.get("passed") is False for g in d["gates"]):
+            d["verdict_label"] = "Financial review required"
+            d["verdict_text"] = "Financials failed your M.C.F.F. rules. Review the evidence before setting an entry price."
         try:
             import thesis_change
             from database import get_db as _get_db
@@ -13224,6 +13240,7 @@ def api_thesis_decision(ticker):
         if proj:        # the year-by-year model is served by /api/thesis/projection, not repeated here
             public["projection"] = {k: v for k, v in proj.items() if k != "model"}
         return jsonify({"ok": True, "decision": public,
+                        "methods_html": render_template("_valuation_methods.html", vm=ctx["methods"], ticker=ticker),
                         "html": render_template("_buy_decision.html", d=d, ticker=ticker, alert_price=alert_price)})
     except Exception as exc:
         logger.exception("buy decision failed for %s", ticker)

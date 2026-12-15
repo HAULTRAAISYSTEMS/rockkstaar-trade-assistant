@@ -1821,7 +1821,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
     def mcff_refresh(user_id, ticker):
         """Re-evaluate and record M.C.F.F. so saved quality follows the current gate rules."""
         try:
-            mcff_for(user_id, ticker, record="review")
+            return mcff_for(user_id, ticker, record="review")["evaluation"]
         except Exception as exc:
             logger.debug("mcff refresh %s: %s", ticker, exc)
 
@@ -2352,15 +2352,21 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         except Exception:
             fund = None
         f = fund or {}
-        shares = (f.get("shares_outstanding") or {}).get("value") or (f.get("business_ttm") or {}).get("diluted_shares")
-        cap = f.get("capital") or {}
+        import intrinsic_research
+        from database import get_db
+        conn = get_db()
+        try:
+            full = intrinsic_research.latest(conn, t)
+        finally:
+            conn.close()
+        basis = sotp.capital_basis((full or {}).get("inputs"), f)
         try:
             seg = intel_hub.segments(t, background=True)
         except Exception as exc:
             logger.debug("sotp segments %s: %s", t, exc)
             seg = {"available": False, "note": "Segments couldn't be read right now."}
         return sotp.build(ticker=t, segments=seg, price=q.get("price") or (f.get("valuation") or {}).get("price"),
-                          shares=shares, cash=cap.get("cash"), debt=cap.get("debt"), settings=_sotp_settings(user_id, t))
+                          **basis, settings=_sotp_settings(user_id, t))
 
     @bp.get("/api/wealth/sotp/<ticker>")
     def sotp_api(ticker):

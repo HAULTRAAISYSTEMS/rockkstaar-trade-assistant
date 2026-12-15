@@ -15,7 +15,7 @@ REVIEW = "review"
 RULES = (
     ("fallback for beta or the treasury", DATA, "Live beta or 10-year Treasury yield was unavailable."),
     ("share count or split basis", DATA, "Share count or split history not yet verified from a filing."),
-    ("diluted and current share", DATA, "Diluted and current share counts disagree."),
+    ("diluted and current share", DATA, "Check quarter-average diluted shares against outstanding shares on the filing date."),
     ("original filing provenance", DATA, "Some of the last four quarters lack an original filing link."),
     ("stock-based compensation is incomplete", DATA, "Stock pay missing from the filed quarters."),
     ("debt composition", DATA, "Debt total not verified from the filing."),

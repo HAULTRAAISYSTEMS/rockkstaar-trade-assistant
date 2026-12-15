@@ -926,3 +926,11 @@ polyline.pj-priceline{fill:none;stroke:#ff9fb0;stroke-width:1.4;stroke-dasharray
 .ve-hold{grid-column:span 2}
 .ve-hold b{color:#f7c566}
 @media(max-width:680px){.ve-cases,.ve-controls{grid-template-columns:repeat(2,minmax(0,1fr))}.ve-panel{padding:10px}}
+
+.vr-review { font-size: .96rem; line-height: 1.5; overflow-wrap: anywhere }
+.vr-review a { color: #66e4df; text-decoration: underline }
+.vr-review .ve-cases { margin-block: 1rem }
+.vr-review caption { text-align: left; padding-block: .7rem }
+.vr-misses { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(100%,18rem),1fr)); gap: .4rem 1.5rem }
+.vr-misses div { display:flex; justify-content:space-between; gap:.6rem; border-bottom:1px solid #ffffff21; padding:.4rem 0 }
+.vr-misses dd { margin:0; text-align:right; color:#ffba93; font-variant-numeric:tabular-nums }

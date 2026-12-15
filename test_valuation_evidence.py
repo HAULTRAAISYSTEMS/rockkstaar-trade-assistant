@@ -131,7 +131,7 @@ def test_research_decision_endpoint_withholds_all_entry_fields():
     ctx = dict(point=point, full=dict(inputs=data, assumptions=model["defaults"], capital_cost=model["capital_cost"]),
                methods={"rows": []}, price=180., data={}, live={})
     with (patch.object(legacy, "_auth_required", return_value=False),
-          patch.object(legacy, "_ensure_thesis_model"), patch.object(legacy, "_refresh_thesis_mcff"),
+          patch.object(legacy, "_ensure_thesis_model"), patch.object(legacy, "_refresh_thesis_mcff", return_value=None),
           patch.object(legacy, "_thesis_methods_context", return_value=ctx)):
         response = client.get("/api/thesis/decision/TSLA").get_json()
     assert response["ok"]

@@ -21,6 +21,7 @@ Nothing here invents a figure: a missing input is named as missing.
 """
 from __future__ import annotations
 
+from datetime import date
 import json
 import logging
 import re
@@ -61,6 +62,21 @@ def _pct(v, d=1):
 def _years(fund):
     rows = [r for r in (fund or {}).get("business_history") or [] if r.get("period_end")]
     return sorted(rows, key=lambda r: str(r["period_end"]), reverse=True)
+
+
+def _two_declines(years):
+    """Three adjacent annual observations are needed to prove two declines."""
+    if len(years) < 3:
+        return None
+    try:
+        dates = [date.fromisoformat(str(row["period_end"])[:10]) for row in years[:3]]
+    except (KeyError, ValueError):
+        return None
+    revenue = [_num(row.get("revenue")) for row in years[:3]]
+    if any(v is None or v < 0 for v in revenue) or any(
+            not 330 <= (recent - older).days <= 400 for recent, older in zip(dates, dates[1:])):
+        return None
+    return revenue[0] < revenue[1] < revenue[2]
 
 
 def financial_strength(fund):
@@ -106,7 +122,8 @@ def financial_strength(fund):
         flags.append(f"Share count grew {_pct(sh / sh0 - 1)} in a year — owners are being diluted.")
     return {"available": True, "period": period, "rows": rows, "flags": flags,
             "source": f"SEC annual filing, fiscal year ending {period}",
-            "metrics": {"revenue_growth": rev / rev0 - 1 if rev and rev0 else None,
+            "metrics": {"two_declines": _two_declines(years),
+                        "revenue_growth": rev / rev0 - 1 if rev and rev0 else None,
                         "gross_margin": gp / rev if gp is not None and rev else None,
                         "operating_margin": oi / rev if oi is not None and rev else None,
                         "fcf": fcf, "net_debt": debt - cash if cash is not None and debt is not None else None,
@@ -171,16 +188,17 @@ def tripwires(strength, user_checks=None):
                             "for two straight years (pricing power eroding).", "origin": "From the latest 10-K",
                     "status": "watch"})
     if m.get("revenue_growth") is not None:
-        out.append({"text": "Revenue declines for two consecutive years without a disclosed one-time cause "
-                            f"(last year: {_pct(m['revenue_growth'])}).", "origin": "From the latest 10-K",
-                    "status": "breached" if m["revenue_growth"] < 0 else "watch"})
+        out.append({"text": "Revenue declines for two consecutive fiscal years "
+                            f"(latest change {_pct(m['revenue_growth'])}). Check for one-time causes.",
+                    "origin": "Annual filings",
+                    "status": ("unchecked" if m.get("two_declines") is None else
+                               "breached" if m["two_declines"] else "watch")})
     if m.get("dilution") is not None:
         out.append({"text": f"Share count rises more than 3% a year (last year: {_pct(m['dilution'])}).",
                     "origin": "From the latest 10-K", "status": "breached" if round(m["dilution"], 6) > 0.03 else "watch"})
     if m.get("fcf") is not None:
-        out.append({"text": "Free cash flow turns negative outside a disclosed investment cycle."
-                    if m["fcf"] > 0 else "Free cash flow stays negative past management's stated break-even date.",
-                    "origin": "From the latest 10-K", "status": "watch" if m["fcf"] > 0 else "breached"})
+        out.append({"text": "Annual free cash flow falls below zero. Review capital spending and guidance.",
+                    "origin": "Annual filings", "status": "breached" if m["fcf"] < 0 else "watch"})
     return out
 
 

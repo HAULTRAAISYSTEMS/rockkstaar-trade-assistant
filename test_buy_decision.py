@@ -86,7 +86,7 @@ def test_quality_and_price_drive_the_verdict():
     full = full_for(oe)
     assert bd.decide(point=point(value=oe, price=oe * .6, quality="Does not qualify"), full=full)["verdict"] == "quality"
     unchecked = bd.decide(point=point(value=oe, price=oe * .6, quality="Insufficient evidence"), full=full)
-    assert unchecked["verdict"] == "accumulate" and any("M.C.F.F." in n for n in unchecked["notes"])
+    assert unchecked["verdict"] == "withheld" and not unchecked["live"] and any("M.C.F.F." in n for n in unchecked["notes"])
     assert bd.decide(point=point(value=oe, price=oe * 1.6), full=full)["verdict"] == "overvalued"
     wait = bd.decide(point=point(value=oe, price=oe * 1.08), full=full)
     assert wait["verdict"] in ("watch", "overvalued") and wait["buy_below"] < wait["price"]

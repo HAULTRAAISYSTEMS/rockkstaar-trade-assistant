@@ -36,6 +36,10 @@ def solve_margin(price, data, s):
     lo, hi = MARGIN_BOUNDS
     val = lambda m: iv.project(data, {**s, "margin": m})["value"]
     try:
+        # A staged FCFF projection requires positive terminal operating income.
+        # Starting below zero otherwise invalidates every solvable positive case.
+        if data.get("method") == "fcff" and s.get("terminal_roic"):
+            lo = .000001
         bracket = [val(lo + (hi - lo) * i / 8) for i in range(9)]
     except Exception:
         return None

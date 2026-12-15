@@ -217,13 +217,16 @@ def gap_reason(inputs, base, dcf, oe):
     owner_m = (oe["owner_per_share"] * _n(inputs.get("shares"))) / rev if _n(inputs.get("shares")) else None
     if owner_m is None:
         return None
+    basis = "Normalized owner cash" if oe.get("normalized_margin") is not None else "Trailing owner cash"
+    cash_label = "Owner earnings start from cash" if oe.get("normalized_margin") is None else basis
+    cash_pct = f"{owner_m:.0%}" if abs(owner_m) >= .01 else f"{owner_m:.2%}"
     if oev > dcf:
-        return (f"Owner earnings start from cash: {owner_m:.0%} of revenue left after capital spending and stock pay. "
+        return (f"{cash_label}: {cash_pct} of revenue left after capital spending and stock pay. "
                 f"The DCF starts from accounting profit: a {nopat_m:.0%} after-tax operating margin moving to "
                 f"{_n(base.get('margin')) or 0:.0%}. When cash keeps running above profit (prepaid subscriptions, "
                 f"non-cash amortization), owner earnings is the better guide; when it's a one-off, the DCF is.")
-    return (f"The DCF expects margins to reach {_n(base.get('margin')) or 0:.0%}, while today's owner cash is only "
-            f"{owner_m:.0%} of revenue after capital spending and stock pay — heavy investment now, or margins "
+    return (f"The DCF expects margins to reach {_n(base.get('margin')) or 0:.0%}, while {basis.lower()} is "
+            f"{owner_m:.2%} of revenue after capital spending and stock pay — heavy investment now, or margins "
             f"the business has not yet shown.")
 
 
@@ -527,6 +530,9 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
     out["thesis_compromised"] = quality == "Does not qualify"
     if out["thesis_compromised"]:
         verdict = "quality"
+    elif not qualifies:
+        verdict = "withheld"
+        out["notes"].append("Complete all four M.C.F.F. checks before using entry prices.")
     elif expected is None:
         verdict = "withheld"
     elif not point.get("decision_current"):
@@ -543,8 +549,6 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
         verdict = "strong"
     elif expected >= h_eff + BUY_MARGIN and mos_now >= 0:
         verdict = "accumulate"
-        if not qualifies:
-            out["notes"].append("Run the M.C.F.F. quality check to unlock Strong buy and Load the boat.")
     elif expected >= h_eff and mos_now >= 0:
         verdict = "starter"
     elif expected >= h_eff - WATCH_BAND:
@@ -557,6 +561,8 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
 
 def _finish(out):
     label, text = VERDICTS[out["verdict"]]
+    if out["verdict"] == "withheld" and out.get("quality") == "Insufficient evidence":
+        label, text = "Research incomplete", "All four M.C.F.F. checks need supporting evidence before entry prices are available."
     out["verdict_label"], out["verdict_text"] = label, text
     out["actionable"] = out["verdict"] in ZONES
     out["live"] = out["actionable"] and (out.get("confidence") or {}).get("level") in ("medium", "high")

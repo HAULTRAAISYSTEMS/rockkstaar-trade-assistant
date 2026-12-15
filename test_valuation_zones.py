@@ -75,9 +75,9 @@ def test_zones_step_up_as_the_price_falls_and_a_fall_alone_never_reaches_strong_
     p, full, _ = build(ticker, 0.12, quality="Does not qualify")
     d = bd.decide(point=p, full=full)
     assert d["verdict"] == "quality" and d["thesis_compromised"] and d["verdict_label"] == "Thesis compromised"
-    # M.C.F.F. not run yet: a deep discount reaches Accumulation at most.
+    # M.C.F.F. not run yet: even a deep discount cannot issue an entry.
     p, full, _ = build(ticker, 0.12, quality="Insufficient evidence")
-    assert bd.decide(point=p, full=full)["verdict"] in ("accumulate", "starter", "watch", "overvalued")
+    assert bd.decide(point=p, full=full)["verdict"] == "withheld"
     # Low confidence never earns a buy zone.
     p, full, _ = build(ticker, 0.12, confidence={"level": "low", "reasons": ["x"]})
     assert bd.decide(point=p, full=full)["verdict"] in ("watch", "overvalued")

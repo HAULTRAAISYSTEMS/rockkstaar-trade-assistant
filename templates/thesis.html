@@ -321,8 +321,11 @@
   {% set pro = v.pro or {} %}
   {% if pro.available %}
   {% set L = pro.owner_lens if pro.default == 'owner' else pro.fcf_lens %}
-  <section class="th-section wa-card pl" id="pro-lens">
-    <div class="th-section__head"><div><span>Pro lens · How an analyst checks it</span><h2>Three tests before you trust the zones</h2></div>
+  <details class="th-section wa-card">
+    <summary>Alternative cash-flow exercise · separate assumptions</summary>
+    <p class="vz-note">This exercise uses annual stock pay and its own growth and discount rates. Use the saved model above for the primary valuation and entry checks.</p>
+  <section class="pl" id="pro-lens">
+    <div class="th-section__head"><div><span>Pro lens · How an analyst checks it</span><h2>Alternative cash-flow assumptions</h2></div>
       <div class="vz-basis pl-basis" role="group" aria-label="Cash to value">
         <small>Cash to value</small>
         <button type="button" data-pl-basis="fcf" class="{{ 'is-on' if pro.default == 'fcf' else '' }}">Free cash flow</button>
@@ -369,6 +372,7 @@
     </div>
     <p class="vz-note pl-foot">{{ pro.assumptions }} A higher return asked lowers every value; that's the price of waiting for a better deal. Not advice: it's the analyst's toolkit, on screen.</p>
   </section>
+  </details>
   <script id="pl-model" type="application/json">{{ pro.model|tojson }}</script>
   {% endif %}
 

@@ -108,6 +108,8 @@ def classify(ticker: str, data: dict) -> tuple[str, str]:
         gm = _gross_margin(latest)
         if gm is None or gm >= 0.6:
             return "saas", "Listed as software" + (f" with a {_pct(gm, 0)} gross margin." if gm else ".")
+    if ticker.upper() == "TSLA":
+        return "cyclical", "Automotive demand is cyclical. Compare through-cycle earnings with automotive and energy segment assumptions."
     if any(w in text for w in CYCLICAL_WORDS):
         return "cyclical", "Its industry's earnings rise and fall with the economic cycle."
     if not years:

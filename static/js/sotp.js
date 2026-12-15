@@ -15,6 +15,7 @@
       .then(function (d) {
         if (!d || !d.ok) { slot.innerHTML = '<p class="vz-note">Sum of the parts is unavailable right now.</p>'; return; }
         show(d.html);
+        if (!d.pending && tries > 0) document.dispatchEvent(new Event('tradestaar:segments-saved'));
         if (d.pending && tries++ < 6) setTimeout(load, 10000);
       })
       .catch(function () { slot.innerHTML = '<p class="vz-note">Sum of the parts is unavailable right now.</p>'; });

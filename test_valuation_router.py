@@ -91,10 +91,11 @@ def test_bank_price_to_tangible_book_by_hand():
     assert "stated assumption" in " ".join(row["inspect"]["inputs"])
 
 
-def test_divergent_intrinsic_methods_are_flagged_and_missing_inputs_named():
+def test_scenarios_are_not_independent_methods_and_missing_inputs_named():
     fund = {"industry": "Software - Application", "business_history": _hist(net_income=-2e9, cfo=-1e9)}
     out = vr.build("XLOS", fund, price=20.0, point={"value": 15.0, "bear": 5.0, "bull": 90.0, "method": "fcff"})
-    assert out["divergent"]      # DCF base 15 vs scenario-weighted 31.25 → 108% apart
+    assert not out["divergent"] and out["spread"] is None
+    assert next(r for r in out["rows"] if r["key"] == "scenarios")["value"] == 31.25
     plain = vr.build("XNOM", {"industry": "Software - Application"}, price=10.0)
     dcf = next(r for r in plain["rows"] if r["key"] == "dcf")
     assert dcf["value"] is None and dcf["note"] and plain["available"]
