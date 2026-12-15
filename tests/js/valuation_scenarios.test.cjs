@@ -36,3 +36,28 @@ test('Changing scenario probabilities validates the total and reset restores mod
   send('click');
   assert.match(result.textContent, /100[.,]00/);
 });
+
+test('Segment option fields send percentage points as probabilities, including 1%', async () => {
+  let submit, payload;
+  const rows = ['', '0', '1', '25', '100'].map(p => ({
+    querySelector(selector) {
+      return {value: selector.includes('probability') ? p : selector.includes('name') ? 'New activity ' + p : '5'};
+    }
+  }));
+  const form = {
+    querySelectorAll(q) { return q === '.sotp-opt' ? rows : []; },
+    addEventListener(event, cb) { if (event === 'submit') submit = cb; },
+    querySelector() { return null; }
+  };
+  const slot = {getAttribute: () => 'ABC', querySelector: () => form};
+  const document = {getElementById: () => slot, querySelector: () => null};
+  const fetch = async (url, options) => {
+    if (options.body) payload = JSON.parse(options.body);
+    return {ok: true, json: async () => ({ok: !options.body, html: ''})};
+  };
+  const source = fs.readFileSync(path.join(__dirname, '../../static/js/sotp.js'), 'utf8');
+  vm.runInNewContext(source, {document, fetch, window: {}});
+  await new Promise(resolve => setImmediate(resolve));
+  submit({preventDefault() {}});
+  assert.deepEqual(payload.options.map(row => row.probability), [null, 0, .01, .25, 1]);
+});

@@ -117,3 +117,25 @@ class TestValuationEvidence(TestCase):
                     self.assertNotIn("Discounted buy price", html)
                     self.assertAlmostEqual(d["fair_value"], values["base"])
                     self.assertAlmostEqual(d["cents_fair"], 18000 / values["base"])
+
+
+def test_research_decision_endpoint_withholds_all_entry_fields():
+    from unittest.mock import patch
+    import test_value_zones as tvz
+    legacy, client = tvz._client()
+    data = filed("TSLA")
+    model = ir.result(data, {"price": 180., "current": True})
+    values = {k: sc["value"] for k, sc in model["scenarios"].items()}
+    point = dict(value=values["base"], method=data["method"], price=180., confidence=model["confidence"],
+                 decision_current=True, bear=values["bear"], bull=values["bull"])
+    ctx = dict(point=point, full=dict(inputs=data, assumptions=model["defaults"], capital_cost=model["capital_cost"]),
+               methods={"rows": []}, price=180., data={}, live={})
+    with (patch.object(legacy, "_auth_required", return_value=False),
+          patch.object(legacy, "_ensure_thesis_model"), patch.object(legacy, "_refresh_thesis_mcff"),
+          patch.object(legacy, "_thesis_methods_context", return_value=ctx)):
+        response = client.get("/api/thesis/decision/TSLA").get_json()
+    assert response["ok"]
+    decision = response["decision"]
+    assert not decision["live"] and decision["drivers"]["scenarios"]["cases"] == values
+    assert all(decision[key] is None for key in ("entry_20", "discounted_buy", "buy_below", "load_boat_price", "reach"))
+    assert "Entry prices withheld" in response["html"] and "data-bd-alert=" not in response["html"]
