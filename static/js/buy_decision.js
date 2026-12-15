@@ -121,6 +121,147 @@
     });
     runCase(box);
   });
+
+  /* ── Future fair value projection: sliders, chart and table. The server computes every number. ── */
+  var pjUrl = '/api/thesis/projection/' + encodeURIComponent(slot.getAttribute('data-ticker'));
+  function esc(t) { return String(t == null ? '' : t).replace(/[&<>"']/g, function (c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]; }); }
+  function big(v) {
+    if (v == null) return '—';
+    var a = Math.abs(v), sign = v < 0 ? '−' : '';
+    if (a >= 1e12) return sign + '$' + (a / 1e12).toFixed(2) + 'T';
+    if (a >= 1e9) return sign + '$' + (a / 1e9).toFixed(1) + 'B';
+    if (a >= 1e6) return sign + '$' + (a / 1e6).toFixed(0) + 'M';
+    return sign + '$' + a.toFixed(0);
+  }
+  function shares(v) { return v == null ? '—' : v >= 1e9 ? (v / 1e9).toFixed(2) + 'B' : (v / 1e6).toFixed(0) + 'M'; }
+  var PJ_CONTROLS = [
+    {k: 'growth', label: 'Starting growth', min: -10, max: 50, step: 0.5, unit: '%', get: function (d) { return (d.assumptions.growth || 0) * 100; }},
+    {k: 'margin', label: 'Long-run margin', min: 0, max: 60, step: 0.5, unit: '%', get: function (d) { return d.assumptions.margin == null ? null : d.assumptions.margin * 100; }},
+    {k: 'terminal_multiple', label: 'Terminal multiple', min: 3, max: 60, step: 0.5, unit: '×', get: function (d) { return d.terminal_multiple; }},
+    {k: 'required_return', label: 'Required return', min: 5, max: 40, step: 0.5, unit: '%', get: function (d) { return d.required_return * 100; }},
+    {k: 'margin_of_safety', label: 'Margin of safety', min: 0, max: 60, step: 1, unit: '%', get: function (d) { return d.margin_of_safety * 100; }}
+  ];
+  function chartSvg(d) {
+    var rows = d.rows, W = 640, H = 220, L = 46, R = 12, T = 12, B = 26;
+    var series = [
+      {key: 'fair_value', cls: 'pj-fair', label: 'Fair value'},
+      {key: 'discounted_buy', cls: 'pj-disc', label: 'Discounted buy'},
+      {key: 'entry_target', cls: 'pj-entry', label: d.required_return * 100 + '% entry'}
+    ];
+    var vals = [];
+    rows.forEach(function (r) { series.forEach(function (s) { if (r[s.key] != null) vals.push(r[s.key]); }); });
+    if (d.price) vals.push(d.price);
+    var max = Math.max.apply(null, vals) * 1.08, min = 0;
+    var x = function (i) { return L + (W - L - R) * i / (rows.length - 1); };
+    var y = function (v) { return T + (H - T - B) * (1 - (v - min) / (max - min)); };
+    var out = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="pj-chart" role="img" aria-label="Projected fair value, discounted buy price and entry price by year">';
+    for (var g = 0; g <= 4; g++) {
+      var gv = max * g / 4;
+      out += '<line class="pj-grid" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(gv) + '" y2="' + y(gv) + '"/><text class="pj-axis" x="' + (L - 6) + '" y="' + (y(gv) + 3) + '" text-anchor="end">$' + (gv >= 100 ? gv.toFixed(0) : gv.toFixed(1)) + '</text>';
+    }
+    rows.forEach(function (r, i) { if (i % 2 === 0) out += '<text class="pj-axis" x="' + x(i) + '" y="' + (H - 8) + '" text-anchor="middle">' + (i === 0 ? 'Now' : 'Y' + i) + '</text>'; });
+    if (d.price) out += '<line class="pj-price" x1="' + L + '" x2="' + (W - R) + '" y1="' + y(d.price) + '" y2="' + y(d.price) + '"/><text class="pj-axis pj-price-t" x="' + (W - R) + '" y="' + (y(d.price) - 4) + '" text-anchor="end">price $' + d.price.toFixed(2) + '</text>';
+    series.forEach(function (s) {
+      var pts = [];
+      rows.forEach(function (r, i) { if (r[s.key] != null) pts.push(x(i).toFixed(1) + ',' + y(r[s.key]).toFixed(1)); });
+      if (pts.length > 1) out += '<polyline class="' + s.cls + '" points="' + pts.join(' ') + '"/>';
+    });
+    return out + '</svg><p class="pj-legend"><i class="pj-fair"></i>Fair value <i class="pj-disc"></i>Discounted buy <i class="pj-entry"></i>' + (d.required_return * 100).toFixed(0) + '% entry <i class="pj-price"></i>Price today</p>';
+  }
+  function renderProjection(box, d, keep) {
+    var body = box.querySelector('[data-pj-body]');
+    if (!d.available) { body.innerHTML = '<p class="bdx-note">' + esc(d.reason || 'The projection is unavailable.') + '</p>'; return; }
+    var r5 = d.returns && d.returns['5'], r10 = d.returns && d.returns['10'];
+    var html = '';
+    if (!keep) {
+      html += '<div class="pj-controls"><label class="pj-scn"><span>Case</span><select name="scenario">' +
+        ['bear', 'base', 'bull'].map(function (c) { return '<option value="' + c + '"' + (c === d.scenario ? ' selected' : '') + '>' + c.charAt(0).toUpperCase() + c.slice(1) + '</option>'; }).join('') + '</select></label>';
+      PJ_CONTROLS.forEach(function (c) {
+        var v = c.get(d);
+        if (v == null) return;
+        html += '<label><span>' + c.label + ' <output data-pj-out="' + c.k + '">' + v.toFixed(1) + c.unit + '</output></span><input type="range" name="' + c.k + '" min="' + c.min + '" max="' + c.max + '" step="' + c.step + '" value="' + v.toFixed(1) + '" data-default="' + v.toFixed(1) + '"></label>';
+      });
+      html += '<button type="button" data-pj-reset>Reset to model</button></div><div data-pj-result></div>';
+      body.innerHTML = html;
+    }
+    var res = body.querySelector('[data-pj-result]');
+    var tbl = '<div class="hm-wrap" tabindex="0" role="region" aria-label="Ten-year projection"><table class="hm-table bdx-table pj-table"><thead><tr><th scope="col">Year</th><th scope="col">Revenue</th><th scope="col">Earnings</th><th scope="col">Free cash flow</th><th scope="col">EPS</th><th scope="col">Shares</th><th scope="col">Fair value</th><th scope="col">Discounted buy</th><th scope="col">' + (d.required_return * 100).toFixed(0) + '% entry</th></tr></thead><tbody>';
+    d.rows.forEach(function (r) {
+      tbl += '<tr><th scope="row">' + (r.year === 0 ? 'Now' : r.year) + '</th><td>' + big(r.revenue) + '</td><td>' + big(r.earnings) + '</td><td>' + big(r.fcf) + '</td><td>' + fmtUsd(r.eps) + '</td><td>' + shares(r.shares) + '</td><td><b>' + fmtUsd(r.fair_value) + '</b></td><td>' + fmtUsd(r.discounted_buy) + '</td><td>' + fmtUsd(r.entry_target) + '</td></tr>';
+    });
+    tbl += '</tbody></table></div>';
+    var sum = '<div class="bdx-facts pj-sum"><div><span>Fair value now</span><b>' + fmtUsd(d.fair_value) + '</b><small>' + (d.adjusted ? 'your settings · saved model ' + fmtUsd(d.saved_value) : 'the saved model') + '</small></div>' +
+      '<div><span>Discounted buy</span><b>' + fmtUsd(d.discounted_buy) + '</b><small>' + (d.margin_of_safety * 100).toFixed(0) + '% margin of safety</small></div>' +
+      '<div><span>Expected return</span><b>' + fmtPct(r5 && r5.expected) + '</b><small>5 yrs · ' + fmtPct(r10 && r10.expected) + ' over 10</small></div>' +
+      '<div><span>' + (d.required_return * 100).toFixed(0) + '% entry price</span><b>' + fmtUsd(d.entry && d.entry.required) + '</b><small>' + (d.entry && d.entry.required ? '' : 'no price clears it under the strict test') + '</small></div></div>';
+    res.innerHTML = sum + chartSvg(d) + tbl + '<ul class="pj-notes">' + d.notes.map(function (n) { return '<li>' + esc(n) + '</li>'; }).join('') +
+      '<li>Terminal multiple ' + (d.terminal_multiple ? d.terminal_multiple.toFixed(1) + '× free cash flow' : 'does not apply to this model') + ' · discount rate ' + (d.discount * 100).toFixed(1) + '% · dilution ' + (d.dilution * 100).toFixed(1) + '% a year.</li></ul>';
+  }
+  var pjTimer = null;
+  function runProjection(box, replace) {
+    var body = {}, c = box.querySelector('.pj-controls');
+    if (c) {
+      body.scenario = c.querySelector('[name=scenario]').value;
+      c.querySelectorAll('input[type=range]').forEach(function (r) {
+        if (replace || r.value !== r.getAttribute('data-default')) body[r.name] = parseFloat(r.value);
+      });
+    }
+    var headers = {'Content-Type': 'application/json', Accept: 'application/json'};
+    if (csrf) headers['X-CSRFToken'] = csrf;
+    return fetch(pjUrl, {method: 'POST', credentials: 'same-origin', headers: headers, body: JSON.stringify(body)})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        var msg = box.querySelector('.pj-msg');
+        if (!d.ok) { if (msg) msg.textContent = d.error || 'Could not run that projection.'; else box.querySelector('[data-pj-body]').innerHTML = '<p class="bdx-note">' + esc(d.error || 'Projection unavailable.') + '</p>'; return; }
+        if (msg) msg.textContent = '';
+        renderProjection(box, d, !!c);
+      })
+      .catch(function () { var b = box.querySelector('[data-pj-body]'); if (b && !b.querySelector('.pj-controls')) b.innerHTML = '<p class="bdx-note">Projection unavailable right now.</p>'; });
+  }
+  slot.addEventListener('toggle', function (e) {
+    var box = e.target;
+    if (!box.matches || !box.matches('[data-bd-projection]') || !box.open || box.getAttribute('data-pj-loaded')) return;
+    box.setAttribute('data-pj-loaded', '1');
+    fetch(pjUrl, {credentials: 'same-origin', headers: {Accept: 'application/json'}})
+      .then(function (r) { return r.json(); })
+      .then(function (d) {
+        if (!d.ok) { box.querySelector('[data-pj-body]').innerHTML = '<p class="bdx-note">' + esc(d.error || 'Projection unavailable.') + '</p>'; return; }
+        renderProjection(box, d, false);
+        var c = box.querySelector('.pj-controls');
+        if (c) c.insertAdjacentHTML('beforeend', '<output class="pj-msg" aria-live="polite"></output>');
+      })
+      .catch(function () { box.removeAttribute('data-pj-loaded'); });
+  }, true);
+  slot.addEventListener('input', function (e) {
+    var r = e.target.closest('[data-bd-projection] .pj-controls input[type=range]');
+    if (!r) return;
+    var out = r.closest('.pj-controls').querySelector('[data-pj-out="' + r.name + '"]');
+    var unit = (PJ_CONTROLS.filter(function (c) { return c.k === r.name; })[0] || {}).unit || '';
+    if (out) out.textContent = parseFloat(r.value).toFixed(1) + unit;
+    var box = r.closest('[data-bd-projection]');
+    clearTimeout(pjTimer);
+    pjTimer = setTimeout(function () { runProjection(box, false); }, 250);
+  });
+  slot.addEventListener('change', function (e) {
+    var sel = e.target.closest('[data-bd-projection] [name=scenario]');
+    if (!sel) return;
+    var box = sel.closest('[data-bd-projection]');
+    // A different case has its own model settings: reload it fresh.
+    var headers = {'Content-Type': 'application/json', Accept: 'application/json'};
+    if (csrf) headers['X-CSRFToken'] = csrf;
+    fetch(pjUrl, {method: 'POST', credentials: 'same-origin', headers: headers, body: JSON.stringify({scenario: sel.value})})
+      .then(function (r) { return r.json(); })
+      .then(function (d) { if (d.ok) { renderProjection(box, d, false); var c = box.querySelector('.pj-controls'); if (c) c.insertAdjacentHTML('beforeend', '<output class="pj-msg" aria-live="polite"></output>'); } });
+  });
+  slot.addEventListener('click', function (e) {
+    var b = e.target.closest('[data-pj-reset]');
+    if (!b) return;
+    var box = b.closest('[data-bd-projection]');
+    box.removeAttribute('data-pj-loaded');
+    box.querySelector('[data-pj-body]').innerHTML = '<p class="bdx-note">Loading…</p>';
+    box.dispatchEvent(new Event('toggle'));
+  });
+
   document.addEventListener('tradestaar:intrinsic-ready', function () { load(); });
   load();
 })();
