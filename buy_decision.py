@@ -37,6 +37,8 @@ SPREAD_REASON = "Scenario spread is wide"
 DIRECTION_MARGIN = 0.05
 YOUNG_YEARS = 5           # under this many fiscal years of filings: young-company outlook
 YOUNG_PREMIUM = 0.05      # extra return asked of a young company before buying    # price this far outside every method's value: direction is clear
+ENTRY_TARGET = 0.20        # the owner's long-run return goal; a separate entry price, never a discount rate
+TEN_YEARS = 10
 BUY_MARGIN = 0.03          # Buy zone needs the hurdle plus three points
 
 VERDICTS = {
@@ -134,6 +136,18 @@ def expected_returns(price, central, discount, owner_per_share, growth_1_5, divi
     if p and owner_per_share is not None and growth_1_5 is not None:
         yg = owner_per_share / p + growth_1_5
     return gap, yg
+
+
+def ten_year_return(price, central, discount):
+    """Annual return over 10 years if value closes the gap to the central value.
+
+    Value-gap lens only: the cash-yield lens depends on a five-year growth
+    path, so it is not extended here. Returns None when inputs are missing.
+    """
+    p, v, r = _n(price), _n(central), _n(discount)
+    if not (p and v and r is not None and p > 0 and v > 0):
+        return None
+    return (1 + r) * (v / p) ** (1 / TEN_YEARS) - 1
 
 
 def hurdle_price(central, conservative, discount, h, owner_per_share, growth_1_5):
@@ -415,6 +429,10 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT):
     out.update(return_gap=gap, return_yield_growth=yg, expected=expected,
                buy_below=hurdle_price(central, conservative, r, h, oe.get("owner_per_share"), oe.get("growth_1_5")))
 
+    out["ten_year_gap"] = ten_year_return(price, central, r)
+    if oe.get("owner_per_share") is not None or dcf:
+        out["entry_20"] = hurdle_price(central, conservative, r, ENTRY_TARGET, oe.get("owner_per_share"),
+                                       oe.get("growth_1_5"))
     out["gap_reason"] = gap_reason(inputs, base, dcf, oe) if spread is not None and spread > HIGH_SPREAD else None
     out["young"] = young_outlook(point, full, h, price)
     if out["young"] and out.get("buy_below"):
