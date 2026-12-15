@@ -61,7 +61,7 @@ def test_agreeing_methods_and_cheap_price_give_buy_zone_with_high_confidence():
 def test_disagreeing_methods_withhold_the_signal():
     oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
     d = bd.decide(point=point(value=oe * 2.0, price=oe * 1.4), full=full_for(oe))
-    assert d["confidence"]["level"] == "low" and d["verdict"] == "withheld" and not d["actionable"]
+    assert d["confidence"]["level"] == "low" and d["verdict"] in ("wait", "avoid") and not d["live"]
     assert any("disagree" in r for r in d["confidence"]["reasons"])
 
 
@@ -73,7 +73,7 @@ def test_disagreeing_methods_still_agree_on_direction_when_price_is_outside_both
     cheap = bd.decide(point=point(value=oe * 1.6, price=oe * .6), full=full_for(oe))
     assert cheap["direction"] == "below" and cheap["verdict"] in ("buy", "accumulate")
     edge = bd.decide(point=point(value=oe * 1.6, price=oe * 1.62), full=full_for(oe))   # within 5% of the top
-    assert edge["verdict"] == "withheld"
+    assert edge["verdict"] in ("wait", "avoid") and not edge["live"]
 
 
 def test_failure_reasons_are_business_limits():
@@ -94,7 +94,8 @@ def test_quality_and_price_drive_the_verdict():
 
 def test_low_saved_confidence_or_stale_data_never_acts():
     oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
-    assert bd.decide(point=point(value=oe, price=oe * .5, level="low"), full=full_for(oe))["verdict"] == "withheld"
+    low = bd.decide(point=point(value=oe, price=oe * .5, level="low"), full=full_for(oe))
+    assert low["verdict"] in ("wait", "avoid") and not low["live"]
     assert bd.decide(point=point(value=oe, price=oe * .5, current=False), full=full_for(oe))["verdict"] == "withheld"
     nodata = bd.decide(point={"price": None}, full=None)
     assert nodata["verdict"] == "nodata" and "a current price" in nodata["missing"]
@@ -120,8 +121,8 @@ def test_filed_companies_produce_a_traceable_decision(ticker):
     assert d["methods"] and d["methods"][0]["value"] == p["value"]
     if data["fcf"] - (data["sbc"] or 0) <= 0:
         assert all(m["key"] != "owner" for m in d["methods"])        # GOOG, TSLA: negative after stock pay
-    # These filings resolve to low saved confidence, so no buy signal is given.
-    assert d["verdict"] == "withheld"
+    # These filings resolve to low saved confidence: a direction, never a buy signal.
+    assert d["verdict"] in ("wait", "avoid") and not d["live"]
 
 
 def test_decision_route_renders_and_saves_hurdle():
@@ -159,7 +160,7 @@ def test_rank_orders_actionable_by_expected_return_and_keeps_the_rest():
     r = bd.rank(pts, fulls, hurdle_rate=.10)
     assert [d["ticker"] for d in r["rows"]][0] == "CHEAP"
     assert [d["ticker"] for d in r["rows"]][-2:] == ["LOW", "NONE"]
-    assert r["counts"]["withheld"] == 1 and r["counts"]["nodata"] == 1 and r["total"] == 4
+    assert r["counts"]["nodata"] == 1 and r["total"] == 4 and not r["rows"][-2]["live"]
 
 
 def test_ranking_page_renders():
@@ -227,7 +228,7 @@ def test_single_method_without_a_dcf_is_low_and_ladder_hides_research_buy_price(
     oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
     p = {**point(value=oe, price=oe * 8), "value": None, "bear": None, "bull": None}
     d = bd.decide(point=p, full=full_for(oe))
-    assert d["confidence"]["level"] == "low" and d["verdict"] == "withheld" and not d["live"]
+    assert d["confidence"]["level"] == "low" and d["verdict"] in ("wait", "avoid") and not d["live"]
     assert any("Only one valuation method" in r for r in d["confidence"]["reasons"])
     assert all(a["kind"] == "now" for a in d["ladder"]["above"])          # no buy-below on research cards
     live = bd.decide(point=point(value=oe * 1.05, price=oe * .6), full=full_for(oe))
@@ -455,3 +456,12 @@ def test_saved_gates_reads_the_latest_mcff(tmp_path, monkeypatch):
         ("Moat", 6.5, False), ("CEO", 7.0, True), ("Financials", 7.8, False), ("Future", 7.5, True)]
     assert ir.saved_gates(c, 1, "NONE") == []
     c.close()
+
+
+def test_low_confidence_gives_a_direction_but_never_load_the_boat_or_accumulate():
+    oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
+    cheap = bd.decide(point=point(value=oe, price=oe * .5, level="low"), full=full_for(oe))
+    assert cheap["verdict"] in ("wait", "avoid") and not cheap["live"]
+    assert cheap["verdict_label"] in ("Wait", "Too pricey")
+    assert any("direction, not a buy signal" in n for n in cheap["notes"])
+    assert bd.VERDICTS["buy"][0] == "Load the boat" and bd.VERDICTS["avoid"][0] == "Too pricey"

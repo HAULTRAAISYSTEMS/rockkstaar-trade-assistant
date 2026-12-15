@@ -100,6 +100,8 @@ def sweep(conn, ticker):
                 h = buy_decision.HURDLE_DEFAULT
             d = buy_decision.decide(point={**point, "decision_current": point.get("financial_current")},
                                     full=full, hurdle_rate=h)
+            if (d.get("confidence") or {}).get("level") == "low":
+                continue    # Low-confidence directions are shown on the page, not sent as alerts
             out = evaluate(conn, user, ticker, d, point)
             sent += bool(out and out["changed"])
         except Exception as exc:
