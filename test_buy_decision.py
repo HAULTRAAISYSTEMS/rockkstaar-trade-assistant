@@ -53,7 +53,7 @@ def full_for(value):
 def test_agreeing_methods_and_cheap_price_give_buy_zone_with_high_confidence():
     oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
     d = bd.decide(point=point(value=oe * 1.05, price=oe * .6), full=full_for(oe), hurdle_rate=.10)
-    assert d["confidence"]["level"] == "high" and d["verdict"] == "buy"
+    assert d["confidence"]["level"] == "high" and d["verdict"] == "accumulate"
     assert d["cents_central"] == pytest.approx(d["price"] / d["central"] * 100)
     assert d["conservative"] == pytest.approx(oe) and len(d["methods"]) == 2
 
@@ -61,7 +61,7 @@ def test_agreeing_methods_and_cheap_price_give_buy_zone_with_high_confidence():
 def test_disagreeing_methods_withhold_the_signal():
     oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
     d = bd.decide(point=point(value=oe * 2.0, price=oe * 1.4), full=full_for(oe))
-    assert d["confidence"]["level"] == "low" and d["verdict"] in ("wait", "avoid") and not d["live"]
+    assert d["confidence"]["level"] == "low" and d["verdict"] in ("watch", "overvalued") and not d["live"]
     assert any("disagree" in r for r in d["confidence"]["reasons"])
 
 
@@ -69,11 +69,11 @@ def test_disagreeing_methods_still_agree_on_direction_when_price_is_outside_both
     oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
     dear = bd.decide(point=point(value=oe * 1.6, price=oe * 2.2), full=full_for(oe))
     assert dear["direction"] == "above" and dear["confidence"]["level"] == "medium"
-    assert dear["verdict"] == "avoid" and any("above every one" in n for n in dear["notes"])
+    assert dear["verdict"] == "overvalued" and any("above every one" in n for n in dear["notes"])
     cheap = bd.decide(point=point(value=oe * 1.6, price=oe * .6), full=full_for(oe))
-    assert cheap["direction"] == "below" and cheap["verdict"] in ("buy", "accumulate")
+    assert cheap["direction"] == "below" and cheap["verdict"] in ("load", "strong", "accumulate")
     edge = bd.decide(point=point(value=oe * 1.6, price=oe * 1.62), full=full_for(oe))   # within 5% of the top
-    assert edge["verdict"] in ("wait", "avoid") and not edge["live"]
+    assert edge["verdict"] in ("watch", "overvalued") and not edge["live"]
 
 
 def test_failure_reasons_are_business_limits():
@@ -87,15 +87,15 @@ def test_quality_and_price_drive_the_verdict():
     assert bd.decide(point=point(value=oe, price=oe * .6, quality="Does not qualify"), full=full)["verdict"] == "quality"
     unchecked = bd.decide(point=point(value=oe, price=oe * .6, quality="Insufficient evidence"), full=full)
     assert unchecked["verdict"] == "accumulate" and any("M.C.F.F." in n for n in unchecked["notes"])
-    assert bd.decide(point=point(value=oe, price=oe * 1.6), full=full)["verdict"] == "avoid"
+    assert bd.decide(point=point(value=oe, price=oe * 1.6), full=full)["verdict"] == "overvalued"
     wait = bd.decide(point=point(value=oe, price=oe * 1.08), full=full)
-    assert wait["verdict"] in ("wait", "avoid") and wait["buy_below"] < wait["price"]
+    assert wait["verdict"] in ("watch", "overvalued") and wait["buy_below"] < wait["price"]
 
 
 def test_low_saved_confidence_or_stale_data_never_acts():
     oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
     low = bd.decide(point=point(value=oe, price=oe * .5, level="low"), full=full_for(oe))
-    assert low["verdict"] in ("wait", "avoid") and not low["live"]
+    assert low["verdict"] in ("watch", "overvalued") and not low["live"]
     assert bd.decide(point=point(value=oe, price=oe * .5, current=False), full=full_for(oe))["verdict"] == "withheld"
     nodata = bd.decide(point={"price": None}, full=None)
     assert nodata["verdict"] == "nodata" and "a current price" in nodata["missing"]
@@ -122,7 +122,7 @@ def test_filed_companies_produce_a_traceable_decision(ticker):
     if data["fcf"] - (data["sbc"] or 0) <= 0:
         assert all(m["key"] != "owner" for m in d["methods"])        # GOOG, TSLA: negative after stock pay
     # These filings resolve to low saved confidence: a direction, never a buy signal.
-    assert d["verdict"] in ("wait", "avoid") and not d["live"]
+    assert d["verdict"] in ("watch", "overvalued") and not d["live"]
 
 
 def test_decision_route_renders_and_saves_hurdle():
@@ -210,7 +210,7 @@ def test_scenario_spread_alone_no_longer_blocks_when_methods_agree():
     p["confidence"] = {"level": "low", "reasons": ["Scenario spread is wide or scenario order needs review"]}
     p["bear"], p["bull"] = oe * .3, oe * 1.8          # bear under a third of bull, but in order
     d = bd.decide(point=p, full=full_for(oe))
-    assert d["confidence"]["level"] == "high" and d["verdict"] in ("wait", "avoid")
+    assert d["confidence"]["level"] == "high" and d["verdict"] in ("watch", "overvalued")
     assert any("no longer blocks" in n for n in d["notes"])
     # Out of order, or methods disagreeing, keeps it low.
     p2 = dict(p, bear=oe * 1.2)
@@ -228,7 +228,7 @@ def test_single_method_without_a_dcf_is_low_and_ladder_hides_research_buy_price(
     oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
     p = {**point(value=oe, price=oe * 8), "value": None, "bear": None, "bull": None}
     d = bd.decide(point=p, full=full_for(oe))
-    assert d["confidence"]["level"] == "low" and d["verdict"] in ("wait", "avoid") and not d["live"]
+    assert d["confidence"]["level"] == "low" and d["verdict"] in ("watch", "overvalued") and not d["live"]
     assert any("Only one valuation method" in r for r in d["confidence"]["reasons"])
     assert all(a["kind"] == "now" for a in d["ladder"]["above"])          # no buy-below on research cards
     live = bd.decide(point=point(value=oe * 1.05, price=oe * .6), full=full_for(oe))
@@ -307,7 +307,7 @@ def test_portfolio_mix_groups_money_by_verdict():
     fulls = {t: full_for(oe) for t in ("CHEAP", "DEAR", "BAD", "LOW")}
     mix = bd.portfolio_mix({"CHEAP": 1000, "DEAR": 3000, "BAD": 500, "LOW": 400, "NEW": 100}, pts, fulls)
     g = {x["key"]: x for x in mix["groups"]}
-    assert mix["total"] == 5000 and g["buy"]["value"] == 1000 and g["avoid"]["value"] == 3000
+    assert mix["total"] == 5000 and g["accumulate"]["value"] == 1000 and g["overvalued"]["value"] == 3000
     assert g["quality"]["value"] == 500 and g["unrated"]["value"] == 500
     assert sum(x["share"] for x in mix["groups"]) == pytest.approx(1)
     assert mix["rated_share"] == pytest.approx(4000 / 5000)
@@ -461,10 +461,10 @@ def test_saved_gates_reads_the_latest_mcff(tmp_path, monkeypatch):
 def test_low_confidence_gives_a_direction_but_never_load_the_boat_or_accumulate():
     oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
     cheap = bd.decide(point=point(value=oe, price=oe * .5, level="low"), full=full_for(oe))
-    assert cheap["verdict"] in ("wait", "avoid") and not cheap["live"]
-    assert cheap["verdict_label"] in ("Wait", "Too pricey")
+    assert cheap["verdict"] in ("watch", "overvalued") and not cheap["live"]
+    assert cheap["verdict_label"] in ("Watchlist", "Overvalued: avoid chasing")
     assert any("direction, not a buy signal" in n for n in cheap["notes"])
-    assert bd.VERDICTS["buy"][0] == "Load the boat" and bd.VERDICTS["avoid"][0] == "Too pricey"
+    assert bd.VERDICTS["load"][0] == "Load the boat" and bd.VERDICTS["overvalued"][0].startswith("Overvalued")
 
 
 def test_entry_20_is_a_separate_line_below_the_hurdle_price_and_never_changes_value():

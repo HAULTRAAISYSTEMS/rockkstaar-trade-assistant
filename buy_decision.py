@@ -42,18 +42,27 @@ TEN_YEARS = 10
 BUY_MARGIN = 0.03          # Buy zone needs the hurdle plus three points
 
 VERDICTS = {
-    "buy": ("Load the boat", "The expected 5-year return clears your hurdle with room to spare, and the price is at or "
-                             "below the conservative value."),
-    "accumulate": ("Accumulate", "The expected return clears your hurdle, but without much margin. "
-                                 "Spreading purchases over time limits the cost of being early."),
-    "wait": ("Wait", "The business may be worth owning, but at this price the expected return is "
-                     "below your hurdle."),
-    "avoid": ("Too pricey", "The price is well above what the cash flows support for a 5-year owner."),
-    "quality": ("Fails the quality check", "The M.C.F.F. check did not pass. A cheap price does not fix a weak business."),
+    "load": ("Load the boat", "Exceptional: the conservative 5-year return clears 20% a year, the price is at or below "
+                              "the bear-case value, and the business passes M.C.F.F."),
+    "strong": ("Strong buy", "Significant discount: the conservative 5-year return clears 20% a year and the price "
+                             "sits well below fair value."),
+    "accumulate": ("Accumulation", "Attractive: the expected return clears your hurdle with room to spare and the price "
+                                   "is below fair value. Spreading purchases over time limits the cost of being early."),
+    "starter": ("Starter position", "The expected return clears your hurdle, but without much margin. "
+                                    "A small first position is reasonable."),
+    "watch": ("Watchlist", "Monitor closely: the business may be worth owning, but at this price the expected return "
+                           "is just below your hurdle."),
+    "overvalued": ("Overvalued: avoid chasing", "The price is well above what the cash flows support for a 5-year owner."),
+    "quality": ("Thesis compromised", "The M.C.F.F. check did not pass. A cheap price does not fix a weak business."),
     "withheld": ("Not enough agreement to act", "The data or the methods do not agree well enough to give a buy signal. "
                                                 "The numbers below are research only."),
     "nodata": ("Not enough data yet", "A verified model and a current price are needed first."),
 }
+
+
+ZONES = ("load", "strong", "accumulate", "starter", "watch", "overvalued")   # price zones, best first
+MOS_DEFAULT = 0.20         # margin of safety asked for a Strong buy, as a discount to fair value
+WATCH_BAND = 0.04          # Watchlist: expected return within four points below the hurdle
 
 
 def _n(x):
@@ -318,9 +327,30 @@ def believe(price, inputs, base, model_growth):
     return b
 
 
-def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT):
+def _projection(point, full, price, mos, scenario="base", **options):
+    """Year-by-year projection of the saved model for one scenario, plus the returns it implies at ``price``.
+
+    Returns None when the saved inputs are not a verified cash-flow, residual-income or dividend model."""
+    inputs = (full or {}).get("inputs") or {}
+    base = (((point or {}).get("assumptions") or (full or {}).get("assumptions") or {}).get(scenario))
+    if not base or inputs.get("method") not in ("fcff", "residual_income", "ddm") or "missing" not in inputs \
+            or inputs.get("missing"):
+        return None
+    try:
+        import future_projection as fp
+        model = fp.build(inputs, base, price=price, margin_of_safety=mos, **options)
+        if not model.get("available"):
+            return {"available": False, "reason": model.get("reason")}
+        return {"available": True, "model": model, "returns": fp.expected_returns(model, price), "scenario": scenario}
+    except Exception as exc:       # a malformed saved model must never break the decision
+        logger.debug("projection: %s", exc)
+        return None
+
+
+def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_safety=MOS_DEFAULT):
     """point: portfolio_view row; full: saved model point; methods: valuation_router.build output."""
     h = hurdle_rate
+    mos = margin_of_safety
     point = point or {}
     full = full or {}
     inputs = full.get("inputs") or {}
@@ -424,54 +454,91 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT):
     out["confidence"] = {"level": level, "reasons": reasons, "plain": plain_reasons(reasons)}
 
     gap, yg = expected_returns(price, central, r, oe.get("owner_per_share"), oe.get("growth_1_5"))
-    lenses = [x for x in (gap, yg) if x is not None]
+    proj = _projection(point, full, price, mos)
+    out["projection"] = proj
+    if proj and proj.get("available"):
+        # Projection-based: growth, dividends paid, dilution, retained cash and the terminal value all
+        # count. It replaces the plain value-gap lens; the owner-earnings yield lens stays as a cross-check.
+        er = proj["returns"]
+        lenses = [x for x in (er[5]["expected"], yg) if x is not None]
+        out["return_basis"] = "projection"
+        out["expected_10y"] = er[10]["expected"]
+    else:
+        lenses = [x for x in (gap, yg) if x is not None]
+        out["return_basis"] = "value_gap"
+        out["expected_10y"] = ten_year_return(price, central, r)
     expected = min(lenses) if lenses else None
-    out.update(return_gap=gap, return_yield_growth=yg, expected=expected,
-               buy_below=hurdle_price(central, conservative, r, h, oe.get("owner_per_share"), oe.get("growth_1_5")))
+    out.update(return_gap=gap, return_yield_growth=yg, expected=expected, ten_year_gap=ten_year_return(price, central, r),
+               mos=1 - price / central, discounted_buy=central * (1 - mos), margin_of_safety_target=mos)
 
-    out["ten_year_gap"] = ten_year_return(price, central, r)
-    if oe.get("owner_per_share") is not None or dcf:
-        out["entry_20"] = hurdle_price(central, conservative, r, ENTRY_TARGET, oe.get("owner_per_share"),
-                                       oe.get("growth_1_5"))
+    def price_at(level):
+        """Highest price whose conservative 5-year return is still at least ``level`` a year."""
+        o, g1 = oe.get("owner_per_share"), oe.get("growth_1_5")
+        found = []
+        if proj and proj.get("available"):
+            import future_projection as fp
+            det = fp.entry_detail(proj["model"], level, 5)
+            if det["unattainable"] or not det["price"]:
+                return None        # no price clears this return under the strict no-re-rating test
+            found.append(det["price"])
+        else:
+            return hurdle_price(central, conservative, r, level, o, g1)
+        if o and g1 is not None and level > g1:
+            found.append(o / (level - g1))
+        return min(found) if found else None
+
+    out["buy_below"] = price_at(h)
+    out["entry_20"] = price_at(ENTRY_TARGET)
+    bear_v = _n(point.get("bear"))
+    out["load_boat_price"] = min(out["entry_20"], bear_v) if out["entry_20"] and bear_v else None
+
     out["gap_reason"] = gap_reason(inputs, base, dcf, oe) if spread is not None and spread > HIGH_SPREAD else None
     out["young"] = young_outlook(point, full, h, price)
     if out["young"] and out.get("buy_below"):
         # Young companies: the buy price carries an extra risk premium on top of the hurdle.
-        yb = hurdle_price(central, conservative, r, h + YOUNG_PREMIUM, oe.get("owner_per_share"), oe.get("growth_1_5"))
+        yb = price_at(h + YOUNG_PREMIUM)
         out["young"]["buy_below_plain"] = out["buy_below"]
         out["buy_below"] = yb
         if out["confidence"]["level"] == "high":
             out["confidence"]["level"] = "medium"
             out["notes"].append("Confidence is capped at Moderate: under five years of filings.")
     h_eff = h + (YOUNG_PREMIUM if out["young"] else 0)
+    mos_now = out["mos"]
     out["belief"] = believe(price, inputs, base, g) if point.get("method") == "fcff" else None
     out["shareholder"] = shareholder_yield(price, inputs)
     if point.get("method") == "fcff" and full.get("capital_cost") and base:
         out["case_base"] = {"growth": _n(base.get("growth")), "margin": _n(base.get("margin")),
                             "discount": _n(base.get("discount"))}
 
-    if quality == "Does not qualify":
+    qualifies = quality == "Qualifies"
+    covered = bool(bear_v and price <= bear_v)               # price at or below the bear-case value
+    out["thesis_compromised"] = quality == "Does not qualify"
+    if out["thesis_compromised"]:
         verdict = "quality"
     elif expected is None:
         verdict = "withheld"
     elif not point.get("decision_current"):
         verdict = "withheld"    # stale model or quote: no direction either
     elif level == "low":
-        # Every stock gets a direction. Low confidence never earns Load the boat or
-        # Accumulate: it can only say Wait or Too pricey, tagged Low, with the reasons.
-        verdict = "wait" if expected >= h_eff - 0.04 else "avoid"
+        # Every stock gets a direction. Low confidence can only say Watchlist or Overvalued, tagged
+        # Low, with the reasons. It never earns a buy zone.
+        verdict = "watch" if expected >= h_eff - WATCH_BAND else "overvalued"
         out["notes"].append("Confidence is Low, so this is a direction, not a buy signal. "
-                            "Load the boat and Accumulate need Moderate or High confidence.")
-    elif expected >= h_eff + BUY_MARGIN and price <= conservative and quality == "Qualifies":
-        verdict = "buy"
-    elif expected >= h_eff:
+                            "Buy zones need Moderate or High confidence.")
+    elif expected >= ENTRY_TARGET and qualifies and mos_now >= 0 and covered:
+        verdict = "load"
+    elif expected >= ENTRY_TARGET and qualifies and mos_now >= mos:
+        verdict = "strong"
+    elif expected >= h_eff + BUY_MARGIN and mos_now >= 0:
         verdict = "accumulate"
-        if quality != "Qualifies":
-            out["notes"].append("Run the M.C.F.F. quality check to unlock a Buy zone signal.")
-    elif expected >= h_eff - 0.04:
-        verdict = "wait"
+        if not qualifies:
+            out["notes"].append("Run the M.C.F.F. quality check to unlock Strong buy and Load the boat.")
+    elif expected >= h_eff and mos_now >= 0:
+        verdict = "starter"
+    elif expected >= h_eff - WATCH_BAND:
+        verdict = "watch"
     else:
-        verdict = "avoid"
+        verdict = "overvalued"
     out["verdict"] = verdict
     return _finish(out)
 
@@ -479,14 +546,15 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT):
 def _finish(out):
     label, text = VERDICTS[out["verdict"]]
     out["verdict_label"], out["verdict_text"] = label, text
-    out["actionable"] = out["verdict"] in ("buy", "accumulate", "wait", "avoid")
+    out["actionable"] = out["verdict"] in ZONES
     out["live"] = out["actionable"] and (out.get("confidence") or {}).get("level") in ("medium", "high")
     out["ladder"] = ladder(out)
     out["notes"] = [n for n in out.get("notes") or [] if n]
     return out
 
 
-ORDER = {"buy": 0, "accumulate": 1, "wait": 2, "avoid": 3, "quality": 4, "withheld": 5, "nodata": 6}
+ORDER = {"load": 0, "strong": 1, "accumulate": 2, "starter": 3, "watch": 4, "overvalued": 5,
+         "quality": 6, "withheld": 7, "nodata": 8}
 
 
 def rank(points, fulls, *, hurdle_rate=HURDLE_DEFAULT):
@@ -554,8 +622,8 @@ def own_case(*, point, full, hurdle_rate, overrides):
 
 
 MIX_GROUPS = (
-    ("buy", "Load the boat"), ("accumulate", "Accumulate"), ("wait", "Wait"),
-    ("avoid", "Too pricey"), ("quality", "Fails quality"), ("unrated", "Not rated yet"),
+    ("load", "Load the boat"), ("strong", "Strong buy"), ("accumulate", "Accumulation"), ("starter", "Starter position"),
+    ("watch", "Watchlist"), ("overvalued", "Overvalued"), ("quality", "Thesis compromised"), ("unrated", "Not rated yet"),
 )
 
 
