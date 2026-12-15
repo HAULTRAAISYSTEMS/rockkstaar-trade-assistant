@@ -12988,14 +12988,34 @@ def _thesis_methods_context(ticker):
             conn.close()
     except Exception:
         logger.debug("methods: latest model %s", ticker, exc_info=True)
-    segments = 0
+    # Keep the SEC payload separate from the quote provider's cache.
+    import valuation_evidence
+    inputs = (full or {}).get("inputs") or {}
+    forward = data.get("eps_forward_basis")
+    if inputs and not forward:
+        try:
+            from opportunity_engine import get_fundamentals as market_fundamentals
+            forward = (market_fundamentals(ticker) or {}).get("eps_forward_basis")
+        except Exception:
+            logger.debug("forward earnings unavailable for %s", ticker, exc_info=True)
+    data = dict(data, eps_forward_basis=valuation_evidence.verified_forward(ticker, inputs, forward))
+    segments, parts = 0, None
     try:
         import intel_hub
+        import json as _json
+        import sotp
         seg = intel_hub.segments(ticker, background=True) or {}
-        axis = next((a for a in seg.get("axes") or [] if a.get("axis") == "Segments" and a.get("years")), None)
-        segments = len(axis["years"][0]["members"]) if axis else 0
+        _, segment_year = sotp._segment_axis(seg)
+        segments = len((segment_year or {}).get("members") or [])
+        if segments >= 2 and user and inputs.get("share_basis_verified") and not inputs.get("missing"):
+            settings = get_user_setting(user, "sotp:" + ticker)
+            if settings:
+                cap = data.get("capital") or {}
+                shares = (data.get("shares_outstanding") or {}).get("value") or (data.get("business_ttm") or {}).get("diluted_shares")
+                parts = sotp.build(ticker=ticker, segments=seg, price=price, shares=shares,
+                                   cash=cap.get("cash"), debt=cap.get("debt"), settings=_json.loads(settings))
     except Exception:
-        logger.debug("methods: segments %s", ticker, exc_info=True)
+        logger.debug("segment comparison unavailable for %s", ticker, exc_info=True)
     etf_snapshot, holdings = None, None
     if valuation_router.is_etf(ticker, data):
         try:
@@ -13013,7 +13033,7 @@ def _thesis_methods_context(ticker):
         except Exception:
             logger.debug("methods: ETF holdings %s", ticker, exc_info=True)
     out = valuation_router.build(ticker, data, price=price, point=point, point_full=full, hm=hm, im=im,
-                                 segments=segments, etf_snapshot=etf_snapshot, holdings_points=holdings)
+                                 segments=segments, etf_snapshot=etf_snapshot, holdings_points=holdings, parts=parts)
     return {"data": data, "price": price, "live": live, "point": point, "full": full, "methods": out, "user": user,
             "bars": ath}
 
@@ -13180,6 +13200,14 @@ def api_thesis_decision(ticker):
                                         price=d.get("price")))
         except Exception:
             logger.debug("thesis extras %s", ticker, exc_info=True)
+        import valuation_evidence
+        d["drivers"] = valuation_evidence.drivers(point, ctx["full"])
+        if not d.get("live"):
+            # Keep the separate what-if simulator available for research.
+            for field in ("buy_below", "discounted_buy", "entry_20", "load_boat_price", "reach"):
+                d[field] = None
+            if d.get("young"):
+                d["young"].pop("buy_below_plain", None)
         proj = d.get("projection")
         public = {k: v for k, v in d.items() if k not in ("owner", "projection")}
         if proj:        # the year-by-year model is served by /api/thesis/projection, not repeated here

@@ -163,6 +163,7 @@ def _fiscal_cycle(fund, as_of):
             break
         fcf = cfo - abs(capex)
         sample.append({"date": date.isoformat(), "revenue": rev, "fcf": fcf, "margin": fcf / rev,
+                       "operating_margin": iv.ratio(iv.number(row.get("operating_income")), rev),
                        "shares": iv.positive(row.get("diluted_shares"))})
         if len(sample) == 7:
             break
@@ -240,20 +241,9 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     industry = str(fund.get("industry") or "").lower()
     sector = str(fund.get("sector") or "").lower()
     business = fund.get("business_type") or business_type.classify(ticker, sector, industry)
+    method = business_type.valuation_method(ticker, fund)
     if (not fund or fund.get("error")) and not tail:
         method = "unsupported"
-    elif "reit" in industry or "real estate investment trust" in industry:
-        method = "ddm"
-    elif business in ("bank", "insurer") or any(s in industry for s in ("capital markets", "brokerage", "asset management", "credit services")):
-        method = "residual_income"
-    elif business == "captive":
-        # The lending arm's debt funds customer loans, not the factory: an enterprise
-        # DCF would subtract it from the industrial's value. Value common equity instead.
-        method = "residual_income"
-    elif "etf" in industry or "fund" in industry and "exchange" in industry:
-        method = "unsupported"
-    else:
-        method = "fcff"
 
     missing, notes = [], []
     cover = _cover_share_basis(ticker, latest, bars, today)
@@ -415,6 +405,14 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     if (method == "fcff" and not growths) or (method in ("ddm", "residual_income") and equity_growth is None):
         notes.append("No comparable historical growth observations. Starting forecasts use a 3% reference assumption before scenario adjustments.")
     cycle = _fiscal_cycle(fund, end) if method == "fcff" and currency == "USD" and fund.get("currency") == "USD" else None
+    if cycle and operating_margin is not None:
+        # Use the same consecutive fiscal years for growth and profitability.
+        # Overlapping trailing windows overweight the most recent cycle.
+        margins = [y["operating_margin"] for y in cycle["years"]]
+        if all(m is not None and -1 <= m <= 1 for m in margins):
+            cycle["operating_quartiles"] = quantiles(margins, n=4, method="inclusive")
+            notes.append(f"Operating margins use {len(margins)} fiscal years. Each case gives its historical "
+                         "quartile 75% weight and the trailing margin 25%.")
     mix = _sales_mix(fund, today) if cycle else None
     return {"method": method, "method_label": METHOD_NAMES[method], "currency": currency,
             "cycle": cycle, "sales_mix": mix, "fcff": owner_fcff, "fcff_before_sbc": fcff_before_sbc,

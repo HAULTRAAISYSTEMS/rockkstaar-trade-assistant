@@ -61,12 +61,17 @@
   <div class="bdx-strip{% if not act %} is-muted{% endif %}" aria-label="Key prices">
     <div><span>Market price</span><b>{{ usd(d.price) }}</b><small>{{ (d.price_as_of or '')[:10] }}</small></div>
     <div><span>Intrinsic fair value</span><b>{{ usd(d.fair_value or d.central) }}</b><small>{{ d.fair_basis or 'Median of the valuation methods' }}{% if d.fair_value and d.central and (d.fair_value - d.central)|abs / d.central > 0.02 %} · methods median {{ usd(d.central) }}{% endif %}</small></div>
+    {% if act %}
     <div><span>Discounted buy price</span><b>{{ usd(d.discounted_buy) }}</b><small>{{ '%.0f'|format((d.margin_of_safety_target or 0) * 100) }}% margin of safety · now {{ pct(d.mos) }}</small></div>
     <div><span>20% return entry price</span><b>{{ usd(d.entry_20) }}</b><small>{% if d.entry_20 %}{{ drop(d.entry_20, d.price) }}{% else %}no price clears it under the strict test{% endif %}</small></div>
     <div><span>Load the boat price</span><b>{{ usd(d.load_boat_price) }}</b><small>{% if d.load_boat_price %}20% return and inside the bear case{% else %}needs a 20% price and a bear value{% endif %}</small></div>
+    {% else %}
+    <div class="ve-hold"><span>Entry prices withheld</span><b>Research only</b><small>Check model confidence, data freshness and M.C.F.F. before using buy targets.</small></div>
+    {% endif %}
     <div><span>Expected return a year</span><b>{{ pct(d.expected) }}<i> 5 yr</i></b>
       <small>{{ pct(d.expected_10y) }} over 10 yrs{% if pj and pj.available %} · {{ pct(pj.returns[5].fair) }} if it re-rates to fair value, {{ pct(pj.returns[5].multiple) }} if today's multiple holds{% elif d.return_basis == 'value_gap' %} · value-gap estimate: a full projection is not available{% endif %}</small></div>
   </div>
+  {% if d.drivers %}{% include "_valuation_scenarios.html" %}{% endif %}
   {% set L = d.ladder %}
   {% if L %}
   <div class="bdx-ladder" style="--rows-a:{{ L.rows_above }};--rows-b:{{ L.rows_below }}" role="img" aria-label="Price {{ usd(d.price) }} against values of {% for m in L.below %}{{ m.label }} {{ usd(m.value) }}{{ ', ' if not loop.last }}{% endfor %}{% if act and d.buy_below %}; clears your hurdle below {{ usd(d.buy_below) }}{% endif %}">
@@ -83,7 +88,7 @@
   {% endif %}
 
   <div class="bdx-stats{% if not act %} is-muted{% endif %}">
-    <div><span>Per $1 of value</span><b>{{ '%.0f'|format(d.cents_central) }}<i>¢</i></b><small>{{ '%.0f'|format(d.cents_conservative) }}¢ vs conservative</small></div>
+    <div><span>Per $1 of fair value</span><b>{{ '%.0f'|format(d.cents_fair or d.cents_central) }}<i>¢</i></b><small>{{ '%.0f'|format(d.cents_conservative) }}¢ vs conservative</small></div>
     <div><span>M.C.F.F. verdict</span><b class="bdx-q">{{ d.quality }}</b>
       {% set gs = d.gates or [] %}{% set judged = gs|selectattr('passed', 'sameas', true)|list|length %}
       {% if gs %}<small class="bdx-gates">{{ judged }} of 4 M.C.F.F. gates pass ·
@@ -105,7 +110,7 @@
         <small>starts at {{ pct(pth.growth) }} growth · worth {{ usd(pth.value) }} today</small></div>
       {% endfor %}
     </div>
-    {% if d.buy_below %}<p class="bdx-note">Price to consider: <b>below {{ usd(d.buy_below) }}</b> — that clears {{ pct(yo.hurdle) }} a year (your {{ pct(d.hurdle) }} hurdle + {{ pct(yo.premium) }} young-company premium){% if yo.buy_below_plain %}; without the premium it would be {{ usd(yo.buy_below_plain) }}{% endif %}.{% if not act %} Research only until confidence improves.{% endif %}</p>{% endif %}
+    {% if act and d.buy_below %}<p class="bdx-note">Price to consider: <b>below {{ usd(d.buy_below) }}</b> — that clears {{ pct(yo.hurdle) }} a year (your {{ pct(d.hurdle) }} hurdle + {{ pct(yo.premium) }} young-company premium){% if yo.buy_below_plain %}; without the premium it would be {{ usd(yo.buy_below_plain) }}{% endif %}.{% if not act %} Research only until confidence improves.{% endif %}</p>{% endif %}
   </div>
   {% endif %}
 
@@ -146,6 +151,7 @@
   {% endif %}
 
 
+  {% if act %}
   {% set rc = d.reach %}
   <details class="bdx-sec" data-bd-sec="reach">
     <summary><b>Buy target reachability</b>
@@ -175,6 +181,10 @@
     {% else %}
     <p class="bdx-note">{{ (rc.reason if rc else None) or 'Insufficient data: price history is not available right now.' }}</p>
     {% endif %}
+  {% else %}
+  <details class="bdx-sec" data-bd-sec="multiples">
+    <summary><b>Historical multiples</b><span>Comparison only</span></summary>
+  {% endif %}
     {% set mh = d.multiples %}
     {% if mh and mh.available %}
     <span class="bdx-sy__label">Valuation multiples against its own history</span>
@@ -186,7 +196,7 @@
     {% elif mh %}<p class="bdx-note">Valuation multiples: {{ mh.reason }}</p>{% endif %}
   </details>
 
-  <details class="bdx-sec" data-bd-sec="projection" data-bd-projection>
+  <details class="bdx-sec" data-bd-sec="projection" data-bd-projection data-research="{{ 0 if act else 1 }}">
     <summary><b>Future fair value projections</b>
       <span>{% if pj and pj.available %}{{ usd(d.fair_value or d.central) }} today{% set rows = pj.model.rows %} → {{ usd(rows[5].fair_value) }} in 5 years → {{ usd(rows[10].fair_value) }} in 10 years{% else %}{{ (pj.reason if pj else None) or 'Needs a verified model' }}{% endif %}</span></summary>
     <div data-pj-body><p class="bdx-note">Opens with the saved model's own growth, margin and terminal value. Adjust any of them; nothing is saved.</p></div>
@@ -279,7 +289,7 @@
       <div><span>Central value</span><b data-k="central">{{ usd(d.central) }}</b></div>
       <div><span>Per $1</span><b data-k="cents_central">{% if d.cents_central %}{{ '%.0f'|format(d.cents_central) }}¢{% else %}—{% endif %}</b></div>
       <div><span>5-yr return</span><b data-k="expected">{{ pct(d.expected) }}</b></div>
-      <div><span>Buy below</span><b data-k="buy_below">{{ usd(d.buy_below) }}</b></div>
+      {% if act %}<div><span>Buy below</span><b data-k="buy_below">{{ usd(d.buy_below) }}</b></div>{% endif %}
     </div>
     <div class="bdx-case__foot"><button type="button" data-case-reset>Reset to model</button><output data-case-msg aria-live="polite"></output></div>
   </details>
@@ -299,14 +309,14 @@
       {% if d.return_yield_growth is not none %}<li>Cross-check, cash yield plus growth with the multiple unchanged: {{ pct(d.return_yield_growth) }} a year. The lower number is used.</li>{% endif %}
       <li>Zones: Starter position clears your hurdle; Accumulation clears it by 3 points; Strong buy needs a 20% return, a {{ '%.0f'|format((d.margin_of_safety_target or 0) * 100) }}% margin of safety and a passing M.C.F.F.; Load the boat adds a price inside the bear case. A falling price alone never moves a stock up a zone.</li>
       <li>Intrinsic value, margin of safety and required return are kept separate: the margin of safety is a discount to value, and a higher required return lowers the entry price without changing value.</li>
-      {% if d.bear and d.bull %}<li>DCF bear / bull: {{ usd(d.bear) }} / {{ usd(d.bull) }}.</li>{% endif %}
+      {% if d.bear and d.bull %}<li>Model bear / bull: {{ usd(d.bear) }} / {{ usd(d.bull) }}.</li>{% endif %}
     </ul>
     {% if d.confidence and d.confidence.reasons %}<p class="bdx-note">Holding confidence down: {{ d.confidence.reasons|join('; ') }}.</p>{% endif %}
     {% for n in d.notes %}<p class="bdx-note">{{ n }}</p>{% endfor %}
   </details>
   {% endif %}
 
-  {% if alert_price %}
+  {% if act and alert_price %}
   <div class="bdx-alert">
     <button type="button" data-bd-alert="{{ '%.2f'|format(alert_price) }}"><i aria-hidden="true">◉</i> Alert me below {{ usd(alert_price) }}</button>
     <small>Fires when a fresh price trades under the price that clears your hurdle. It follows new filings and pauses if confidence drops.</small>

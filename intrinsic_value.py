@@ -5,7 +5,7 @@ from datetime import date
 from math import isfinite
 from statistics import median
 
-VERSION = 6   # 6: rebuild models whose debt was missed (debt + finance-lease tags)
+VERSION = 7   # fiscal-cycle margin calibration and common business routing
 SCENARIOS = ("bear", "base", "bull")
 # Six strategic valuation zones (discounts/premiums to base intrinsic value).
 # Every boundary is the investor's to customise.
@@ -132,6 +132,9 @@ def defaults(data, costs):
         margin_goal = (cycle["cash_margin"][i] + margin - data["fcf_margin"]
                        if not staged and cycle and margin is not None and data["fcf_margin"] is not None
                        else margin + dm if margin is not None else None)
+        if staged and cycle and cycle.get("operating_quartiles"):
+            # With a full cycle, observed dispersion replaces fixed +/- 4 points.
+            margin_goal = min(.45, .75 * cycle["operating_quartiles"][i] + .25 * data["operating_margin"])
         goal = clamp(margin_goal, -.20 if staged else .005, .65) if method == "fcff" and margin_goal is not None else None
         terminal_ceiling = data["roe"] if method == "residual_income" and data["roe"] else .30
         out[name] = {"growth": round(clamp(growth, -.50, .65), 5),

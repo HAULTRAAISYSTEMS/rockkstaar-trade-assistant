@@ -23,20 +23,20 @@ from __future__ import annotations
 from statistics import median
 
 import industry_models
+import business_type
+import valuation_evidence as evidence
 
 COST_OF_EQUITY = 0.10
 LONG_RUN_GROWTH = 0.03
-SCENARIO_WEIGHTS = {"bear": 0.25, "base": 0.50, "bull": 0.25}
+SCENARIO_WEIGHTS = evidence.WEIGHTS
 ETF_MIN_COVERAGE = 60.0       # % of the fund's weight that must be valued
-ETF_WORDS = ("exchange traded fund", "etf", "exchange-traded")
-FINANCIAL_WORDS = ("capital markets", "brokerage", "asset management", "credit services", "investment banking",
-                   "financial data", "consumer finance")
-
 METHODS = (
     ("dcf", "Multi-stage discounted cash flow"),
     ("reverse_dcf", "Reverse DCF"),
-    ("normalized", "Normalised forward earnings"),
-    ("ev_fcf", "EV / free cash flow"),
+    ("normalized", "Sector comparison"),
+    ("history", "Historical P/E value"),
+    ("forward", "Forward earnings value"),
+    ("ev_fcf", "Price / free cash flow"),
     ("residual_income", "Residual income"),
     ("ptbv", "Price to tangible book"),
     ("sotp", "Sum of the parts"),
@@ -48,7 +48,7 @@ ROLE_LABEL = {"primary": "Primary", "cross": "Cross-check", "comparative": "Comp
 
 
 def _num(x):
-    return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and x == x else None
+    return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and abs(x) < float("inf") else None
 
 
 def _money(v):
@@ -73,9 +73,7 @@ def _years(fund):
 
 
 def is_etf(ticker, fund, etf_snapshot=None):
-    d = fund or {}
-    text = f"{d.get('industry') or ''} {d.get('sector') or ''} {d.get('asset_type') or ''}".lower()
-    return bool(etf_snapshot) or any(w in text for w in ETF_WORDS) or d.get("is_etf") is True
+    return bool(etf_snapshot) or business_type.valuation_method(ticker, fund) == "unsupported"
 
 
 def profile(ticker, fund, etf_snapshot=None):
@@ -86,9 +84,12 @@ def profile(ticker, fund, etf_snapshot=None):
                 "why": "An exchange-traded fund: its value is the value of what it holds.",
                 "facts": []}
     kind, why = industry_models.classify(ticker, d)
-    text = f"{d.get('industry') or ''}".lower()
-    if kind not in ("bank", "insurer") and any(w in text for w in FINANCIAL_WORDS):
-        kind, why = "financial", "A capital-markets or credit business: its balance sheet is its operating asset."
+    method = business_type.valuation_method(ticker, d)
+    captive = (d.get("business_type") or business_type.classify(ticker, d.get("sector"), d.get("industry"))) == "captive"
+    if captive and method == "residual_income":
+        why = "The lending arm funds customer loans. Use residual income to avoid subtracting its debt from factory value."
+    elif method == "residual_income" and kind not in ("bank", "insurer"):
+        kind, why = "financial", "Funding is part of operations. Measure returns on common equity."
     years = _years(d)
     y = years[0] if years else {}
     rev, ni = _num(y.get("revenue")), _num(y.get("net_income"))
@@ -107,7 +108,11 @@ def profile(ticker, fund, etf_snapshot=None):
         maturity = "mature"
     cap = d.get("capital") or {}
     debt, equity = _num(cap.get("debt")), _num(cap.get("equity"))
-    if kind in ("bank", "insurer", "financial"):
+    if method == "residual_income":
+        profitable = ni > 0 if ni is not None else None
+    if captive:
+        structure = "industrial with customer financing"
+    elif kind in ("bank", "insurer", "financial"):
         structure = "balance-sheet-funded (deposits, float or client funding)"
     elif equity is not None and equity <= 0:
         structure = "negative book equity"
@@ -120,7 +125,7 @@ def profile(ticker, fund, etf_snapshot=None):
              f"net income {_money(ni)}" if ni is not None else "",
              f"free cash flow {_money(fcf)}" if fcf is not None else ""]
     label = "Financial services" if kind == "financial" else industry_models.KINDS[kind][0]
-    return {"kind": kind, "kind_label": label, "maturity": maturity,
+    return {"kind": kind, "kind_label": label, "maturity": maturity, "method": method, "captive": captive,
             "profitable": profitable, "structure": structure, "why": why, "growth": growth,
             "facts": [f for f in facts if f]}
 
@@ -134,7 +139,7 @@ def roles(p, *, segments=0):
             r[key] = ("na", "A fund has no operating cash flows of its own; it is valued through its holdings.")
         r["etf"] = ("primary", "Weighted value of the fund's holdings against what they cost through the fund.")
         return r
-    fin = k in ("bank", "insurer", "financial")
+    fin = p.get("method") == "residual_income" or k in ("bank", "insurer", "financial")
     r["dcf"] = (("na", "Deposits and float are the raw material, not financing — a corporate DCF misreads a "
                        "financial company's cash flows.") if fin else
                 ("cross", "Losses make a single DCF headline unreliable; its bear/base/bull feed the scenario "
@@ -147,22 +152,29 @@ def roles(p, *, segments=0):
                        if k in ("semis", "cyclical") else
                        ("na", "No losses to normalise through.") if unprofitable else
                        ("comparative", "Earnings at the company's own median P/E — relative context only."))
+    for key in ("history", "forward"):
+        r[key] = (("na", "Use funds from operations for a REIT.") if k == "reit" else
+                  ("comparative", "Historical pricing context only. Excluded from intrinsic value and entry prices."))
     r["ev_fcf"] = (("na", "Enterprise value isn't meaningful when debt is operating funding.") if fin else
                    ("na", "Free cash flow is negative.") if unprofitable else
-                   ("comparative", "Today's EV / free cash flow against the company's own history."))
+                   ("comparative", "Today's price / free cash flow against the company's own history."))
     r["residual_income"] = (("primary", "Book value plus the returns earned above the cost of equity — the "
                                         "standard intrinsic model for a bank or insurer.") if fin else
                             ("na", "Book value isn't what drives an operating company's value."))
     r["ptbv"] = (("cross" if k in ("insurer", "financial") else "primary",
                   "Justified price to tangible book from return on tangible equity.") if fin else
                  ("na", "Tangible book understates businesses built on intangibles."))
-    r["sotp"] = (("cross", f"{segments} reported segments — each valued on its own, at your multiples.")
-                 if segments >= 2 else ("na", "Fewer than two reported segments."))
-    r["scenarios"] = (("primary", "Unprofitable today: the value is a weighting of how the bear, base and "
-                                  "bull paths play out, not one forecast.") if unprofitable else
-                      ("na", "Not defined for financial companies.") if fin else
-                      ("cross", "Bear 25% / base 50% / bull 25% — tests whether the base case leans optimistic."))
+    r["sotp"] = (("na", "Sales multiples do not reflect this funding structure.") if fin or k == "reit" else
+                 ("comparative", f"{segments} segments valued at your multiples.") if segments >= 2 else
+                 ("na", "Fewer than two reported segments."))
+    r["scenarios"] = (("primary", "A loss today makes the spread across outcomes important.")
+                      if unprofitable and not fin and k != "reit" else
+                      ("cross", "Sensitivity to the three model outcomes. The weights are assumptions."))
     r["etf"] = ("na", "Not a fund.")
+    if p.get("captive"):
+        r["dcf"] = ("na", p["why"])
+        r["residual_income"] = ("primary", "Common equity plus the present value of returns above its required rate.")
+        r["ptbv"] = ("na", "Industrial production and customer lending share one balance sheet.")
     if k == "reit":
         r["dcf"] = ("primary", "Dividend discount on distributable cash — the model REITs are valued on.")
         r["normalized"] = ("comparative", "Price / FFO against its own history.")
@@ -197,14 +209,6 @@ def _ptbv(fund, price, shares):
     if price:
         out["inputs"].append(f"price / tangible book today {price / tbvps:.2f}x")
     return out
-
-
-def _scenario_value(point):
-    vals = {k: _num((point or {}).get(k)) for k in ("bear", "bull")}
-    vals["base"] = _num((point or {}).get("value"))
-    if any(v is None for v in vals.values()):
-        return None
-    return sum(vals[k] * w for k, w in SCENARIO_WEIGHTS.items())
 
 
 def _reverse(point_full, price):
@@ -246,7 +250,7 @@ def _etf(snapshot, holdings_points):
 
 
 def build(ticker, fund, *, price=None, point=None, point_full=None, hm=None, im=None, segments=0,
-          etf_snapshot=None, holdings_points=None):
+          etf_snapshot=None, holdings_points=None, parts=None, today=None):
     """Method table for the Thesis & Valuation page. Never raises."""
     try:
         p = profile(ticker, fund, etf_snapshot)
@@ -256,8 +260,14 @@ def build(ticker, fund, *, price=None, point=None, point_full=None, hm=None, im=
         conf = ((point or {}).get("confidence") or {}).get("level")
         shares = _num(((point_full or {}).get("inputs") or {}).get("shares")) or \
             _num(((fund or {}).get("business_ttm") or {}).get("diluted_shares"))
+        prices = evidence.earnings_prices(ticker, point_full, hm, (fund or {}).get("eps_forward_basis"), today)
+        model_value = _num((point or {}).get("model_value", (point or {}).get("value")))
         rows = []
         for key, label in METHODS:
+            if key == "dcf" and p["kind"] == "reit":
+                label = "Dividend discount"
+            if key == "normalized" and p["kind"] == "reit":
+                label = "Price / funds from operations"
             rl, reason = role[key]
             row = {"key": key, "label": label, "role": rl, "role_label": ROLE_LABEL[rl], "reason": reason,
                    "value": None, "value_fmt": "—", "note": "", "inspect": None}
@@ -265,10 +275,10 @@ def build(ticker, fund, *, price=None, point=None, point_full=None, hm=None, im=
                 rows.append(row)
                 continue
             if key == "dcf" and method in ("fcff", "ddm") and point:
-                row["value"] = _num(point.get("value"))
+                row["value"] = model_value
                 row["note"] = f"{point.get('method_label') or method} · {('Moderate' if conf == 'medium' else (conf or 'unknown').capitalize())} confidence"
             elif key == "residual_income" and method == "residual_income" and point:
-                row["value"] = _num(point.get("value"))
+                row["value"] = model_value
                 row["note"] = point.get("method_label") or "Residual income"
             elif key == "reverse_dcf":
                 g = _reverse(point_full, price)
@@ -287,10 +297,24 @@ def build(ticker, fund, *, price=None, point=None, point_full=None, hm=None, im=
                                       "source": "SEC balance sheet and income statement",
                                       "limits": "Very sensitive to the cost of equity. Unbooked loan losses are not in book value."}
             elif key == "scenarios":
-                v = _scenario_value(point)
+                cases = evidence.scenarios(point)
+                v = cases["weighted"] if cases else None
                 row["value"] = v
                 row["note"] = ("Bear 25% · base 50% · bull 25% of the saved model's cases" if v is not None
-                               else "Needs the saved model's bear, base and bull values.")
+                               else "Needs complete, ordered bear, base and bull values.")
+            elif key in ("history", "forward"):
+                row["value"] = prices[key]
+                if row["value"] is not None:
+                    basis = f"{prices['years']}-year median P/E {prices['multiple']:.2f}× ({prices['months']} months)"
+                    if key == "history":
+                        row["note"] = f"Filed trailing EPS ${prices['eps']:.3f} × {basis}."
+                    else:
+                        row["note"] = (f"Yahoo forward EPS ${prices['forecast']:.3f} × {basis}, discounted one year "
+                                       f"at {prices['rate']:.2%} cost of equity. Retrieved {prices['fetched']}. "
+                                       "Forecast accounting may differ from filed EPS.")
+                else:
+                    row["note"] = prices.get("reason") or ("Needs positive recurring trailing EPS." if key == "history"
+                                    else "Needs positive USD forecast EPS retrieved within seven days and a cost of equity.")
             elif key == "normalized":
                 if im and im.get("available") and im.get("kind") in ("semis", "cyclical", "utility", "reit"):
                     row["value_fmt"] = im.get("fair_fmt") or "—"
@@ -310,9 +334,9 @@ def build(ticker, fund, *, price=None, point=None, point_full=None, hm=None, im=
                 rows.append(row)
                 continue
             elif key == "sotp":
-                row["note"] = "Segment values at your multiples — in the Sum of the parts card."
-                rows.append(row)
-                continue
+                row["value"] = evidence.segment_price(parts)
+                row["note"] = (f"Your segment multiples for {parts.get('period_end') or 'the latest filing'}. Opportunities stay separate."
+                               if row["value"] else "Set all segment multiples below. Defaults follow the market price.")
             elif key == "etf":
                 e = _etf(etf_snapshot, holdings_points)
                 if e.get("cents") is not None:

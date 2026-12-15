@@ -127,8 +127,8 @@ def analyse(data, scenario, price, *, target=TARGET, analyst=None, dilution=None
     if analyst and analyst.get("eps"):
         out["analyst"] = {"eps_forward": analyst["eps"], "as_of": analyst.get("as_of"),
                           "model_eps_year1": base_model["rows"][1].get("eps"),
-                          "note": "Forward EPS is GAAP consensus; the model's EPS is after-tax operating profit per share, "
-                                  "so compare direction, not decimals."}
+                          "note": "Provider EPS may be adjusted. Model EPS uses after-tax operating profit per share, "
+                                  "so the accounting bases can differ."}
     else:
         out["analyst"] = None
     return out

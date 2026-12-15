@@ -90,3 +90,23 @@ def classify(ticker: str = "", sector: str | None = None, industry: str | None =
     if "insurance" in text or t in INSURERS:
         return "insurer"
     return "standard"
+
+
+def valuation_method(ticker, fund):
+    """Shared routing for both the filing engine and the Thesis comparison table."""
+    d = fund or {}
+    industry = str(d.get("industry") or "").lower()
+    sector = str(d.get("sector") or "").lower()
+    text = f"{industry} {sector} {d.get('asset_type') or ''}".lower()
+    if d.get("is_etf") or "etf" in text.split() or "exchange traded fund" in text or "exchange-traded fund" in text:
+        return "unsupported"
+    if "reit" in text or "real estate investment trust" in text:
+        return "ddm"
+    business = d.get("business_type") or classify(ticker, sector, industry)
+    if business in ("bank", "insurer", "captive"):
+        return "residual_income"
+    if business != "payments" and any(word in industry for word in (
+            "capital markets", "brokerage", "asset management", "credit services",
+            "investment banking", "consumer finance")):
+        return "residual_income"
+    return "fcff"

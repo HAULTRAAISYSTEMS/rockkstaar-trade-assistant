@@ -19,6 +19,26 @@
       })
       .catch(function () { var b = slot.querySelector('[data-bd-peers]'); if (b) b.remove(); });
   }
+  function updateWeights(box, reset) {
+    var total = 0, value = 0, valid = true;
+    box.querySelectorAll('[data-ve-value]').forEach(function (el) {
+      if (reset) el.value = el.defaultValue;
+      var w = el.valueAsNumber;
+      if (!Number.isFinite(w) || w < 0 || w > 100) valid = false;
+      total += w;
+      value += Number(el.dataset.veValue) * w / 100;
+    });
+    box.querySelector('output').textContent = valid && Math.abs(total - 100) < 1e-7
+      ? 'Your weighted value ' + fmtUsd(value)
+      : 'Enter three percentages from 0 to 100 that total 100%.';
+  }
+  slot.addEventListener('input', function (e) {
+    if (e.target.matches('[data-ve-value]')) updateWeights(e.target.closest('[data-ve-cases]'), false);
+  });
+  slot.addEventListener('click', function (e) {
+    if (e.target.matches('[data-ve-reset]')) updateWeights(e.target.closest('[data-ve-cases]'), true);
+  });
+
   var attempt = 0, buildTimer = null;
   function show(d) {
     slot.innerHTML = d && d.ok ? d.html : '<p class="vz-note">' + ((d && d.error) || 'The buy decision is unavailable right now.') + '</p>';
@@ -96,7 +116,7 @@
         set('central', fmtUsd(m.central));
         set('cents_central', m.cents_central == null ? '—' : Math.round(m.cents_central) + '¢');
         set('expected', fmtPct(m.expected));
-        set('buy_below', fmtUsd(m.buy_below));
+        set('buy_below', m.live ? fmtUsd(m.buy_below) : '—');
         box.classList.toggle('is-live', !!m.live);
       })
       .catch(function () { if (msg) msg.textContent = 'Could not run your case.'; });
@@ -148,6 +168,7 @@
       {key: 'discounted_buy', cls: 'pj-disc', label: 'Discounted buy'},
       {key: 'entry_target', cls: 'pj-entry', label: d.required_return * 100 + '% entry'}
     ];
+    if (d.research) series = series.slice(0, 1);
     var vals = [];
     rows.forEach(function (r) { series.forEach(function (s) { if (r[s.key] != null) vals.push(r[s.key]); }); });
     if (d.price) vals.push(d.price);
@@ -166,17 +187,20 @@
       rows.forEach(function (r, i) { if (r[s.key] != null) pts.push(x(i).toFixed(1) + ',' + y(r[s.key]).toFixed(1)); });
       if (pts.length > 1) out += '<polyline class="' + s.cls + '" points="' + pts.join(' ') + '"/>';
     });
+    if (d.research) return out + '</svg><p class="pj-legend"><i class="pj-fair"></i>Fair value <i class="pj-price"></i>Price today</p>';
     return out + '</svg><p class="pj-legend"><i class="pj-fair"></i>Fair value <i class="pj-disc"></i>Discounted buy <i class="pj-entry"></i>' + (d.required_return * 100).toFixed(0) + '% entry <i class="pj-price"></i>Price today</p>';
   }
   function renderProjection(box, d, keep) {
     var body = box.querySelector('[data-pj-body]');
     if (!d.available) { body.innerHTML = '<p class="bdx-note">' + esc(d.reason || 'The projection is unavailable.') + '</p>'; return; }
+    d.research = box.dataset.research === '1';
     var r5 = d.returns && d.returns['5'], r10 = d.returns && d.returns['10'];
     var html = '';
     if (!keep) {
       html += '<div class="pj-controls"><label class="pj-scn"><span>Case</span><select name="scenario">' +
         ['bear', 'base', 'bull'].map(function (c) { return '<option value="' + c + '"' + (c === d.scenario ? ' selected' : '') + '>' + c.charAt(0).toUpperCase() + c.slice(1) + '</option>'; }).join('') + '</select></label>';
       PJ_CONTROLS.forEach(function (c) {
+        if (d.research && (c.k === 'required_return' || c.k === 'margin_of_safety')) return;
         var v = c.get(d);
         if (v == null) return;
         html += '<label><span>' + c.label + ' <output data-pj-out="' + c.k + '">' + v.toFixed(1) + c.unit + '</output></span><input type="range" name="' + c.k + '" min="' + c.min + '" max="' + c.max + '" step="' + c.step + '" value="' + v.toFixed(1) + '" data-default="' + v.toFixed(1) + '"></label>';
@@ -185,12 +209,14 @@
       body.innerHTML = html;
     }
     var res = body.querySelector('[data-pj-result]');
-    var tbl = '<div class="hm-wrap" tabindex="0" role="region" aria-label="Ten-year projection"><table class="hm-table bdx-table pj-table"><thead><tr><th scope="col">Year</th><th scope="col">Revenue</th><th scope="col">Earnings</th><th scope="col">Free cash flow</th><th scope="col">EPS</th><th scope="col">Shares</th><th scope="col">Fair value</th><th scope="col">Discounted buy</th><th scope="col">' + (d.required_return * 100).toFixed(0) + '% entry</th></tr></thead><tbody>';
+    var tbl = '<div class="hm-wrap" tabindex="0" role="region" aria-label="Ten-year projection"><table class="hm-table bdx-table pj-table"><thead><tr><th scope="col">Year</th><th scope="col">Revenue</th><th scope="col">Earnings</th><th scope="col">Free cash flow</th><th scope="col">EPS</th><th scope="col">Shares</th><th scope="col">Fair value</th>' +
+      (d.research ? '' : '<th scope="col">Discounted buy</th><th scope="col">' + (d.required_return * 100).toFixed(0) + '% entry</th>') + '</tr></thead><tbody>';
     d.rows.forEach(function (r) {
-      tbl += '<tr><th scope="row">' + (r.year === 0 ? 'Now' : r.year) + '</th><td>' + big(r.revenue) + '</td><td>' + big(r.earnings) + '</td><td>' + big(r.fcf) + '</td><td>' + fmtUsd(r.eps) + '</td><td>' + shares(r.shares) + '</td><td><b>' + fmtUsd(r.fair_value) + '</b></td><td>' + fmtUsd(r.discounted_buy) + '</td><td>' + fmtUsd(r.entry_target) + '</td></tr>';
+      tbl += '<tr><th scope="row">' + (r.year === 0 ? 'Now' : r.year) + '</th><td>' + big(r.revenue) + '</td><td>' + big(r.earnings) + '</td><td>' + big(r.fcf) + '</td><td>' + fmtUsd(r.eps) + '</td><td>' + shares(r.shares) + '</td><td><b>' + fmtUsd(r.fair_value) + '</b></td>' + (d.research ? '' : '<td>' + fmtUsd(r.discounted_buy) + '</td><td>' + fmtUsd(r.entry_target) + '</td>') + '</tr>';
     });
     tbl += '</tbody></table></div>';
-    var sum = '<div class="bdx-facts pj-sum"><div><span>Fair value now</span><b>' + fmtUsd(d.fair_value) + '</b><small>' + (d.adjusted ? 'your settings · saved model ' + fmtUsd(d.saved_value) : 'the saved model') + '</small></div>' +
+    var sum = d.research ? '<p class="bdx-note">Research scenario · fair value ' + fmtUsd(d.fair_value) + ' · entry prices withheld</p>' :
+      '<div class="bdx-facts pj-sum"><div><span>Fair value now</span><b>' + fmtUsd(d.fair_value) + '</b><small>' + (d.adjusted ? 'your settings · saved model ' + fmtUsd(d.saved_value) : 'the saved model') + '</small></div>' +
       '<div><span>Discounted buy</span><b>' + fmtUsd(d.discounted_buy) + '</b><small>' + (d.margin_of_safety * 100).toFixed(0) + '% margin of safety</small></div>' +
       '<div><span>Expected return</span><b>' + fmtPct(r5 && r5.expected) + '</b><small>5 yrs · ' + fmtPct(r10 && r10.expected) + ' over 10</small></div>' +
       '<div><span>' + (d.required_return * 100).toFixed(0) + '% entry price</span><b>' + fmtUsd(d.entry && d.entry.required) + '</b><small>' + (d.entry && d.entry.required ? '' : 'no price clears it under the strict test') + '</small></div></div>';

@@ -32,7 +32,11 @@ def test_brief_tickers_get_the_methods_that_fit(ticker):
     p = vr.profile(ticker, fund)
     assert p["kind"] == kind or (kind == "financial" and p["kind"] == "bank")   # graded from filings when known
     roles = vr.roles(p)
-    if kind == "financial":
+    if ticker == "DE":
+        # Deere is cyclical, but customer lending debt belongs to operations.
+        assert p["captive"] and roles["residual_income"][0] == "primary"
+        assert roles["dcf"][0] == roles["ptbv"][0] == "na"
+    elif kind == "financial":
         assert roles["dcf"][0] == "na" and roles["residual_income"][0] == "primary"
         assert roles["ev_fcf"][0] == "na" and roles["ptbv"][0] in ("primary", "cross")
     else:

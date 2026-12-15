@@ -42,7 +42,10 @@
                 body: JSON.stringify(body)})
       .then(function (r) { return r.json(); })
       .then(function (d) {
-        if (d.ok) show(d.html);
+        if (d.ok) {
+          show(d.html);
+          document.dispatchEvent(new Event('tradestaar:segments-saved'));
+        }
         else if (msg) msg.textContent = (d.notes || ['Could not save.']).join(' ');
       })
       .catch(function () { if (msg) msg.textContent = 'Could not save.'; });
