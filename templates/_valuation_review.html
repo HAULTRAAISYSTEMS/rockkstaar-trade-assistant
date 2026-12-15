@@ -1,0 +1,44 @@
+{% set a = d.audit %}
+{% set fin = d.financial_review %}
+{% macro billions(v) %}{{ '−' if v < 0 else '' }}${{ '%.3f'|format(v|abs/1e9) }}B{% endmacro %}
+{% if fin and fin.score is number %}
+<details class="bdx-sec vr-review"{% if fin.blocking or (fin.threshold is number and fin.score < fin.threshold) %} open{% endif %}>
+  <summary><b>Financials · {{ '%g'|format(fin.score) }}/10</b>
+    <span>{% if fin.threshold is number %}Minimum {{ '%g'|format(fin.threshold) }}/10 · {% endif %}{{ fin.coverage or 'Coverage unavailable' }}</span></summary>
+  {% for risk in fin.blocking %}<p class="bdx-compromised">Blocking flag · {{ risk }}</p>{% endfor %}
+  {% if fin.misses %}
+    <p class="bdx-note">Checks that missed the target · points are weighted</p>
+    <dl class="vr-misses">{% for row in fin.misses %}<div><dt>{{ row.label }}</dt><dd>{{ row.value if row.value is not none else '—' }}</dd></div>{% endfor %}</dl>
+  {% endif %}
+  {% for risk in fin.warnings %}<p class="bdx-note">Warning only · {{ risk }}</p>{% endfor %}
+  <a href="/wealth/research/{{ ticker }}">Review M.C.F.F. evidence</a>
+</details>
+{% endif %}
+{% if a and a.shares %}
+<details class="bdx-sec vr-review">
+  <summary><b>Check the valuation math</b><span>Filing period {{ a.period }}{% if a.terminal_share is number %} · {{ pct(a.terminal_share) }} of operating value after year 10{% endif %}</span></summary>
+  {% if a.owner is number %}
+  <p>Trailing 12 months · free cash flow {{ billions(a.fcf) }} minus stock pay {{ billions(a.sbc) }} = {{ billions(a.owner) }}. This owner cash measure differs from the normalized estimate and forecast cash flows.</p>
+  {% endif %}
+  {% if a.current and a.diluted %}
+  <p>Outstanding {{ '%.3f'|format(a.current/1e9) }}B on {{ a.share_date or a.period }} · diluted quarterly average {{ '%.3f'|format(a.diluted/1e9) }}B · model uses {{ '%.3f'|format(a.shares/1e9) }}B.</p>
+  {% if a.ending and a.corroborated %}<p>Quarter-end outstanding shares of {{ '%.3f'|format(a.ending/1e9) }}B agree with the filing cover within 1%.</p>{% endif %}
+  {% if not a.aligned %}<p class="bdx-note">These share counts measure different periods. Check the EPS note for restricted awards, issuance and splits before relying on the denominator.</p>{% endif %}
+  {% endif %}
+  {% if a.source %}<a href="{{ a.source }}" target="_blank" rel="noopener">SEC filing{% if a.filed %} · {{ a.filed }}{% endif %}</a>{% endif %}
+  {% if a.grid %}
+  <div class="ve-cases">
+    {% for label, val in [('Years 1–10', a.forecast), ('Beyond year 10', a.terminal), ('Net assets and claims', a.bridge), ('Value per share', a.total)] %}
+    <div><span>{{ label }}</span><b>{{ usd(val) }}</b></div>{% endfor %}
+  </div>
+  {% if a.terminal_share is number and a.terminal_share > 1 %}<p class="bdx-note">The first ten years have negative present value, so the terminal portion exceeds 100% of operating value.</p>{% endif %}
+  <div class="hm-wrap" tabindex="0" role="region" aria-label="Margin and discount rate sensitivity">
+    <table class="hm-table"><caption>Value per share by target operating margin and discount rate</caption>
+      <thead><tr><th scope="col">Margin</th>{% for c in a.grid[0].cells %}<th scope="col">{{ '%.2f'|format(c.rate*100) }}%</th>{% endfor %}</tr></thead>
+      <tbody>{% for row in a.grid %}<tr><th scope="row">{{ '%.2f'|format(row.margin*100) }}%</th>{% for c in row.cells %}<td>{{ usd(c.value) }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  <p class="bdx-note">Center cell uses the saved assumptions. Other cells change only margin and discount rate. A dash means the model cannot support that case.</p>
+  {% endif %}
+</details>
+{% endif %}

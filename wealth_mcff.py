@@ -109,7 +109,7 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
     for note in fund.get("source_notes") or []:
         sources.append({"label": str(note), "url": None})
     return {**base, "score": score, "passed": passed, "confidence": confidence,
-            "evidence": evidence, "risks": flags + warnings, "warnings": warnings,
+            "evidence": evidence, "blocking_flags": flags, "risks": flags + warnings, "warnings": warnings,
             "resolved_events": resolved, "sources": sources[:6],
             "verdict": fund.get("verdict"), "coverage": f"{int(scored)} of {int(total)} metrics scored",
             "verified_on": (fetched_at or "")[:10] or None,
@@ -332,7 +332,7 @@ def evaluate(research: dict | None, fin_gate: dict, *, price: float | None, valu
     financial = dict(fin_gate)
     financial["threshold"] = th["financials"]
     if financial.get("score") is not None and financial.get("passed") is not None:
-        financial["passed"] = financial["score"] >= th["financials"] and not financial.get("risks")
+        financial["passed"] = financial["score"] >= th["financials"] and not financial.get("blocking_flags", financial.get("risks"))
     gates = {"moat": judged_gate("moat", research.get("moat"), th["moat"]),
              "ceo": judged_gate("ceo", research.get("ceo"), th["ceo"]),
              "financials": financial,

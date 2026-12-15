@@ -5,7 +5,7 @@ from datetime import date
 from math import isfinite
 from statistics import median
 
-VERSION = 7   # fiscal-cycle margin calibration and common business routing
+VERSION = 8   # snapshot-consistent valuation and evidence review
 SCENARIOS = ("bear", "base", "bull")
 # Six strategic valuation zones (discounts/premiums to base intrinsic value).
 # Every boundary is the investor's to customise.

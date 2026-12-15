@@ -3,7 +3,8 @@
 (function () {
   'use strict';
   var slot = document.getElementById('vm-slot');
-  if (!slot) return;
+  // The decision response includes this table from the very same snapshot.
+  if (!slot || document.getElementById('bd-slot')) return;
   var ticker = slot.getAttribute('data-ticker');
   var revision = 0;
   function load() {

@@ -377,6 +377,12 @@ def test_fetch_concepts_only_downloads_the_tags_it_uses():
 
 
 def test_background_builds_run_one_at_a_time(monkeypatch):
+    # A preceding research page may still be fetching unrelated filings.
+    # Exercise the real queue on a fresh module with its own lock and worker.
+    import importlib.util
+    spec = importlib.util.find_spec("intel_hub")
+    hub = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(hub)
     import threading
     import time
     live, peak, done = [0], [0], []

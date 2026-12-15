@@ -7,9 +7,10 @@
     {% if s.pending %}<p class="vz-note">Reading the latest annual report for segment revenue… this card refreshes in a moment.</p>
     {% else %}<p class="vz-note">Sum of the parts isn't available for {{ ticker }}. Missing: {{ s.missing|join('; ') }}.{% if s.segments_note %} {{ s.segments_note }}{% endif %}</p>{% endif %}
   {% else %}
+  {% if s.source and s.source.startswith("https://www.sec.gov/") %}<a href="{{ s.source }}" target="_blank" rel="noopener">Check segment revenue in the annual filing</a>{% endif %}
   <div class="bt-facts sotp-facts">
     <button type="button" class="bt-fact" data-inspect='{{ s.inspect_total|tojson }}'><small>{{ 'Segment scenario per share' if s.edited else 'Market-implied segments per share' }}</small><b>{{ s.per_share_fmt }}</b><em>{{ s.vs_price_fmt }} vs today</em></button>
-    <button type="button" class="bt-fact" data-inspect='{{ {"title": "Enterprise value today", "formula": "price × shares + debt − cash", "inputs": ["debt " ~ s.debt_fmt, "cash " ~ s.cash_fmt], "source": "Live quote and SEC balance sheet", "limits": "Debt is total borrowings; leases and preferred stock are not added."}|tojson }}'><small>Enterprise value</small><b>{{ s.ev_fmt }}</b><em>{{ s.ev_sales_fmt }} sales</em></button>
+    <button type="button" class="bt-fact" data-inspect='{{ {"title": "Enterprise value today", "formula": "price × shares + debt − cash", "inputs": ["debt " ~ s.debt_fmt, "cash " ~ s.cash_fmt], "source": "Live quote and SEC balance sheet", "limits": "Saved model adjustments include verified short-term investments, additional finance leases and minority claims when available."}|tojson }}'><small>Enterprise value</small><b>{{ s.ev_fmt }}</b><em>{{ s.ev_sales_fmt }} sales</em></button>
     <button type="button" class="bt-fact" data-inspect='{{ s.inspect_implied|tojson }}'><small>Priced in beyond segments</small><b class="{{ 'is-neg' if (s.implied_options or 0) > 0 else 'is-pos' }}">{{ s.implied_options_fmt }}</b><em>{% if s.edited %}{{ '%.0f'|format((s.implied_share or 0) * 100) }}% of EV{% else %}set segment multiples to see it{% endif %}</em></button>
 
   </div>

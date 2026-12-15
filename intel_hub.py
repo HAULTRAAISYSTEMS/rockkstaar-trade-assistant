@@ -722,7 +722,9 @@ def segments(ticker: str, *, conn=None, refresh: bool = False, background: bool 
     conn, owns = _conn(conn)
     try:
         snap = get_snapshot(conn, t, "segments", "latest")
-        ttl = SEGMENTS_RETRY if snap and snap["data"].get("retry") else SEGMENTS_TTL
+        ttl = SEGMENTS_RETRY if snap and (snap["data"].get("retry") or not snap["data"].get("available")) else SEGMENTS_TTL
+        if snap and snap["data"].get("source", "") and not snap["data"].get("segment_schema"):
+            ttl = 0
         fresh = bool(snap) and (now or _now()).timestamp() - snap["created_ts"] < ttl
         if snap and (fresh or (background and not refresh)):
             if not fresh:
@@ -734,7 +736,7 @@ def segments(ticker: str, *, conn=None, refresh: bool = False, background: bool 
         if fetch is None:
             import filing_segments
             fetch = filing_segments.fetch
-        data = fetch(t)
+        data = {**fetch(t), "segment_schema": 2}
         snap = put_snapshot(conn, t, "segments", "latest", data,
                             sources=[{"name": f"SEC {data.get('form') or 'annual report'} (inline XBRL)", "url": data.get("source")}],
                             as_of=data.get("filed"), confidence="high" if data.get("available") else "low", now=now)

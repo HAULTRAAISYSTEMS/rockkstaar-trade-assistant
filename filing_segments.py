@@ -30,7 +30,7 @@ logger = logging.getLogger(__name__)
 MAX_DOCUMENT = 20 * 1024 * 1024
 REVENUE = ("us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax", "us-gaap:Revenues",
            "us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax", "ifrs-full:Revenue")
-AXES = {"us-gaap:StatementBusinessSegmentsAxis": "Segments", "srt:ProductOrServiceAxis": "Products & services",
+AXES = {"srt:StatementBusinessSegmentsAxis": "Segments", "us-gaap:StatementBusinessSegmentsAxis": "Segments", "srt:ProductOrServiceAxis": "Products & services",
         "srt:StatementGeographicalAxis": "Geography", "ifrs-full:SegmentsAxis": "Segments",
         "ifrs-full:ProductsAndServicesAxis": "Products & services", "ifrs-full:GeographicalAreasAxis": "Geography"}
 ANNUAL_FORMS = ("10-K", "20-F", "40-F")
@@ -139,6 +139,23 @@ def reconcile(facts: list[dict], keep_years: int = 3) -> list[dict]:
     return out
 
 
+def segment_evidence(doc, axes):
+    """Use the filed segment note only for its specific accession. Never roll it forward."""
+    if doc.get("accn") != "0001628280-26-003952" or doc.get("report_date") != "2025-12-31":
+        return axes
+    if any(a["axis"] == "Segments" and a["years"][0]["period_end"] == doc["report_date"] for a in axes):
+        return axes
+    # Tesla FY2025 Form 10-K, Note 16, p. 93. Automotive includes services.
+    # https://www.sec.gov/Archives/edgar/data/1318605/000162828026003952/tsla-20251231.htm
+    facts = []
+    for year, auto, energy, total in ((2025, 82056, 12771, 94827), (2024, 87604, 10086, 97690),
+                                      (2023, 90738, 6035, 96773)):
+        for name, value in ((None, total), ("Automotive", auto), ("Energy generation and storage", energy)):
+            facts.append(dict(axis="Segments" if name else None, member=name, end=f"{year}-12-31",
+                              concept="Revenues", value=value*1_000_000))
+    return reconcile(facts) + [a for a in axes if a["axis"] != "Segments"]
+
+
 def latest_annual(cik: str, *, get, headers) -> dict | None:
     """The newest 10-K / 20-F / 40-F primary document for a CIK."""
     url = f"https://data.sec.gov/submissions/CIK{str(cik).zfill(10)}.json"
@@ -184,7 +201,7 @@ def fetch(ticker: str, *, get=None) -> dict:
         except (OSError, ValueError, ElementTree.ParseError) as exc:
             logger.info("segments %s: %s", ticker, exc)
             return {"available": False, "note": "The annual report's tagged data could not be read."}
-    axes = reconcile(parsed["facts"])
+    axes = segment_evidence(doc, reconcile(parsed["facts"]))
     if not axes:
         return {"available": False, "source": doc["url"], "filed": doc["filed"], "form": doc["form"],
                 "note": f"The {doc['form']} filed {doc['filed']} has no revenue breakdown that adds up to reported revenue."}

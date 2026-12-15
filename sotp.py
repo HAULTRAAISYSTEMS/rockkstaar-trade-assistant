@@ -25,7 +25,7 @@ DEFAULT_DISCOUNT = 0.10
 SUGGESTED_OPTIONS = {"TSLA": ["Full Self-Driving (FSD)", "Robotaxi", "Optimus"]}
 # Other companies' businesses, or ones with no confirmed economics, are never credited to the company.
 EXCLUDED_VALUE = {"TSLA": {
-    "spacex": "SpaceX is a separate company, not part of Tesla's value.",
+    "spacex": "SpaceX is a separate company. Review any filed equity stake separately.",
     "space x": "SpaceX is a separate company, not part of Tesla's value.",
     "xai": "xAI is a separate company, not part of Tesla's value.",
     "x.ai": "xAI is a separate company, not part of Tesla's value.",
@@ -122,6 +122,21 @@ def clean_settings(raw, ticker=None) -> tuple[dict, list[str]]:
             continue
         opts.append({"name": name, "value_b": val, "probability": prob, "years": yrs if yrs is not None else 5.0})
     return {"multiples": mult, "options": opts, "discount": disc}, notes
+
+
+def capital_basis(inputs, fund):
+    """Same operating-to-equity adjustments for the segment editor and comparison."""
+    if inputs:
+        if not inputs.get("share_basis_verified") or inputs.get("missing"):
+            return dict(shares=None, cash=None, debt=None)
+        cash, debt = _num(inputs.get("cash")), _num(inputs.get("debt"))
+        return dict(shares=inputs.get("shares"),
+                    cash=cash + (inputs.get("bridge_investments") or 0) if cash is not None else None,
+                    debt=debt + (inputs.get("finance_lease_debt") or 0) + (inputs.get("minority_claims") or 0)
+                    if debt is not None else None)
+    cap = fund.get("capital") or {}
+    return dict(shares=(fund.get("shares_outstanding") or {}).get("value")
+                or (fund.get("business_ttm") or {}).get("diluted_shares"), cash=cap.get("cash"), debt=cap.get("debt"))
 
 
 def _segment_axis(segments: dict | None):

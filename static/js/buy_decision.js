@@ -19,6 +19,30 @@
       })
       .catch(function () { var b = slot.querySelector('[data-bd-peers]'); if (b) b.remove(); });
   }
+  function earningsCase(box, reset) {
+    var fields = {}, valid = true;
+    box.querySelectorAll('[data-v8-field]').forEach(function (el) {
+      if (reset) el.value = el.defaultValue;
+      if (!el.validity.valid || !Number.isFinite(el.valueAsNumber)) valid = false;
+      fields[el.dataset.v8Field] = el.valueAsNumber;
+    });
+    var output = box.querySelector('output');
+    if (!valid) {
+      output.textContent = 'Enter valid assumptions in all five fields.';
+      return;
+    }
+    var earnings = Number(box.dataset.sales) * Math.pow(1 + fields.growth / 100, 5) * fields.margin / 100;
+    var exit = earnings / fields.shares * fields.pe;
+    var present = exit / Math.pow(1 + fields.rate / 100, 5);
+    output.textContent = 'Year-five profit ' + fmtUsd(earnings) + 'B · Exit price ' + fmtUsd(exit)
+      + ' · Present value ' + fmtUsd(present) + ' at ' + fields.rate + '% annual return';
+  }
+  slot.addEventListener('input', function (e) {
+    if (e.target.matches('[data-v8-field]')) earningsCase(e.target.closest('[data-v8-case]'), false);
+  });
+  slot.addEventListener('click', function (e) {
+    if (e.target.matches('[data-v8-reset]')) earningsCase(e.target.closest('[data-v8-case]'), true);
+  });
   function updateWeights(box, reset) {
     var total = 0, value = 0, valid = true;
     box.querySelectorAll('[data-ve-value]').forEach(function (el) {
@@ -39,9 +63,16 @@
     if (e.target.matches('[data-ve-reset]')) updateWeights(e.target.closest('[data-ve-cases]'), true);
   });
 
-  var attempt = 0, buildTimer = null;
+  var attempt = 0, buildTimer = null, revision = 0;
   function show(d) {
-    slot.innerHTML = d && d.ok ? d.html : '<p class="vz-note">' + ((d && d.error) || 'The buy decision is unavailable right now.') + '</p>';
+    var methods = document.getElementById('vm-slot');
+    if (methods) methods.innerHTML = (d && d.ok && d.methods_html) || '<p class="vz-note">Methods unavailable for this valuation.</p>';
+    if (!d || !d.ok) {
+      slot.textContent = (d && d.error) || 'The buy decision is unavailable right now.';
+      return;
+    }
+    slot.innerHTML = d.html;
+    peersHtml = null;
     loadPeers();
     clearTimeout(buildTimer);
     if (slot.querySelector('[data-bd-building]')) {
@@ -50,9 +81,12 @@
     }
   }
   function load(opts) {
+    var request = ++revision;
+    clearTimeout(buildTimer);
     return fetch(url + (opts ? '' : '?attempt=' + attempt), Object.assign({credentials: 'same-origin', headers: {Accept: 'application/json'}}, opts || {}))
-      .then(function (r) { return r.json(); }).then(show)
-      .catch(function () { show(null); });
+      .then(function (r) { return r.json(); })
+      .then(function (d) { if (request === revision) show(d); })
+      .catch(function () { if (request === revision) show(null); });
   }
   slot.addEventListener('submit', function (e) {
     var form = e.target.closest('[data-bd-hurdle]');
@@ -288,6 +322,7 @@
     box.dispatchEvent(new Event('toggle'));
   });
 
+  document.addEventListener('tradestaar:segments-saved', function () { load(); });
   document.addEventListener('tradestaar:intrinsic-ready', function () { load(); });
   load();
 })();

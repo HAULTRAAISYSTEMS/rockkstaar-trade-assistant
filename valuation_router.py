@@ -120,7 +120,7 @@ def profile(ticker, fund, etf_snapshot=None):
         structure = "highly levered"
     else:
         structure = "conventional"
-    facts = [f"revenue {_money(rev)}" if rev is not None else "",
+    facts = [f"FY ended {y['period_end']}" if y.get("period_end") else "", f"revenue {_money(rev)}" if rev is not None else "",
              f"growth {_pct(growth)}" if growth is not None else "",
              f"net income {_money(ni)}" if ni is not None else "",
              f"free cash flow {_money(fcf)}" if fcf is not None else ""]
@@ -166,7 +166,7 @@ def roles(p, *, segments=0):
                  ("na", "Tangible book understates businesses built on intangibles."))
     r["sotp"] = (("na", "Sales multiples do not reflect this funding structure.") if fin or k == "reit" else
                  ("comparative", f"{segments} segments valued at your multiples.") if segments >= 2 else
-                 ("na", "Fewer than two reported segments."))
+                 ("na", "Two reconciled segments are not available yet. Check the annual filing and segment data."))
     r["scenarios"] = (("primary", "A loss today makes the spread across outcomes important.")
                       if unprofitable and not fin and k != "reit" else
                       ("cross", "Sensitivity to the three model outcomes. The weights are assumptions."))
@@ -284,7 +284,9 @@ def build(ticker, fund, *, price=None, point=None, point_full=None, hm=None, im=
                 g = _reverse(point_full, price)
                 row["value_fmt"] = f"{g:.1%} a year implied" if g is not None else "—"
                 row["note"] = ("Starting growth today's price requires, with the model's margins and discount rate."
-                               if g is not None else "Needs a saved cash-flow model and a current quote.")
+                               if g is not None else "No unique implied growth within the model bounds."
+                               if price and (point_full or {}).get("assumptions") else
+                               "Needs a saved cash-flow model and a current quote.")
                 rows.append(row)
                 continue
             elif key == "ptbv":
@@ -355,7 +357,8 @@ def build(ticker, fund, *, price=None, point=None, point_full=None, hm=None, im=
             elif not row["note"]:
                 row["note"] = "No value: the saved model doesn't support this method yet."
             rows.append(row)
-        intrinsic = [r for r in rows if r["role"] in ("primary", "cross") and r["value"]]
+        # The probability-weighted cases are outputs of the same model.
+        intrinsic = [r for r in rows if r["key"] != "scenarios" and r["role"] in ("primary", "cross") and r["value"]]
         spread = None
         if len(intrinsic) >= 2:
             vals = [r["value"] for r in intrinsic]

@@ -273,8 +273,14 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     current_shares = shares
     diluted_shares = iv.positive(latest.get("diluted_shares")) if filed_basis else None
     diluted_aligned = bool(diluted_shares and current_shares and .90 <= diluted_shares / current_shares <= 1.25)
+    # Compare outstanding shares to another point-in-time observation. A
+    # weighted average for EPS can legitimately exclude unearned awards.
+    period_count = iv.positive(latest.get("common_shares")) if filed_basis else None
+    cover_matches_end = bool(cover and period_count and abs(current_shares / period_count - 1) <= .01)
     if diluted_aligned:
         shares = max(shares, diluted_shares)
+    elif cover_matches_end and diluted_shares and diluted_shares < current_shares:
+        notes.append("The cover and quarter-end counts agree within 1%. The lower EPS denominator needs separate review.")
     debt, cash, equity = (iv.number(latest.get(k)) for k in ("debt", "cash", "equity"))
     revenue, cfo, capex = (_total(tail, k) for k in ("revenue", "cfo", "capex"))
     software_capex = _total(tail, "software_capex")
@@ -423,6 +429,7 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
             "abnormal_earnings": abnormal_earnings, "reported_current_shares": current_shares,
             "software_capex": software_capex, "software_capex_incomplete": software_partial,
             "reported_diluted_shares": diluted_shares, "diluted_basis_aligned": diluted_aligned,
+            "period_end_shares": period_count, "cover_matches_end": cover_matches_end,
             "financial_periods": [{k: r.get(k) for k in ("period_end", "filed", "url", "operating_income_basis", "fact_sources", "share_facts")}
                                   for r in tail],
             "short_term_investments": reported_investments, "bridge_investments": excess_investments,
@@ -598,6 +605,7 @@ def record(conn, ticker, model, *, release=None, now=None):
     evidence_inputs = [iv.VERSION, control, data.get("cycle"), data.get("sales_mix"), data.get("filed_basis"), data.get("share_basis_verified"),
                            {k: data.get(k) for k in ("sbc", "debt_basis", "quarter_schema", "bridge_investments", "short_term_investments",
                                                        "debt_disclosure", "operating_margin", "normalized_operating_margin", "reported_diluted_shares",
+                                                       "period_end_shares", "cover_matches_end", "share_as_of",
                                                        "after_tax_investment_interest", "finance_lease_debt", "minority_claims")},
                            data["missing"],
                            release.get("event_id"), release.get("pending")]
@@ -622,6 +630,9 @@ def record(conn, ticker, model, *, release=None, now=None):
         if any(old and not new for old, new in zip(previous["market_evidence"], market_evidence)):
             # An outage does not replace better evidence for the same financial revision.
             return previous
+    if quote.get("current") and not release.get("pending") and not data.get("missing"):
+        import valuation_outcomes
+        point["forecast_record"] = valuation_outcomes.freeze(data, model["defaults"], quote, now)
     if _insert(conn, ticker, key, point, now):
         return {**point, "id": sid, "created_at": now.isoformat()}
     row = conn.execute("SELECT id,data,created_at FROM intel_snapshots WHERE id = ?", (sid,)).fetchone()
@@ -689,13 +700,14 @@ def _latest(conn, tickers, *, batch_size=100):
             yield row["ticker"], _point(row)
 
 
-def cached(conn, tickers, quotes=None, *, today=None, zone_settings=None):
+def cached(conn, tickers, quotes=None, *, today=None, zone_settings=None, snapshots=None):
     """Read saved estimates in batches. Holdings/watchlists never fan out to filing providers."""
     today = today or datetime.now(timezone.utc).date()
     out = {}
     if not tickers:
         return out
-    for ticker, point in _latest(conn, sorted(set(tickers))):
+    rows = snapshots.items() if snapshots is not None else _latest(conn, sorted(set(tickers)))
+    for ticker, point in rows:
         q = latest_quote(point["quote"], (quotes or {}).get(ticker), today)
         value = point["values"]["base"]
         data = point["inputs"]
@@ -802,18 +814,18 @@ def saved_gates(conn, user, ticker):
             for k, name in GATE_NAMES]
 
 
-def apply_quality(conn, user, points):
+def apply_quality(conn, user, points, *, snapshots=None):
     quality = saved_quality(conn, user, points, include_scores=True)
     for ticker, point in points.items():
         point["quality"], point["quality_score"] = quality.get(ticker, ("Insufficient evidence", None))
-        unify(conn, user, ticker, point)
+        unify(conn, user, ticker, point, full=(snapshots or {}).get(ticker))
         point["actionable"] = entry_ready(point)
-        point["accumulation"] = bool(point.get("accumulation")) and point["actionable"]
+        point["accumulation"] = iv.zone_class(point.get("class")) in iv.ACCUMULATION_CLASSES and point["actionable"]
         point["dollar_value"] = dollar_value.describe(point)
     return points
 
 
-def unify(conn, user, ticker, point):
+def unify(conn, user, ticker, point, *, full=None):
     """One valuation answer everywhere: overlay the buy decision on the point.
 
     The buy decision (buy_decision.decide) combines the DCF with the other
@@ -828,8 +840,8 @@ def unify(conn, user, ticker, point):
     try:
         import buy_decision
         from database import get_user_setting
-        full = latest(conn, ticker)
-        if not full:
+        full = full or latest(conn, ticker)
+        if not full or (point.get("model_id") and point["model_id"] != full.get("id")):
             return point
         try:
             h = buy_decision.hurdle(get_user_setting(user, buy_decision.HURDLE_SETTING, None)) if user else \
@@ -840,7 +852,7 @@ def unify(conn, user, ticker, point):
     except Exception as exc:
         logger.debug("unified valuation %s: %s", ticker, exc)
         return point
-    central = iv.positive(d.get("central"))
+    central = iv.positive(d.get("fair_value")) or iv.positive(d.get("central"))
     if not central:
         return point
     point["model_value"], point["model_confidence"] = point.get("value"), point.get("confidence")
@@ -854,7 +866,7 @@ def unify(conn, user, ticker, point):
         point.update({"class": c.get("class"), "ranges": c.get("ranges") or [],
                       "margin_of_safety": c.get("margin_of_safety")})
     point["decision"] = {k: d.get(k) for k in (
-        "verdict", "verdict_label", "live", "central", "conservative", "optimistic", "cents_central",
+        "verdict", "verdict_label", "live", "fair_value", "cents_fair", "central", "conservative", "optimistic", "cents_central",
         "expected", "buy_below", "spread", "hurdle")}
     point["decision"]["methods"] = [{"label": m["label"], "value": m["value"]} for m in d.get("methods") or []]
     return point

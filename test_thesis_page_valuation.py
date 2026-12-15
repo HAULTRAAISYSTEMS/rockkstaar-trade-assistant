@@ -9,7 +9,7 @@ from test_reachability import bars_from, walk
 from test_valuation_zones import build
 
 HEADLINES = ("Market price", "Intrinsic fair value", "Discounted buy price", "20% return entry price",
-             "Load the boat price", "Expected return a year", "Buy target reachability",
+             "Load the boat price", "Five-year scenarios · annualized", "Buy target reachability",
              "Future fair value projections", "Reverse valuation", "M.C.F.F. verdict")
 
 
@@ -24,6 +24,7 @@ def _html(ctx, gates=None):
     import test_value_zones as tvz
     legacy, client = tvz._client()
     with patch.object(legacy, "_auth_required", return_value=False), \
+            patch.object(legacy, "_ensure_thesis_model"), patch.object(legacy, "_refresh_thesis_mcff", return_value=None), \
             patch.object(legacy, "_thesis_methods_context", return_value=ctx), \
             patch.object(ir, "saved_gates", return_value=gates or []):
         r = client.get("/api/thesis/decision/NVDA").get_json()
