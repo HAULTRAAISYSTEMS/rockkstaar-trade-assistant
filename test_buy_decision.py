@@ -465,3 +465,17 @@ def test_low_confidence_gives_a_direction_but_never_load_the_boat_or_accumulate(
     assert cheap["verdict_label"] in ("Wait", "Too pricey")
     assert any("direction, not a buy signal" in n for n in cheap["notes"])
     assert bd.VERDICTS["buy"][0] == "Load the boat" and bd.VERDICTS["avoid"][0] == "Too pricey"
+
+
+def test_entry_20_is_a_separate_line_below_the_hurdle_price_and_never_changes_value():
+    oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
+    d = bd.decide(point=point(value=oe, price=oe * .6), full=full_for(oe))
+    assert d["entry_20"] is not None and d["buy_below"] is not None
+    assert d["entry_20"] < d["buy_below"]          # a 20% goal needs a lower price than a 10% hurdle
+    assert d["central"] == bd.decide(point=point(value=oe, price=oe * .6), full=full_for(oe))["central"]
+
+
+def test_ten_year_return_is_the_value_gap_over_ten_years():
+    r = bd.ten_year_return(100.0, 200.0, 0.10)
+    assert abs(r - ((1.10) * 2 ** 0.1 - 1)) < 1e-12
+    assert bd.ten_year_return(None, 200.0, 0.10) is None and bd.ten_year_return(100.0, 0, 0.10) is None
