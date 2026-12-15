@@ -125,3 +125,25 @@ def test_admin_page_and_check_now(conn, monkeypatch):
     html = c.get("/admin/data-coverage").get_data(as_text=True)
     assert "ZZZQ" in html and "SeniorNotesNoncurrent" in html and "Data coverage" in html
     assert c.post("/admin/data-coverage/check", json={"ticker": "bad ticker!"}).status_code == 400
+
+
+def test_data_map_lists_each_figure_with_its_source_and_marks_missing_ones():
+    import intel_hub as hub
+    import data_coverage as dc
+    from test_intel_hub import facts
+    f = facts()
+    us = f["facts"]["us-gaap"]
+    us.pop("NetIncomeLoss", None)
+    m = dc.data_map("TEST", facts=f, cik="1234")
+    rows = {r["field"]: r for r in m["sec"]}
+    assert rows["Revenue"]["status"] == "ok" and rows["Revenue"]["value"] is not None
+    assert rows["Revenue"]["source"] == "RevenueFromContractWithCustomerExcludingAssessedTax"
+    assert rows["Net income"]["status"] == "missing"
+    assert rows["Total debt"]["source"] == "LongTermDebt"
+    assert {p["field"] for p in m["providers"]} >= {"Share price", "News and catalysts"}
+    assert m["status"] == "gaps"
+
+
+def test_data_map_reports_error_without_facts():
+    import data_coverage as dc
+    assert dc.data_map("NONE", facts={}, cik=None)["status"] == "error"

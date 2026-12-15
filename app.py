@@ -646,6 +646,17 @@ def admin_data_coverage():
     return render_template("admin_data_coverage.html", r=data)
 
 
+@app.route("/api/admin/data-map/<ticker>")
+@require_admin
+def admin_data_map(ticker):
+    """Every figure the valuation reads for one company, its SEC source, and what is missing."""
+    import data_coverage
+    t = (ticker or "").strip().upper()
+    if not re.fullmatch(r"[A-Z][A-Z0-9.\-]{0,9}", t):
+        return jsonify(ok=False, error="Enter a valid ticker"), 400
+    return jsonify(ok=True, **data_coverage.data_map(t))
+
+
 @app.route("/admin/data-coverage/check", methods=["POST"])
 @require_admin
 def admin_data_coverage_check():
