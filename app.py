@@ -11897,17 +11897,34 @@ def login_page():
         # keying on the address alone would lock out a whole office behind one
         # NAT.
         import login_throttle as _throttle
-        from database import get_db as _tdb
-        _scope = _throttle.scope_key(
-            _login_client_address(), username)
-        try:
-            _conn = _tdb()
-            _wait = _throttle.lockout_seconds(
-                _throttle.recent_failures(_conn, _scope, strict=_is_production))
-        except Exception:
-            logger.exception("Sign-in temporarily unavailable during rate-limit lookup")
-            return render_template("login.html", next=next_url, registration_enabled=_registration_enabled(),
-                                   error="Sign-in is temporarily unavailable. Please try again shortly."), 503
+        from database import close_request_db, get_db as _tdb, transient_signin_error
+        _scope = _throttle.scope_key(_login_client_address(), username)
+        # Replay only the read phase on a fresh connection. Always recheck
+        # the throttle first. Never replay failure writes, MFA or sign-in.
+        started = _time.monotonic()
+        for attempt in range(2):
+            stage = "connection"
+            try:
+                _conn = _tdb()
+                stage = "rate-limit lookup"
+                _wait = _throttle.lockout_seconds(
+                    _throttle.recent_failures(_conn, _scope, strict=_is_production))
+                if _wait > 0:
+                    break
+                stage = "credential check"
+                user = check_user_password(username, password)
+                break
+            except Exception as exc:
+                close_request_db(exc)
+                elapsed = _time.monotonic() - started
+                retry = attempt == 0 and elapsed < 5 and transient_signin_error(exc)
+                logger.warning("Sign-in temporarily unavailable during %s "
+                               "(error=%s sqlstate=%s elapsed=%.2fs retry=%s)",
+                               stage, type(exc).__name__, getattr(exc, "pgcode", None), elapsed, retry)
+                if not retry:
+                    return render_template("login.html", next=next_url, registration_enabled=_registration_enabled(),
+                                           error="Sign-in is temporarily unavailable. Please try again shortly."), 503
+                _time.sleep(0.15)
         if _wait > 0:
             if _conn is not None:
                 _conn.close()
@@ -11916,12 +11933,6 @@ def login_page():
                 error=_throttle.describe(_wait),
                 registration_enabled=_registration_enabled()), 429
 
-        try:
-            user = check_user_password(username, password)
-        except Exception:
-            logger.exception("Sign-in temporarily unavailable during credential check")
-            return render_template("login.html", next=next_url, registration_enabled=_registration_enabled(),
-                                   error="Sign-in is temporarily unavailable. Please try again shortly."), 503
         try:
             if _conn is not None:
                 if user:
