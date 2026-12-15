@@ -321,3 +321,61 @@ def start_background() -> None:
         return
     _thread = threading.Thread(target=loop, daemon=True, name="data-coverage")
     _thread.start()
+
+
+# ── per-company data map ───────────────────────────────────────────────────
+
+# Figures the valuation reads from the latest quarter, and where each one came from.
+MAP_FIELDS = [
+    ("revenue", "Revenue"), ("operating_income", "Operating income"), ("net_income", "Net income"),
+    ("cfo", "Operating cash flow"), ("capex", "Capital spending"), ("sbc", "Stock-based pay"),
+    ("diluted_shares", "Diluted shares"), ("eps", "Diluted EPS"), ("equity", "Shareholders' equity"),
+    ("cash", "Cash"), ("debt", "Total debt"),
+]
+# Figures the valuation gets from market-data providers, not SEC filings.
+PROVIDER_FIELDS = [
+    ("price", "Share price", "Yahoo / Schwab quote"),
+    ("float", "Float and shares outstanding", "Yahoo, with SEC cover-page shares as the fallback"),
+    ("news", "News and catalysts", "Benzinga via Alpaca, Finnhub"),
+    ("analysts", "Estimates and grades", "FMP"),
+]
+
+
+def data_map(ticker: str, facts: dict | None = None, cik: str | None = None) -> dict:
+    """For one company: every figure the valuation reads, its value, the SEC
+    concept it came from, and what is missing. Provider figures are listed
+    but not checked here (their live health is on the admin data-health page)."""
+    import intel_hub
+    t = ticker.upper()
+    if facts is None:
+        import fundamentals_engine as fe
+        cik, _name = fe._edgar_cik(t)
+        facts = intel_hub.fetch_concepts(cik) if cik else {}
+    if not facts:
+        return {"ticker": t, "status": "error", "error": "No SEC company facts for this ticker",
+                "sec": [], "providers": []}
+    qs = intel_hub.build_quarters(facts, cik)
+    if not qs:
+        return {"ticker": t, "status": "error", "error": "No quarters could be built from the SEC facts",
+                "sec": [], "providers": []}
+    q = qs[-1]
+    sources = q.get("fact_sources") or {}
+    rows = []
+    for key, label in MAP_FIELDS:
+        value = q.get(key)
+        src = sources.get(key) or {}
+        if value is None and key == "diluted_shares":
+            value = (src or {}).get("value")
+        if value is None:
+            rows.append({"field": label, "value": None, "source": None, "status": "missing",
+                         "note": "no matching concept was filed for this quarter"})
+            continue
+        derived = key in set(q.get("derived") or [])
+        source = (src or {}).get("tag") or (q.get("debt_basis") if key == "debt" else None)
+        rows.append({"field": label, "value": value, "source": source,
+                     "period_end": q.get("period_end"), "status": "derived" if derived else "ok"})
+    providers = [{"field": label, "source": source, "status": "not checked here"}
+                 for _key, label, source in PROVIDER_FIELDS]
+    gaps = sum(1 for r in rows if r["status"] == "missing")
+    return {"ticker": t, "status": "gaps" if gaps else "ok", "company": facts.get("entityName"),
+            "period_end": q.get("period_end"), "sec": rows, "providers": providers, "error": None}

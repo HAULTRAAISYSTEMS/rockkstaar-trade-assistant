@@ -250,7 +250,7 @@ TAGS = {
     "software_capex": ["PaymentsToDevelopSoftware"],
     "cash_interest": ["InterestPaidNet", "InterestPaid"],
     "investment_interest": ["InvestmentIncomeInterest", "InterestIncomeOther"],
-    "interest_expense": ["InterestExpense", "InterestAndDebtExpense", "InterestExpenseNonoperating"],
+    "interest_expense": ["InterestExpense", "InterestAndDebtExpense", "InterestExpenseNonoperating", "InterestExpenseDebt"],
     "tax_expense": ["IncomeTaxExpenseBenefit"],
     "pretax": ["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
                "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"],
@@ -259,13 +259,19 @@ TAGS = {
     "sbc": ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"],
 }
 EPS_TAGS = ["EarningsPerShareDiluted", "EarningsPerShareBasicAndDiluted"]
-DILUTED_SHARES_TAGS = ["WeightedAverageNumberOfDilutedSharesOutstanding"]
+# Fallbacks come last: they are read only where the diluted-only concept is absent.
+DILUTED_SHARES_TAGS = ["WeightedAverageNumberOfDilutedSharesOutstanding",
+                       "WeightedAverageNumberOfShareOutstandingBasicAndDiluted"]
 # Totals (current portion included) come before the noncurrent-only concepts.
 # Filers that combine debt and finance leases (Quanta Services, among others)
 # tag the balance sheet with the LongTermDebtAndCapitalLeaseObligations family.
 DEBT_TAGS = ["LongTermDebt", "LongTermDebtAndCapitalLeaseObligationsIncludingCurrentMaturities",
              "LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations", "DebtInstrumentCarryingAmount"]
-DEBT_NONCURRENT_TAGS = {"LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations"}
+# Fallbacks for filers that tag notes or loans instead of a debt total. Read only
+# where none of the concepts above exist for the date.
+DEBT_TAGS += ["LongTermNotesPayable", "ConvertibleNotesPayable", "LongTermLoansPayable"]
+DEBT_NONCURRENT_TAGS = {"LongTermDebtNoncurrent", "LongTermDebtAndCapitalLeaseObligations",
+                        "LongTermNotesPayable", "ConvertibleNotesPayable", "LongTermLoansPayable"}
 DEBT_CURRENT_TAGS = ["LongTermDebtCurrent", "DebtCurrent", "LongTermDebtAndCapitalLeaseObligationsCurrent"]
 INVESTMENT_TAGS = ["ShortTermInvestments", "MarketableSecuritiesCurrent", "DebtSecuritiesCurrent"]
 FINANCE_LEASE_TAGS = ("FinanceLeaseLiabilityCurrent", "FinanceLeaseLiabilityNoncurrent")
@@ -458,7 +464,8 @@ def build_quarters(facts: dict, cik: str | None = None, limit: int = QUARTERS_KE
                 "net_income", "cfo", "capex", "sbc", "operating_income", "pretax",
                 "nonoperating_income", "other_nonoperating_income", "software_capex", "investment_interest", "interest_expense", "cash_interest", "tax_expense"
             ) if pick.get(k)}, **{k: f for k, f in {
-                "cash": c, "debt": dt, "current_debt": dc, "short_term_investments": investments.get(end)
+                "cash": c, "debt": dt, "current_debt": dc, "short_term_investments": investments.get(end),
+                "diluted_shares": diluted.get(end)
             }.items() if f}},
         })
     return out

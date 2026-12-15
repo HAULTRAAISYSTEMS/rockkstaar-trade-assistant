@@ -412,3 +412,25 @@ def test_debt_from_lease_inclusive_concepts():
     q = hub.build_quarters(f, cik="1234")[-1]
     assert q["debt"] == pytest.approx(6991.0)
     assert q["debt_basis"] == "LongTermDebtAndCapitalLeaseObligations + DebtCurrent"
+
+
+def test_diluted_shares_fall_back_to_basic_and_diluted_concept():
+    # Filers with no dilution difference tag one weighted-average share count.
+    f = facts()
+    us = f["facts"]["us-gaap"]
+    shares = [fact(r["start"], r["end"], 1000.0, form=r["form"]) for r in us["RevenueFromContractWithCustomerExcludingAssessedTax"]["units"]["USD"] if r["form"] == "10-Q"]
+    us["WeightedAverageNumberOfShareOutstandingBasicAndDiluted"] = {"units": {"shares": shares}}
+    q = hub.build_quarters(f, cik="1234")[-1]
+    assert q["diluted_shares"] is not None
+    assert q["fact_sources"]["diluted_shares"]["tag"] == "WeightedAverageNumberOfShareOutstandingBasicAndDiluted"
+
+
+def test_debt_read_from_notes_payable_when_no_debt_total_is_tagged():
+    f = facts()
+    us = f["facts"]["us-gaap"]
+    for tag in ("LongTermDebt", "LongTermDebtNoncurrent", "DebtInstrumentCarryingAmount"):
+        us.pop(tag, None)
+    us["LongTermNotesPayable"] = {"units": {"USD": [fact(None, "2026-10-31", 450.0)]}}
+    q = hub.build_quarters(f, cik="1234")[-1]
+    assert q["debt"] == pytest.approx(450.0)
+    assert q["debt_basis"] == "LongTermNotesPayable"
