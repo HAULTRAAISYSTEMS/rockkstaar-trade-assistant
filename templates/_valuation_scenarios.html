@@ -1,0 +1,34 @@
+{% set drv = d.drivers %}
+{% set sc = drv.scenarios %}
+<div class="ve-panel">
+  <div class="ve-title"><b>{{ drv.model or 'Saved model' }}</b>
+    <small>{% if drv.period %}Period ending {{ drv.period }}{% endif %}{% if drv.version %} · Model v{{ drv.version }}{% endif %}</small>
+  </div>
+  <div class="ve-assumptions">
+    {% for label, value in [('Starting growth', drv.growth), ('Target margin', drv.margin), ('Discount rate', drv.discount), ('Terminal growth', drv.terminal)] %}
+    {% if value is number %}<span>{{ label }} <b>{{ '%.2f'|format(value * 100) }}%</b></span>{% endif %}
+    {% endfor %}
+  </div>
+  {% if drv.margin_years %}<p class="bdx-note">Margin assumptions use {{ drv.margin_years }} fiscal years. Each case gives 75% weight to its historical quartile and 25% to the latest trailing margin.</p>{% endif %}
+  {% if sc %}
+  <div class="ve-cases">
+    {% for name, value in sc.cases.items() %}
+    <div><span>{{ name|capitalize }} · {{ '%.0f'|format(sc.weights[name]*100) }}%</span><b>{{ usd(value) }}</b></div>
+    {% endfor %}
+    <div class="ve-weighted"><span>Probability-weighted value</span><b>{{ usd(sc.weighted) }}</b></div>
+  </div>
+  <details data-ve-cases>
+    <summary>Test different probabilities</summary>
+    <p class="bdx-note">These weights are assumptions. Changing them affects only this comparison. The saved intrinsic value and return calculations stay fixed.</p>
+    <div class="ve-controls">
+      {% for name, value in sc.cases.items() %}
+      <label>{{ name|capitalize }} % <input type="number" inputmode="decimal" min="0" max="100" step="any" data-ve-value="{{ value }}" value="{{ '%.0f'|format(sc.weights[name]*100) }}"></label>
+      {% endfor %}
+      <button type="button" data-ve-reset>Reset</button>
+    </div>
+    <output aria-live="polite">Your weighted value {{ usd(sc.weighted) }}</output>
+  </details>
+  {% else %}
+  <p class="bdx-note">Weighted value unavailable. The model needs complete, ordered bear, base and bull estimates.</p>
+  {% endif %}
+</div>

@@ -29,7 +29,8 @@
       var g = function (n) { var i = row.querySelector('input[name="o:' + n + '"]'); return i ? i.value.trim() : ''; };
       if (!g('name')) return;
       out.options.push({name: g('name'), value_b: g('value_b') === '' ? null : Number(g('value_b')),
-                        probability: g('probability') === '' ? null : Number(g('probability')),
+                        // The form is always in percent. The server also accepts fractions (1 means certainty).
+                        probability: g('probability') === '' ? null : Number(g('probability')) / 100,
                         years: g('years') === '' ? null : Number(g('years'))});
     });
     var d = form.querySelector('input[name="discount"]'); out.discount = d && d.value !== '' ? Number(d.value) : null;
@@ -42,7 +43,10 @@
                 body: JSON.stringify(body)})
       .then(function (r) { return r.json(); })
       .then(function (d) {
-        if (d.ok) show(d.html);
+        if (d.ok) {
+          show(d.html);
+          document.dispatchEvent(new Event('tradestaar:segments-saved'));
+        }
         else if (msg) msg.textContent = (d.notes || ['Could not save.']).join(' ');
       })
       .catch(function () { if (msg) msg.textContent = 'Could not save.'; });

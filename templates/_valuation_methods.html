@@ -16,12 +16,12 @@
         <th scope="row">{{ r.label }}</th>
         <td><span class="vm-role vm-role--{{ r.role }}">{{ r.role_label }}</span></td>
         <td>{% if r.inspect %}<button type="button" class="hm-ins" data-inspect='{{ r.inspect|tojson }}'>{{ r.value_fmt }}</button>{% else %}{{ r.value_fmt }}{% endif %}{% if r.vs_price_fmt %}<small>{{ r.vs_price_fmt }}</small>{% endif %}</td>
-        <td><small>{{ r.reason }}</small>{% if r.note %}<small class="vm-note">{{ r.note }}</small>{% endif %}</td>
+        <td><small>{{ r.reason }}</small>{% if r.note %}<small class="vm-note">{{ r.note }}</small>{% endif %}{% if r.key == "sotp" and r.role != "na" %} <a href="#sotp-slot">Edit segments</a>{% endif %}</td>
       </tr>
     {% endfor %}
     </tbody>
   </table>
   </div>
-  <p class="vz-note">"Comparative only" rows rest on historical multiples: context, never intrinsic value. Assumptions: {{ vm.assumptions|join('; ') }}. Not investment advice.</p>
+  <p class="vz-note">Comparisons and scenario weights stay separate from the saved model. Book value calculations use {{ vm.assumptions|join(', ') }}.</p>
   {% endif %}
 </div>

@@ -146,7 +146,7 @@ def test_financials_never_get_a_corporate_dcf(ticker, industry):
 
 
 @pytest.mark.parametrize("ticker,sector,industry,kind", [
-    ("DE", "Industrials", "Farm & Heavy Construction Machinery", None),
+    ("MFGX", "Industrials", "Farm & Heavy Construction Machinery", "cyclical"),
     ("ADSK", "Technology", "Software - Application", "saas"),
 ])
 def test_operating_companies_keep_the_dcf(ticker, sector, industry, kind):
@@ -156,6 +156,16 @@ def test_operating_companies_keep_the_dcf(ticker, sector, industry, kind):
     if kind:
         assert p["kind"] == kind
     assert vr.roles(p)["dcf"][0] in ("primary", "cross")
+
+
+def test_deere_lending_arm_uses_equity_in_both_model_and_thesis():
+    fund = {"sector": "Industrials", "industry": "Farm & Heavy Construction Machinery"}
+    inputs = research.inputs("DE", fund, {}, None, today=TODAY)
+    profile = vr.profile("DE", fund)
+    assert inputs["method"] == profile["method"] == "residual_income"
+    assert profile["kind"] == "cyclical" and profile["captive"]
+    assert vr.roles(profile)["residual_income"][0] == "primary"
+    assert vr.roles(profile)["dcf"][0] == "na"
 
 
 def test_hack_is_valued_only_through_its_holdings():

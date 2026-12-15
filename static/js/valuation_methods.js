@@ -5,12 +5,15 @@
   var slot = document.getElementById('vm-slot');
   if (!slot) return;
   var ticker = slot.getAttribute('data-ticker');
+  var revision = 0;
   function load() {
+    var request = ++revision;
     fetch('/api/thesis/methods/' + encodeURIComponent(ticker), {credentials: 'same-origin', headers: {Accept: 'application/json'}})
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (d) { slot.innerHTML = d && d.ok ? d.html : '<p class="vz-note">Valuation methods are unavailable right now.</p>'; })
-      .catch(function () { slot.innerHTML = '<p class="vz-note">Valuation methods are unavailable right now.</p>'; });
+      .then(function (d) { if (request !== revision) return; slot.innerHTML = d && d.ok ? d.html : '<p class="vz-note">Valuation methods are unavailable right now.</p>'; })
+      .catch(function () { if (request !== revision) return; slot.innerHTML = '<p class="vz-note">Valuation methods are unavailable right now.</p>'; });
   }
   document.addEventListener('tradestaar:intrinsic-ready', load);
+  document.addEventListener('tradestaar:segments-saved', load);
   load();
 })();

@@ -101,7 +101,14 @@ def test_ingest_dedupes_updates_and_flags_recycled_and_commentary(conn):
     assert rn.get("1", conn)["headline"].endswith("(Updated)")
 
 
-def test_before_the_move_and_feed_item(conn):
+def test_before_the_move_and_feed_item(conn, monkeypatch):
+    # Use the same clock for the 24-hour lookup and both dated news fixtures.
+    class FeedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return (NOW + timedelta(minutes=2)).astimezone(tz)
+
+    monkeypatch.setattr(rn, "datetime", FeedClock)
     rn.ingest(msg(10, "XYZQ Awarded $40 Million Department of Defense Contract"), now=NOW, conn=conn,
               context=lambda syms: {"XYZQ": {"price": 4.00, "volume": 50_000, "float": 5e6, "market_cap": 40e6}})
     rn.ingest(msg(11, "MOVQ Receives FDA Approval", syms=("MOVQ",)), now=NOW, conn=conn,

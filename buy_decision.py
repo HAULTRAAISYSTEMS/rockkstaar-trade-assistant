@@ -410,6 +410,8 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
         reasons = [r for r in reasons if SPREAD_REASON not in r]
         out["notes"].append(f"The DCF's bear and bull cases are far apart (${bear:,.2f} to ${bull:,.2f}). "
                             f"Independent methods agree within {spread:.0%}, so that no longer blocks the signal.")
+    if saved.get("level") in ("low", "insufficient") and not saved.get("reasons"):
+        reasons.append("Saved valuation has no verified confidence basis")
     if saved.get("level") in ("medium", "high"):
         level = saved["level"]
     else:
@@ -477,6 +479,7 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
         model_fair = _n((proj["model"].get("fair") or [None])[0])
         if model_fair and model_fair > 0:
             fair, out["fair_basis"] = model_fair, "Saved intrinsic model (the value the projection starts from)"
+    out["cents_fair"] = price / fair * 100
     out.update(return_gap=gap, return_yield_growth=yg, expected=expected, ten_year_gap=ten_year_return(price, central, r),
                fair_value=fair, mos=1 - price / fair, discounted_buy=fair * (1 - mos), margin_of_safety_target=mos)
 
