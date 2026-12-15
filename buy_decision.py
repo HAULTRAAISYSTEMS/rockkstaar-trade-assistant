@@ -40,13 +40,13 @@ YOUNG_PREMIUM = 0.05      # extra return asked of a young company before buying 
 BUY_MARGIN = 0.03          # Buy zone needs the hurdle plus three points
 
 VERDICTS = {
-    "buy": ("Buy zone", "The expected 5-year return clears your hurdle with room to spare, and the price is at or "
-                        "below the conservative value."),
-    "accumulate": ("Accumulate slowly", "The expected return clears your hurdle, but without much margin. "
-                                        "Spreading purchases over time limits the cost of being early."),
-    "wait": ("Wait for a lower price", "The business may be worth owning, but at this price the expected return is "
-                                       "below your hurdle."),
-    "avoid": ("Overpriced at this price", "The price is well above what the cash flows support for a 5-year owner."),
+    "buy": ("Load the boat", "The expected 5-year return clears your hurdle with room to spare, and the price is at or "
+                             "below the conservative value."),
+    "accumulate": ("Accumulate", "The expected return clears your hurdle, but without much margin. "
+                                 "Spreading purchases over time limits the cost of being early."),
+    "wait": ("Wait", "The business may be worth owning, but at this price the expected return is "
+                     "below your hurdle."),
+    "avoid": ("Too pricey", "The price is well above what the cash flows support for a 5-year owner."),
     "quality": ("Fails the quality check", "The M.C.F.F. check did not pass. A cheap price does not fix a weak business."),
     "withheld": ("Not enough agreement to act", "The data or the methods do not agree well enough to give a buy signal. "
                                                 "The numbers below are research only."),
@@ -434,8 +434,16 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT):
 
     if quality == "Does not qualify":
         verdict = "quality"
-    elif level == "low" or expected is None:
+    elif expected is None:
         verdict = "withheld"
+    elif not point.get("decision_current"):
+        verdict = "withheld"    # stale model or quote: no direction either
+    elif level == "low":
+        # Every stock gets a direction. Low confidence never earns Load the boat or
+        # Accumulate: it can only say Wait or Too pricey, tagged Low, with the reasons.
+        verdict = "wait" if expected >= h_eff - 0.04 else "avoid"
+        out["notes"].append("Confidence is Low, so this is a direction, not a buy signal. "
+                            "Load the boat and Accumulate need Moderate or High confidence.")
     elif expected >= h_eff + BUY_MARGIN and price <= conservative and quality == "Qualifies":
         verdict = "buy"
     elif expected >= h_eff:
@@ -474,7 +482,7 @@ def rank(points, fulls, *, hurdle_rate=HURDLE_DEFAULT):
         d = decide(point=points.get(ticker), full=fulls.get(ticker), hurdle_rate=hurdle_rate)
         d["ticker"] = ticker
         rows.append(d)
-    rows.sort(key=lambda d: (ORDER[d["verdict"]],
+    rows.sort(key=lambda d: (0 if d.get("live") else 1, ORDER[d["verdict"]],
                              -(d.get("expected") if d.get("expected") is not None and d["actionable"] else -9),
                              d["ticker"]))
     counts = {k: sum(1 for d in rows if d["verdict"] == k) for k in ORDER}
@@ -528,8 +536,8 @@ def own_case(*, point, full, hurdle_rate, overrides):
 
 
 MIX_GROUPS = (
-    ("buy", "Buy zone"), ("accumulate", "Accumulate slowly"), ("wait", "Wait for a lower price"),
-    ("avoid", "Overpriced"), ("quality", "Fails quality"), ("unrated", "Not rated yet"),
+    ("buy", "Load the boat"), ("accumulate", "Accumulate"), ("wait", "Wait"),
+    ("avoid", "Too pricey"), ("quality", "Fails quality"), ("unrated", "Not rated yet"),
 )
 
 
