@@ -13158,6 +13158,17 @@ def api_thesis_decision(ticker):
             logger.debug("mcff gates %s", ticker, exc_info=True)
             d["gates"] = []
         try:
+            import thesis_change
+            from database import get_db as _get_db
+            _c = _get_db()
+            try:
+                d["valuation_history"] = thesis_change.view(_c, ticker, d.get("price"), d.get("gates"))
+            finally:
+                _c.close()
+        except Exception:
+            logger.debug("valuation history %s", ticker, exc_info=True)
+            d["valuation_history"] = None
+        try:
             import history_check
             d["history"] = history_check.check(ctx.get("data") or {}, ctx.get("bars"), d.get("price"), h)
         except Exception:

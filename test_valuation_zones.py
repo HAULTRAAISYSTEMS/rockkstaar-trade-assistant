@@ -55,9 +55,9 @@ def test_a_higher_return_goal_lowers_the_entry_price_and_leaves_value_alone(tick
     assert d["central"] > 0
     if d["entry_20"] is not None and d["buy_below"] is not None:
         assert d["entry_20"] < d["buy_below"]
-    assert d["discounted_buy"] == pytest.approx(d["central"] * (1 - bd.MOS_DEFAULT))
+    assert d["discounted_buy"] == pytest.approx(d["fair_value"] * (1 - bd.MOS_DEFAULT))
     loose = bd.decide(point=p, full=full, margin_of_safety=0.35)
-    assert loose["central"] == d["central"] and loose["discounted_buy"] < d["discounted_buy"]
+    assert loose["fair_value"] == d["fair_value"] and loose["discounted_buy"] < d["discounted_buy"]
     assert loose["entry_20"] == d["entry_20"]            # margin of safety never moves the required-return price
 
 

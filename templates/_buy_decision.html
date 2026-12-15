@@ -60,7 +60,7 @@
   {% set pj = d.projection %}
   <div class="bdx-strip{% if not act %} is-muted{% endif %}" aria-label="Key prices">
     <div><span>Market price</span><b>{{ usd(d.price) }}</b><small>{{ (d.price_as_of or '')[:10] }}</small></div>
-    <div><span>Intrinsic fair value</span><b>{{ usd(d.central) }}</b><small>{{ usd(d.conservative) }}{% if d.optimistic != d.conservative %} – {{ usd(d.optimistic) }}{% endif %}</small></div>
+    <div><span>Intrinsic fair value</span><b>{{ usd(d.fair_value or d.central) }}</b><small>{{ d.fair_basis or 'Median of the valuation methods' }}{% if d.fair_value and d.central and (d.fair_value - d.central)|abs / d.central > 0.02 %} · methods median {{ usd(d.central) }}{% endif %}</small></div>
     <div><span>Discounted buy price</span><b>{{ usd(d.discounted_buy) }}</b><small>{{ '%.0f'|format((d.margin_of_safety_target or 0) * 100) }}% margin of safety · now {{ pct(d.mos) }}</small></div>
     <div><span>20% return entry price</span><b>{{ usd(d.entry_20) }}</b><small>{% if d.entry_20 %}{{ drop(d.entry_20, d.price) }}{% else %}no price clears it under the strict test{% endif %}</small></div>
     <div><span>Load the boat price</span><b>{{ usd(d.load_boat_price) }}</b><small>{% if d.load_boat_price %}20% return and inside the bear case{% else %}needs a 20% price and a bear value{% endif %}</small></div>
@@ -188,7 +188,7 @@
 
   <details class="bdx-sec" data-bd-sec="projection" data-bd-projection>
     <summary><b>Future fair value projections</b>
-      <span>{% if pj and pj.available %}{{ usd(d.central) }} today{% set rows = pj.model.rows %} → {{ usd(rows[5].fair_value) }} in 5 years → {{ usd(rows[10].fair_value) }} in 10 years{% else %}{{ (pj.reason if pj else None) or 'Needs a verified model' }}{% endif %}</span></summary>
+      <span>{% if pj and pj.available %}{{ usd(d.fair_value or d.central) }} today{% set rows = pj.model.rows %} → {{ usd(rows[5].fair_value) }} in 5 years → {{ usd(rows[10].fair_value) }} in 10 years{% else %}{{ (pj.reason if pj else None) or 'Needs a verified model' }}{% endif %}</span></summary>
     <div data-pj-body><p class="bdx-note">Opens with the saved model's own growth, margin and terminal value. Adjust any of them; nothing is saved.</p></div>
   </details>
 
@@ -212,6 +212,43 @@
     {% if rv.analyst %}<p class="bdx-note">Analyst forward EPS {{ usd(rv.analyst.eps_forward) }} ({{ rv.analyst.as_of }}) against the model's {{ usd(rv.analyst.model_eps_year1) }} for next year. {{ rv.analyst.note }}</p>
     {% else %}<p class="bdx-note">Analyst estimates are not available from the connected data sources, so no comparison is shown.</p>{% endif %}
     {% else %}<p class="bdx-note">{{ (rv.reason if rv else None) or 'A verified model is needed first.' }}</p>{% endif %}
+  </details>
+
+  {% set vh = d.valuation_history %}
+  <details class="bdx-sec" data-bd-sec="history">
+    <summary><b>Valuation history</b>
+      <span>{% if vh and vh.available %}{% if vh.change %}{{ vh.change.label }}{% else %}{{ vh.count }} saved valuation{{ '' if vh.count == 1 else 's' }}{% endif %}{% else %}{{ (vh.reason if vh else None) or 'No history yet' }}{% endif %}</span></summary>
+    {% if vh and vh.available %}
+    {% set ch = vh.change %}
+    {% if ch %}
+    <p class="bdx-believe bdx-believe--{{ 'bad' if ch.kind in ('cheaper_but_worse', 'worse') else 'good' if ch.kind in ('better', 'better_and_cheaper') else 'mid' }}"><b>{{ ch.label }}.</b> {{ ch.summary }}</p>
+    <ul class="pj-notes">{% for r in ch.reasons %}<li>{{ r }}</li>{% endfor %}</ul>
+    {% if vh.previous and vh.current %}
+    <div class="hm-wrap" tabindex="0" role="region" aria-label="Previous against current valuation"><table class="hm-table bdx-table">
+      <thead><tr><th scope="col"></th><th scope="col">Previous</th><th scope="col">Current</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Period</th><td>{{ vh.previous.period_end or '—' }}</td><td>{{ vh.current.period_end or '—' }}</td></tr>
+        <tr><th scope="row">Fair value (bear / base / bull)</th><td>{{ usd(vh.previous.bear) }} / {{ usd(vh.previous.base) }} / {{ usd(vh.previous.bull) }}</td><td>{{ usd(vh.current.bear) }} / {{ usd(vh.current.base) }} / {{ usd(vh.current.bull) }}</td></tr>
+        <tr><th scope="row">Price when saved</th><td>{{ usd(vh.previous.price) if vh.previous.price else '—' }}</td><td>{{ usd(vh.current.price) if vh.current.price else '—' }}</td></tr>
+        {% for k, lab in (('growth', 'Starting growth'), ('margin', 'Long-run margin'), ('discount', 'Discount rate'), ('terminal_growth', 'Terminal growth')) %}
+        {% if vh.previous.assumptions.get(k) is not none or vh.current.assumptions.get(k) is not none %}
+        <tr><th scope="row">{{ lab }}</th><td>{{ pct(vh.previous.assumptions.get(k)) }}</td><td>{{ pct(vh.current.assumptions.get(k)) }}</td></tr>
+        {% endif %}{% endfor %}
+      </tbody></table></div>
+    {% endif %}
+    {% else %}<p class="bdx-note">Only one valuation is saved so far. A comparison appears after the next filing.</p>{% endif %}
+    {% if vh.chart %}
+    {% set c = vh.chart %}
+    <svg viewBox="0 0 {{ c.width }} {{ c.height }}" class="pj-chart" role="img" aria-label="Saved fair value and price over time">
+      {% if c.bear %}<polyline class="pj-disc" points="{{ c.bear }}"/>{% endif %}
+      {% if c.bull %}<polyline class="pj-entry" points="{{ c.bull }}"/>{% endif %}
+      {% if c.price %}<polyline class="pj-priceline" points="{{ c.price }}"/>{% endif %}
+      <polyline class="pj-fair" points="{{ c.base }}"/>
+    </svg>
+    <p class="pj-legend"><i class="pj-fair"></i>Base value <i class="pj-disc"></i>Bear <i class="pj-entry"></i>Bull <i class="pj-price"></i>Price when saved · {{ c.first }} to {{ c.last }}</p>
+    {% endif %}
+    <p class="bdx-note">Every saved valuation keeps its inputs and assumptions, so a change in value can always be traced to new filed results or to a changed assumption.</p>
+    {% else %}<p class="bdx-note">{{ (vh.reason if vh else None) or 'Saved valuation history is unavailable.' }}</p>{% endif %}
   </details>
 
   {% if d.verdict != 'nodata' %}<div class="bdx-peers-slot" data-bd-peers><p class="bdx-note">Loading peers…</p></div>{% endif %}

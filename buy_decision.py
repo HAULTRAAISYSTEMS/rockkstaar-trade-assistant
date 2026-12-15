@@ -468,8 +468,17 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
         out["return_basis"] = "value_gap"
         out["expected_10y"] = ten_year_return(price, central, r)
     expected = min(lenses) if lenses else None
+    # One fair value for the whole card. When a projection exists it is the saved intrinsic model's own value (the
+    # number every projected return starts from), so the margin of safety and the discounted buy price describe the
+    # same business value the return is measured against. The median of methods stays as a cross-check.
+    fair = central
+    out["fair_basis"] = "Median of the valuation methods"
+    if proj and proj.get("available"):
+        model_fair = _n((proj["model"].get("fair") or [None])[0])
+        if model_fair and model_fair > 0:
+            fair, out["fair_basis"] = model_fair, "Saved intrinsic model (the value the projection starts from)"
     out.update(return_gap=gap, return_yield_growth=yg, expected=expected, ten_year_gap=ten_year_return(price, central, r),
-               mos=1 - price / central, discounted_buy=central * (1 - mos), margin_of_safety_target=mos)
+               fair_value=fair, mos=1 - price / fair, discounted_buy=fair * (1 - mos), margin_of_safety_target=mos)
 
     def price_at(level):
         """Highest price whose conservative 5-year return is still at least ``level`` a year."""
@@ -614,7 +623,7 @@ def own_case(*, point, full, hurdle_rate, overrides):
     mine_full = {**full, "assumptions": {**baseline, "base": base},
                  "terminal_share": model["scenarios"]["base"].get("terminal_share")}
     mine = decide(point=mine_point, full=mine_full, hurdle_rate=hurdle_rate)
-    keep = ("verdict", "verdict_label", "central", "conservative", "optimistic", "cents_central",
+    keep = ("verdict", "verdict_label", "central", "fair_value", "fair_basis", "conservative", "optimistic", "cents_central",
             "cents_conservative", "expected", "buy_below", "spread", "live")
     return {"settings": {k: base.get(k) for k in CASE_LIMITS}, "dcf": value,
             "mine": {k: mine.get(k) for k in keep},
