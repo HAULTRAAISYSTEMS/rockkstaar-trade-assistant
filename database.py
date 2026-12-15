@@ -318,6 +318,21 @@ def _is_signin_request() -> bool:
     return has_request_context() and request.method == "POST" and request.path in ("/login", "/login/verify")
 
 
+def transient_signin_error(exc: Exception) -> bool:
+    """Only retry interrupted reads, never an authentication decision."""
+    if isinstance(exc, (TimeoutError, ConnectionError)):
+        return True
+    if not _USE_POSTGRES or psycopg2 is None:
+        return False
+    code = getattr(exc, "pgcode", None)
+    if code:
+        # Connection exception, lock timeout, statement cancellation, server
+        # restart, or temporary exhaustion of connection slots.
+        return code.startswith("08") or code in {"55P03", "57014", "57P01", "57P02", "57P03", "53300"}
+    # libpq can lose the socket before receiving a server error code.
+    return isinstance(exc, (psycopg2.OperationalError, psycopg2.InterfaceError))
+
+
 def _new_conn(shared: bool = False) -> _Conn:
     if _USE_POSTGRES and psycopg2 is not None:
         try:
@@ -363,7 +378,16 @@ def ensure_schema(conn, name: str, objects: list, create) -> None:
         return
     if name in _SCHEMA_READY:
         return
-    locked = _SCHEMA_LOCK.acquire(timeout=1.5) if _is_signin_request() else _SCHEMA_LOCK.acquire()
+    signin = _is_signin_request()
+    if signin:
+        # The migrations normally already created these objects. Check them
+        # on the request connection before queuing behind unrelated DDL or
+        # competing for another Postgres slot on a worker's first login.
+        if all((conn.execute("SELECT to_regclass(?) AS r", (obj,)).fetchone() or {}).get("r")
+               is not None for obj in objects):
+            _SCHEMA_READY.add(name)
+            return
+    locked = _SCHEMA_LOCK.acquire(timeout=1.5) if signin else _SCHEMA_LOCK.acquire()
     if not locked:
         raise TimeoutError("Timed out waiting for database schema check during sign-in")
     try:

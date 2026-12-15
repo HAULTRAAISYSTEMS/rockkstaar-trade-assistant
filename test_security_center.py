@@ -224,3 +224,66 @@ def test_unreadable_two_factor_state_fails_closed(app_client, monkeypatch):
     assert r.status_code == 503
     with c.session_transaction() as s:
         assert "user_id" not in s
+
+
+def test_signin_reconnects_after_timeout_and_still_requires_mfa(app_client, monkeypatch):
+    import app as server
+    import login_throttle
+
+    c, uid = app_client
+    _enable(uid)
+    monkeypatch.setattr(server, "_is_production", True)
+    connections = []
+    read = login_throttle.recent_failures
+
+    def interrupted(conn, scope, **kwargs):
+        connections.append(conn)
+        assert kwargs["strict"]
+        if len(connections) == 1:
+            raise TimeoutError("interrupted read")
+        return read(conn, scope, **kwargs)
+
+    monkeypatch.setattr(login_throttle, "recent_failures", interrupted)
+    r = c.post("/login", data={"username": "mfauser", "password": "Testpass123!", "next": "/wealth"})
+    assert len(connections) == 2 and connections[0] is not connections[1]
+    assert r.status_code == 302 and r.location.endswith("/login/verify")
+    with c.session_transaction() as session:
+        assert "user_id" not in session
+        assert session["mfa_pending"]["uid"] == uid
+        assert session["mfa_pending"]["next"] == "/wealth"
+
+
+def test_signin_rechecks_throttle_after_credential_read_error(app_client, monkeypatch):
+    from unittest.mock import Mock
+    import app as server
+    import login_throttle
+
+    c, _ = app_client
+    attempts = Mock(side_effect=[[], [time.time()] * (login_throttle.FREE_ATTEMPTS + 1)])
+    check = Mock(side_effect=ConnectionError("connection lost"))
+    monkeypatch.setattr(login_throttle, "recent_failures", attempts)
+    monkeypatch.setattr(server, "check_user_password", check)
+    r = c.post("/login", data={"username": "mfauser", "password": "Testpass123!"})
+    assert r.status_code == 429
+    assert attempts.call_count == 2 and check.call_count == 1
+    with c.session_transaction() as session:
+        assert "user_id" not in session
+
+
+@pytest.mark.parametrize("error,tries", [(TimeoutError(), 2), (ValueError(), 1)])
+def test_signin_unavailable_stays_signed_out(app_client, monkeypatch, error, tries):
+    from unittest.mock import Mock
+    import app as server
+    import login_throttle
+
+    c, _ = app_client
+    monkeypatch.setattr(server, "_is_production", True)
+    attempts = Mock(side_effect=error)
+    check = Mock()
+    monkeypatch.setattr(login_throttle, "recent_failures", attempts)
+    monkeypatch.setattr(server, "check_user_password", check)
+    r = c.post("/login", data={"username": "mfauser", "password": "Testpass123!"})
+    assert r.status_code == 503 and attempts.call_count == tries
+    check.assert_not_called()
+    with c.session_transaction() as session:
+        assert "user_id" not in session
