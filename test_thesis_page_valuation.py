@@ -1,0 +1,88 @@
+"""The Thesis & Valuation card shows every requested figure, from real filed models."""
+from unittest.mock import patch
+
+import pytest
+
+import buy_decision as bd
+import intrinsic_research as ir
+from test_reachability import bars_from, walk
+from test_valuation_zones import build
+
+HEADLINES = ("Market price", "Intrinsic fair value", "Discounted buy price", "20% return entry price",
+             "Load the boat price", "Expected return a year", "Buy target reachability",
+             "Future fair value projections", "Reverse valuation", "M.C.F.F. verdict")
+
+
+def _ctx(ticker, mult, **kw):
+    p, full, _ = build(ticker, mult, **kw)
+    return {"point": p, "full": full, "methods": {"rows": []}, "price": p["price"],
+            "live": {"as_of": "2026-12-12T19:59Z"}, "bars": bars_from(walk(1800, start=40.0)),
+            "data": {"eps_forward_basis": None}}
+
+
+def _html(ctx, gates=None):
+    import test_value_zones as tvz
+    legacy, client = tvz._client()
+    with patch.object(legacy, "_auth_required", return_value=False), \
+            patch.object(legacy, "_thesis_methods_context", return_value=ctx), \
+            patch.object(ir, "saved_gates", return_value=gates or []):
+        r = client.get("/api/thesis/decision/NVDA").get_json()
+    assert r["ok"], r
+    return r
+
+
+def test_card_shows_all_ten_headline_items_and_extras_from_a_real_filed_model():
+    r = _html(_ctx("NVDA", 0.9))
+    html = r["html"]
+    for item in HEADLINES:
+        assert item in html, item
+    d = r["decision"]
+    assert d["verdict"] in bd.ZONES and d["entry_20"] < d["price"] and d["load_boat_price"] and d["discounted_buy"]
+    assert d["reach"]["available"] and d["reverse"]["available"] and d["return_basis"] == "projection"
+    assert "model" not in (d.get("projection") or {})                  # the year-by-year model is not repeated here
+    assert "bdx-strip" in html and "data-bd-projection" in html
+    reach = html.split("Buy target reachability", 1)[1].split("Future fair value projections", 1)[0]
+    assert "24-month chance" in reach and "52-week high / low" in reach and "Worst fall on record" in reach
+    for label in ("Discounted buy price", "20% return entry price", "Load the boat price"):
+        assert label in reach                                         # every target gets a reachability row
+    reverse = html.split("Reverse valuation", 1)[1]
+    assert "Growth the price needs" in reverse and "EPS for 20% a year" in reverse and "Analyst estimates are not available" in reverse
+
+
+def test_card_reports_insufficient_data_without_price_history_and_never_invents_odds():
+    ctx = _ctx("NVDA", 0.4)
+    ctx["bars"] = None
+    html = _html(ctx)["html"]
+    assert "Insufficient data" in html and "24-month chance" not in html
+
+
+def test_compromised_thesis_banner_names_the_failed_gate():
+    ctx = _ctx("NVDA", 0.1, quality="Does not qualify")
+    gates = [{"key": "moat", "name": "Moat", "score": 4.0, "passed": False}, {"key": "ceo", "name": "CEO", "score": 7.0, "passed": True}]
+    html = _html(ctx, gates)["html"]
+    assert "Thesis compromised" in html and "failed on Moat" in html
+
+
+def test_projection_route_serves_the_saved_model_and_validates_input():
+    import test_value_zones as tvz
+    legacy, client = tvz._client()
+    p, full, base = build("KLAC", 0.9)
+    legacy.app.config["WTF_CSRF_ENABLED"] = False
+    try:
+        with patch.object(legacy, "_auth_required", return_value=False), \
+                patch.object(ir, "latest", return_value=full), \
+                patch.object(legacy, "_thesis_live_price", return_value={"price": p["price"], "as_of": "2026-12-12"}):
+            ok = client.get("/api/thesis/projection/KLAC").get_json()
+            assert ok["ok"] and ok["available"] and len(ok["rows"]) == 11 and ok["fair_value"] == pytest.approx(base)
+            moved = client.post("/api/thesis/projection/KLAC", json={"required_return": 30, "margin_of_safety": 40}).get_json()
+            assert moved["fair_value"] == ok["fair_value"] and moved["entry"]["required"] < ok["entry"]["required"]
+            bad = client.post("/api/thesis/projection/KLAC", json={"growth": 90})
+            assert bad.status_code == 400 and "outside" in bad.get_json()["error"]
+            assert client.get("/api/thesis/projection/not%20a%20ticker!").status_code in (400, 404)
+    finally:
+        legacy.app.config["WTF_CSRF_ENABLED"] = True
+
+
+def test_page_says_already_below_the_target_when_the_price_has_fallen_that_far():
+    html = _html(_ctx("NVDA", 0.4))["html"]
+    assert "Already at or below the 20% entry price" in html

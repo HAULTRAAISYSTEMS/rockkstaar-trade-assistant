@@ -13163,11 +13163,48 @@ def api_thesis_decision(ticker):
         except Exception:
             logger.debug("history check %s", ticker, exc_info=True)
             d["history"] = None
-        return jsonify({"ok": True, "decision": {k: v for k, v in d.items() if k != "owner"},
+        try:
+            import thesis_view
+            d.update(thesis_view.extras(d, full=ctx["full"], bars=ctx.get("bars"), data=ctx.get("data"),
+                                        price=d.get("price")))
+        except Exception:
+            logger.debug("thesis extras %s", ticker, exc_info=True)
+        proj = d.get("projection")
+        public = {k: v for k, v in d.items() if k not in ("owner", "projection")}
+        if proj:        # the year-by-year model is served by /api/thesis/projection, not repeated here
+            public["projection"] = {k: v for k, v in proj.items() if k != "model"}
+        return jsonify({"ok": True, "decision": public,
                         "html": render_template("_buy_decision.html", d=d, ticker=ticker, alert_price=alert_price)})
     except Exception as exc:
         logger.exception("buy decision failed for %s", ticker)
         return jsonify({"ok": False, "error": str(exc)[:200]}), 500
+
+
+@app.route("/api/thesis/projection/<ticker>", methods=["GET", "POST"])
+def api_thesis_projection(ticker):
+    """Ten-year projection of the saved model, with the user's own growth, margin, terminal multiple,
+    required return and margin of safety. Nothing is saved; fair value is never changed by the required return."""
+    import thesis_view
+    ticker = _thesis_ticker(ticker)
+    if not ticker:
+        return jsonify({"ok": False, "error": "Invalid ticker"}), 400
+    user = current_user_id()
+    from database import get_db as _get_db
+    import intrinsic_research
+    conn = _get_db()
+    try:
+        full = intrinsic_research.latest(conn, ticker)
+    finally:
+        conn.close()
+    live = _thesis_live_price(ticker) or {}
+    price = live.get("price") or ((full or {}).get("price"))
+    body = (request.get_json(silent=True) or {}) if request.method == "POST" else {}
+    try:
+        out = thesis_view.projection_payload(full, price, body, hurdle=_buy_hurdle(user))
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    out["price_as_of"] = live.get("as_of")
+    return jsonify({"ok": True, **out})
 
 
 @app.route("/api/thesis/decision/<ticker>/case", methods=["POST"])
