@@ -2378,7 +2378,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         if d.get("reset"):
             set_user_setting(user_id, "sotp:" + t, "")
         else:
-            s, notes = sotp.clean_settings(d)
+            s, notes = sotp.clean_settings(d, t)
             if notes:
                 return jsonify({"ok": False, "notes": notes}), 400
             set_user_setting(user_id, "sotp:" + t, sotp.dumps(s))

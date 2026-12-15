@@ -38,9 +38,23 @@ def evaluate(conn, user, ticker, d, point, *, notify=True):
         changed = bool(prev and prev.get("evidence") != evidence and prev.get("verdict") != d["verdict"])
         if changed and notify:
             _notify(conn, user, ticker, prev, now, point)
-        if not prev or prev.get("evidence") != evidence or prev.get("verdict") != d["verdict"]:
+        import valuation_alerts as va
+        st = va.state(d)
+        sent = dict((prev or {}).get("sent") or {})
+        fired = []
+        if prev and notify and (d.get("confidence") or {}).get("level") != "low":
+            before = {"zone": prev.get("verdict"), "entry_hit": prev.get("entry_hit"),
+                      "compromised": prev.get("compromised"), "fair": prev.get("fair")}
+            for ev in va.events(before, st, evidence_changed=prev.get("evidence") != evidence):
+                if va.due(ev["kind"], sent):
+                    _notify_event(conn, user, ticker, ev, now)
+                    sent[ev["kind"]] = now["at"]
+                    fired.append(ev)
+        now.update({"entry_hit": st["entry_hit"], "compromised": st["compromised"], "fair": st["fair"], "sent": sent})
+        if (not prev or prev.get("evidence") != evidence or prev.get("verdict") != d["verdict"]
+                or prev.get("entry_hit") != st["entry_hit"] or prev.get("compromised") != st["compromised"]):
             set_user_setting(user, KEY + ticker, json.dumps(now))
-        return {"changed": changed, "previous": prev, "current": now}
+        return {"changed": changed, "previous": prev, "current": now, "events": fired}
     except Exception as exc:
         logger.info("verdict watch %s: %s", ticker, exc)
         return None
@@ -71,6 +85,21 @@ def _notify(conn, user, ticker, prev, now, point):
         import notify_inbox
         notify_inbox.add("research", title, body, url=url, ticker=ticker, user_id=int(user),
                          key=f"verdict:{ticker}:{now['evidence']}", conn=conn)
+
+
+def _notify_event(conn, user, ticker, ev, now):
+    title = f"{ticker}: {ev['title']}"
+    url = f"/thesis?ticker={ticker}"
+    day = now["at"][:10]
+    try:
+        import browser_push
+        browser_push.send_to_user(int(user), {"title": title, "body": ev["body"], "url": url,
+                                              "tag": f"valuation-{ev['kind']}-{ticker}"}, conn=conn)
+    except Exception as exc:
+        logger.debug("valuation push %s: %s", ticker, exc)
+        import notify_inbox
+        notify_inbox.add("research", title, ev["body"] + " Open the Thesis page to see why.", url=url, ticker=ticker,
+                         user_id=int(user), key=f"valuation:{ticker}:{ev['kind']}:{day}", conn=conn)
 
 
 def watchers(conn, ticker):

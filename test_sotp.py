@@ -100,3 +100,16 @@ def test_api_round_trip(monkeypatch, tmp_path):
     assert bad.status_code == 400
     assert c.post("/api/wealth/sotp/TSLA", json={"reset": True}).get_json()["ok"]
     assert not database.get_user_setting(1, "sotp:TSLA")
+
+
+def test_tesla_cannot_be_credited_with_other_companies_or_unconfirmed_businesses():
+    raw = {"options": [{"name": "SpaceX stake", "value_b": 500, "probability": 90, "years": 3},
+                       {"name": "xAI", "value_b": 200, "probability": 50, "years": 3},
+                       {"name": "TERAFAB chip fab", "value_b": 100, "probability": 50, "years": 5},
+                       {"name": "Optimus", "value_b": 100, "probability": 20, "years": 8}]}
+    s, notes = sotp.clean_settings(raw, "TSLA")
+    assert [o["name"] for o in s["options"]] == ["Optimus"]
+    assert len(notes) == 3 and any("separate company" in n for n in notes) and any("no confirmed economics" in n for n in notes)
+    # The same words are not blocked for a company they do not apply to.
+    other, _ = sotp.clean_settings({"options": [{"name": "xAI partnership", "value_b": 5, "probability": 10, "years": 2}]}, "MSFT")
+    assert len(other["options"]) == 1

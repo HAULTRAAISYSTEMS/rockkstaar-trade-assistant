@@ -23,6 +23,14 @@ import json
 MAX_OPTIONS = 8
 DEFAULT_DISCOUNT = 0.10
 SUGGESTED_OPTIONS = {"TSLA": ["Full Self-Driving (FSD)", "Robotaxi", "Optimus"]}
+# Other companies' businesses, or ones with no confirmed economics, are never credited to the company.
+EXCLUDED_VALUE = {"TSLA": {
+    "spacex": "SpaceX is a separate company, not part of Tesla's value.",
+    "space x": "SpaceX is a separate company, not part of Tesla's value.",
+    "xai": "xAI is a separate company, not part of Tesla's value.",
+    "x.ai": "xAI is a separate company, not part of Tesla's value.",
+    "terafab": "TERAFAB has no confirmed economics, so no value is assigned to it.",
+}}
 BUSINESS_COVERAGE = {"TSLA": {
     "Automotive": "Established. Use reported automotive figures.",
     "Energy storage": "Established. Filed within energy generation and storage.",
@@ -56,7 +64,16 @@ def _money(v):
     return f"{s}${a:,.2f}"
 
 
-def clean_settings(raw) -> tuple[dict, list[str]]:
+def excluded_reason(ticker, name):
+    """Why an option may not be counted toward this company, or None."""
+    text = " ".join(str(name or "").casefold().split())
+    for word, why in (EXCLUDED_VALUE.get(str(ticker or "").upper()) or {}).items():
+        if word in text:
+            return why
+    return None
+
+
+def clean_settings(raw, ticker=None) -> tuple[dict, list[str]]:
     """Validated user inputs: {multiples: {segment: x}, options: [...], discount}."""
     notes = []
     raw = raw if isinstance(raw, dict) else {}
@@ -95,6 +112,10 @@ def clean_settings(raw) -> tuple[dict, list[str]]:
             notes.append(f"{name}: probability must be 0–100%."); prob = None
         if yrs is not None and not 0 <= yrs <= 30:
             notes.append(f"{name}: years must be 0–30."); yrs = None
+        why = excluded_reason(ticker, name)
+        if why:
+            notes.append(f"{name}: {why}")
+            continue
         key = " ".join(name.casefold().split())
         if key in {" ".join(item["name"].casefold().split()) for item in opts}:
             notes.append(f"{name}: duplicate option.")
@@ -113,7 +134,7 @@ def _segment_axis(segments: dict | None):
 
 def build(*, ticker: str, segments: dict | None, price, shares, cash, debt, settings=None) -> dict:
     t = (ticker or "").upper()
-    s, notes = clean_settings(settings)
+    s, notes = clean_settings(settings, t)
     price, shares, cash, debt = _num(price), _num(shares), _num(cash), _num(debt)
     missing = [label for label, value in (("price", price), ("shares", shares),
                                               ("cash", cash), ("debt", debt))

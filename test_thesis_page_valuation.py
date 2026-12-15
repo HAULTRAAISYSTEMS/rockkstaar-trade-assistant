@@ -86,3 +86,22 @@ def test_projection_route_serves_the_saved_model_and_validates_input():
 def test_page_says_already_below_the_target_when_the_price_has_fallen_that_far():
     html = _html(_ctx("NVDA", 0.4))["html"]
     assert "Already at or below the 20% entry price" in html
+
+
+def test_history_section_compares_previous_and_current_and_names_what_changed():
+    from test_thesis_change import real
+    older, newer = real(price=100), real(price=80)
+    older = {**older, "period_end": "2026-06-30", "created_at": "2026-07-30T00:00:00"}
+    newer = {**newer, "period_end": "2026-09-30", "created_at": "2026-10-30T00:00:00"}
+    with patch.object(ir, "history", return_value=[older, newer]):
+        r = _html(_ctx("NVDA", 0.9))
+    html, vh = r["html"], r["decision"]["valuation_history"]
+    assert vh["available"] and vh["count"] == 2 and vh["change"]["kind"] in ("cheaper_not_better", "unchanged", "pricier_not_worse")
+    assert "Valuation history" in html and "2026-06-30" in html and "2026-09-30" in html and "pj-fair" in html
+
+
+def test_history_section_says_so_when_nothing_is_saved():
+    with patch.object(ir, "history", return_value=[]):
+        r = _html(_ctx("NVDA", 0.9))
+    assert r["decision"]["valuation_history"]["available"] is False
+    assert "No valuation has been saved" in r["html"]

@@ -231,8 +231,11 @@ def return_at(proj, price, n, *, lens="fair", start=0):
             return None
         market_ev = price * proj["shares"] - proj["bridge"]
         if market_ev <= 0:
-            return None
-        exit_value = max(0.0, market_ev / f1 * fn1 + proj["bridge"] + proj["cash"][n]) / proj["shares"]
+            # The price is at or below the company's net cash: the market gives the operations no value.
+            # With no re-rating they stay at none, so the exit is the net cash alone (never a free pass).
+            exit_value = max(0.0, proj["bridge"] + proj["cash"][n]) / proj["shares"]
+        else:
+            exit_value = max(0.0, market_ev / f1 * fn1 + proj["bridge"] + proj["cash"][n]) / proj["shares"]
     else:
         return None
     flows = [-price] + divs
@@ -266,6 +269,10 @@ def price_for_return(proj, target, n, *, lens="fair", start=0):
         if k >= -1e-9:
             return math.inf                              # growth alone meets the target at any price
         value = (pv_div + c / q) / -k
+        floor = b / S                                    # at or below this price the market values operations at nothing
+        if b > 0 and value <= floor:
+            # Operations are worth nothing at this price, so the exit is the net cash alone (price-independent).
+            value = pv_div + max(0.0, b + proj["cash"][n]) / S / q
         return value if value > 0 else 0.0
     return None
 
