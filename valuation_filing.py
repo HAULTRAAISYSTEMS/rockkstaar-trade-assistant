@@ -112,7 +112,7 @@ def fetch_visa_shares(row, *, get, headers):
     return None
 
 
-def archive_document(url, *, get, headers):
+def archive_document(url, *, get, headers, limit=_MAX_DOCUMENT):
     if not re.fullmatch(r"https://www\.sec\.gov/Archives/edgar/data/\d+/\d{18}/[\w.-]+\.html?", url):
         raise ValueError("Invalid SEC archive URL")
     headers = {k: v for k, v in headers.items() if k.lower() != "host"}
@@ -122,6 +122,6 @@ def archive_document(url, *, get, headers):
         content = bytearray()
         for chunk in response.iter_content(65536):
             content.extend(chunk)
-            if len(content) > _MAX_DOCUMENT:
+            if len(content) > limit:
                 raise ValueError("SEC filing too large")
     return bytes(content)

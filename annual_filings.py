@@ -203,6 +203,13 @@ def for_thesis(ticker, fund):
     # A dated, extracted copy for a known gap in the SEC aggregate. Never
     # mark it current without independently matching the index accession.
     sources = list(reports)
+    if not latest:
+        import filing_summary
+        summary = filing_summary.cached(ticker).get("summary")
+        if summary and summary["report"]["period_end"] >= max(prior, (statement or {}).get("period_end", "")):
+            return dict(fund, business_history=summary["years"], currency=summary["currency"],
+                        annual_report=summary["report"], annual_warning="Annual figures from a supplemental filing. "
+                        "A full annual report could not be verified.")
     if ticker == "TSM":
         saved = json.loads(Path(__file__).with_name("tsm_annual_facts.json").read_text())
         if not latest or latest["cik"].lstrip("0") == saved["report"]["cik"].lstrip("0"):

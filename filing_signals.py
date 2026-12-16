@@ -74,6 +74,7 @@ def _rows(recent: dict) -> list[dict]:
     for i in range(n):
         out.append({
             "form": str(forms[i] or "").strip(),
+            "size": (recent.get("size") or [])[i] if i < len(recent.get("size") or []) else 0,
             "filed": str(dates[i] or "")[:10],
             "items": str(items[i] or "") if i < len(items) else "",
             "accn": str(accns[i] or "") if i < len(accns) else "",
@@ -210,6 +211,12 @@ def extract_signals(submissions: dict, *, cik: str = "",
         "coverage_end": today.isoformat(),
         "coverage_complete": oldest <= floor,
         "annual_reports": reports,
+        "summary_documents": [{"form": r["form"], "filed": r["filed"], "accession": r["accn"],
+                               "cik": str(cik), "url": _filing_url(cik, r["accn"], r["doc"])}
+                              for r in sorted(rows, key=lambda x: x["filed"], reverse=True)
+                              if r["form"] in ("424B4", "6-K") and r["doc"] and _as_date(r["filed"])
+                              and 0 <= (today - _as_date(r["filed"])).days <= 500
+                              and (r["size"] or 0) >= 1000000][:3],
         "latest_financial_report": ({"form": latest["form"], "period_end": latest["report_date"],
                                      "filed": latest["filed"], "url": _filing_url(cik, latest["accn"], latest["doc"])} if latest else None),
         "recent_filings": [{"form": r["form"], "filed": r["filed"], "period_end": r["report_date"],

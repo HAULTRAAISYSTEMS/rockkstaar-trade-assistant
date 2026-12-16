@@ -57,6 +57,7 @@ def test_fetch_end_to_end_with_size_cap(monkeypatch):
     def get(url, timeout, headers, stream=False):
         if "submissions" in url:
             return SimpleNamespace(status_code=200, json=lambda: sub)
+        assert "Host" not in headers
         assert url.endswith("/000183563226000010/mrvl-20260131.htm")
         return SimpleNamespace(status_code=200, iter_content=lambda n: chunked(DOC, n))
     out = fs.fetch("MRVL", get=get)

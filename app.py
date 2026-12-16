@@ -13179,7 +13179,8 @@ def api_thesis_decision(ticker):
             # Only data that is still loading is worth waiting for; a structural gap
             # (no applicable model, share basis, currency) is shown at once.
             loading = ("Four consecutive comparable reported quarters", "Recent filed financials")
-            d["building"] = attempt < 8 and (refreshing is True or not ctx["full"] or any(m in loading for m in missing))
+            d["building"] = attempt < 8 and (refreshing is True or (
+                refreshing is None and (not ctx["full"] or any(m in loading for m in missing))))
             if ticker == "TSM":
                 import adr_earnings
                 adr, pending = adr_earnings.lookup(ctx.get("bars"))
@@ -13194,7 +13195,13 @@ def api_thesis_decision(ticker):
                          missing=[] if adr else ["Four comparable USD ADR earnings releases"])
             elif not d["building"] and point.get("price"):
                 d["verdict_text"] = "The market price is available. The valuation still needs verified inputs."
-        if ticker in ("DE", "V") and ctx["full"]:
+            if ticker != "TSM":
+                try:
+                    import filing_summary
+                    filing_summary.overview(d, ticker, ctx)
+                except Exception:
+                    logger.warning("Filing coverage %s", ticker, exc_info=True)
+        if ctx["full"] and (ticker in ("DE", "V") or (ctx["full"].get("inputs") or {}).get("class_evidence")):
             basis = ctx["full"].get("inputs") or {}
             d["share_note"] = {"source": basis.get("share_source"), "count": basis.get("shares"),
                                "reported": basis.get("reported_current_shares"),

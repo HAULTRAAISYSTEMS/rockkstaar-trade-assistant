@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 
 QUARTERS_TTL = 24 * 3600          # quarter history refetched at most daily (or on an event)
 QUARTERS_KEEP = 12
-QUARTERS_SCHEMA = 7   # 7: explicit zero-debt filing lookup sends no Host header (it was failing for every filer)
+QUARTERS_SCHEMA = 8   # common equity, dividend alternatives and class evidence
 # 6: debt read from LongTermDebtAndCapitalLeaseObligations filers too
 # Oldest snapshot shape still served without a forced rebuild. Bumping
 # QUARTERS_SCHEMA must not make every cached company "obsolete" at once: on
@@ -255,6 +255,9 @@ TAGS = {
     "pretax": ["IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest",
                "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments"],
     "dividends": ["PaymentsOfDividendsCommonStock"],
+    "declared_common": ["DividendsCommonStock", "DividendsCommonStockCash"],
+    "common_income": ["NetIncomeLossAvailableToCommonStockholdersBasic"],
+    "preferred_dividends": ["PreferredStockDividendsIncomeStatementImpact", "DividendsPreferredStock"],
     # Stock pay is added back in operating cash flow; the DCF takes it out again.
     "sbc": ["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"],
 }
@@ -278,6 +281,7 @@ FINANCE_LEASE_TAGS = ("FinanceLeaseLiabilityCurrent", "FinanceLeaseLiabilityNonc
 NONCONTROLLING_TAGS = ("MinorityInterest", "RedeemableNoncontrollingInterestEquityCarryingAmount")
 CASH_TAGS = ["CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"]
 BOOK_TAGS = ["StockholdersEquity"]
+PREFERRED_TAGS = ["PreferredStockValue", "PreferredStockCarryingValue"]
 SHORT_BORROWINGS_TAGS = ["ShortTermBorrowings", "CommercialPaper"]
 COMMON_SHARES_TAGS = ["CommonStockSharesOutstanding"]
 
@@ -390,7 +394,10 @@ def build_quarters(facts: dict, cik: str | None = None, limit: int = QUARTERS_KE
     eps = quarterly(facts, EPS_TAGS, unit="USD/shares", additive=False)
     diluted = quarterly(facts, DILUTED_SHARES_TAGS, unit="shares", weighted=True)
     debt, debt_cur, cash = instant(facts, DEBT_TAGS), instant(facts, DEBT_CURRENT_TAGS), instant(facts, CASH_TAGS)
+    dps = quarterly(facts, ["CommonStockDividendsPerShareDeclared"], "USD/shares")
+    basic = quarterly(facts, ["WeightedAverageNumberOfSharesOutstandingBasic"], "shares", weighted=True)
     equity = instant(facts, BOOK_TAGS)
+    preferred = instant(facts, PREFERRED_TAGS)
     common_shares = instant(facts, COMMON_SHARES_TAGS, unit="shares")
     short_borrowings = instant(facts, SHORT_BORROWINGS_TAGS)
     investments = instant(facts, INVESTMENT_TAGS)
@@ -456,15 +463,22 @@ def build_quarters(facts: dict, cik: str | None = None, limit: int = QUARTERS_KE
             "minority_claims": minority_claims, "investment_interest": v["investment_interest"], "short_term_investments": (investments.get(end) or {}).get("value"), "cash": (c or {}).get("value"), "cash_tag": (c or {}).get("tag"),
             "currency": "USD", "equity": (_near(equity, end, 3) or {}).get("value"),
             **{k: v[k] for k in ("cash_interest", "interest_expense", "tax_expense", "pretax", "dividends")},
+            "declared_dps": (dps.get(end) or {}).get("value"),
+            "basic_shares": (basic.get(end) or {}).get("value"),
+            "preferred": (preferred.get(end) or {}).get("value"),
+            "common_income": v["common_income"], "preferred_dividends": v["preferred_dividends"],
+            "declared_common": v["declared_common"],
             "software_capex": v["software_capex"],
             "sbc": abs(v["sbc"]) if v.get("sbc") is not None else None,
             "gross_margin": _ratio(gp, r["value"]), "operating_margin": _ratio(operating_income, r["value"]),
             "net_margin": _ratio(v["net_income"], r["value"]), "fcf_margin": _ratio(fcf, r["value"]),
             "derived": derived, "fact_sources": {"revenue": r, **{k: pick[k] for k in (
+                "common_income", "preferred_dividends", "declared_common", "dividends",
                 "net_income", "cfo", "capex", "sbc", "operating_income", "pretax",
                 "nonoperating_income", "other_nonoperating_income", "software_capex", "investment_interest", "interest_expense", "cash_interest", "tax_expense"
             ) if pick.get(k)}, **{k: f for k, f in {
-                "cash": c, "debt": dt, "current_debt": dc, "short_term_investments": investments.get(end),
+                "declared_dps": dps.get(end), "basic_shares": basic.get(end),
+                "preferred": preferred.get(end), "cash": c, "debt": dt, "current_debt": dc, "short_term_investments": investments.get(end),
                 "diluted_shares": diluted.get(end)
             }.items() if f}},
         })
@@ -551,7 +565,7 @@ def cover_shares(facts):
 
 def _concept_tags() -> list[str]:
     seen, out = set(), []
-    for tags in (*TAGS.values(), EPS_TAGS, DILUTED_SHARES_TAGS, DEBT_TAGS, DEBT_CURRENT_TAGS, CASH_TAGS, INVESTMENT_TAGS, FINANCE_LEASE_TAGS, NONCONTROLLING_TAGS, BOOK_TAGS, SHORT_BORROWINGS_TAGS, COMMON_SHARES_TAGS):
+    for tags in (*TAGS.values(), ["CommonStockDividendsPerShareDeclared", "WeightedAverageNumberOfSharesOutstandingBasic"], EPS_TAGS, DILUTED_SHARES_TAGS, DEBT_TAGS, DEBT_CURRENT_TAGS, CASH_TAGS, INVESTMENT_TAGS, FINANCE_LEASE_TAGS, NONCONTROLLING_TAGS, BOOK_TAGS, PREFERRED_TAGS, SHORT_BORROWINGS_TAGS, COMMON_SHARES_TAGS):
         for t in tags:
             if t not in seen:
                 seen.add(t)
@@ -591,16 +605,52 @@ def fetch_concepts(cik: str, *, get=None, workers: int = 4) -> dict:
     return {"facts": got}
 
 
+def _statement_tags(cik, fe):
+    # Gate the expanded size as well as concurrency on the small web worker.
+    url = fe._EDGAR_FACTS_URL.format(cik=str(cik).zfill(10))
+    with fe._req_module.get(url, headers=fe._EDGAR_HEADERS, timeout=12, stream=True) as response:
+        if response.status_code != 200:
+            return {}
+        body = bytearray()
+        for chunk in response.iter_content(131072):
+            body.extend(chunk)
+            if len(body) > 14 * 1024 * 1024:
+                return {}
+        full = json.loads(body)
+    if int(full["cik"]) != int(cik):
+        return {}
+    ns = full["facts"]
+    gaap = ns.get("us-gaap", {})
+    return {"facts": {"us-gaap": {k: gaap[k] for k in _concept_tags() if k in gaap},
+                      "dei": ns.get("dei", {})}}
+
+
 def _fetch_quarters(ticker: str) -> tuple[list[dict], list[dict], str]:
     import fundamentals_engine as fe
     cik, _name = fe._edgar_cik(ticker)
-    facts = fetch_concepts(cik) if cik else {}
+    # One bounded, consistent filing download. Individual tag requests are
+    # a fallback, since partial HTTP failures can otherwise lose entire lines.
+    facts = {}
+    if cik:
+        try:
+            with fe.edgar_facts_slot() as ok:
+                if ok:
+                    facts = _statement_tags(cik, fe)
+        except Exception as exc:
+            logger.info("Full quarter extract %s unavailable: %s", ticker, exc)
+        if not facts:
+            facts = fetch_concepts(cik)
     qs = build_quarters(facts, cik) if facts else []
-    if len(qs) >= 2:
-        qs[-1]["cover_shares"] = cover_shares(facts)
+    if qs:
+        cover = cover_shares(facts)
+        # An old undimensioned count may predate a switch to class reporting.
+        qs[-1]["cover_shares"] = cover if cover and cover["filed"] == qs[-1]["filed"] else None
         if ticker == "V":
             from valuation_filing import fetch_visa_shares
             qs[-1]["converted_shares"] = fetch_visa_shares(qs[-1], get=fe._req_module.get, headers=fe._EDGAR_HEADERS)
+        else:
+            import sec_supplements
+            sec_supplements.supplement(ticker, cik, qs[-1])
         if qs[-1]["debt"] is None:
             from valuation_filing import fetch_zero_debt
             evidence = fetch_zero_debt(ticker, qs[-1], get=fe._req_module.get, headers=fe._EDGAR_HEADERS)
@@ -638,7 +688,8 @@ def quarters(ticker: str, *, conn=None, refresh: bool = False, background: bool 
     conn, owns = _conn(conn)
     try:
         snap = get_snapshot(conn, t, "quarters", "latest")
-        fresh = bool(snap) and (now or _now()).timestamp() - snap["created_ts"] < QUARTERS_TTL
+        ttl = QUARTERS_TTL if snap and (snap["data"].get("quarters") or snap["data"].get("summary")) else 180
+        fresh = bool(snap) and (now or _now()).timestamp() - snap["created_ts"] < ttl
         if valuation and not refresh:
             required_schema = QUARTERS_SCHEMA if upgrade_schema else MIN_QUARTERS_SCHEMA
             obsolete = not snap or (snap["data"].get("schema") or 0) < required_schema
@@ -659,10 +710,22 @@ def quarters(ticker: str, *, conn=None, refresh: bool = False, background: bool 
             _spawn(t)
             return _shape_q(snap, now) if snap else None
         qs, sources, conf = (fetch or _fetch_quarters)(t)
-        if snap and (not qs or (snap["confidence"] == "high" and conf != "high")):
+        summary = None
+        partial = len(qs) < 8 or qs[-1].get("source") != "SEC XBRL"
+        if fetch is None and partial:
+            import filing_summary
+            import fundamentals_engine as fe
+            cik, _ = fe._edgar_cik(t)
+            if cik:
+                summary = filing_summary.fetch(t, cik)
+        if snap and not summary and partial:
+            summary = snap["data"].get("summary")
+        if snap and snap["data"].get("quarters") and (
+                not qs or (snap["confidence"] == "high" and conf != "high")
+                or (snap["data"]["quarters"][-1].get("period_end") or "") > (qs[-1].get("period_end") or "")):
             return _shape_q(snap, now)
         latest = (qs[-1]["filed"] if qs else None)
-        snap = put_snapshot(conn, t, "quarters", "latest", {"quarters": qs, "schema": QUARTERS_SCHEMA}, sources=sources, as_of=latest,
+        snap = put_snapshot(conn, t, "quarters", "latest", {"quarters": qs, "schema": QUARTERS_SCHEMA, "summary": summary}, sources=sources, as_of=latest,
                             confidence=conf if qs else "low", now=now)
         if qs:
             evidence = digest([QUARTERS_SCHEMA, qs[-4:]])
@@ -736,20 +799,20 @@ def segments(ticker: str, *, conn=None, refresh: bool = False, background: bool 
     try:
         snap = get_snapshot(conn, t, "segments", "latest")
         ttl = SEGMENTS_RETRY if snap and (snap["data"].get("retry") or not snap["data"].get("available")) else SEGMENTS_TTL
-        if snap and snap["data"].get("source", "") and not snap["data"].get("segment_schema"):
+        if snap and (not snap["data"].get("available") or snap["data"].get("source")) and (snap["data"].get("segment_schema") or 0) < 3:
             ttl = 0
         fresh = bool(snap) and (now or _now()).timestamp() - snap["created_ts"] < ttl
         if snap and (fresh or (background and not refresh)):
             if not fresh:
                 _spawn("seg:" + t)
-            return {**snap["data"], "read_at": snap["created_at"]}
+            return {**snap["data"], "read_at": snap["created_at"], "pending": not fresh}
         if background:
             _spawn("seg:" + t)
             return {"available": False, "pending": True, "note": "Reading the latest annual report…"}
         if fetch is None:
             import filing_segments
             fetch = filing_segments.fetch
-        data = {**fetch(t), "segment_schema": 2}
+        data = {**fetch(t), "segment_schema": 3}
         snap = put_snapshot(conn, t, "segments", "latest", data,
                             sources=[{"name": f"SEC {data.get('form') or 'annual report'} (inline XBRL)", "url": data.get("source")}],
                             as_of=data.get("filed"), confidence="high" if data.get("available") else "low", now=now)

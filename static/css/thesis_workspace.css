@@ -218,3 +218,9 @@
 .tw-dollar-track i {width:12px;height:12px;background:var(--tone);box-shadow:0 0 0 2px #101d31,0 0 12px var(--tone);left:var(--paid)}
 .tw-dollar:not([data-side]) .tw-dollar-track,.tw-dollar[data-side=missing] .tw-dollar-track {display:none}
 @media(max-width:520px){.tw-dollar {margin-top:12px;padding-top:12px}.tw-dollar-line span {font-size:13px}.tw-dollar-info span {font-size:11px}}
+
+.tw-filed dl {margin:12px 0;font:500 15px var(--font-ui)}
+.tw-filed dl div {display:flex;flex-wrap:wrap;justify-content:space-between;gap:5px 12px;padding:9px 0;border-bottom:1px solid #8cb3d427}
+.tw-filed dt {color:#b8c9df}
+.tw-filed dd {margin:0;font:650 15px var(--font-mono,monospace);font-variant-numeric:tabular-nums;color:#edfbff}
+.tw-filed a {color:#70eaca;font-size:13px}

@@ -50,7 +50,7 @@
         </div>
         <div class="tw-dollar-track" aria-hidden="true"><i></i></div>
         <div class="tw-dollar-info"><b data-relation>Waiting for a market quote</b>
-          <span>{{ 'Price ÷ ADR scenario' if adr else ('Price ÷ blended value' if d.blended else 'Price ÷ fair value') }}</span></div>
+          <span>{{ 'Price ÷ ADR scenario' if adr else ('Price ÷ owner cash estimate' if d.cash_scenario else ('Price ÷ blended value' if d.blended else 'Price ÷ fair value')) }}</span></div>
       </div>
       {% endif %}
       {% if act and d.expected is number %}
@@ -69,7 +69,7 @@
       {% if fair %}
       <section class="tw-targets" aria-label="Key prices" data-compare="{{ d.price or '' }}">
         <div class="tw-scale"><b>{{ 'ADR scenarios' if adr else 'Value per share' }}</b><span data-market-key><i></i>Market price</span></div>
-        {{ target('Blended P/E scenario' if adr else ('Blended fair value' if d.blended else 'Intrinsic fair value'),
+        {{ target('Blended P/E scenario' if adr else ('Owner cash estimate' if d.cash_scenario else ('Blended fair value' if d.blended else 'Intrinsic fair value')),
             fair, '25% low · 50% middle · 25% high' if adr else (d.fair_basis or 'Model estimate'), 'mint') }}
         {% if act or math or adr %}
           {{ target('Discounted buy price' if act else ('%.0f'|format(margin * 100) ~ '% discount scenario'),
@@ -80,19 +80,28 @@
         {% endif %}
       </section>
       {% else %}
+      {% if d.reported %}
+      <section class="tw-empty tw-filed" aria-label="Available financials">
+        <div class="tw-scale"><b>{{ d.reported.duration }} ended {{ d.reported.end }}</b>
+          <span>{{ d.reported.source }} · {{ d.reported.unit }}</span></div>
+        <dl>{% for key, amount in d.reported.rows %}<div><dt>{{ key }}</dt><dd>{{ amount }}</dd></div>{% endfor %}</dl>
+        {% if d.reported.url %}<a href="{{ d.reported.url }}" target="_blank" rel="noopener">Open filing ↗</a>{% endif %}
+      </section>
+      {% else %}
       <div class="tw-empty"><b>{{ 'Review in progress' if d.building else 'Valuation pending' }}</b>
         <p>Prices appear when the model has enough verified inputs.</p></div>
+      {% endif %}
       {% endif %}
     </div>
     <section class="tw-checks">
       <div class="tw-check-head">
         <h3>M.C.F.F. verdict</h3>
-        <a href="/wealth/research/{{ ticker }}">{{ (judged ~ ' of 4 M.C.F.F. gates pass') if gs else (d.quality or 'Review company') }} ↗</a>
+        <a href="/wealth/research/{{ ticker }}">{{ (judged ~ ' of 4 M.C.F.F. gates pass') if gs else (d.quality or 'Review company') }}{% if gs and (judged + bad|length) < 4 %} · {{ 4 - judged - bad|length }} pending{% endif %} ↗</a>
       </div>
       {% if gs %}<div class="tw-gates">
       {% for g in gs %}
         <a href="/wealth/research/{{ ticker }}" class="{{ 'pass' if g.passed is sameas true else ('fail' if g.passed is sameas false else 'pending') }}">
-          <span>{{ g.name }}</span> <b>{{ '%g'|format(g.score) if g.score is number else '—' }}<small>/10</small></b>
+          <span>{{ g.name }}</span> <b>{{ '%g'|format(g.score) if g.score is number and g.passed is boolean else '—' }}<small>/10</small></b>
           <i role="img" aria-label="{{ 'Pass' if g.passed is sameas true else ('Fail' if g.passed is sameas false else 'Pending') }}">{{ '✓' if g.passed is sameas true else ('✗' if g.passed is sameas false else '?') }}</i>
         </a>
       {% endfor %}
