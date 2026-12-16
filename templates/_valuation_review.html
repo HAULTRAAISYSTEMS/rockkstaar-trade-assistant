@@ -27,6 +27,7 @@
   {% endif %}
   {% if a.source %}<a href="{{ a.source }}" target="_blank" rel="noopener">SEC filing{% if a.filed %} · {{ a.filed }}{% endif %}</a>{% endif %}
   {% if a.grid %}
+  {% if d.blended %}<p class="bdx-note">This table checks the primary DCF before weighting. The headline also includes the second method.</p>{% endif %}
   <div class="ve-cases">
     {% for label, val in [('Years 1–10', a.forecast), ('Beyond year 10', a.terminal), ('Net assets and claims', a.bridge), ('Value per share', a.total)] %}
     <div><span>{{ label }}</span><b>{{ usd(val) }}</b></div>{% endfor %}

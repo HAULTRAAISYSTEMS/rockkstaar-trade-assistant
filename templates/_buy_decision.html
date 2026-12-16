@@ -2,6 +2,10 @@
 {% macro drop(target, price) %}{% if target is none or price is none %}—{% elif target >= price %}at or below today's price{% else %}{{ '%.0f'|format((1 - target / price) * 100) }}% below today's price{% endif %}{% endmacro %}
 {% macro rng(m) %}{% if m %}{{ '%.0f'|format(m.low * 100) }}{% if (m.high * 100)|round|int != (m.low * 100)|round|int %}–{{ '%.0f'|format(m.high * 100) }}{% endif %}%{% else %}n/a{% endif %}{% endmacro %}
 {% macro pct(v) %}{% if v is not defined or v is none %}—{% else %}{{ '%.1f'|format(v * 100) }}%{% endif %}{% endmacro %}
+{% macro research_prices(d, math) %}
+    <div><span>{{ '%.0f'|format(d.margin_of_safety_target * 100) }}% discount scenario</span><b>{{ usd(math.discount) }}</b><small>Research only · discount to modeled value</small></div>
+    <div><span>20% annual return · 5 years</span><b>{{ usd(math.entry) }}</b><small>Research only · assumes price reaches modeled value</small></div>
+{% endmacro %}
 {% set lvl = (d.confidence or {}).level or 'low' %}
 {% set act = d.actionable and lvl in ('medium', 'high') %}
 <div class="bdx bdx--{{ d.verdict }}{% if act %} is-live{% else %} is-research{% endif %}">
@@ -59,7 +63,21 @@
     {% if d.share_note.aged %} · Awaiting a newer filing for entry prices{% endif %}</p>
   {% endif %}
   {% if d.verdict == 'nodata' %}
+    {% if d.target_math %}
+      <div class="bdx-strip is-muted" aria-label="Research without a market quote">
+        <div><span>{{ 'Blended fair value' if d.blended else 'Intrinsic fair value' }}</span><b>{{ usd(d.fair_value) }}</b><small>{{ d.fair_basis }}</small></div>
+        {{ research_prices(d, d.target_math) }}
+      </div>
+    {% endif %}
     {% if d.adr %}
+      {% if d.adr.illustration %}
+      {% set example = d.adr.illustration %}
+      <div class="bdx-strip is-muted" aria-label="Research only ADR scenarios">
+        <div><span>Blended P/E scenario</span><b>{{ usd(example.fair) }}</b><small>25% low · 50% middle · 25% high</small></div>
+        <div><span>20% discount scenario</span><b>{{ usd(example.discount) }}</b><small>Research only</small></div>
+        <div><span>20% annual return · 5 years</span><b>{{ usd(example.entry) }}</b><small>Flat earnings and unchanged scenario multiple, excluding dividends</small></div>
+      </div>
+      {% endif %}
       <div class="bdx-strip is-muted" aria-label="Illustrative ADR values">
         <div><span>Trailing diluted EPS</span><b>{{ usd(d.adr.eps) }}</b><small>Per ADR through {{ d.adr.period_end }}</small></div>
         {% for case in d.adr.cases %}
@@ -91,11 +109,16 @@
   {% endif %}
   {% set pj = d.projection %}
   <div class="bdx-strip{% if not act %} is-muted{% endif %}" aria-label="Key prices">
-    <div><span>Market price</span><b>{{ usd(d.price) }}</b><small>{{ (d.price_as_of or '')[:10] }}</small></div>
-    <div><span>Intrinsic fair value</span><b>{{ usd(d.fair_value or d.central) }}</b><small>{{ d.fair_basis or 'Median of the valuation methods' }}{% if d.fair_value and d.central and (d.fair_value - d.central)|abs / d.central > 0.02 %} · methods median {{ usd(d.central) }}{% endif %}</small></div>
+    {% set math = d.target_math %}
+    <div><span>{{ 'Blended fair value' if d.blended else 'Intrinsic fair value' }}</span><b>{{ usd(d.fair_value or d.central) }}</b><small>{{ d.fair_basis or 'Median of the valuation methods' }}{% if math and not d.blended %} · No suitable second estimate{% endif %}</small></div>
     {% if act %}
     <div><span>Discounted buy price</span><b>{{ usd(d.discounted_buy) }}</b><small>{{ '%.0f'|format((d.margin_of_safety_target or 0) * 100) }}% margin of safety · now {{ pct(d.mos) }}</small></div>
-    <div><span>20% return entry price</span><b>{{ usd(d.entry_20) }}</b><small>{% if d.entry_20 %}{{ drop(d.entry_20, d.price) }}{% else %}no price clears it under the strict test{% endif %}</small></div>
+    <div><span>20% return entry price</span><b>{{ usd(d.entry_20) }}</b><small>Annualized over 5 years · {% if d.entry_20 %}{{ drop(d.entry_20, d.price) }}{% else %}no price clears the strict test{% if math and math.entry %} · {{ usd(math.entry) }} if price reaches modeled value{% endif %}{% endif %}</small></div>
+    {% elif math %}
+      {{ research_prices(d, math) }}
+    {% endif %}
+    <div><span>Market price</span><b>{{ usd(d.price) }}</b><small>{{ (d.price_as_of or '')[:10] }}</small></div>
+    {% if act %}
     <div><span>Load the boat price</span><b>{{ usd(d.load_boat_price) }}</b><small>{% if d.load_boat_price %}20% return and inside the bear case{% else %}needs a 20% price and a bear value{% endif %}</small></div>
     {% else %}
     <div class="ve-hold"><span>Entry prices withheld</span><b>Research only</b><small>Check model confidence, data freshness and M.C.F.F. before using buy targets.</small></div>
@@ -106,6 +129,17 @@
     {% else %}<div><span>Five-year estimate · annualized</span><b>{{ pct(d.expected) }}</b><small>Full projection unavailable</small></div>{% endif %}
     {% if d.audit and d.audit.goal_exit %}<div><span>20% annual goal</span><b>{{ usd(d.audit.goal_exit) }}</b><small>Required share price in five years without dividends · scenario only</small></div>{% endif %}
   </div>
+  {% if math %}
+  <details class="bdx-detail">
+    <summary>Intrinsic fair value · {{ 'How the blend works' if d.blended else 'Single method' }} and the 20% calculation</summary>
+    <ul>
+      {% for m in d.methods %}<li><b>{{ m.label }}</b> · {{ usd(m.value) }} × {{ '%.0f'|format(m.weight * 100) }}% = {{ usd(m.value * m.weight) }} per share. {{ m.source }}</li>{% endfor %}
+      {% if d.blended %}<li>Weights are research assumptions. The methods share inputs and can both be wrong. The same weights apply to future values and payouts.</li>{% endif %}
+      <li>At 20% a year, the modeled year-five price of {{ usd(math.exit) }} is worth {{ usd(math.pv_exit) }} today. Adding {{ usd(math.pv_div) }} in present value of projected payouts gives {{ usd(math.entry) }} before additional checks.</li>
+      {% if act %}<li>The strict entry also checks an unchanged operating multiple and owner cash yield plus growth when available. The lowest of these limits sets the entry price. {% if not d.entry_20 %}No positive price meets all available tests.{% endif %}</li>{% endif %}
+    </ul>
+  </details>
+  {% endif %}
   {% if d.audit or d.financial_review %}{% include "_valuation_review.html" %}{% endif %}
   {% if d.drivers %}{% include "_valuation_scenarios.html" %}{% endif %}
   {% if d.audit and d.audit.revenue and d.audit.shares %}
@@ -352,7 +386,7 @@
       {% if d.owner and d.owner.value %}<li>Owner earnings: {{ usd(d.owner.owner_per_share) }} free cash flow after stock pay per share{% if d.owner.normalized_margin is not none %} (at the {{ pct(d.owner.normalized_margin) }} median free cash flow margin of {{ d.owner.margins_used }} years, so one unusual year doesn't set the value){% endif %}, growing {{ pct(d.owner.growth_1_5) }} for 5 years, fading to 3% by year 10, discounted at {{ pct(d.owner.discount) }}, plus {{ usd(d.owner.net_cash_per_share) }} net cash per share.</li>
       {% elif d.owner and d.owner.missing %}<li>Owner earnings not used — missing {{ d.owner.missing|join(', ') }}.</li>{% endif %}
       {% if d.return_basis == 'projection' %}
-      <li>Expected return is worked from a year-by-year projection of the saved model: growth, dividends paid, share dilution, retained cash and the terminal value all count. Two exits are tested and the lower decides: the market re-rates to fair value, or it keeps today's multiple of after-tax operating profit.</li>
+      <li>Expected return is worked from a year-by-year projection of the valuation methods. Growth, dividends paid, share dilution, retained cash and the terminal value all count. Two exits are tested and the lower decides: the market re-rates to fair value, or it keeps today's multiple of after-tax operating profit.</li>
       {% else %}
       <li>Value gap closing over 5 years: {{ pct(d.return_gap) }} a year (model discount rate {{ pct(d.discount) }}). A full projection was not available for this model.</li>
       {% endif %}

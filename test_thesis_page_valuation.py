@@ -39,6 +39,11 @@ def test_card_shows_all_ten_headline_items_and_extras_from_a_real_filed_model():
         assert item in html, item
     d = r["decision"]
     assert d["verdict"] in bd.ZONES and d["entry_20"] < d["price"] and d["load_boat_price"] and d["discounted_buy"]
+    assert d["blended"] and "How the blend works" in html
+    summary = html.split('aria-label="Key prices"', 1)[1].split("Market price", 1)[0]
+    for field in ("fair_value", "discounted_buy", "entry_20"):
+        assert f"${d[field]:,.2f}" in summary
+    assert d["fair_basis"] in summary and d["fair_basis"] in r["methods_html"]
     assert d["reach"]["available"] and d["reverse"]["available"] and d["return_basis"] == "projection"
     assert "model" not in (d.get("projection") or {})                  # the year-by-year model is not repeated here
     assert "bdx-strip" in html and "data-bd-projection" in html
@@ -61,6 +66,8 @@ def test_compromised_thesis_banner_names_the_failed_gate():
     ctx = _ctx("NVDA", 0.1, quality="Does not qualify")
     gates = [{"key": "moat", "name": "Moat", "score": 4.0, "passed": False}, {"key": "ceo", "name": "CEO", "score": 7.0, "passed": True}]
     html = _html(ctx, gates)["html"]
+    assert "20% discount scenario" in html and "20% annual return · 5 years" in html
+    assert "Discounted buy price" not in html and "data-bd-alert=" not in html
     assert "Thesis compromised" in html and "failed on Moat" in html
 
 
@@ -74,7 +81,8 @@ def test_projection_route_serves_the_saved_model_and_validates_input():
                 patch.object(ir, "latest", return_value=full), \
                 patch.object(legacy, "_thesis_live_price", return_value={"price": p["price"], "as_of": "2026-12-12"}):
             ok = client.get("/api/thesis/projection/KLAC").get_json()
-            assert ok["ok"] and ok["available"] and len(ok["rows"]) == 11 and ok["fair_value"] == pytest.approx(base)
+            assert ok["ok"] and ok["available"] and len(ok["rows"]) == 11 and ok["components"][0]["value"] == pytest.approx(base)
+            assert ok["fair_value"] == pytest.approx(bd.decide(point=p, full=full)["fair_value"])
             moved = client.post("/api/thesis/projection/KLAC", json={"required_return": 30, "margin_of_safety": 40}).get_json()
             assert moved["fair_value"] == ok["fair_value"] and moved["entry"]["required"] < ok["entry"]["required"]
             bad = client.post("/api/thesis/projection/KLAC", json={"growth": 90})

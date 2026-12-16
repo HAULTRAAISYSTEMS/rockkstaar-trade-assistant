@@ -1,6 +1,10 @@
 <div class="vm">
   <div class="th-section__head"><div><span>How {{ ticker }} is valued</span><h2>Valuation methods, chosen for this business</h2></div>
     {% if vm.available %}<small>{{ vm.profile.kind_label }}{% if vm.profile.maturity %} · {{ vm.profile.maturity }}{% endif %}{% if vm.profile.profitable is sameas false %} · unprofitable{% elif vm.profile.profitable %} · profitable{% endif %} · {{ vm.profile.structure }}</small>{% endif %}</div>
+  {% if decision and decision.fair_value %}
+  <p class="vm-why"><b>{{ 'Blended fair value' if decision.blended else 'Intrinsic fair value' }} ${{ '{:,.2f}'.format(decision.fair_value) }}</b> · {{ decision.fair_basis }}.
+    Other comparisons below are for context and carry no additional weight.</p>
+  {% endif %}
   {% if not vm.available %}
     <p class="vz-note">Method selection is unavailable right now.</p>
   {% else %}

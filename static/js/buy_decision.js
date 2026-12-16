@@ -250,7 +250,7 @@
     });
     tbl += '</tbody></table></div>';
     var sum = d.research ? '<p class="bdx-note">Research scenario · fair value ' + fmtUsd(d.fair_value) + ' · entry prices withheld</p>' :
-      '<div class="bdx-facts pj-sum"><div><span>Fair value now</span><b>' + fmtUsd(d.fair_value) + '</b><small>' + (d.adjusted ? 'your settings · saved model ' + fmtUsd(d.saved_value) : 'the saved model') + '</small></div>' +
+      '<div class="bdx-facts pj-sum"><div><span>Fair value now</span><b>' + fmtUsd(d.fair_value) + '</b><small>' + (d.adjusted ? 'your settings · saved model ' + fmtUsd(d.saved_value) : (d.components && d.components.length > 1 ? 'blended model' : 'the saved model')) + '</small></div>' +
       '<div><span>Discounted buy</span><b>' + fmtUsd(d.discounted_buy) + '</b><small>' + (d.margin_of_safety * 100).toFixed(0) + '% margin of safety</small></div>' +
       '<div><span>Expected return</span><b>' + fmtPct(r5 && r5.expected) + '</b><small>5 yrs · ' + fmtPct(r10 && r10.expected) + ' over 10</small></div>' +
       '<div><span>' + (d.required_return * 100).toFixed(0) + '% entry price</span><b>' + fmtUsd(d.entry && d.entry.required) + '</b><small>' + (d.entry && d.entry.required ? '' : 'no price clears it under the strict test') + '</small></div></div>';

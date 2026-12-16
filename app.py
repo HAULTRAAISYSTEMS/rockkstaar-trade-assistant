@@ -13065,7 +13065,8 @@ def api_thesis_methods(ticker):
         return jsonify({"ok": False, "error": "Invalid ticker"}), 400
     try:
         ctx = _thesis_methods_context(ticker)
-        return jsonify({"ok": True, "html": render_template("_valuation_methods.html", vm=ctx["methods"], ticker=ticker)})
+        return jsonify({"ok": True, "html": render_template("_valuation_methods.html", vm=ctx["methods"], ticker=ticker,
+                                                     decision=(ctx.get("point") or {}).get("decision"))})
     except Exception as exc:
         logger.exception("valuation methods failed for %s", ticker)
         return jsonify({"ok": False, "error": str(exc)[:200]}), 500
@@ -13182,6 +13183,9 @@ def api_thesis_decision(ticker):
             if ticker == "TSM":
                 import adr_earnings
                 adr, pending = adr_earnings.lookup(ctx.get("bars"))
+                if adr:
+                    import valuation_blend
+                    adr = dict(adr, illustration=valuation_blend.adr_examples(adr))
                 d.update(adr=adr, building=not adr and pending and attempt < 8,
                          verdict_label="ADR earnings scenarios" if adr else "ADR earnings unavailable",
                          verdict_text=("TSMC reports in Taiwan dollars. These scenarios use the USD earnings per ADR "
@@ -13261,7 +13265,7 @@ def api_thesis_decision(ticker):
         if proj:        # the year-by-year model is served by /api/thesis/projection, not repeated here
             public["projection"] = {k: v for k, v in proj.items() if k != "model"}
         return jsonify({"ok": True, "decision": public,
-                        "methods_html": render_template("_valuation_methods.html", vm=ctx["methods"], ticker=ticker),
+                        "methods_html": render_template("_valuation_methods.html", vm=ctx["methods"], ticker=ticker, decision=d),
                         "html": render_template("_buy_decision.html", d=d, ticker=ticker, alert_price=alert_price)})
     except Exception as exc:
         logger.exception("buy decision failed for %s", ticker)

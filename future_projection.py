@@ -213,8 +213,10 @@ def build(data, s, *, price=None, margin_of_safety=DEFAULT_MARGIN_OF_SAFETY, tar
     return proj
 
 
-def _stream(proj, n, start=0):
-    d = proj["div_ps"]
+def _stream(proj, n, start=0, lens="fair"):
+    # An unchanged operating multiple uses the primary forecast's retained
+    # cash, so it must also use that forecast's payouts, not blended payouts.
+    d = proj.get("primary_div_ps", proj["div_ps"]) if lens == "multiple" else proj["div_ps"]
     return [d.get(start + k, 0.0) for k in range(1, n + 1)]
 
 
@@ -222,7 +224,7 @@ def return_at(proj, price, n, *, lens="fair", start=0):
     """Annual return of paying ``price`` at year ``start`` and selling ``n`` years later."""
     if not proj.get("available") or not price or price <= 0 or start + n > proj["total"] or n < 1:
         return None
-    divs = _stream(proj, n, start)
+    divs = _stream(proj, n, start, lens)
     if lens == "fair":
         exit_value = proj["fair"][start + n]
     elif lens == "multiple" and proj["method"] == "fcff" and start == 0:
@@ -247,12 +249,13 @@ def price_for_return(proj, target, n, *, lens="fair", start=0):
     """Highest price that still earns ``target`` a year over ``n`` years (closed form).
 
     Returns a positive price, 0.0 when no positive price can earn the target under
-    this lens, ``math.inf`` when every price does (the business outgrows the target),
-    or None when the lens cannot be computed.
+    this lens, ``math.inf`` when the lens supplies no upper bound, or None when
+    the lens cannot be computed. An unbounded lens may still have a gap at
+    intermediate prices. entry_detail checks the actual candidate price.
     """
     if not proj.get("available") or n < 1 or start + n > proj["total"]:
         return None
-    divs = _stream(proj, n, start)
+    divs = _stream(proj, n, start, lens)
     pv_div = sum(c / (1 + target) ** (k + 1) for k, c in enumerate(divs))
     q = (1 + target) ** n
     if lens == "fair":
@@ -266,24 +269,41 @@ def price_for_return(proj, target, n, *, lens="fair", start=0):
         S, b = proj["shares"], proj["bridge"]
         c = (b * (1 - a) + proj["cash"][n]) / S         # exit value per share = price * a + c
         k = a / q - 1
-        if k >= -1e-9:
-            return math.inf                              # growth alone meets the target at any price
+        if k > 0 or (k == 0 and pv_div + c / q >= 0):
+            return math.inf
+        # Shareholders still receive payouts and any positive net cash
+        # when the operating business has no market value.
+        floor_pv = pv_div + max(0.0, b + proj["cash"][n]) / S / q if b > 0 else pv_div
+        if k == 0:
+            return floor_pv
         value = (pv_div + c / q) / -k
-        floor = b / S                                    # at or below this price the market values operations at nothing
-        if b > 0 and value <= floor:
-            # Operations are worth nothing at this price, so the exit is the net cash alone (price-independent).
-            value = pv_div + max(0.0, b + proj["cash"][n]) / S / q
-        return value if value > 0 else 0.0
+        if b > 0 and value <= b / S:
+            return floor_pv
+        return max(value, pv_div)
     return None
 
 
-def entry_detail(proj, target, n=5):
+def entry_detail(proj, target, n=5, *, ceiling=None):
     """Entry price for ``target`` under every lens, and which ones bind.
 
     ``price`` is the highest price every computable lens still clears, or None when
     no price does (``unattainable``) or nothing can be computed.
     """
     lenses = {lens: price_for_return(proj, target, n, lens=lens) for lens in LENSES}
+    if ceiling is not None:
+        lenses["owner"] = ceiling
+    if lenses.get("multiple") == math.inf and lenses.get("fair"):
+        # When operating profit outgrows the target, the unchanged-multiple
+        # return can still miss it at the fair or owner cap. Below that cap
+        # the remaining feasible interval ends at the net cash/payout PV.
+        candidate = min(lenses["fair"], ceiling) if ceiling is not None else lenses["fair"]
+        s, b = proj["shares"], proj["bridge"]
+        growth = proj["power"][n + 1] / proj["power"][1]
+        operations = max(0.0, candidate * s - b) * growth
+        payouts = sum(d / (1 + target)**i for i, d in enumerate(_stream(proj, n, lens="multiple"), 1))
+        balance = b + proj["cash"][n]
+        if payouts + max(0.0, operations + balance) / s / (1 + target)**n < candidate:
+            lenses["multiple"] = payouts + (max(0.0, balance) / s / (1 + target)**n if b > 0 else 0)
     finite = [v for v in lenses.values() if v is not None and math.isfinite(v)]
     unattainable = any(v == 0.0 for v in lenses.values() if v is not None)
     price = min(finite) if finite else None

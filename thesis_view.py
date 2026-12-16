@@ -8,6 +8,8 @@ from __future__ import annotations
 import logging
 
 import future_projection as fp
+import buy_decision as bd
+import valuation_blend as blend
 import intrinsic_value as iv
 import reachability
 import reverse_valuation
@@ -89,6 +91,8 @@ def projection_payload(full, price, request=None, *, hurdle=0.10):
     request = dict(request or {})
     inputs = (full or {}).get("inputs") or {}
     baseline = (full or {}).get("assumptions")
+    if inputs.get("filed_basis") and inputs.get("currency") != "USD":
+        return {"available": False, "reason": "A verified USD share basis is needed first."}
     if not inputs or not baseline or inputs.get("missing") or inputs.get("method") not in ("fcff", "residual_income", "ddm"):
         return {"available": False, "reason": "A verified valuation model is needed first."}
     scenario = request.pop("scenario", "base")
@@ -106,26 +110,39 @@ def projection_payload(full, price, request=None, *, hurdle=0.10):
                     dilution=opts.get("dilution"))
     if not proj.get("available"):
         return {"available": False, "reason": proj.get("reason")}
-    out = {"available": True, "scenario": scenario, "price": price, "rows": proj["rows"], "method": proj["method"],
+    owner = bd.owner_earnings_value(inputs, chosen["discount"], chosen["growth"]) if inputs["method"] == "fcff" else {}
+    proj = blend.combine(proj, inputs, owner)
+    out = {"available": True, "scenario": scenario, "components": proj.get("components"), "price": price, "rows": proj["rows"], "method": proj["method"],
            "assumptions": proj["assumptions"], "discount": proj["discount"], "terminal": proj["terminal"],
            "terminal_multiple": proj["terminal_multiple"], "dilution": proj["dilution"], "cash_yield": proj["cash_yield"],
            "margin_of_safety": opts["margin_of_safety"], "required_return": opts["required_return"],
            "defaults": {s: {k: baseline[s].get(k) for k in ("growth", "margin", "discount", "terminal")} for s in SCENARIOS},
            "limits": LIMITS}
-    if price:
+    if iv.positive(price):
         er = fp.expected_returns(proj, price)
         out["returns"] = {str(n): er[n] for n in (5, 10)}
-        out["entry"] = {"hurdle": fp.entry_detail(proj, hurdle, 5)["price"],
-                        "required": fp.entry_detail(proj, opts["required_return"], 5)["price"]}
-    saved = iv.project(inputs, baseline[scenario]).get("value")
+        out["entry"] = {"hurdle": blend.strict_entry(proj, hurdle, owner),
+                        "required": blend.strict_entry(proj, opts["required_return"], owner)}
+        if owner.get("owner_per_share") and er[5]["expected"] is not None:
+            out["returns"]["5"]["expected"] = min(er[5]["expected"], owner["owner_per_share"] / price + owner["growth_1_5"])
+        out["rows"][0]["entry_target"] = out["entry"]["required"]
+    saved_base = baseline[scenario]
+    saved = fp.build(inputs, saved_base) if model_fields or opts.get("terminal_multiple") else None
+    if saved is None:
+        saved = proj["fair"][0]
+    elif saved.get("available"):
+        saved_owner = bd.owner_earnings_value(inputs, saved_base["discount"], saved_base["growth"]) if inputs["method"] == "fcff" else {}
+        saved = blend.combine(saved, inputs, saved_owner)["fair"][0]
+    else:
+        saved = None
     out["saved_value"] = saved                       # the saved model, before any of your changes
     out["adjusted"] = bool(model_fields) or opts.get("terminal_multiple") is not None or "dilution" in opts
     out["fair_value"] = proj["fair"][0]
     out["discounted_buy"] = proj["fair"][0] * (1 - opts["margin_of_safety"])
     out["notes"] = [
-        "Fair value is the saved model's value; the margin of safety is a discount to it and the required return sets "
-        "the entry price. Changing either never changes fair value.",
-        "Expected return counts dividends paid, dilution, retained cash and the terminal value. Retained cash earns "
+        "Fair value uses the same eligible methods as the decision card. Changing the discount to value or return goal does not change fair value.",
+        "The current entry uses all available return checks. Future entry examples assume the price reaches modeled value five years later.",
+        "Expected return counts projected payouts, retained cash and the terminal value. Retained cash earns "
         f"{proj['cash_yield']:.0%} and shortfalls are funded at the discount rate.",
     ]
     return out

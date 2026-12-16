@@ -8,6 +8,7 @@ from jinja2 import Environment, FileSystemLoader
 
 import business_type
 import buy_decision
+import future_projection as fp
 import intel_hub
 import intrinsic_research as ir
 import intrinsic_value as iv
@@ -115,8 +116,12 @@ class TestValuationEvidence(TestCase):
                     self.assertIn("Probability-weighted value", html)
                     self.assertNotIn("Buy target reachability", html)
                     self.assertNotIn("Discounted buy price", html)
-                    self.assertAlmostEqual(d["fair_value"], values["base"])
-                    self.assertAlmostEqual(d["cents_fair"], 18000 / values["base"])
+                    self.assertAlmostEqual(d["methods"][0]["value"], values["base"])
+                    profit = data["operating_income"] * (1 - data["tax_rate"])
+                    power = (profit / model["defaults"]["base"]["discount"] + fp._bridge(data)) / data["shares"]
+                    fair = .8 * values["base"] + .2 * power
+                    self.assertAlmostEqual(d["fair_value"], fair)
+                    self.assertAlmostEqual(d["cents_fair"], 18000 / fair)
 
 
 def test_research_decision_endpoint_withholds_all_entry_fields():

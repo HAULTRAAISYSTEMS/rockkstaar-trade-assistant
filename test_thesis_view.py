@@ -27,8 +27,9 @@ def test_extras_never_raise_on_bad_inputs():
 def test_projection_payload_defaults_and_columns():
     p, full, base = build("KLAC", 0.9)
     out = tv.projection_payload(full, p["price"])
-    assert out["available"] and len(out["rows"]) == 11 and out["fair_value"] == pytest.approx(base)
-    assert out["discounted_buy"] == pytest.approx(base * 0.8) and out["returns"]["5"]["expected"] is not None
+    assert out["available"] and len(out["rows"]) == 11 and out["components"][0]["value"] == pytest.approx(base)
+    assert out["fair_value"] == pytest.approx(sum(m["value"] * m["weight"] for m in out["components"]))
+    assert out["discounted_buy"] == pytest.approx(out["fair_value"] * 0.8) and out["returns"]["5"]["expected"] is not None
     for key in ("revenue", "earnings", "fcf", "eps", "shares", "fair_value", "discounted_buy", "entry_target"):
         assert out["rows"][3][key] is not None, key
 
@@ -47,7 +48,8 @@ def test_adjusting_inputs_moves_the_right_numbers_and_only_those():
     t = tv.projection_payload(full, p["price"], {"terminal_multiple": 8})
     # A terminal multiple replaces the model's terminal assumption, so it does move intrinsic value; the saved
     # model's own value stays visible next to it.
-    assert t["fair_value"] < a["fair_value"] and t["saved_value"] == a["saved_value"] == pytest.approx(base)
+    assert t["fair_value"] < a["fair_value"] and t["saved_value"] == a["saved_value"] == pytest.approx(a["fair_value"])
+    assert a["components"][0]["value"] == pytest.approx(base)
     assert t["adjusted"] and not a["adjusted"] and t["rows"][10]["fair_value"] < a["rows"][10]["fair_value"]
     assert tv.projection_payload(full, p["price"], {"scenario": "bear"})["fair_value"] < a["fair_value"] \
         < tv.projection_payload(full, p["price"], {"scenario": "bull"})["fair_value"]

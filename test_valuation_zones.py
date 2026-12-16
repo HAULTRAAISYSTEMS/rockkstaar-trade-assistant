@@ -28,7 +28,8 @@ def test_return_comes_from_the_projection_and_matches_the_saved_model_value(tick
     p, full, base = build(ticker, 0.8)
     d = bd.decide(point=p, full=full)
     assert d["return_basis"] == "projection" and d["projection"]["available"]
-    assert d["projection"]["model"]["fair"][0] == pytest.approx(base)
+    assert d["methods"][0]["value"] == pytest.approx(base)
+    assert d["projection"]["model"]["fair"][0] == pytest.approx(d["fair_value"])
     assert d["expected_10y"] is not None
 
 
