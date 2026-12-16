@@ -2689,7 +2689,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             fund = None
         try:
             import intel_hub
-            seg = intel_hub.segments(t, background=True)
+            seg = None if t == "TSM" else intel_hub.segments(t, background=True)
         except Exception:
             seg = None
         try:
@@ -2698,7 +2698,13 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             logger.debug("thesis intel mcff %s: %s", t, exc)
             m = {}
         checks = (m.get("v2") or {}).get("checks") or []
-        return thesis_intel.facts(t, fund or {}, segments=seg, evaluation=m.get("evaluation"), user_checks=checks)
+        facts = thesis_intel.facts(t, fund or {}, segments=seg, evaluation=m.get("evaluation"), user_checks=checks)
+        if t == "TSM":
+            import tsm_statements
+            mix = tsm_statements.revenue_mix()
+            facts["revenue_mix"] = mix or {"available": False, "note":
+                "Waiting for a current TSMC 6-K with platform totals that match quarterly revenue."}
+        return facts
 
     @bp.get("/api/wealth/thesis-intel/<ticker>")
     def thesis_intel_view(ticker):

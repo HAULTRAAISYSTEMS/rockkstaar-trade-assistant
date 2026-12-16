@@ -43,6 +43,8 @@ def test_card_shows_all_ten_headline_items_and_extras_from_a_real_filed_model():
     summary = html.split('aria-label="Key prices"', 1)[1].split("</section>", 1)[0]
     assert summary.count('class="tw-target ') == 3
     assert summary.count("data-market-key") == 1
+    assert html.count("data-dollar-fair") == 1
+    assert f'data-dollar-fair="{d["fair_value"]}"' in html
     assert html.count("Blended fair value") == 1 and "bdx-ladder" not in html
     for field in ("fair_value", "discounted_buy", "entry_20"):
         assert f"${d[field]:,.2f}" in summary

@@ -251,7 +251,12 @@ def _build(ticker):
         "eps": _f(cur, *eps_keys), "epsP": _f(ago, *eps_keys),
     }
 
-    b_now = next((b for b in bal if b.get("date") == end), bal[0] if bal else None)
+    def comparable(row):
+        return (row.get("reportedCurrency") or cur.get("reportedCurrency") or "USD").upper() == (
+            cur.get("reportedCurrency") or "USD").upper()
+    bal = [row for row in bal if comparable(row)]
+    cf = [row for row in cf if comparable(row)]
+    b_now = next((b for b in bal if end and b.get("date") == end), None)
     if b_now:
         b_prior = ((bal[1] if len(bal) > 1 else {}) if annual
                    else _prior_year_end_row(bal, b_now)) or {}
@@ -267,7 +272,11 @@ def _build(ticker):
     ytd_inc = [cur] if annual else _year_to_date(inc, cur)
     ends = {r.get("date") for r in ytd_inc}
     ytd_cf = [r for r in cf if r.get("date") in ends]
-    if len(ytd_cf) == len(ytd_inc):
+    period_code = cur.get("period")
+    expected = (int(period_code[1]) if period_code in ("Q1", "Q2", "Q3", "Q4") else None)
+    if (annual or expected == len(ends)) and (
+            ends and None not in ends and len(ends) == len(ytd_cf) == len(ytd_inc)
+            and {r["date"] for r in ytd_cf} == ends and all(map(comparable, ytd_inc))):
         figures.update({
             "cfo": _sum(ytd_cf, "operatingCashFlow", "netCashProvidedByOperatingActivities"),
             "capex": _sum(ytd_cf, "capitalExpenditure", absolute=True),

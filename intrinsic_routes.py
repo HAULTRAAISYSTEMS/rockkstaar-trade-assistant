@@ -257,7 +257,7 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
         conn = get_db()
         try:
             quotes = _quotes([ticker], price_lookup)
-            if request.method == "GET":
+            if request.method == "GET" and ticker != "TSM":
                 ensure_model(conn, ticker)
             points = research.apply_quality(conn, user, research.cached(conn, [ticker], quotes, today=_today()))
             point = points.get(ticker, {})
@@ -266,6 +266,18 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
                 "price": quote["price"], "price_as_of": quote["as_of"], "quote_current": quote["current"],
             })
             if request.method == "GET":
+                if ticker == "TSM" and not view.get("value"):
+                    # A USD/ADR illustration is never persisted as an intrinsic
+                    # valuation. In particular, POST cannot set alerts from it.
+                    import adr_earnings
+                    import valuation_blend
+                    adr, pending = adr_earnings.lookup(market_bars(ticker))
+                    view["pending"] = bool(pending and not adr)
+                    if adr:
+                        view.update(adr_scenario=valuation_blend.adr_examples(adr)["fair"],
+                                    financials_as_of=adr["period_end"], confidence="low",
+                                    research_only=True, can_alert=False, ladder=[], scenarios=[],
+                                    entry_reasons=["The ADR earnings scenario is for research only."])
                 return jsonify(ok=True, **view)
             body = request.get_json(silent=True)
             if not isinstance(body, dict):

@@ -68,6 +68,19 @@
     }
     tile(view.quote_current ? 'Market price' : 'Last known price',
       view.price == null ? null : money(view.price), 'Quote unavailable');
+    if (view.adr_scenario > 0) {
+      tile('Blended P/E scenario · USD per ADR', money(view.adr_scenario));
+      if (view.price > 0) {
+        const paid = view.price / view.adr_scenario;
+        tile('Price per $1 of scenario value', dollarRatio(100 * paid));
+      }
+      node.append(grid, element('p', 'TSMC · Four quarters of reported USD earnings per ADR through ' +
+        view.financials_as_of + ' at a blended 20× earnings. Research only. Entry prices withheld.', 'dv-meta'));
+      const link = element('a', 'Review earnings and the three scenarios →');
+      link.href = '/thesis?ticker=TSM#model';
+      node.append(link);
+      return;
+    }
     tile(view.research_only ? 'Base case · research estimate per share' : 'Base intrinsic value per share',
       view.value == null ? null : money(view.value), 'Valuation unavailable');
     if (m.cents_paid != null) {
@@ -86,7 +99,8 @@
     } else {
       const withheld = element('div', null, 'dv-withheld');
       withheld.append(element('dt', 'Price comparisons withheld'),
-        element('dd', view.comparison_reason || 'A supported valuation and current quote are required.'));
+        element('dd', view.pending ? 'Checking the latest earnings releases…' :
+          view.comparison_reason || 'A supported valuation and current quote are required.'));
       grid.append(withheld);
     }
     node.append(grid);

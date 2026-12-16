@@ -355,7 +355,8 @@ def _share_count(f, labels=None):
             says += (f" The net loss {direction}; percentage growth on a "
                      "negative base is not meaningful, so dilution is read "
                      "from the share count itself.")
-    return _check("share_count", "Diluted share count", _signed(change),
+    displayed = f"{change:+.3%}" if 0 < abs(change) < .0005 else _signed(change)
+    return _check("share_count", "Diluted share count", displayed,
                   f"{_com(sh)} vs {_com(sh_p)}", says, verdict)
 
 

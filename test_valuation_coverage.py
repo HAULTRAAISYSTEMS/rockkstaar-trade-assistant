@@ -138,6 +138,8 @@ def test_tsm_uses_reported_usd_per_adr_without_another_conversion():
 
 def test_tsm_cached_failure_retries_and_keeps_a_complete_set(db, monkeypatch):
     monkeypatch.setattr(hub, "_now", lambda: datetime(2026, 12, 16, tzinfo=timezone.utc))
+    import tsm_statements
+    monkeypatch.setitem(tsm_statements.ARCHIVED, "reports", [])
     queue = []
     monkeypatch.setattr(hub, "_spawn", queue.append)
     assert adr.lookup() == (None, True) and queue == ["adr:TSM"]

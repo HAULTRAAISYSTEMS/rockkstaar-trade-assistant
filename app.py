@@ -13788,6 +13788,14 @@ def api_quarter_walkthrough(ticker):
     ticker = (ticker or "").strip().upper()
     if not ticker or not ticker.replace(".", "").replace("-", "").isalnum():
         return jsonify({"available": False, "error": "Invalid ticker"}), 400
+    if ticker == "TSM" and not request.args.get("end"):
+        try:
+            import tsm_statements
+            report = tsm_statements.walkthrough()
+            if report:
+                return jsonify(dict(report, available=True))
+        except Exception as exc:
+            logger.warning("TSM consolidated statement unavailable: %s", type(exc).__name__)
     try:
         facts, cik = quarter_facts.fetch_facts(ticker)
         end = (request.args.get("end") or "").strip()
@@ -13807,7 +13815,13 @@ def api_quarter_walkthrough(ticker):
         except Exception as exc:
             logger.warning("FMP quarter fallback errored for %s: %s", ticker, exc)
             via_fmp = None
-        if via_fmp:
+        # Compare complete reports, never splice amounts from different providers.
+        def coverage(report):
+            data = report.get("figures") or {}
+            return sum(all(data.get(k) is not None for k in group) for group in (
+                ("cfo", "niy"), ("rev", "cogs"), ("rev", "revP", "opex", "opexP"),
+                ("ca", "cl"), ("ar", "rev"), ("sh", "shP"), ("cfo", "capex")))
+        if via_fmp and coverage(via_fmp) == 7 and via_fmp.get("basis") != "annual":
             return jsonify(dict(via_fmp, available=True))
         # FMP's free plan leaves out some of them (SK hynix). Yahoo Finance
         # publishes the same statements at no cost under the home listing.
@@ -13817,8 +13831,13 @@ def api_quarter_walkthrough(ticker):
         except Exception as exc:
             logger.warning("Yahoo quarter fallback errored for %s: %s", ticker, exc)
             via_yahoo = None
-        if via_yahoo:
+        if via_yahoo and (not via_fmp or (
+                (via_yahoo.get("period_end") or "") >= (via_fmp.get("period_end") or "")
+                and (coverage(via_yahoo) > coverage(via_fmp) or
+                     coverage(via_yahoo) == coverage(via_fmp) and via_fmp.get("basis") == "annual"))):
             return jsonify(dict(via_yahoo, available=True))
+        if via_fmp:
+            return jsonify(dict(via_fmp, available=True))
     if not found:
         # "No quarterly filing found" is true and useless. Say which of the
         # several quite different reasons it is, so the reader knows whether

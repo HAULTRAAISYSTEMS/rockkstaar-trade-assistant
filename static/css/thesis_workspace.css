@@ -200,3 +200,21 @@
 .tw .tw-panel .bdx-sy {margin-top:0;border:0}
 .tw .tw-rail {pointer-events:none}
 .tw [hidden] {display:none!important}
+
+/* Price paid per modeled dollar. The middle tick represents parity. */
+.tw-dollar {--tone:#b5c7e2;--paid:50%;margin:18px 0 4px;padding-top:15px;border-top:1px solid #87c9ec30}
+.tw-dollar[data-side=premium] {--tone:#ffbd86}
+.tw-dollar[data-side=discount][data-dollar-mode=entry] {--tone:var(--tw-mint)}
+.tw-dollar[data-side=discount][data-dollar-mode=scenario] {--tone:#95ceff}
+.tw-dollar-line,.tw-dollar-info {display:flex;align-items:center;gap:6px 14px;flex-wrap:wrap}
+.tw-dollar-line strong {color:var(--tone);font:700 clamp(30px,3vw,42px)/1 var(--font-mono,monospace);letter-spacing:-.06em;overflow-wrap:anywhere}
+.tw-dollar-line span {font-size:14px;line-height:1.35;color:#d2deed}
+.tw-dollar-line b {color:#fff}
+.tw-dollar-info {justify-content:space-between;color:#afc2d6;font-size:12px}
+.tw-dollar-info b {color:var(--tone);font-size:13px}
+.tw-dollar-track {background:linear-gradient(90deg,#68d2eb70,#b7d0ee60 50%,#ffae6877);height:4px;position:relative;margin:16px 6px 12px;border-radius:4px}
+.tw-dollar-track:before,.tw-dollar-track i {content:'';position:absolute;top:50%;transform:translate(-50%,-50%);border-radius:10px}
+.tw-dollar-track:before {background:white;width:2px;height:14px;left:50%}
+.tw-dollar-track i {width:12px;height:12px;background:var(--tone);box-shadow:0 0 0 2px #101d31,0 0 12px var(--tone);left:var(--paid)}
+.tw-dollar:not([data-side]) .tw-dollar-track,.tw-dollar[data-side=missing] .tw-dollar-track {display:none}
+@media(max-width:520px){.tw-dollar {margin-top:12px;padding-top:12px}.tw-dollar-line span {font-size:13px}.tw-dollar-info span {font-size:11px}}

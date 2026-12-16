@@ -94,6 +94,8 @@ def test_no_fmp_data_returns_none(monkeypatch):
 def test_endpoint_falls_back_to_fmp(monkeypatch, fmp):
     import quarter_facts
     import web_app
+    import tsm_statements
+    monkeypatch.setattr(tsm_statements, "latest", lambda: None)
     monkeypatch.setattr(quarter_facts, "fetch_facts", lambda t: (None, None))
     monkeypatch.setattr(quarter_facts, "explain_gap", lambda *a: "no 10-Q")
     c = web_app.app.test_client()
@@ -169,3 +171,28 @@ def test_get_detail_reads_fmp_failures(monkeypatch):
 
     monkeypatch.setattr(fe._req_module, "get", lambda *a, **k: R(200, [{"date": "x"}]))
     assert quarter_fmp._get_detail("quote", None, "SKHY") == ([{"date": "x"}], None)
+
+
+def test_wrong_date_or_currency_cannot_fill_a_partial_quarter(monkeypatch):
+    data = {"income-statement": INC,
+            "balance-sheet-statement": [dict(BAL[0], reportedCurrency="USD"), BAL[1]],
+            "cash-flow-statement": [CF[0], CF[1], CF[1]]}
+    monkeypatch.setattr(quarter_fmp, "_get", lambda endpoint, *a, **k: data.get(endpoint))
+    f = quarter_fmp._build("TSM")["figures"]
+    assert "ca" not in f and "cfo" not in f and "capex" not in f
+
+
+def test_quarter_endpoint_prefers_more_complete_matching_report(monkeypatch):
+    import quarter_facts, quarter_yahoo
+    from test_value_zones import _client
+    app, client = _client()
+    monkeypatch.setattr(app, "_auth_required", lambda: False)
+    monkeypatch.setattr(quarter_facts, "fetch_facts", lambda ticker: (None, None))
+    partial = {"source":"fmp", "period_end":"2026-09-30", "figures":{"rev":10,"cogs":3}}
+    complete = dict(partial, source="yahoo", figures={"rev":30,"cogs":8,"ca":81,"cl":62})
+    monkeypatch.setattr(quarter_fmp, "walkthrough", lambda ticker: partial)
+    monkeypatch.setattr(quarter_yahoo, "walkthrough", lambda ticker: complete)
+    path = "/api/quarter/walkthrough/ASML"
+    assert client.get(path).get_json()["figures"] == complete["figures"]
+    complete["period_end"] = "2026-06-30"
+    assert client.get(path).get_json()["figures"] == partial["figures"]
