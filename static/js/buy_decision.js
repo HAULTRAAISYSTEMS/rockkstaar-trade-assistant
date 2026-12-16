@@ -68,16 +68,6 @@
   function show(d) {
     var methods = document.getElementById('vm-slot');
     if (methods) methods.innerHTML = (d && d.ok && d.methods_html) || '<p class="vz-note">Methods unavailable for this valuation.</p>';
-    if (!d || !d.ok) {
-      slot.textContent = 'The valuation could not load. ';
-      var retry = document.createElement('button');
-      retry.className = 'bdx-btn';
-      retry.type = 'button';
-      retry.textContent = 'Try again';
-      retry.addEventListener('click', function () { retry.disabled = true; load(); });
-      slot.appendChild(retry);
-      return;
-    }
     slot.innerHTML = d.html;
     peersHtml = null;
     if (document.querySelector('.tw[data-view="history"]')) loadPeers();
@@ -87,13 +77,67 @@
       buildTimer = setTimeout(function () { attempt += 1; load(); }, 10000);
     }
   }
-  function load(opts) {
+  function failed(request, status, saving) {
+    if (request !== revision) return;
+    var auth = status === 401 || status === 403;
+    var methods = document.getElementById('vm-slot');
+    if (methods) methods.textContent = 'Methods unavailable for this valuation.';
+    // Never leave old buy targets or alerts active after an unsuccessful refresh.
+    slot.innerHTML = '<section class="tw-panel"><div class="tw-verdict"><h2>Valuation unavailable</h2><p></p>' +
+      '<p class="bdx-rebuild"><button type="button" class="bdx-btn" data-retry>Try again</button></p></div></section>';
+    var message = slot.querySelector('p');
+    message.textContent = auth ? 'Reload the page and sign in again to view this valuation.'
+      : saving ? 'Could not confirm your saved return goal. Reload the valuation to check it.'
+      : 'The full valuation did not load. Entry prices are withheld.';
+    var retry = slot.querySelector('[data-retry]');
+    if (auth) retry.textContent = 'Reload page';
+    retry.addEventListener('click', function () {
+      if (auth) { window.location.reload(); return; }
+      retry.disabled = true;
+      attempt = 0;
+      load();
+    });
+    if (auth || saving || status === 429) return;
+    // The existing Dollar Value API reads the same model without rendering
+    // Model Lab, history or comparison tables. Never reuse its entry controls.
+    var ticker = slot.getAttribute('data-ticker');
+    var actions = retry.parentNode;
+    actions.insertAdjacentHTML('beforeend', '<button type="button" class="bdx-btn" data-bd-rebuild>Rebuild from SEC filings now</button><small data-bd-rebuild-msg></small>');
+    fetch('/api/wealth/intrinsic/' + encodeURIComponent(ticker) + '/dollar-value',
+      {credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}})
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (v) {
+        if (request !== revision || !v || !v.ok || !v.financial_current || v.estimate_source ||
+            v.hypothetical || !v.financials_as_of || !Number.isFinite(v.value) || v.value <= 0) return;
+        slot.querySelector('h2').textContent = ticker + ' · Research only';
+        message.textContent = 'Saved estimate ' + fmtUsd(v.value) + ' per share · Financials through ' +
+          v.financials_as_of + '. The full review is unavailable. Entry prices are withheld.';
+      })
+      .catch(function () { /* Keep the retry and filing rebuild controls. */ });
+  }
+  function load(opts, retried) {
     var request = ++revision;
     clearTimeout(buildTimer);
-    return fetch(url + (opts ? '' : '?attempt=' + attempt), Object.assign({credentials: 'same-origin', headers: {Accept: 'application/json'}}, opts || {}))
-      .then(function (r) { return r.json(); })
-      .then(function (d) { if (request === revision) show(d); })
-      .catch(function () { if (request === revision) show(null); });
+    var status = 0;
+    return fetch(url + (opts ? '' : '?attempt=' + attempt), Object.assign({credentials: 'same-origin', cache: 'no-store', headers: {Accept: 'application/json'}}, opts || {}))
+      .then(function (r) {
+        status = r.status;
+        if (status >= 400) return null;
+        return r.json();
+      })
+      .catch(function () { return null; })
+      .then(function (d) {
+        if (request !== revision) return;
+        if (d && d.ok && d.html) { show(d); return; }
+        // A cold provider or a dropped connection may recover on one GET.
+        // Never replay a settings write or retry an authentication failure.
+        if (!opts && !retried && (!status || status >= 500 || status === 200)) {
+          slot.textContent = 'Rechecking the valuation…';
+          buildTimer = setTimeout(function () { if (request === revision) load(null, true); }, 1500);
+          return;
+        }
+        failed(request, status, !!opts);
+      });
   }
   slot.addEventListener('submit', function (e) {
     var form = e.target.closest('[data-bd-hurdle]');

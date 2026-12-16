@@ -280,7 +280,7 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
                                     financials_as_of=adr["period_end"], confidence="low",
                                     research_only=True, can_alert=False, ladder=[], scenarios=[],
                                     entry_reasons=["The ADR earnings scenario is for research only."])
-                return jsonify(ok=True, **view)
+                return jsonify(ok=True, financial_current=point.get("financial_current") is True, **view)
             body = request.get_json(silent=True)
             if not isinstance(body, dict):
                 return jsonify(ok=False, error="Choose a discount level."), 400
