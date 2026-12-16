@@ -547,9 +547,9 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
     mos_now = out["mos"]
     out["belief"] = believe(price, inputs, base, g) if point.get("method") == "fcff" else None
     out["shareholder"] = shareholder_yield(price, inputs)
-    if point.get("method") == "fcff" and full.get("capital_cost") and base:
-        out["case_base"] = {"growth": _n(base.get("growth")), "margin": _n(base.get("margin")),
-                            "discount": _n(base.get("discount"))}
+    if point.get("method") == "fcff" and full.get("capital_cost") and g is not None and r is not None:
+        # Only build editable controls when both required slider values exist.
+        out["case_base"] = {"growth": g, "margin": _n(base.get("margin")), "discount": r}
 
     qualifies = quality == "Qualifies"
     covered = bool(bear_v and price <= bear_v)               # price at or below the bear-case value

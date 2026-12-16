@@ -16,6 +16,7 @@ EBITDA for EV/EBITDA …) are left out and counted, never forced into a number.
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+from math import isfinite
 from statistics import median
 
 FILING_LAG_DAYS = 90
@@ -43,7 +44,7 @@ WHY_EXCLUDED = {
 
 
 def _num(x):
-    return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+    return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and isfinite(x) else None
 
 
 def _d(s) -> date | None:
@@ -92,7 +93,14 @@ def month_ends(bars: dict | None) -> list[tuple[date, float]]:
         c = _num(c)
         if not c or c <= 0:
             continue
-        d = datetime.fromtimestamp(int(t), timezone.utc).date()
+        # Price history is optional. Skip only the bad pair, keeping the
+        # remaining closes aligned with their own trading dates.
+        try:
+            if isinstance(t, bool):
+                continue
+            d = datetime.fromtimestamp(int(t), timezone.utc).date()
+        except (TypeError, ValueError, OSError, OverflowError):
+            continue
         last[(d.year, d.month)] = (d, c)
     return [last[k] for k in sorted(last)]
 

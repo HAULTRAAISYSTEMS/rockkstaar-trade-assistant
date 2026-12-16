@@ -13043,10 +13043,17 @@ def _thesis_methods_context(ticker):
     live = _thesis_live_price(ticker)
     price = (live or {}).get("price") or (data.get("valuation") or {}).get("price")
     ath = _thesis_ath_bars(ticker)
-    hm = historical_multiples.build(data, ath, price)
+    try:
+        hm = historical_multiples.build(data, ath, price)
+    except (TypeError, ValueError, KeyError, ArithmeticError, AttributeError, OSError):
+        logger.warning("Relative valuation history unavailable for %s", ticker, exc_info=True)
+        hm = {"available": False, "rows": []}
     im = industry_models.build(data, ticker, price, ath)
     user = current_user_id()
-    quotes = {ticker: {"price": price, "as_of": (live or {}).get("as_of"), "source": (live or {}).get("source")}} if price else {}
+    # The terminal supplies epoch seconds. Keep the timestamp paired with
+    # the same price when checking freshness and rendering the decision.
+    if live:
+        live = intrinsic_research.market(live, datetime.now(timezone.utc).date())
     point, full = {}, None
     try:
         from database import get_db as _get_db
@@ -13054,8 +13061,11 @@ def _thesis_methods_context(ticker):
         try:
             full = intrinsic_research.latest(conn, ticker)
             if full:
-                snapshots = {ticker: full}
-                points = intrinsic_research.cached(conn, [ticker], quotes, snapshots=snapshots,
+                # Thesis shows the header price. A different saved quote must
+                # not lend its timestamp to a stale or undated header price.
+                snapshot = dict(full, quote=live or {"price": price}) if price else full
+                snapshots = {ticker: snapshot}
+                points = intrinsic_research.cached(conn, [ticker], snapshots=snapshots,
                                                    zone_settings=intrinsic_research.zone_settings(user))
                 intrinsic_research.apply_quality(conn, user, points, snapshots=snapshots)
                 point = points[ticker]
