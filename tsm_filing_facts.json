@@ -1,0 +1,85 @@
+{
+  "statement": {
+    "period_end": "2026-09-30",
+    "figures": {
+      "rev": 1494243284000,
+      "revP": 989918318000,
+      "revYtd": 3898726974000,
+      "cogs": 501864634000,
+      "cogsP": 401375489000,
+      "opex": 116436437000,
+      "opexP": 87764445000,
+      "opinc": 876445164000,
+      "opincP": 500684818000,
+      "ni": 763340827000,
+      "niP": 451755362000,
+      "niy": 2042923054000,
+      "ca": 5084925495000,
+      "caP": 3817130817000,
+      "cl": 1967745043000,
+      "clP": 1458019289000,
+      "ar": 475311759000,
+      "arP": 279051553000,
+      "sh": 25931952000,
+      "shP": 25930043000,
+      "eps": 29.43,
+      "epsP": 17.44,
+      "cfo": 2402116725000,
+      "capex": 1289970777000
+    },
+    "platforms": {
+      "High Performance Computing": [
+        1013950280000,
+        558592346000
+      ],
+      "Smartphone": [
+        312387506000,
+        296745654000
+      ],
+      "Internet of Things": [
+        66943645000,
+        53250285000
+      ],
+      "Automotive": [
+        66045693000,
+        50586157000
+      ],
+      "Digital Consumer Electronics": [
+        11101390000,
+        12023942000
+      ],
+      "Others": [
+        23814770000,
+        18719934000
+      ]
+    },
+    "filed_on": "2026-11-13",
+    "filing_url": "https://www.sec.gov/Archives/edgar/data/1046179/000104617926000801/a2026q3consolidatedreport-.htm"
+  },
+  "reports": [
+    {
+      "period_end": "2026-09-30",
+      "filed": "2026-10-15",
+      "eps": 4.6,
+      "url": "https://www.sec.gov/Archives/edgar/data/1046179/000104617926000726/a3q26e_withguidancexfinal.htm"
+    },
+    {
+      "period_end": "2026-06-30",
+      "filed": "2026-07-16",
+      "eps": 4.31,
+      "url": "https://www.sec.gov/Archives/edgar/data/1046179/000104617926000451/a2q26e_withguidancexfinal.htm"
+    },
+    {
+      "period_end": "2026-03-31",
+      "filed": "2026-04-16",
+      "eps": 3.49,
+      "url": "https://www.sec.gov/Archives/edgar/data/1046179/000104617926000199/a1q26e_withguidancexfinal.htm"
+    },
+    {
+      "period_end": "2025-12-31",
+      "filed": "2026-01-15",
+      "eps": 3.14,
+      "url": "https://www.sec.gov/Archives/edgar/data/1046179/000104617926000008/a4q25e_withguidancexfinal.htm"
+    }
+  ]
+}

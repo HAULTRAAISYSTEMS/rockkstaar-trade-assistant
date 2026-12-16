@@ -42,6 +42,17 @@
         <p role="alert">M.C.F.F. failed{% if bad %} on {{ bad|join(', ') }}{% endif %}. Review the evidence before using entry prices.</p>
       {% else %}<p>{{ d.verdict_text }}</p>{% endif %}
       {% endif %}
+      {% if fair is number and fair > 0 %}
+      <div class="tw-dollar" data-dollar-fair="{{ fair }}" data-dollar-mode="{{ 'entry' if act else 'scenario' }}">
+        <div class="tw-dollar-line">
+          <strong data-paid>—</strong>
+          <span>for every <b>$1</b> of<br>{{ 'ADR scenario value' if adr else 'estimated value' }}</span>
+        </div>
+        <div class="tw-dollar-track" aria-hidden="true"><i></i></div>
+        <div class="tw-dollar-info"><b data-relation>Waiting for a market quote</b>
+          <span>{{ 'Price ÷ ADR scenario' if adr else ('Price ÷ blended value' if d.blended else 'Price ÷ fair value') }}</span></div>
+      </div>
+      {% endif %}
       {% if act and d.expected is number %}
         <div class="tw-return"><strong>{{ pct(d.expected) }}</strong> projected per year over 5 years</div>
       {% elif fair %}

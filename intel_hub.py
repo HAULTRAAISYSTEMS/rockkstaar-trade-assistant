@@ -706,6 +706,9 @@ def _drain() -> None:
             if t == "adr:TSM":
                 import adr_earnings
                 adr_earnings.refresh()
+            elif t == "statements:TSM":
+                import tsm_statements
+                tsm_statements.refresh()
             elif t.startswith("seg:"):
                 segments(t[4:], refresh=True)
             else:

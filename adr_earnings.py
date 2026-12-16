@@ -109,6 +109,11 @@ def lookup(bars=None, *, retry=False):
     if pending:
         hub._spawn(KEY)
     result = comparison(data.get("reports", []), now.date(), bars)
+    if not result:
+        from tsm_statements import ARCHIVED
+        rows = ARCHIVED["reports"]
+        if rows and all(iv.recent(r["filed"], now.date(), 510) for r in rows):
+            result = comparison(rows, now.date(), bars)
     if result:
         result["refresh_failed"] = bool(data.get("failed"))
     return result, pending or KEY in hub._BUILDING

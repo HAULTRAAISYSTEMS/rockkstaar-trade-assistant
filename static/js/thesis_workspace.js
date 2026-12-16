@@ -45,10 +45,36 @@
   select(Boolean(location.hash));
 
   // All three horizontal bars share a zero baseline and one live quote marker.
+  function dollarReadout(node, market) {
+    if (!node) return;
+    const fair = Number(node.dataset.dollarFair);
+    const ratio = market / fair;
+    const valid = market > 0 && fair > 0 && Number.isFinite(ratio * 100);
+    const paid = node.querySelector('[data-paid]');
+    const relation = node.querySelector('[data-relation]');
+    if (!valid) {
+      paid.textContent = '—';
+      relation.textContent = 'Waiting for a market quote';
+      node.dataset.side = 'missing';
+      return;
+    }
+    const cents = ratio * 100;
+    const difference = Math.abs(cents - 100);
+    const even = difference < 0.05;
+    const side = even ? 'even' : (ratio < 1 ? 'discount' : 'premium');
+    node.dataset.side = side;
+    // The tick is always $1. Compress both tails equally so the dot never clips.
+    node.style.setProperty('--paid', (100 * ratio / (1 + ratio)) + '%');
+    paid.textContent = even ? '$1.00' : ratio < 1
+      ? (cents < .1 ? '<0.1' : +cents.toFixed(1)) + '¢'
+      : '$' + ratio.toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:difference < .5 ? 3 : 2});
+    relation.textContent = even ? 'At parity' : difference.toFixed(1) + '% ' + side;
+  }
   function plot() {
     const chart = slot.querySelector('[data-compare]');
     if (!chart) return;
     const market = Number(quote?.textContent.replace(/[$,\s]/g,'')) || Number(chart.dataset.compare);
+    dollarReadout(slot.querySelector('[data-dollar-fair]'), market);
     const rows = Array.from(chart.querySelectorAll('[data-amount]'));
     const max = Math.max(market, ...rows.map(row => Number(row.dataset.amount)));
     chart.querySelector('[data-market-key]').hidden = !(market > 0);

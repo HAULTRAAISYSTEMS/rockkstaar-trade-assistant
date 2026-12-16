@@ -17,7 +17,7 @@
       <table class="ti-mix"><thead><tr><th>{{ ti.revenue_mix.axis }}</th><th>Revenue</th><th>Share</th><th>YoY</th></tr></thead><tbody>
       {% for r in ti.revenue_mix.rows %}<tr><td>{{ r.name }}</td><td>{{ r.value }}</td><td>{{ r.share }}</td><td>{{ r.yoy }}</td></tr>{% endfor %}
       </tbody></table>
-      <p class="vz-note">{{ ti.revenue_mix.source }} · fiscal year ending {{ ti.revenue_mix.period }}</p>
+      <p class="vz-note">{% if ti.revenue_mix.quarterly %}<a href="{{ ti.revenue_mix.url }}" target="_blank" rel="noopener">{{ ti.revenue_mix.source }} ↗</a> · quarter ended{% else %}{{ ti.revenue_mix.source }} · fiscal year ending{% endif %} {{ ti.revenue_mix.period }}</p>
       {% else %}<p class="vz-note">{{ ti.revenue_mix.note }}</p>{% endif %}
     </div>
     <div class="ti-card">

@@ -2008,7 +2008,7 @@
       qdTTMHist = data.ttm_history || null; qdPeRange = null; qdPeRangeFor = ''; qdTTMFor = (data.ticker || ticker);
       qdApplyShape(data.profile);
       qdEl('co').value = data.ticker || ticker;
-      if (data.period_end) qdEl('per').value = 'Quarter ended ' + data.period_end;
+      if (data.period_end) qdEl('per').value = (data.basis === 'annual' ? 'Year ended ' : 'Quarter ended ') + data.period_end;
       qxFillQuarters(data.quarters, data.period_end);
       QD_FIELDS.forEach(k => {
         const el = qdEl(k);
@@ -2030,7 +2030,8 @@
           (qdCurrency !== 'USD' ? ', in ' + qdCurrency + ' as the company reports them. Ratios are unaffected; the P/E uses the US-listed share in USD.' : '.')
         : 'Filled from ' + (data.company || ticker) + '’s ' + (data.form || 'filing') +
           ' for the quarter ended ' + (data.period_end || '') +
-          '. Each check below shows the statement it read.' + shaped);
+          (data.form?.includes('6-K') ? '. Cash flow is year to date. P/E uses USD earnings per ADR.' :
+            '. Each check below shows the statement it read.') + shaped);
       qdRun(true);
       qdWalking = false;
     } catch (e) {
@@ -2065,6 +2066,9 @@
       });
       html += '</table></div>';
     });
+    if (qdStatements.form?.includes('6-K') && qdStatements.filing_url) {
+      html += '<a target="_blank" rel="noopener" href="' + qdEsc(qdStatements.filing_url) + '">Open the filed 6-K ↗</a>';
+    }
     return html;
   }
 

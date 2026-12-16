@@ -44,15 +44,15 @@ def _num(x):
     return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) and x == x else None
 
 
-def _money(v):
+def _money(v, symbol="$"):
     if v is None:
         return "—"
     a, s = abs(v), "-" if v < 0 else ""
     if a >= 1e9:
-        return f"{s}${a / 1e9:,.1f}B"
+        return f"{s}{symbol}{a / 1e9:,.1f}B"
     if a >= 1e6:
-        return f"{s}${a / 1e6:,.0f}M"
-    return f"{s}${a:,.0f}"
+        return f"{s}{symbol}{a / 1e6:,.0f}M"
+    return f"{s}{symbol}{a:,.0f}"
 
 
 def _pct(v, d=1):
@@ -100,15 +100,19 @@ def financial_strength(fund):
 
     def row(label, value, note=""):
         return {"label": label, "value": value, "note": note}
+    def money(value):
+        from fundamentals_engine import currency_symbol
+        return _money(value, currency_symbol(fund.get("currency") or "USD"))
+
     rows = [
-        row("Revenue", _money(rev), f"{_pct(rev / rev0 - 1)} vs prior year" if rev and rev0 else ""),
+        row("Revenue", money(rev), f"{_pct(rev / rev0 - 1)} vs prior year" if rev and rev0 else ""),
         row("Gross margin", _pct(gp / rev) if gp is not None and rev else "—"),
         row("Operating margin", _pct(oi / rev) if oi is not None and rev else "—"),
         row("Net margin", _pct(ni / rev) if ni is not None and rev else "—"),
-        row("Free cash flow", _money(fcf), (f"{_pct(fcf / rev)} of revenue" if fcf is not None and rev else "")
-            + (f" · stock pay {_money(sbc)}" if sbc is not None else "")),
-        row("Net cash (debt)", _money(cash - debt) if cash is not None and debt is not None else "—",
-            f"cash {_money(cash)} · debt {_money(debt)}" if cash is not None and debt is not None else ""),
+        row("Free cash flow", money(fcf), (f"{_pct(fcf / rev)} of revenue" if fcf is not None and rev else "")
+            + (f" · stock pay {money(sbc)}" if sbc is not None else "")),
+        row("Net cash (debt)", money(cash - debt) if cash is not None and debt is not None else "—",
+            f"cash {money(cash)} · debt {money(debt)}" if cash is not None and debt is not None else ""),
         row("Debt / equity", f"{debt / equity:.2f}x" if debt is not None and equity and equity > 0 else "—"),
         row("Share count (1 yr)", _pct(sh / sh0 - 1) if sh and sh0 else "—",
             "dilution" if sh and sh0 and sh > sh0 else ("buybacks" if sh and sh0 and sh < sh0 else "")),
@@ -184,8 +188,8 @@ def tripwires(strength, user_checks=None):
                         "status": "breached" if c.get("ok") is False else ("holding" if c.get("ok") else "unchecked")})
     m = (strength or {}).get("metrics") or {}
     if m.get("gross_margin") is not None:
-        out.append({"text": f"Gross margin falls more than 5 points below today's {_pct(m['gross_margin'])} "
-                            "for two straight years (pricing power eroding).", "origin": "From the latest 10-K",
+        out.append({"text": f"Gross margin falls more than 5 points below the annual margin of {_pct(m['gross_margin'])} "
+                            "for two straight years (pricing power eroding).", "origin": "From the annual filing",
                     "status": "watch"})
     if m.get("revenue_growth") is not None:
         out.append({"text": "Revenue declines for two consecutive fiscal years "
@@ -195,7 +199,7 @@ def tripwires(strength, user_checks=None):
                                "breached" if m["two_declines"] else "watch")})
     if m.get("dilution") is not None:
         out.append({"text": f"Share count rises more than 3% a year (last year: {_pct(m['dilution'])}).",
-                    "origin": "From the latest 10-K", "status": "breached" if round(m["dilution"], 6) > 0.03 else "watch"})
+                    "origin": "From the annual filing", "status": "breached" if round(m["dilution"], 6) > 0.03 else "watch"})
     if m.get("fcf") is not None:
         out.append({"text": "Annual free cash flow falls below zero. Review capital spending and guidance.",
                     "origin": "Annual filings", "status": "breached" if m["fcf"] < 0 else "watch"})
