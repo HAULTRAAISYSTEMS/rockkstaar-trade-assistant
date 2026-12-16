@@ -74,6 +74,8 @@
         const paid = view.price / view.adr_scenario;
         tile('Price per $1 of scenario value', dollarRatio(100 * paid));
       }
+      const stamp = [view.quote_source, view.quote_as_of].filter(Boolean).join(' · ');
+      if (stamp) grid.append(element('small', stamp, 'dv-meta'));
       node.append(grid, element('p', 'TSMC · Four quarters of reported USD earnings per ADR through ' +
         view.financials_as_of + ' at a blended 20× earnings. Research only. Entry prices withheld.', 'dv-meta'));
       const link = element('a', 'Review earnings and the three scenarios →');

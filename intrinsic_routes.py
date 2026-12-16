@@ -149,7 +149,7 @@ def _dollar_model(model, *, hypothetical=False, pending=False):
     }, hypothetical=hypothetical)
 
 
-def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for, intel_routes):
+def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for, intel_routes, research_quote=None):
     def market_bars(ticker):
         try:
             return bars_lookup(ticker)
@@ -256,7 +256,7 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
         user = uid()
         conn = get_db()
         try:
-            quotes = _quotes([ticker], price_lookup)
+            quotes = _quotes([ticker], price_lookup) if not research_quote else {ticker: research_quote(ticker)}
             if request.method == "GET" and ticker != "TSM":
                 ensure_model(conn, ticker)
             points = research.apply_quality(conn, user, research.cached(conn, [ticker], quotes, today=_today()))
@@ -274,6 +274,10 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
                     adr, pending = adr_earnings.lookup(market_bars(ticker))
                     view["pending"] = bool(pending and not adr)
                     if adr:
+                        if quote["price"] and (quote["current"] or not view.get("price")):
+                            view.update(price=quote["price"], quote_as_of=quote["as_of"],
+                                        quote_current=quote["current"] and quotes[ticker].get("live") is not False,
+                                        quote_source=quote["source"])
                         view.update(adr_scenario=valuation_blend.adr_examples(adr)["fair"],
                                     financials_as_of=adr["period_end"], confidence="low",
                                     research_only=True, can_alert=False, ladder=[], scenarios=[],
