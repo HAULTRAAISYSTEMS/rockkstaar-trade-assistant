@@ -106,12 +106,26 @@ def _annual(fund):
     return out
 
 
+def _visa_total(row):
+    evidence = row.get("converted_shares") or {}
+    url = row.get("url") or ""
+    end = row.get("period_end") or ""
+    if (evidence.get("basis") == "v:SharesOutstandingAsConvertedBasis"
+            and re.fullmatch(r"https://www\.sec\.gov/Archives/edgar/data/1403161/\d{18}/", url)
+            and evidence.get("url") == url + "v-" + end.replace("-", "") + ".htm"
+            and evidence.get("as_of") == end and evidence.get("filed") == row.get("filed")):
+        return evidence
+    return {}
+
+
 def _cover_share_basis(ticker, row, bars, today):
     """Reconcile a dated SEC count with the split history of the USD listing."""
     from data_fetcher import _yahoo_sym
 
     evidence = row.get("cover_shares") or {}
     evidence = {**evidence, "source": "SEC filing cover page"}
+    if ticker == "V":
+        evidence = {**_visa_total(row), "source": "SEC as-converted Class A shares (all classes)"}
     # These issuers' common classes share the same per-share economic rights.
     # Consolidated share facts aggregate the classes; a single-class count would
     # understate the enterprise's equity denominator.
@@ -121,7 +135,11 @@ def _cover_share_basis(ticker, row, bars, today):
     bars = bars or {}
     shares = iv.positive(evidence.get("value"))
     as_of = iv.day(evidence.get("as_of"))
-    if (not shares or not iv.recent(as_of, today, 135) or not iv.recent(evidence.get("filed"), today, 135)
+    # A fiscal year-end can fall more than 135 days after the last 10-Q
+    # measurement. Retain a split-checked, same-period count for research
+    # only. The decision freshness and confidence gates remain stricter.
+    limit = FILING_MAX_AGE if as_of and as_of == iv.day(row.get("period_end")) else ACTION_FILING_MAX_AGE
+    if (not shares or not iv.recent(as_of, today, limit) or not iv.recent(evidence.get("filed"), today, ACTION_FILING_MAX_AGE)
             or bars.get("symbol") != _yahoo_sym(ticker) or bars.get("currency") != "USD"
             or not isinstance(bars.get("splits"), list)):
         return None
@@ -250,7 +268,31 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     filed_basis = bool(tail and all(r.get("source") == "SEC XBRL" and _currency(r) == "USD"
                                    and r.get("url") for r in tail))
     filed_shares = iv.positive(latest.get("common_shares")) if filed_basis else None
-    shares = cover["value"] if cover else filed_shares or iv.positive(capital.get("current_shares"))
+    filed_source = "SEC common shares on the reporting basis"
+    if ticker == "V":
+        # Never substitute one class or a vendor count for the converted total.
+        filed_shares = iv.positive(_visa_total(latest).get("value")) if filed_basis else None
+        filed_source = "SEC as-converted Class A shares (all classes)"
+        if not filed_shares:
+            cover = None
+        elif not cover and (bars or {}).get("splits"):
+            # Known split events with insufficient history cannot be ignored.
+            filed_shares = None
+    if ticker == "DE" and filed_basis and not cover and not filed_shares:
+        # If split history is temporarily unavailable, allow the period-end
+        # count for research only when the EPS denominator corroborates it.
+        e = latest.get("cover_shares") or {}
+        count, avg = iv.positive(e.get("value")), iv.positive(latest.get("diluted_shares"))
+        if (count and avg and .95 <= count / avg <= 1.05 and e.get("as_of") == latest.get("period_end")
+                and e.get("filed") == latest.get("filed") and iv.recent(e.get("as_of"), today, FILING_MAX_AGE)
+                and iv.recent(e.get("filed"), today, ACTION_FILING_MAX_AGE)
+                and not (bars or {}).get("splits") and (bars or {}).get("symbol") in ("DE", None)
+                and (bars or {}).get("currency") in ("USD", None)):
+            filed_shares = count
+            filed_source = "SEC filing cover page (split check pending)"
+    shares = cover["value"] if cover else filed_shares
+    if shares is None and ticker != "V":
+        shares = iv.positive(capital.get("current_shares"))
     if shares is None:
         missing.append("Current shares outstanding on the quote share basis")
     currency = _currency(latest)
@@ -259,7 +301,9 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     listing = str(fund.get("listing_type") or "").lower()
     if "adr" in listing or "depositary" in listing or str(fund.get("company_name") or "").upper().endswith((" ADR", " ADS")):
         missing.append("Verified ordinary-share to depositary-share ratio")
-    if ticker in {"SKHY", "SPCX", "V", "BRK.B", "BRK-B", "BRK.A", "BRK-A"}:
+    if ticker == "V" and not filed_shares:
+        missing.append("Visa’s total shares converted to Class A from the latest SEC filing")
+    if ticker in {"SKHY", "SPCX", "BRK.B", "BRK-B", "BRK.A", "BRK-A"}:
         missing.append("A verified quoted-share denominator across the issuer’s listed share classes or depositary units")
     if not tail:
         missing.append("Four consecutive comparable reported quarters")
@@ -275,8 +319,12 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     diluted_aligned = bool(diluted_shares and current_shares and .90 <= diluted_shares / current_shares <= 1.25)
     # Compare outstanding shares to another point-in-time observation. A
     # weighted average for EPS can legitimately exclude unearned awards.
-    period_count = iv.positive(latest.get("common_shares")) if filed_basis else None
-    cover_matches_end = bool(cover and period_count and abs(current_shares / period_count - 1) <= .01)
+    period_count = filed_shares
+    cover_matches_end = bool(ticker != "V" and cover and period_count and abs(current_shares / period_count - 1) <= .01)
+    share_as_of = cover["as_of"] if cover else end if filed_shares else None
+    aged = bool(share_as_of and not iv.recent(share_as_of, today, ACTION_FILING_MAX_AGE))
+    if aged:
+        notes.append("The share count is over 135 days old. Research only until a newer filing arrives.")
     if diluted_aligned:
         shares = max(shares, diluted_shares)
     elif cover_matches_end and diluted_shares and diluted_shares < current_shares:
@@ -423,6 +471,7 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     return {"method": method, "method_label": METHOD_NAMES[method], "currency": currency,
             "cycle": cycle, "sales_mix": mix, "fcff": owner_fcff, "fcff_before_sbc": fcff_before_sbc,
             "filed_basis": filed_basis, "share_basis_verified": bool(cover),
+            "aged_share_count": aged,
             "debt_basis": latest.get("debt_basis"), "debt_disclosure": latest.get("debt_disclosure"),
             "quarter_schema": quarters.get("schema"), "operating_income": stage_ebit,
             "operating_margin": operating_margin, "normalized_operating_margin": normalized_margin,
@@ -439,12 +488,13 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
                              "filing": r.get("url"), "fact": (r.get("fact_sources") or {}).get("sbc")}
                             for r in tail],
             "after_tax_interest": interest * (1 - tax) if interest is not None else None,
-            "filing_url": latest.get("url") if latest.get("source") == "SEC XBRL" else None,
+            "filing_url": (_visa_total(latest).get("url") if ticker == "V" and filed_shares else
+                           latest.get("url") if latest.get("source") == "SEC XBRL" else None),
             "period_end": end, "filed": latest.get("filed"), "shares": shares,
-            "share_source": (cover["source"] if cover else "SEC common shares on the reporting basis" if filed_shares
+            "share_source": (cover["source"] if cover else filed_source if filed_shares
                              else "Finnhub shares outstanding" if shares else None),
-            "share_fetched_at": fund.get("valuation_fetched_at") if shares and not cover else None,
-            "share_as_of": cover["as_of"] if cover else end if filed_shares else None,
+            "share_fetched_at": fund.get("valuation_fetched_at") if shares and not share_as_of else None,
+            "share_as_of": share_as_of,
             "company": fund.get("company_name"),
             "financial_verdict": fund.get("verdict"), "financial_risks": list(fund.get("red_flags") or [])[:6],
             "cash": cash, "debt": debt, "equity": equity, "historical": historical,
@@ -503,6 +553,8 @@ def model_confidence(data, values, *, pending=False, version=iv.VERSION, termina
         reasons.append("Four consecutive quarters lack original filing provenance")
     if not data.get("share_basis_verified"):
         reasons.append("Current share count or split basis has not been verified from a filing")
+    if data.get("aged_share_count"):
+        reasons.append("A more recent filed share count is required for entry prices")
     if data.get("method") == "fcff":
         if data.get("sbc") is None:
             reasons.append("Trailing stock-based compensation is incomplete")
@@ -609,6 +661,8 @@ def record(conn, ticker, model, *, release=None, now=None):
                                                        "after_tax_investment_interest", "finance_lease_debt", "minority_claims")},
                            data["missing"],
                            release.get("event_id"), release.get("pending")]
+    if data.get("aged_share_count"):
+        evidence_inputs.append("aged_share_count")
     if release.get("evidence"):
         evidence_inputs.append(release["evidence"])
     evidence = hub.digest(evidence_inputs)

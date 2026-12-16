@@ -598,6 +598,9 @@ def _fetch_quarters(ticker: str) -> tuple[list[dict], list[dict], str]:
     qs = build_quarters(facts, cik) if facts else []
     if len(qs) >= 2:
         qs[-1]["cover_shares"] = cover_shares(facts)
+        if ticker == "V":
+            from valuation_filing import fetch_visa_shares
+            qs[-1]["converted_shares"] = fetch_visa_shares(qs[-1], get=fe._req_module.get, headers=fe._EDGAR_HEADERS)
         if qs[-1]["debt"] is None:
             from valuation_filing import fetch_zero_debt
             evidence = fetch_zero_debt(ticker, qs[-1], get=fe._req_module.get, headers=fe._EDGAR_HEADERS)
@@ -639,6 +642,10 @@ def quarters(ticker: str, *, conn=None, refresh: bool = False, background: bool 
         if valuation and not refresh:
             required_schema = QUARTERS_SCHEMA if upgrade_schema else MIN_QUARTERS_SCHEMA
             obsolete = not snap or (snap["data"].get("schema") or 0) < required_schema
+            # Only Visa needs to retire snapshots without the conversion note.
+            if t == "V" and snap and upgrade_schema:
+                rows = snap["data"].get("quarters") or []
+                obsolete |= bool(rows and "converted_shares" not in rows[-1] and rows[-1].get("source") == "SEC XBRL")
             if obsolete or not fresh:
                 _spawn(t)
                 return {**(_shape_q(snap, now) if snap else {}), "valuation_refresh_pending": True}
@@ -696,7 +703,10 @@ def _drain() -> None:
                 return
             t = _QUEUE.pop(0)
         try:
-            if t.startswith("seg:"):
+            if t == "adr:TSM":
+                import adr_earnings
+                adr_earnings.refresh()
+            elif t.startswith("seg:"):
                 segments(t[4:], refresh=True)
             else:
                 quarters(t, refresh=True)

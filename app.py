@@ -13083,7 +13083,7 @@ def _ensure_thesis_model(ticker):
         from database import get_db as _get_db
         conn = _get_db()
         try:
-            fn(conn, ticker)
+            return fn(conn, ticker)
         finally:
             conn.close()
     except Exception:
@@ -13113,6 +13113,10 @@ def api_thesis_decision_rebuild(ticker):
     ticker = _thesis_ticker(ticker)
     if not ticker:
         return jsonify({"ok": False, "error": "Invalid ticker"}), 400
+    if ticker == "TSM":
+        import adr_earnings
+        adr_earnings.lookup(retry=True)
+        return jsonify({"ok": True, "queued": True})
     from flask import current_app
     bp = current_app.blueprints.get("wealth")
     fn = getattr(bp, "intrinsic_rebuild", None) if bp else None
@@ -13139,7 +13143,7 @@ def api_thesis_decision(ticker):
     if not ticker:
         return jsonify({"ok": False, "error": "Invalid ticker"}), 400
     user = current_user_id()
-    _ensure_thesis_model(ticker)
+    refreshing = _ensure_thesis_model(ticker) if ticker != "TSM" else False
     evaluation = _refresh_thesis_mcff(user, ticker)
     if request.method == "POST":
         try:
@@ -13174,7 +13178,24 @@ def api_thesis_decision(ticker):
             # Only data that is still loading is worth waiting for; a structural gap
             # (no applicable model, share basis, currency) is shown at once.
             loading = ("Four consecutive comparable reported quarters", "Recent filed financials")
-            d["building"] = attempt < 8 and (not ctx["full"] or any(m in loading for m in missing))
+            d["building"] = attempt < 8 and (refreshing is True or not ctx["full"] or any(m in loading for m in missing))
+            if ticker == "TSM":
+                import adr_earnings
+                adr, pending = adr_earnings.lookup(ctx.get("bars"))
+                d.update(adr=adr, building=not adr and pending and attempt < 8,
+                         verdict_label="ADR earnings scenarios" if adr else "ADR earnings unavailable",
+                         verdict_text=("TSMC reports in Taiwan dollars. These scenarios use the USD earnings per ADR "
+                                       "reported in four consecutive SEC 6-K releases." if adr else
+                                       "Four recent quarterly reports with comparable USD earnings per ADR are required."),
+                         missing=[] if adr else ["Four comparable USD ADR earnings releases"])
+            elif not d["building"] and point.get("price"):
+                d["verdict_text"] = "The market price is available. The valuation still needs verified inputs."
+        if ticker in ("DE", "V") and ctx["full"]:
+            basis = ctx["full"].get("inputs") or {}
+            d["share_note"] = {"source": basis.get("share_source"), "count": basis.get("shares"),
+                               "reported": basis.get("reported_current_shares"),
+                               "date": basis.get("share_as_of"), "aged": basis.get("aged_share_count"),
+                               "method": basis.get("method_label")}
         alert_price = pae.hurdle_target(point, ctx["full"], h) if d.get("live") else None
         try:
             import verdict_watch
