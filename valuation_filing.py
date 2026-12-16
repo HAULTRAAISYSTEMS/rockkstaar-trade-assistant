@@ -125,3 +125,52 @@ def archive_document(url, *, get, headers, limit=_MAX_DOCUMENT):
             if len(content) > limit:
                 raise ValueError("SEC filing too large")
     return bytes(content)
+
+
+def restricted_cash_disclosure(content, period_end, combined):
+    """Reconcile a dated liquidity statement to the consolidated USD balance.
+
+    A rounded amount is evidence for a research scenario only. Never infer the
+    restricted amount from another quarter or an unrelated liquidity number.
+    """
+    from decimal import Decimal
+    end = date.fromisoformat(period_end)
+    parser = _FilingText()
+    parser.feed(content)
+    text = re.sub(r"\s+", " ", " ".join(parser.parts))
+    amount = r"\$\s*(\d+(?:\.\d+)?) (million|billion)"
+    pattern = (rf"\bAs of {end:%B} 0?{end.day}, {end.year}\s*, (?:our )?cash, cash equivalents, "
+               rf"and restricted cash was {amount}\s*, {amount} of which was restricted (?:use )?cash\b")
+    matches = list(re.finditer(pattern, text, re.I))
+    if len(matches) != 1:
+        return None
+    total, unit, restricted, restricted_unit = matches[0].groups()
+    factors = {"million": 10**6, "billion": 10**9}
+    scale = factors[unit.lower()]
+    tolerance = Decimal(10) ** Decimal(total).as_tuple().exponent * scale / 2
+    if abs(Decimal(total) * scale - Decimal(str(combined))) > tolerance:
+        return None
+    value = Decimal(restricted) * factors[restricted_unit.lower()]
+    if not 0 < value < combined or value != int(value):
+        return None
+    return dict(period_end=period_end, combined=combined, restricted=int(value),
+                rounded=True, text=matches[0][0])
+
+
+def fetch_restricted_cash(ticker, row, *, get, headers):
+    directory, end = row.get("url") or "", row.get("period_end")
+    fact = (row.get("fact_sources") or {}).get("cash") or {}
+    accession = (fact.get("accn") or "").replace("-", "")
+    if (not re.fullmatch(r"https://www\.sec\.gov/Archives/edgar/data/\d+/\d{18}/", directory)
+            or row.get("cash") is None or not accession or not directory.endswith("/" + accession + "/")
+            or not re.fullmatch(r"[A-Z]{1,8}", ticker) or not end):
+        return None
+    headers = {k: v for k, v in headers.items() if k.lower() != "host"}
+    try:
+        url = main_document_url(directory, get=get, headers=headers, end=end, ticker=ticker)
+        content = archive_document(url, get=get, headers=headers)
+        disclosure = restricted_cash_disclosure(content.decode("utf-8", errors="replace"), end, row["cash"])
+        if disclosure:
+            return dict(disclosure, url=url)
+    except (OSError, ValueError):
+        return None

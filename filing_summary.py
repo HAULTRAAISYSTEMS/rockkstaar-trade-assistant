@@ -122,6 +122,7 @@ def cached(ticker):
 
 def overview(d, ticker, ctx):
     """Describe the evidence behind an unavailable base case. Never unlock entries."""
+    import intel_hub as hub
     import intrinsic_research as ir
     import intrinsic_value as iv
     import thesis_intel as ti
@@ -148,6 +149,8 @@ def overview(d, ticker, ctx):
         revenue = iv.positive(latest.get("revenue"))
         for field, label in (("revenue", "Revenue"), ("operating_income", "Operating income"),
                              ("net_income", "Net income"), ("fcf", "Free cash flow"), ("cash", "Cash")):
+            if field == "cash" and latest.get("cash_tag") == hub.COMBINED_CASH:
+                label = "Cash including restricted funds"
             value = iv.number(latest.get(field))
             if value is not None and code:
                 values.append((label, ti._money(value, currency_symbol(code))))

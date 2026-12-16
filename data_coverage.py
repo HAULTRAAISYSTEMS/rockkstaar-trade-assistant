@@ -196,9 +196,9 @@ def audit(ticker: str, facts: dict | None, cik: str | None, *, today: date | Non
             if q.get(key) is None:
                 gaps.append({"area": "Valuation", "figure": label, "why": f"empty for {q.get('period_end')}",
                              "candidates": candidates(recent, pat, used)})
-        if q.get("cash") is not None and q.get("cash_tag") == "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents":
+        if q.get("cash_tag") == intel_hub.COMBINED_CASH and not q.get("cash_disclosure"):
             gaps.append({"area": "Valuation", "figure": "Cash",
-                         "why": "only cash including restricted cash was found; the DCF won't use it",
+                         "why": "XBRL combines cash and restricted funds. The valuation needs a same-date filing breakdown.",
                          "candidates": candidates(recent, r"^Cash", used)})
     elif filed:
         gaps.append({"area": "Valuation", "figure": "Quarter history", "why": "no quarters could be built",
@@ -363,6 +363,8 @@ def data_map(ticker: str, facts: dict | None = None, cik: str | None = None) -> 
     rows = []
     for key, label in MAP_FIELDS:
         value = q.get(key)
+        if key == "cash" and q.get("cash_tag") == intel_hub.COMBINED_CASH:
+            label = "Cash including restricted funds"
         src = sources.get(key) or {}
         if value is None and key == "diluted_shares":
             value = (src or {}).get("value")

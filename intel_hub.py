@@ -279,7 +279,9 @@ DEBT_CURRENT_TAGS = ["LongTermDebtCurrent", "DebtCurrent", "LongTermDebtAndCapit
 INVESTMENT_TAGS = ["ShortTermInvestments", "MarketableSecuritiesCurrent", "DebtSecuritiesCurrent"]
 FINANCE_LEASE_TAGS = ("FinanceLeaseLiabilityCurrent", "FinanceLeaseLiabilityNoncurrent")
 NONCONTROLLING_TAGS = ("MinorityInterest", "RedeemableNoncontrollingInterestEquityCarryingAmount")
-CASH_TAGS = ["CashAndCashEquivalentsAtCarryingValue", "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"]
+COMBINED_CASH = "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"
+CASH_TAGS = ["CashAndCashEquivalentsAtCarryingValue", COMBINED_CASH]
+EQUITY_SBC = "AdjustmentsToAdditionalPaidInCapitalSharebasedCompensationRequisiteServicePeriodRecognitionValue"
 BOOK_TAGS = ["StockholdersEquity"]
 PREFERRED_TAGS = ["PreferredStockValue", "PreferredStockCarryingValue"]
 SHORT_BORROWINGS_TAGS = ["ShortTermBorrowings", "CommercialPaper"]
@@ -391,6 +393,14 @@ def build_quarters(facts: dict, cik: str | None = None, limit: int = QUARTERS_KE
     rev = quarterly(facts, TAGS["revenue"])
     ends = sorted(rev, reverse=True)[:limit]
     series = {k: quarterly(facts, tags) for k, tags in TAGS.items() if k != "revenue"}
+    # GE Vernova's equity statement labels this line share-based compensation
+    # expense. An APIC movement isn't necessarily expense for other filers.
+    # Derive Q4 within that same series before filling gaps in the usual tags.
+    if str(cik).lstrip("0") == "1996810":
+        for end, fact in quarterly(facts, [EQUITY_SBC]).items():
+            if fact["value"] >= 0:
+                series["sbc"].setdefault(end, fact)
+    restricted = instant(facts, ["RestrictedCash"])
     eps = quarterly(facts, EPS_TAGS, unit="USD/shares", additive=False)
     diluted = quarterly(facts, DILUTED_SHARES_TAGS, unit="shares", weighted=True)
     debt, debt_cur, cash = instant(facts, DEBT_TAGS), instant(facts, DEBT_CURRENT_TAGS), instant(facts, CASH_TAGS)
@@ -482,6 +492,14 @@ def build_quarters(facts: dict, cik: str | None = None, limit: int = QUARTERS_KE
                 "diluted_shares": diluted.get(end)
             }.items() if f}},
         })
+        if c and c["tag"] == COMBINED_CASH:
+            part = restricted.get(end)
+            if (part and part.get("accn") and part["accn"] == c.get("accn") == accn
+                    and 0 <= part["value"] <= c["value"]):
+                out[-1]["fact_sources"]["restricted_cash"] = part
+                out[-1]["cash_disclosure"] = dict(period_end=end, combined=c["value"],
+                                                  restricted=part["value"], rounded=False,
+                                                  url=out[-1]["url"])
     return out
 
 
@@ -565,7 +583,7 @@ def cover_shares(facts):
 
 def _concept_tags() -> list[str]:
     seen, out = set(), []
-    for tags in (*TAGS.values(), ["CommonStockDividendsPerShareDeclared", "WeightedAverageNumberOfSharesOutstandingBasic"], EPS_TAGS, DILUTED_SHARES_TAGS, DEBT_TAGS, DEBT_CURRENT_TAGS, CASH_TAGS, INVESTMENT_TAGS, FINANCE_LEASE_TAGS, NONCONTROLLING_TAGS, BOOK_TAGS, PREFERRED_TAGS, SHORT_BORROWINGS_TAGS, COMMON_SHARES_TAGS):
+    for tags in (*TAGS.values(), ["CommonStockDividendsPerShareDeclared", "WeightedAverageNumberOfSharesOutstandingBasic"], EPS_TAGS, DILUTED_SHARES_TAGS, DEBT_TAGS, DEBT_CURRENT_TAGS, CASH_TAGS, ["RestrictedCash", EQUITY_SBC], INVESTMENT_TAGS, FINANCE_LEASE_TAGS, NONCONTROLLING_TAGS, BOOK_TAGS, PREFERRED_TAGS, SHORT_BORROWINGS_TAGS, COMMON_SHARES_TAGS):
         for t in tags:
             if t not in seen:
                 seen.add(t)
@@ -651,6 +669,10 @@ def _fetch_quarters(ticker: str) -> tuple[list[dict], list[dict], str]:
         else:
             import sec_supplements
             sec_supplements.supplement(ticker, cik, qs[-1])
+        if qs[-1].get("cash_tag") == COMBINED_CASH and "cash_disclosure" not in qs[-1]:
+            from valuation_filing import fetch_restricted_cash
+            qs[-1]["cash_disclosure"] = fetch_restricted_cash(
+                ticker, qs[-1], get=fe._req_module.get, headers=fe._EDGAR_HEADERS)
         if qs[-1]["debt"] is None:
             from valuation_filing import fetch_zero_debt
             evidence = fetch_zero_debt(ticker, qs[-1], get=fe._req_module.get, headers=fe._EDGAR_HEADERS)
@@ -693,6 +715,12 @@ def quarters(ticker: str, *, conn=None, refresh: bool = False, background: bool 
         if valuation and not refresh:
             required_schema = QUARTERS_SCHEMA if upgrade_schema else MIN_QUARTERS_SCHEMA
             obsolete = not snap or (snap["data"].get("schema") or 0) < required_schema
+            # Refresh only affected snapshots once. A failed disclosure lookup
+            # stores None so repeated page opens wait for the normal refresh.
+            if snap and upgrade_schema:
+                rows = snap["data"].get("quarters") or []
+                obsolete |= bool(rows and rows[-1].get("cash_tag") == COMBINED_CASH
+                                 and "cash_disclosure" not in rows[-1])
             # Only Visa needs to retire snapshots without the conversion note.
             if t == "V" and snap and upgrade_schema:
                 rows = snap["data"].get("quarters") or []

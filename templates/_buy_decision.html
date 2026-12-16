@@ -5,6 +5,8 @@
 {% set lvl = (d.confidence or {}).level or 'low' %}
 {% set act = d.actionable and lvl in ('medium', 'high') %}
 
+{% set disclosure = d.audit.cash_disclosure if d.audit else none %}
+{% set approximate_cash = disclosure and disclosure.rounded %}
 {% set math = d.target_math %}
 {% set pj = d.projection %}
 {% set margin = d.margin_of_safety_target if d.margin_of_safety_target is number else 0.2 %}
@@ -42,7 +44,12 @@
         <p role="alert">M.C.F.F. failed{% if bad %} on {{ bad|join(', ') }}{% endif %}. Review the evidence before using entry prices.</p>
       {% else %}<p>{{ d.verdict_text }}</p>{% endif %}
       {% endif %}
-      {% if fair is number and fair > 0 %}
+      {% if fair and disclosure %}
+      <p class="bdx-note">Reported cash of ${{ '%.3f'|format(disclosure.combined/1e9) }}B includes {{ 'about ' if approximate_cash else '' }}${{ '%g'|format(disclosure.restricted/1e6) }}M in restricted funds.
+        The model uses {{ 'about ' if approximate_cash else '' }}{{ usd(d.audit.cash/1e9) }}B in cash and ${{ '%.3f'|format(d.audit.debt/1e9) }}B in debt.
+        <a href="{{ disclosure.url }}" target="_blank" rel="noopener">SEC filing · {{ disclosure.period_end }} ↗</a></p>
+      {% endif %}
+      {% if fair is number and fair > 0 and not approximate_cash %}
       <div class="tw-dollar" data-dollar-fair="{{ fair }}" data-dollar-mode="{{ 'entry' if act else 'scenario' }}">
         <div class="tw-dollar-line">
           <strong data-paid>—</strong>
@@ -69,9 +76,12 @@
       {% if fair %}
       <section class="tw-targets" aria-label="Key prices" data-compare="{{ d.price or '' }}">
         <div class="tw-scale"><b>{{ 'ADR scenarios' if adr else 'Value per share' }}</b><span data-market-key><i></i>Market price</span></div>
-        {{ target('Blended P/E scenario' if adr else ('Owner cash estimate' if d.cash_scenario else ('Blended fair value' if d.blended else 'Intrinsic fair value')),
+        {{ target('Research estimate' if approximate_cash else 'Blended P/E scenario' if adr else ('Owner cash estimate' if d.cash_scenario else ('Blended fair value' if d.blended else 'Intrinsic fair value')),
             fair, '25% low · 50% middle · 25% high' if adr else (d.fair_basis or 'Model estimate'), 'mint') }}
-        {% if act or math or adr %}
+        {% if approximate_cash %}
+          <p class="bdx-note">Trailing sales {{ usd(d.audit.revenue/1e9) }}B{% if d.audit.operating_income is number %} · Operating profit {{ usd(d.audit.operating_income/1e9) }}B{% endif %}</p>
+          {% if d.audit.sbc is number and d.audit.operating_income is number %}<p class="bdx-note">Operating profit includes ${{ '%g'|format(d.audit.sbc/1e6) }}M in stock compensation. The forecast starts with profit before interest.</p>{% endif %}
+        {% elif act or math or adr %}
           {{ target('Discounted buy price' if act else ('%.0f'|format(margin * 100) ~ '% discount scenario'),
                cut, ('%.0f'|format(margin * 100) ~ '% margin of safety') if act else 'Illustrative discount to the estimate', 'blue') }}
           {{ target('20% return entry price' if act else '20% annual return · 5 years',
