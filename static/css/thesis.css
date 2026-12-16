@@ -630,6 +630,8 @@ dialog.ins::backdrop{background:rgba(0,0,0,.6)}
 .ti-dl{margin:0;display:grid;gap:6px}.ti-dl div{display:flex;justify-content:space-between;gap:10px;border-bottom:1px solid rgba(255,255,255,.04);padding-bottom:4px}
 .ti-dl dt{color:#9aa4b0;font:500 12px var(--font-ui)}.ti-dl dd{margin:0;text-align:right;font:700 12.5px var(--font-mono);color:#e6ebf0}
 .ti-dl dd small{display:block;color:#8d97a3;font:500 10.5px var(--font-ui)}
+.ti-annual{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:6px 12px;padding:8px 0;border-block:1px solid #87acc32e;margin:0 0 5px;font:600 12px var(--font-ui);color:#bae3f5}
+.ti-annual span{font:600 11px var(--font-mono,monospace);letter-spacing:.06em;color:#6deaca}
 .ti-flag{color:#ffc048;font:600 12px var(--font-ui);margin:6px 0}
 .ti-mix{width:100%;border-collapse:collapse;font:500 12px var(--font-ui)}.ti-mix th{color:#8d97a3;text-align:left;font:700 10px var(--font-mono);text-transform:uppercase}
 .ti-mix td{padding:4px 2px;border-bottom:1px solid rgba(255,255,255,.04)}

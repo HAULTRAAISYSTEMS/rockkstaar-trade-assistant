@@ -2706,6 +2706,12 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         except Exception:
             fund = None
         try:
+            import annual_filings
+            fund = annual_filings.for_thesis(t, fund)
+        except Exception as exc:
+            logger.warning("Annual statement check failed for %s: %s", t, exc)
+            fund = dict(fund or {}, annual_warning="Could not verify the latest annual filing.")
+        try:
             import intel_hub
             seg = None if t == "TSM" else intel_hub.segments(t, background=True)
         except Exception:

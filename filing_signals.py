@@ -178,6 +178,17 @@ def extract_signals(submissions: dict, *, cik: str = "",
     # A company that registered to list (F-1 / S-1) but has not filed an
     # annual report yet: its statements aren't in the SEC's structured data,
     # so most of the scorecard can't be computed until the first 10-K / 20-F.
+    # Annual statements have their own clock. A quarter or an amendment
+    # to an older period must never displace the latest fiscal year.
+    annuals = sorted(
+        (r for r in rows if r["form"].removesuffix("/A") in ("10-K", "20-F", "40-F")
+         and _as_date(r["report_date"]) and _as_date(r["filed"])
+         and _as_date(r["report_date"]) <= _as_date(r["filed"]) <= today),
+        key=lambda r: (r["report_date"], r["filed"], r["accn"]), reverse=True)
+    reports = [{"form": r["form"], "filed": r["filed"], "period_end": r["report_date"],
+                "accession": r["accn"], "cik": str(cik),
+                "url": _filing_url(cik, r["accn"], r["doc"])}
+               for r in annuals if r["report_date"] == annuals[0]["report_date"]]
     annual_on_file = sum(1 for r in rows if r["form"] in ("10-K", "10-K/A", "20-F", "20-F/A", "40-F", "40-F/A"))
     regs = sorted([r for r in rows if r["form"] in ("F-1", "F-1/A", "S-1", "S-1/A", "424B4", "424B1", "F-3", "S-3")
                    and _as_date(r["filed"])], key=lambda r: r["filed"])
@@ -198,6 +209,7 @@ def extract_signals(submissions: dict, *, cik: str = "",
         "coverage_start": max(floor, oldest).isoformat(),
         "coverage_end": today.isoformat(),
         "coverage_complete": oldest <= floor,
+        "annual_reports": reports,
         "latest_financial_report": ({"form": latest["form"], "period_end": latest["report_date"],
                                      "filed": latest["filed"], "url": _filing_url(cik, latest["accn"], latest["doc"])} if latest else None),
         "recent_filings": [{"form": r["form"], "filed": r["filed"], "period_end": r["report_date"],

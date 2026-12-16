@@ -5,10 +5,21 @@
   <div class="ti-grid">
     <div class="ti-card">
       <h3>Financial strength</h3>
+      {% set annual = ti.strength.report %}
+      {% if ti.strength.warning %}
+      <p class="ti-flag">{{ ti.strength.warning }}
+        {% if ti.strength.pending and ti.strength.pending.url %}<a href="{{ ti.strength.pending.url }}" target="_blank" rel="noopener">Review filing ↗</a>{% endif %}
+      </p>
+      {% endif %}
       {% if ti.strength.available %}
+      <div class="ti-annual"><strong>{{ 'Last available' if ti.strength.warning else 'Fiscal year ended' }} {{ ti.strength.period }}</strong>
+        {% if annual %}<span>{{ annual.form }} · {{ ti.strength.currency }}</span>{% endif %}
+      </div>
       <dl class="ti-dl">{% for r in ti.strength.rows %}<div><dt>{{ r.label }}</dt><dd>{{ r.value }}{% if r.note %}<small>{{ r.note }}</small>{% endif %}</dd></div>{% endfor %}</dl>
       {% for fl in ti.strength.flags %}<p class="ti-flag">⚠ {{ fl }}</p>{% endfor %}
-      <p class="vz-note">{{ ti.strength.source }}</p>
+      {% if annual %}<p class="vz-note">Filed {{ annual.filed }}
+        {% if annual.url %} · <a href="{{ annual.url }}" target="_blank" rel="noopener">Open SEC filing ↗</a>{% endif %}
+      </p>{% endif %}
       {% else %}<p class="vz-note">Missing: {{ ti.strength.missing|join(', ') }}.</p>{% endif %}
     </div>
     <div class="ti-card">

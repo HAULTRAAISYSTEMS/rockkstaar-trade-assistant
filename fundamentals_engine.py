@@ -367,7 +367,7 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
                 continue
             ends = [f["end"] for unit in concept.get("units", {}).values()
                     for f in unit
-                    if f.get("form") in ("10-K", "20-F", "40-F") and f.get("end")]
+                    if f.get("form") in ("10-K", "20-F", "40-F", "10-K/A", "20-F/A", "40-F/A") and f.get("end")]
             if ends:
                 return max(ends)
         return None
@@ -404,7 +404,7 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
                     if len(unit) != 3 or not unit.isalpha() or not unit.isupper():
                         continue
                     ends = {f["end"] for f in unit_facts
-                            if f.get("form") in ("10-K", "20-F", "40-F") and f.get("end")}
+                            if f.get("form") in ("10-K", "20-F", "40-F", "10-K/A", "20-F/A", "40-F/A") and f.get("end")}
                     if not ends:
                         continue
                     entry = tally.setdefault(unit, [set(), ""])
@@ -484,7 +484,7 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
                             or [])
                 annual = [
                     v for v in usd_vals
-                    if v.get("form") in ("10-K", "20-F", "40-F")
+                    if v.get("form") in ("10-K", "20-F", "40-F", "10-K/A", "20-F/A", "40-F/A")
                     and "end" in v and "val" in v
                     and _is_annual_period(v)
                 ]
@@ -604,7 +604,7 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
                    # Banks and card lenders (JPM, AXP): revenue after interest expense
                    "RevenuesNetOfInterestExpense",
                    # IFRS equivalents
-                   "Revenue", "RevenueFromContractWithCustomer",
+                   "Revenue", "RevenueFromContractWithCustomer", "RevenueFromContractsWithCustomers",
                    "SalesRevenueFromContractsWithCustomers"]
     rev_d = _annual_dated(_REV_CONCEPTS_LONG, n=20, merge=True)
     gp_d  = _annual_dated(["GrossProfit",
@@ -987,10 +987,14 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
                                   n=20, merge=True, keep_stale=True))
     _da_long = dict(_annual_dated(["DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
                                    "DepreciationAmortizationAndAccretionNet"], n=20, merge=True, keep_stale=True))
-    _cash_long = dict(_annual_dated(["CashAndCashEquivalentsAtCarryingValue",
+    _cash_long = dict(_annual_dated(["CashAndCashEquivalentsAtCarryingValue", "CashAndCashEquivalents",
                                      "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"], n=20))
     _sbc_long = dict(_annual_dated(["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"],
                                    n=20, merge=True, keep_stale=True))
+    # Retain the accession with the annual facts so the thesis can detect
+    # newly filed statements even while the 24-hour scorecard is cached.
+    import annual_filings
+    result["annual_statement"] = annual_filings.from_companyfacts(all_facts, _currency)
     result["business_history"] = [
         {"period_end": end, "revenue": revenue, "cfo": long_cfo.get(end),
          "operating_income": _oi_long.get(end), "da": _da_long.get(end), "cash": _cash_long.get(end),
@@ -3187,6 +3191,7 @@ def score_fundamentals(raw: dict) -> dict:
         "error":            raw.get("error"),
         "history":          history,
         "business_history": raw.get("business_history") or [],
+        "annual_statement": raw.get("annual_statement"),
         "business_ttm": raw.get("business_ttm"),
         "quarterly": raw.get("quarterly"),
         "shares_outstanding": raw.get("shares_outstanding"),

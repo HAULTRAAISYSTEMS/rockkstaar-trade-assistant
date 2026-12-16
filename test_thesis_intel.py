@@ -84,19 +84,28 @@ def test_thesis_card_endpoint_and_ai_job(monkeypatch, tmp_path):
     run_migrations()
     from flask import Flask, session
     import wealth_routes
+    import filing_signals
+    # SMPL is also a real listing. Keep this synthetic report and its SEC
+    # index together so live data cannot replace the test company's numbers.
+    report = {"form": "10-K", "filed": "2026-02-20", "accession": "example",
+              "period_end": "2025-12-31", "url": "https://www.sec.gov/example.htm"}
+    monkeypatch.setattr(filing_signals, "fetch_filing_signals", lambda _: {"annual_reports": [report]})
+    fixture = dict(FUND, annual_statement=dict(report, years=FUND["business_history"], currency="USD"))
     app = Flask(__name__)
     app.secret_key = "test-ti"
     sample = {"ok": True, "sections": {k: [] for k in ti.SECTIONS} | {"overview": [{"text": "Sells chips.", "sources": ["https://sec.example/10k"]}]},
               "sources": ["https://sec.example/10k"], "dropped": 0, "cost": 0.02, "model": "claude-haiku-5-5"}
     app.register_blueprint(wealth_routes.create_wealth_blueprint(
         current_user=lambda: {"id": session["user_id"]} if "user_id" in session else None,
-        fundamentals_lookup=lambda _: (FUND, None), price_lookup=lambda ts: {},
+        fundamentals_lookup=lambda _: (fixture, None), price_lookup=lambda ts: {},
         thesis_ai=lambda f, depth: sample))
     c = app.test_client()
     with c.session_transaction() as s:
         s["user_id"] = 1
     d = c.get("/api/wealth/thesis-intel/smpl").get_json()
     assert d["ok"] and "Financial strength" in d["html"] and "$30.0B" in d["html"] and "No narrative yet" in d["html"]
+    assert "Fiscal year ended 2025-12-31" in d["html"] and "Filed 2026-02-20" in d["html"]
+    assert "10-K · USD" in d["html"] and report["url"] in d["html"]
     job = c.post("/api/wealth/thesis-intel/SMPL/draft", json={"depth": "quick"}).get_json()["job"]
     for _ in range(50):
         st = c.get(f"/api/wealth/thesis-intel/SMPL/draft/{job}").get_json()
