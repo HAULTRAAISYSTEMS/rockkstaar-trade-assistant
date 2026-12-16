@@ -131,7 +131,7 @@
     var closed = r.session === 'closed';
     var ag = el('td', 'rd-num rd-age' + (closed ? ' is-closed' : ageSec !== null && ageSec > 120 ? ' is-stale' : ''),
       closed ? 'closed · ' + age(ageSec) : age(ageSec));
-    ag.title = 'Time since this quote last traded or updated';
+    ag.title = r.quote_source || 'Time since this quote last traded or updated';
     tr.appendChild(ag);
     return tr;
   }
@@ -280,6 +280,24 @@
     $('rd-fresh-text').textContent = f.level === 'green' ? 'Live · movers ' + age(f.hot_age) + ' old'
       : f.level === 'amber' ? 'Slow · movers ' + age(f.hot_age) + ' old'
       : (d.status && d.status !== 'ok' ? d.status : 'Stale — alerts paused');
+    var notice = $('rd-coverage');
+    notice.hidden = !!d.quoted && !d.backup && !d.error;
+    notice.textContent = d.error ? 'Scan interrupted. Retrying automatically.' :
+      !d.quoted ? 'Waiting for current prices. News is available separately. Radar will retry automatically.' :
+      d.backup ? 'Schwab unavailable. Showing recent backup trades only. Coverage may be limited before the open. Volume signals and scan alerts are paused.' : '';
+    if (d.quote_notice) notice.prepend(d.quote_notice + ' ');
+    if (d.sample && d.sample.length) {
+      var sample = el('div', 'rd-sample');
+      sample.appendChild(el('strong', '', 'Recent trades'));
+      d.sample.forEach(function (q) {
+        var link = el('a', '', q.symbol + ' ' + money(q.price) + ' · ' + age(now / 1000 - q.quote_epoch) + ' ago');
+        link.href = chartUrl(q.symbol);
+        link.title = q.quote_source;
+        sample.appendChild(link);
+      });
+      notice.appendChild(sample);
+    }
+    root.dataset.quotes = d.quoted ? 'ready' : 'waiting';
     $('rd-source').textContent = d.source || 'Schwab quotes (polled)';
     $('rd-count').textContent = (d.quoted || 0).toLocaleString() + ' of ' + (d.universe || 0).toLocaleString() + ' stocks quoted';
     $('rd-matches').textContent = (d.matches || 0) + ' full (5/5) · ' + (d.partials || 0) + ' partial';
@@ -291,7 +309,7 @@
     body.textContent = '';
     var rows = d.rows || [];
     if (!rows.length) {
-      var td = el('td', 'rd-empty', d.status && d.status !== 'ok' ? 'No scan data: ' + d.status + '.' : 'Nothing passes two or more pillars right now.');
+      var td = el('td', 'rd-empty', d.backup && d.quoted ? 'Waiting for enough data to confirm momentum.' : d.status && d.status !== 'ok' ? 'No scan data: ' + d.status + '.' : 'Nothing passes two or more pillars right now.');
       td.colSpan = 9;
       var tr = el('tr'); tr.appendChild(td); body.appendChild(tr);
     }
@@ -312,6 +330,7 @@
     rows.forEach(function (r) { next[r.symbol] = r; });
     last = next;
     renderRunning(d.running || [], now);
+    if (d.backup || !d.quoted) $('rd-run-list').textContent = 'Waiting for price and volume data.';
     var hl = $('rd-halts');
     hl.textContent = '';
     var halts = d.halts || [];
@@ -330,8 +349,14 @@
     var q = '?mode=' + encodeURIComponent(mode) + ($('rd-only').checked ? '&only=1' : '');
     fetch('/api/radar/scan' + q, {credentials: 'same-origin', headers: {Accept: 'application/json'}})
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (d) { if (d) render(d); })
-      .catch(function () { /* keep the last view; the age column shows it growing */ });
+      .then(function (d) { if (!d) throw new Error(); render(d); })
+      .catch(function () {
+        $('rd-coverage').hidden = false;
+        $('rd-coverage').textContent = 'Connection interrupted. Displayed prices may be stale. Retrying…';
+        $('rd-fresh').dataset.level = 'red';
+        $('rd-fresh-text').textContent = 'Disconnected';
+        $('rd-board').textContent = 'Update failed';
+      });
   }
 
   function save(body) {

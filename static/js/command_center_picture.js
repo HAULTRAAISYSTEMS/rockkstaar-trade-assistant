@@ -176,15 +176,23 @@
   document.addEventListener('cmd27:orbit-reset', function () { orbit = []; editing = false; saveOrbit(); });
   document.addEventListener('cmd27:orbit-edit', function () { if (orbit.length && mode !== 'portfolio') { editing = !editing; renderOrbit(); } });
 
+  var marketFunds = null;
+  document.addEventListener('cmd27:etf-data', function (e) {
+    marketFunds = e.detail.tape ? null : e.detail.members ? [] : e.detail.items;
+    renderOrbit();
+  });
   function renderOrbit() {
     if (!orbitEl) return;
     var m = bySym(), narrow = window.innerWidth < 760, list, mine = orbit.length > 0 && mode !== 'portfolio';
+    var funds = mode === 'market' && marketFunds && !editing;
+    if (funds) mine = false;
     var port = mode === 'portfolio' && held && held.length;
     if (port) list = held.map(function (h) {
       return { symbol: h.ticker, change_pct: h.pct, weight: h.weight, price: h.price, dollars: h.dollars, value: h.value,
                ext: h.ext, ext_pct: h.ext_pct, ext_price: h.ext_price, ext_dollars: h.ext_dollars,
                shares: h.shares, avg_cost: h.avg_cost, unrealized: h.unrealized, unrealized_pct: h.unrealized_pct };
     });
+    else if (funds) list = marketFunds;
     else if (mine) list = orbit.map(function (s) { return m[s] || { symbol: s }; });
     else list = lastItems.filter(function (q) { return q && q.symbol && !INDEX[String(q.symbol).toUpperCase()] && num(q.change_pct) && !/[=\/^]/.test(q.symbol) && !/^(ES|NQ|YM|RTY|CL|GC|SI|NG|ZB|ZN|DXY|VIX)$/i.test(q.symbol); })
       .sort(function (a, b) { return Math.abs(b.change_pct) - Math.abs(a.change_pct); });
@@ -241,13 +249,13 @@
     list.forEach(function (q, i) {
       var sym = String(q.symbol).toUpperCase(), chg = q.change_pct;
       var el = document.createElement('div');
-      var fl = flags.alert[sym] ? 'alert' : (flags.zone[sym] ? 'zone' : ''), ek = earnLabel(sym);
+      var fl = funds ? '' : flags.alert[sym] ? 'alert' : (flags.zone[sym] ? 'zone' : ''), ek = funds ? '' : earnLabel(sym);
       el.className = 'cmd27-chip ' + (num(chg) ? (chg < 0 ? 'is-down' : 'is-up') : 'is-flat') + (mine ? ' is-mine' : '') +
         (fl ? ' is-' + fl : '') + (num(q.weight) ? ' is-hold' : '');
       el.setAttribute('role', 'button'); el.tabIndex = 0;
       el.setAttribute('data-ticker', sym); el.setAttribute('data-orbit', orbit.indexOf(sym) >= 0 ? '1' : '0');
       if (num(q.price)) el.setAttribute('data-price', String(q.price));
-      if (m[sym] || mode === 'portfolio') el.setAttribute('data-spin', '1');
+      if (m[sym] || funds || mode === 'portfolio') el.setAttribute('data-spin', '1');
       el.style.left = '0px'; el.style.top = '0px'; el.style.visibility = 'hidden';
       el.innerHTML = '<span></span><small></small>';
       // One number per chip. With "24H prices" on (avatar menu), a stock
@@ -271,7 +279,7 @@
       pop.className = 'cmd27-chip__pop';
       function line(label, value, cls) { return '<span class="p-line"><i>' + label + '</i><b' + (cls ? ' class="' + cls + '"' : '') + '>' + value + '</b></span>'; }
       var head = '<span class="p-head"><strong>' + esc(sym) + '</strong>' +
-        (useX ? '<i class="p-tag is-' + q.ext + '">' + (GLYPH[q.ext] || '') + esc(xl) + '</i>' : '<i class="p-tag">' + (num(q.weight) ? 'Holding' : 'Last session') + '</i>') + '</span>';
+        (useX ? '<i class="p-tag is-' + q.ext + '">' + (GLYPH[q.ext] || '') + esc(xl) + '</i>' : '<i class="p-tag">' + (num(q.weight) ? 'Holding' : funds ? (q.replayDate ? 'Replay' : ({ pre: 'Pre-market', post: 'After hours', overnight: 'Overnight' }[q.session] || 'Market')) : 'Last session') + '</i>') + '</span>';
       var big = '';
       if (num(px) && px > 0) {
         var d$ = num(shown) ? px - px / (1 + shown / 100) : null;
@@ -299,13 +307,13 @@
       if (tagTxt) {
         var tg = document.createElement('i'); tg.className = 'cmd27-chip__tag' + (fl ? ' is-' + fl : ''); tg.textContent = tagTxt; el.appendChild(tg);
       }
-      pop.insertAdjacentHTML('beforeend', '<span class="p-hint">' + (m[sym] || mode === 'portfolio' ? 'Click to spin the globe' : 'Click to open the chart') + ' · right-click for more</span>');
-      el.setAttribute('aria-label', (m[sym] || mode === 'portfolio' ? 'Spin the globe to ' : 'Open the chart for ') + sym +
+      pop.insertAdjacentHTML('beforeend', '<span class="p-hint">' + (m[sym] || funds || mode === 'portfolio' ? 'Click to spin the globe' : 'Click to open the chart') + ' · right-click for more</span>');
+      el.setAttribute('aria-label', (m[sym] || funds || mode === 'portfolio' ? 'Spin the globe to ' : 'Open the chart for ') + sym +
         (useX && num(chg) ? ' · last session ' + pct(chg) : '') +
         (!useX && xl && num(xp) ? ' · ' + ({ PRE: 'pre-market', AH: 'after hours', '24H': 'overnight (24H)' })[xl] + ' ' + pct(xp) + ' (turn on 24H prices in your profile menu to show it)' : '') +
         (fl === 'alert' ? ' · price alert hit' : fl === 'zone' ? ' · in its buy zone' : '') + (ek ? ' · reports ' + (ek === 'TODAY' ? 'today' : 'in ' + ek) : ''));
       function go() {
-        if (m[sym] || mode === 'portfolio') document.dispatchEvent(new CustomEvent('cmd27:focus', { detail: { symbol: sym } }));
+        if (m[sym] || funds || mode === 'portfolio') document.dispatchEvent(new CustomEvent('cmd27:focus', { detail: { symbol: sym } }));
         else if (chartUrl) location.href = chartUrl.replace('__T__', encodeURIComponent(sym));
       }
       el.addEventListener('click', function (e) { if (!e.target.closest('.cmd27-chip__x')) go(); });
@@ -400,10 +408,10 @@
     orbitEl.classList.toggle('is-editing', editing && mine);
     if (bar) {
       var lbl = $('#cmd27-orbit-label', bar), reset = $('#cmd27-orbit-reset', bar), edit = $('#cmd27-orbit-edit', bar);
-      lbl.textContent = mode === 'portfolio' ? 'My Portfolio · top ' + n + ' by value' : (mine ? 'Your orbit · ' + orbit.length + '/12' : 'Orbit · top movers');
+      lbl.textContent = funds ? 'Market · ETF movers' : mode === 'portfolio' ? 'My Portfolio · top ' + n + ' by value' : (mine ? 'Your orbit · ' + orbit.length + '/12' : 'Orbit · top movers');
       if (!mine && editing) editing = false;
       reset.hidden = !(mine && editing);
-      if (edit) { edit.hidden = !mine; edit.textContent = editing ? 'Done' : 'Edit'; edit.setAttribute('aria-pressed', editing ? 'true' : 'false'); }
+      if (edit) { edit.hidden = !mine && !(funds && orbit.length); edit.textContent = editing ? 'Done' : 'Edit'; edit.setAttribute('aria-pressed', editing ? 'true' : 'false'); }
       $('#cmd27-orbit-hint', bar).hidden = mine || mode === 'portfolio';
     }
   }
@@ -1050,7 +1058,7 @@
       b.setAttribute('aria-pressed', b.getAttribute('data-mode') === m ? 'true' : 'false');
     });
     box.classList.toggle('is-portfolio', m === 'portfolio');
-    box.classList.toggle('is-etfs', m === 'etfs');
+    box.classList.toggle('is-market', m === 'market');
     if (m === 'portfolio' && !held) showNote('Loading your holdings…'); else if (!quiet || m === 'market') showNote('');
     emit('cmd27:portfolio', { items: m === 'portfolio' && held ? items() : null });
     emit('cmd27:mode', { mode: m });
@@ -1136,7 +1144,7 @@
   });
   try {
     var savedMode = localStorage.getItem(KEY);
-    if (!new URLSearchParams(location.search).has('sector') && ['portfolio', 'etfs'].indexOf(savedMode) >= 0) {
+    if (!new URLSearchParams(location.search).has('sector') && savedMode === 'portfolio') {
       setMode(savedMode, true);
     }
   } catch (e) {}
@@ -1146,7 +1154,7 @@
   var fsClock = document.getElementById('cmd27-fs-clock');
   function tickFs() {
     if (!fsClock || !box.classList.contains('is-full')) return;
-    try { fsClock.textContent = new Date().toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }) + (box.classList.contains('is-etfs') ? ' ET · sectors & ETFs' : ' ET · live globe'); } catch (e) {}
+    try { fsClock.textContent = new Date().toLocaleTimeString('en-US', { timeZone: 'America/New_York', hour: 'numeric', minute: '2-digit' }) + (box.classList.contains('is-portfolio') ? ' ET · portfolio' : ' ET · market'); } catch (e) {}
   }
   setInterval(tickFs, 15000);
   function relayout() { setTimeout(function () { emit('cmd27:relayout'); window.dispatchEvent(new Event('resize')); }, 60); }

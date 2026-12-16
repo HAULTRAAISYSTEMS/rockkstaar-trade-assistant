@@ -265,3 +265,33 @@
 th.rd-sortable{cursor:pointer}
 th[aria-sort="ascending"]::after{content:" ▲";font-size:.7em}
 th[aria-sort="descending"]::after{content:" ▼";font-size:.7em}
+
+/* Size the dashboard independently of the wide quote and history tables. */
+#radar { box-sizing:border-box; width:100%; min-width:0; overflow-wrap:anywhere; }
+#radar *, #radar *::before, #radar *::after { box-sizing:border-box; }
+#radar :is(.rd-head,.rd-bar,.rd-news-head,.rd-grid-head,.rd-layout,.rd-crit-grid,.rd-run-head,.rd-tabs,.rd-story-top,.rd-story-act,.rd-story-nums,.rd-news-list,.rp-head) > * { min-width:0; max-width:100%; }
+#radar .rd-chip, #radar .rd-btn, #radar .rd-tab { white-space:normal; }
+#radar .rd-dot, #radar input[type=checkbox] { flex-shrink:0; }
+#radar .rd-grid-head { flex-wrap:wrap; }
+#radar .rd-table-wrap { max-width:100%; min-width:0; }
+#radar .rd-table td.rd-empty { white-space:normal; text-align:left!important; }
+#radar .rd-crit-grid input[type=number] { width:100%; min-width:0; }
+.rd-coverage:not([hidden]) { border-left:3px solid var(--rd-amber); color:#ffe0a6; background:#231e21cc; padding:.7rem .85rem; border-radius:.4rem; font-size:.9rem; }
+@media(max-width:640px) {
+  #radar { padding-inline:0; }
+  #radar .rd-bar { gap:.35rem; }
+  #radar .rd-bar .rd-chip { font-size:.74rem; padding:.35rem .5rem; }
+  #radar .rd-title .rd-sub, #radar .rd-news-head .rd-muted, #radar .rd-fine { font-size:.86rem; line-height:1.5; }
+  #radar .rd-news, #radar .rd-run { padding:.8rem; }
+  #radar .rd-tab { flex:1 1 7rem; font-size:.85rem; padding:.45rem; border-radius:.7rem; }
+  #radar #rd-crit-sum { display:block; margin:.35rem 0 0; line-height:1.55; }
+  #radar .rd-top-btn { grid-template-columns:auto 1fr 1fr; }
+  #radar .rd-top-btn small { grid-column:1/-1; }
+  #radar .rp-head { grid-template-columns:minmax(0,1fr) auto; }
+  #radar .rp-nav { grid-column:1/-1; }
+  #radar .rp-name, #radar .rd-run-btn > *, #radar .rd-cat { white-space:normal!important; }
+  #radar .rd-cat { min-width:12rem; }
+  #radar .rd-cat small { display:block; }
+}
+.rd-sample { display:flex; align-items:center; flex-wrap:wrap; gap:.45rem; margin-top:.5rem; }
+.rd-sample a { padding:.3rem .55rem; border:1px solid #275169; border-radius:1rem; background:#091726; color:#a4e3ff; font-size:.8rem; }

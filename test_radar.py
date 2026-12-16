@@ -568,3 +568,54 @@ def test_radar_page_has_the_running_lane(db):
         s["user_id"] = 1
     page = c.get("/radar").get_data(as_text=True)
     assert 'id="rd-run"' in page and "Running now" in page and 'id="rd-run-list"' in page
+
+
+def test_backup_rejects_stale_or_invalid_trades():
+    q = dict(price=5, prev_close=4, epoch=NOW.timestamp())
+    for changes in ({"epoch": NOW.timestamp() - 121}, {"epoch": NOW.timestamp() + 1},
+                    {"prev_close": 0}, {"price": float("nan")}, {"epoch": None}):
+        assert radar.backup_row("ABCD", {**q, **changes}, NOW, {}) is None
+
+
+def test_quote_outage_mid_pass_uses_fresh_prices_only_then_recovers(monkeypatch):
+    import exchange_schedule
+    import market_engine
+    import schwab
+    now = [int(time.time())]
+    monkeypatch.setattr(exchange_schedule, "session_status", lambda *a: {"session": "pre_market"})
+    monkeypatch.setattr(radar, "BATCH", 1)
+    def primary(syms, **kw):
+        return {"ABCD": quote(7, 4, 3000, 1000)} if "ABCD" in syms else {}
+    monkeypatch.setattr(schwab, "fetch_quotes", primary)
+    monkeypatch.setattr(schwab, "market_data_status", lambda: {"last_error": "HTTP 429"})
+    symbols = ["ABCD", "EFGH", "OLD"]
+    scan = radar.Scanner(universe=lambda: [{"symbol": s} for s in symbols], clock=lambda: now[0],
+                         pace=0, halts_fetch=lambda: "<rss/>", news_for=lambda *a, **kw: [])
+    scan.news_index = lambda: {"EFGH": {"headline": "Report"}}
+    monkeypatch.setattr(scan, "kick_enrich", lambda: None)
+    monkeypatch.setattr(scan, "measure", lambda: None)
+    monkeypatch.setattr(market_engine, "live_quotes", lambda syms: {
+        s: dict(price=4.01, prev_close=4, epoch=now[0]) for s in syms if s == "EFGH"})
+    monkeypatch.setattr(market_engine, "_alpaca_snapshots", lambda syms: {
+        s: dict(price=5, prev_close=4, epoch=now[0] - (150 if s == "OLD" else 0), source="Test")
+        for s in syms if s != "EFGH"})
+    snap = scan.tick()
+    assert snap["backup"] and snap["quoted_count"] == 2 and not scan.rows and not scan.full_at
+    assert snap["news_quotes"]["EFGH"]["price"] == 4.01
+    data = radar.view({}, snap)
+    assert data["board"]["state"] == "delayed" and "rate limit" in data["quote_notice"]
+    row, = data["rows"]
+    assert row["symbol"] == "ABCD" and row["gain_pct"] == 25
+    assert row["volume"] is None and row["pillars"]["rvol"] == "nodata"
+    assert not row["full_match"] and not row["partial_match"] and scan.alert(snap) == 0
+    assert scan.tick() is None  # respect backoff
+    assert radar.view({}, dict(snap, rows=[]))["sample"]
+    row = snap["rows"][0]
+    row["quote_epoch"] -= 121
+    assert not radar.view({}, snap)["rows"]
+    now[0] += radar.HOT_EVERY
+    monkeypatch.setattr(schwab, "fetch_quotes", lambda syms, **kw: {
+        s: quote(4.01, 4, 100, 10000) for s in syms})
+    primary = scan.tick()
+    assert primary["status"] == "ok" and primary["quoted_count"] == 3
+    assert not scan.backup_rows and not primary.get("backup")

@@ -41,3 +41,25 @@
   .gi-controls label { max-width: 100%; }
   #cmd27-mode button { padding-inline: 7px; }
 }
+
+#cmd27-mode { display:grid; grid-template-columns:1fr 1fr; max-width:calc(100% - 12px); border-radius:1.3rem; }
+#gi-lens:not([hidden]) { grid-column:1 / -1; display:flex; gap:4px; align-items:center; padding:3px; }
+#gi-target { min-width:0; width:10.5rem; flex:1; background:#081927; color:#b8e6fb; border:1px solid #315875; border-radius:1rem; padding:6px; font-size:12px; text-overflow:ellipsis; }
+#cmd27-mode #gi-go { color:#6df2d3; background:#124039; font-size:12px; padding-inline:8px; }
+#globe-intelligence { overflow-wrap:anywhere; }
+#gi-pages button:disabled { opacity:.42; cursor:default; }
+#gi-range { font-variant-numeric:tabular-nums; font-size:.84rem; }
+#gi-cards { max-height:24rem; overflow:auto; scrollbar-width:thin; }
+#gi-cards .gi-card { min-width:0; min-height:max-content; padding:.6rem; }
+#gi-cards .gi-card:hover { background:#142e40; }
+#gi-cards .gi-card-head { gap:.25rem; }
+#gi-cards .gi-card small { margin-top:.2rem; line-height:1.35; }
+@media(max-width:430px) {
+  #gi-target { width:9.5rem; }
+  #gi-cards .gi-card { font-size:.84rem; }
+  #globe-intelligence .gi-switch { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+}
+#gi-feedback:not([hidden]) { grid-column:1/-1; width:0; min-width:100%; padding:4px 8px; color:#ffdc98; white-space:normal; font-size:.8rem; line-height:1.35; }
+@media(pointer:coarse) {
+  #gi-target { font-size:16px; width:9.75em; }
+}

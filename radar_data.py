@@ -395,6 +395,10 @@ def board_state(snap: dict, *, session: str, now: float | None = None) -> dict:
     """What the whole board is: live, delayed, stale, closed-market, missing or failed."""
     now = now or time.time()
     full_at, hot_at = snap.get("full_at"), snap.get("hot_at")
+    if snap.get("backup") and snap.get("quoted_count"):
+        if now - (snap.get("written_at") or 0) > 120:
+            return {"state": "stale", "as_of": snap.get("written_at"), "text": "Backup quotes stale"}
+        return {"state": "delayed", "as_of": snap["written_at"], "text": "Price only · limited coverage"}
     if not full_at:
         return {"state": "failed" if snap.get("status") not in (None, "starting", "waiting for the first scan")
                 and "unavailable" in str(snap.get("status")) else "missing",

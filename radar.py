@@ -35,6 +35,7 @@ from __future__ import annotations
 import fcntl
 import json
 import logging
+import math
 import os
 import re
 import threading
@@ -82,6 +83,7 @@ RUN_KINDS = {"spike": "RUNNING", "fast_120": "FAST MOVE", "fast_60": "FAST MOVE"
 TRAIL_KEEP = 300            # seconds of price/volume history kept per symbol
 
 FULL_EVERY = 90                     # seconds between whole-market passes
+RECENT_TRADE_SECONDS = 120                # seconds since trade, regardless of cache age
 HOT_EVERY = 10                      # seconds between passes over movers
 HOT_MAX = 200                       # one Schwab call
 BATCH = 200
@@ -391,6 +393,30 @@ def row_from_quote(sym: str, entry: dict, now: datetime, meta: dict | None = Non
         "quote_epoch": q.get("epoch"), "status": status,
         "float_info": fl, "float_shares": (fl or {}).get("float"), "catalyst": None,
     }
+
+
+def backup_row(sym, quote, now, meta):
+    """Only recent trades with a comparable close. Never mix venues' volumes."""
+    import radar_data
+    try:
+        price, prev, stamp = (float(quote[k]) for k in ("price", "prev_close", "epoch"))
+        if not all(math.isfinite(v) and v > 0 for v in (price, prev, stamp)):
+            return None
+        if not 0 <= now.timestamp() - stamp <= RECENT_TRADE_SECONDS:
+            return None
+        gain = (price / prev - 1) * 100
+        if not math.isfinite(gain):
+            return None
+    except (ValueError, TypeError, KeyError, OverflowError):
+        return None
+    fl = radar_data.cached_float(sym)
+    return dict(symbol=sym, name=meta.get("name", ""), exchange=meta.get("exchange", ""),
+                price=price, prev_close=prev, gain_pct=round(gain, 2), quote_epoch=stamp,
+                quote_source=quote.get("source") or "Shared market feed",
+                session=radar_data.session_of(now)["session"], volume=None, avg10_volume=None,
+                high=None, rvol=None, rvol_basis="Price-only backup", spread_pct=None,
+                bid=None, ask=None, spread_state="missing", float_info=fl,
+                float_shares=(fl or {}).get("float"), catalyst=None, status="")
 
 
 def apply_stream(row: dict, q: dict, now: datetime) -> bool:
@@ -704,9 +730,19 @@ def snapshot() -> dict:
     return _read(DIR / SNAPSHOT) or {}
 
 
+def recent_news_rows(snap: dict, now: float) -> dict:
+    """Quotes available for measuring a story, including quiet stocks."""
+    rows = dict(snap.get("news_quotes") or {})
+    rows.update({r["symbol"]: r for r in snap.get("rows") or []})
+    return {s: r for s, r in rows.items() if r.get("quote_epoch") and
+            0 <= now - r["quote_epoch"] <= RECENT_TRADE_SECONDS}
+
+
 def freshness(snap: dict, now: float | None = None) -> dict:
     """green / amber / red for the scan as a whole, with the ages behind it."""
     now = now or time.time()
+    if snap.get("backup"):
+        return {"level": "red", "hot_age": None, "full_age": None}
     hot_age = now - snap["hot_at"] if snap.get("hot_at") else None
     full_age = now - snap["full_at"] if snap.get("full_at") else None
     if hot_age is None or full_age is None:
@@ -731,6 +767,16 @@ def view(crit: dict, snap: dict | None = None, *, only_matches: bool = False, li
     halts = snap.get("halts") or []
     active = {h["symbol"] for h in halts if h.get("active")}
     every = snap.get("rows") or []
+    sample = []
+    if snap.get("backup"):
+        now = time.time()
+        def current(row):
+            return 0 <= now - (row.get("quote_epoch") or 0) <= RECENT_TRADE_SECONDS
+        every = [r for r in every if current(r)]
+        sample = [r for r in snap.get("sample", []) if current(r) and
+                  mc["price_min"] <= r["price"] <= mc["price_max"]][:6]
+        if now - (snap.get("written_at") or 0) > RECENT_TRADE_SECONDS:
+            snap = dict(snap, quoted_count=0, status="Backup quotes expired · waiting for updates")
     counts = {}
     for m in MODE_KEYS:
         scored_m = [score(r, mode_criteria(crit, m), active) for r in every] if m != mode else None
@@ -759,6 +805,8 @@ def view(crit: dict, snap: dict | None = None, *, only_matches: bool = False, li
     except Exception:
         configured = {}
     return {
+        "backup": bool(snap.get("backup")), "sample": sample if not rows and not only_matches else [],
+        "quote_notice": snap.get("quote_notice"),
         "mode": snap.get("mode") or MODE, "source": snap.get("source") or SOURCE_LABEL,
         "session": sess, "freshness": freshness(snap),
         "board": radar_data.board_state(snap, session=sess.get("session")),
@@ -815,6 +863,11 @@ class Scanner:
     def __init__(self, *, quotes=None, universe=None, news_for=None, halts_fetch=None, clock=time.time,
                  add=None, push=None, pace: float | None = None, news_async: bool = False):
         import schwab
+        self._quote_failed = False
+        self.backup_enabled = quotes is None
+        self.backup_at = self.backup_cursor = 0
+        self.backup_rows = {}
+        self.backup_pending = []
         self.quotes = quotes or (lambda syms: schwab.fetch_quotes(syms, fields=QUOTE_FIELDS))
         self.universe = universe or load_universe
         self.news_for = news_for
@@ -854,7 +907,9 @@ class Scanner:
 
     def _quote(self, syms: list[str], now: datetime) -> int:
         n = 0
+        self._quote_failed = False
         for i in range(0, len(syms), BATCH):
+            before = n
             if i and self.pace:
                 time.sleep(self.pace)
             try:
@@ -862,9 +917,10 @@ class Scanner:
             except Exception as exc:
                 self.health.fail("quotes", f"{type(exc).__name__}: {exc}")
                 got = {}
-            if not got and i == 0:
+            if not got:
+                self._quote_failed = True
                 self.health.fail("quotes", "Schwab returned no quotes (backing off or not connected)")
-                return 0          # Schwab is backing off: don't spin through the rest
+                return n          # stop this batch while Schwab backs off
             self.health.ok("quotes")
             for sym, entry in got.items():
                 row = row_from_quote(sym, entry, now, self.meta.get(sym))
@@ -878,6 +934,10 @@ class Scanner:
                     self.rows[sym] = row
                     self._touched.add(sym)
                     n += 1
+            if n == before:
+                self._quote_failed = True
+                self.health.fail("quotes", "No usable quotes in batch")
+                return n
         return n
 
     def full_pass(self) -> int:
@@ -905,9 +965,14 @@ class Scanner:
                 return 0, False
         chunk = self.full_syms[self.cursor:self.cursor + BATCH * max_batches]
         n = self._quote(chunk, datetime.now(timezone.utc))
-        if not n:
+        if not n or self._quote_failed:
             self.status = "Schwab quotes unavailable"
             return 0, False
+        if self.backup_at:
+            self.backup_at = self.backup_cursor = 0
+            self.backup_rows.clear()
+            self.backup_pending.clear()
+            self.status = "Refreshing Schwab quotes"
         self.cursor += len(chunk)
         self.full_got += n
         if self.cursor >= len(self.full_syms):
@@ -1147,6 +1212,81 @@ class Scanner:
             logger.debug("radar halts: %s", exc)
             self.health.fail("halts", f"{type(exc).__name__}: {exc}")
 
+    def backup_snapshot(self):
+        """Separate, non-alerting scan during broker outages. Rotate batches even
+        when a thin premarket batch has no prints. Prioritize names in the news."""
+        import market_engine
+        now = self.clock()
+        if self.backup_at and now - self.backup_at < HOT_EVERY:
+            return None
+        # Never resume a half-finished primary pass or carry volume trails
+        # across an outage. Rebuild the full board when Schwab returns.
+        self.cursor = self.full_at = self.hot_at = self.stream_at = 0
+        self.rows.clear()
+        self.trail.clear()
+        self.running.clear()
+        self._touched.clear()
+        self.backup_at = now
+        symbols = self.full_syms[self.backup_cursor:self.backup_cursor + 600]
+        self.backup_cursor = (self.backup_cursor + len(symbols)) % len(self.full_syms)
+        news = {}
+        try:
+            if self.news_index:
+                news = self.news_index()
+        except Exception as exc:
+            logger.debug("Backup news index: %s", type(exc).__name__)
+        priority = list(dict.fromkeys([s for s in news if s in self.meta][:40] +
+                                      [s for s, r in self.backup_rows.items() if _loose(r)][:40]))
+        # The shared nonblocking quote service returns the previous refresh.
+        # Revisit a small batch on the next tick even on a quiet news day.
+        shared = list(dict.fromkeys(priority + self.backup_pending + symbols[:10]))
+        self.backup_pending = symbols[:10]
+        symbols = list(dict.fromkeys(priority + symbols))
+        for provider, batch in ((market_engine.live_quotes, shared), (market_engine._alpaca_snapshots, symbols)):
+            if not batch:
+                continue
+            try:
+                for sym, q in provider(batch).items():
+                    if sym not in self.meta:
+                        continue
+                    row = backup_row(sym, q, datetime.fromtimestamp(self.clock(), timezone.utc), self.meta[sym])
+                    if row and row["quote_epoch"] >= self.backup_rows.get(sym, {}).get("quote_epoch", 0):
+                        self.backup_rows[sym] = row
+            except Exception as exc:
+                logger.debug("Radar backup quotes: %s", type(exc).__name__)
+        now = self.clock()
+        self.backup_rows = {s: r for s, r in self.backup_rows.items()
+                            if s in self.meta and now - r["quote_epoch"] <= RECENT_TRADE_SECONDS}
+        for sym, row in self.backup_rows.items():
+            row["catalyst"] = news.get(sym)
+        movers = sorted((r for r in self.backup_rows.values() if _loose(r)),
+                        key=lambda r: -r["gain_pct"])[:SNAPSHOT_KEEP]
+        sources = sorted({r["quote_source"] for r in self.backup_rows.values()})
+        import schwab
+        reason = schwab.market_data_status().get("last_error")
+        notice = {"HTTP 401": "The shared Schwab connection needs to be renewed.",
+                  "HTTP 403": "Schwab denied market data access.",
+                  "HTTP 429": "Schwab rate limit reached.",
+                  "Schwab not connected": "The shared Schwab quote feed is disconnected."}.get(reason)
+        recent = sorted((r for r in self.backup_rows.values() if _loose_price(r)),
+                        key=lambda r: -r["quote_epoch"])[:60]
+        sample = [{k: r[k] for k in ("symbol", "price", "gain_pct", "quote_epoch", "quote_source")}
+                  for r in recent]
+        snap = dict(mode=MODE, backup=True, sample=sample, quote_notice=notice, source=" + ".join(sources) or "Awaiting quotes",
+                    full_at=None, hot_at=None, written_at=now, universe_count=len(self.meta),
+                    quoted_count=len(self.backup_rows), rows=movers, halts=self.halts, running=[],
+                    status="Limited quotes · scan alerts paused" if sources else "Quotes unavailable · retrying",
+                    health=self.health.dump(), news_quotes=self.news_quotes(self.backup_rows, news))
+        _write(DIR / SNAPSHOT, snap)
+        return snap
+
+    def news_quotes(self, rows, news):
+        # A quiet stock is deliberately absent from the momentum table. It still
+        # needs a price for the news filter and the before-the-move calculation.
+        return {s: {k: rows[s].get(k) for k in ("name", "price", "gain_pct", "volume", "quote_epoch")}
+                for s in list(news)[:300] if s in rows and
+                0 <= self.clock() - (rows[s].get("quote_epoch") or 0) <= RECENT_TRADE_SECONDS}
+
     def write(self) -> dict:
         keep = sorted((r for r in self.rows.values() if _loose(r) or r["symbol"] in self.running),
                       key=lambda r: -(r.get("gain_pct") or 0))[:SNAPSHOT_KEEP]
@@ -1159,6 +1299,7 @@ class Scanner:
                 "halts": self.halts, "float_source": "Yahoo float, else SEC shares outstanding",
                 "health": self.health.dump(), "written_at": self.clock(),
                 "running": [dict(v, symbol=k) for k, v in sorted(self.running.items(), key=lambda kv: -kv[1]["at"])]}
+        snap["news_quotes"] = self.news_quotes(self.rows, (s for s, r in self.rows.items() if r.get("catalyst")))
         _write(DIR / SNAPSHOT, snap)
         return snap
 
@@ -1282,13 +1423,21 @@ class Scanner:
                 self.status = "market closed · board from " + at + " ET" if at else "market closed"
                 return self.write()
             return None
+        if self.backup_at and now - self.backup_at < HOT_EVERY:
+            return None
         did = False
         # Movers first, every HOT_EVERY seconds, even in the middle of a whole-market pass.
         if self.rows and now - self.hot_at >= HOT_EVERY:
             self.hot_pass()
+            if self._quote_failed and self.full_syms and self.backup_enabled:
+                self.poll_halts()
+                return self.backup_snapshot()
             did = True
         if self.cursor or now - self.full_at >= FULL_EVERY:
-            self.full_step()
+            got, _ = self.full_step()
+            if not got and self.full_syms and self.backup_enabled:
+                self.poll_halts()
+                return self.backup_snapshot()
             did = True
         # Streamed quotes last, so a polled quote never overwrites a newer streamed print.
         if self.streaming and self.rows:
@@ -1368,7 +1517,7 @@ def alert_news(story: dict, *, users=None, add=None, push=None, snap=None, now=N
         return 0
     now = now or datetime.now(timezone.utc)
     snap = snapshot() if snap is None else snap
-    rows = {r["symbol"]: r for r in snap.get("rows") or []}
+    rows = recent_news_rows(snap, now.timestamp())
     item = radar_news.feed_item(story, rows, now)
     if item["price"] is None:
         p0 = ((story.get("prices") or {}).get(item["lead"]) or {})
@@ -1502,6 +1651,8 @@ def detail(sym: str, crit: dict, snap: dict | None = None) -> dict:
     halts = [h for h in (snap.get("halts") or []) if h.get("symbol") == sym]
     active = {h["symbol"] for h in halts if h.get("active")}
     row = next((r for r in snap.get("rows") or [] if r.get("symbol") == sym), None)
+    if snap.get("backup") and row and time.time() - row["quote_epoch"] > RECENT_TRADE_SECONDS:
+        row = None
     import radar_risk
     try:
         risk = radar_risk.assess(sym, row)
