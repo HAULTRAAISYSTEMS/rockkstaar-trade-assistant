@@ -1827,21 +1827,38 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
 
     bp.mcff_refresh = mcff_refresh
 
-    def mcff_for(user_id, ticker, research=None, fair=False, record=False, force=False):
+    def research_quote(ticker):
+        """Use the Thesis/Terminal print for a single company. Keep batches on the shared feed."""
+        import intrinsic_research
+        if live_lookup:
+            try:
+                quote = intrinsic_research.market(live_lookup(ticker), datetime.now(timezone.utc).date())
+                if quote["current"]:
+                    return {**quote, "live": True}
+            except Exception as exc:
+                logger.debug("Terminal quote unavailable for %s: %s", ticker, type(exc).__name__)
+        try:
+            return (price_lookup([ticker]) or {}).get(ticker) or {}
+        except Exception as exc:
+            logger.debug("Stored quote unavailable for %s: %s", ticker, type(exc).__name__)
+            return {}
+
+    def mcff_for(user_id, ticker, research=None, fair=False, record=False, force=False, use_terminal=False):
         research = research if research is not None else (wealth_store.get_research(user_id, ticker) or {})
         try:
             fund, fetched = fundamentals_lookup(ticker)
         except Exception as exc:
             logger.debug("mcff fundamentals %s: %s", ticker, exc)
             fund, fetched = None, None
-        q = (price_lookup([ticker]) or {}).get(ticker) or {}
+        q = research_quote(ticker) if use_terminal else (price_lookup([ticker]) or {}).get(ticker) or {}
         price = q.get("price")
         import intrinsic_research
         modeled = intrinsic_research.portfolio_view([ticker], user_id, quotes={ticker: q}).get(ticker)
         import valuation_view
         answer = valuation_view.from_intrinsic(ticker, modeled)
         zone = valuation_view.as_badge_zone(answer) if answer else None
-        if modeled and modeled.get("price") is not None:
+        if modeled and modeled.get("price") is not None and not (
+                use_terminal and q.get("live") and not modeled.get("value")):
             price = modeled["price"]
             q = {"source": modeled["price_source"], "as_of": modeled["price_as_of"]}
         fin = wealth_mcff.financials_gate(fund, fetched_at=fetched)
@@ -1901,7 +1918,8 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
     intel_routes.install(bp, uid=uid, mcff_for=mcff_for, ledgers_for=ledgers_for)
     import intrinsic_routes
     intrinsic_routes.install(bp, uid=uid, fundamentals_lookup=fundamentals_lookup, price_lookup=price_lookup,
-                             bars_lookup=outlook_bars, mcff_for=mcff_for, intel_routes=intel_routes)
+                             bars_lookup=outlook_bars, mcff_for=mcff_for, intel_routes=intel_routes,
+                             research_quote=research_quote)
 
     def _tk(ticker):
         t = (ticker or "").upper().strip()
@@ -2156,7 +2174,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         user_id = uid()
         t = _tk(ticker)
         return jsonify({"ok": True, "ai_available": bool(ai_draft or _ai_configured()),
-                        **mcff_for(user_id, t, record="review")})
+                        **mcff_for(user_id, t, record="review", use_terminal=True)})
 
     # ── Institutional buy targets (fundamental entry zones) ─────────────
     BT_SETTINGS = "buy_targets_zones"
@@ -2407,7 +2425,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         if "thesis_checks" not in (request.get_json(silent=True) or {}):
             data["thesis_checks"] = prev.get("thesis_checks") or []        # saved on their own
         wealth_store.save_research(user_id, t, data)
-        return jsonify({"ok": True, **mcff_for(user_id, t, data, record="save")})
+        return jsonify({"ok": True, **mcff_for(user_id, t, data, record="save", use_terminal=True)})
 
     @bp.post("/api/wealth/mcff/<ticker>/thesis-checks")
     def mcff_save_checks(ticker):

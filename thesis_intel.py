@@ -95,6 +95,8 @@ def financial_strength(fund):
     equity = _num(cap.get("equity"))
     fcf = cfo - abs(capex) if cfo is not None and capex is not None else None
     sh, sh0 = _num(y.get("diluted_shares")), _num(prev.get("diluted_shares"))
+    share_change = sh / sh0 - 1 if sh and sh0 else None
+    share_digits = 3 if share_change and abs(share_change) < .0005 else 1
     rev0 = _num(prev.get("revenue"))
     period = str(y.get("period_end"))[:10]
 
@@ -114,7 +116,7 @@ def financial_strength(fund):
         row("Net cash (debt)", money(cash - debt) if cash is not None and debt is not None else "—",
             f"cash {money(cash)} · debt {money(debt)}" if cash is not None and debt is not None else ""),
         row("Debt / equity", f"{debt / equity:.2f}x" if debt is not None and equity and equity > 0 else "—"),
-        row("Share count (1 yr)", _pct(sh / sh0 - 1) if sh and sh0 else "—",
+        row("Share count (1 yr)", _pct(share_change, share_digits),
             "dilution" if sh and sh0 and sh > sh0 else ("buybacks" if sh and sh0 and sh < sh0 else "")),
     ]
     flags = []

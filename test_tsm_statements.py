@@ -41,16 +41,21 @@ def test_archived_facts_cannot_appear_early_or_stay_forever(day, archived, monke
 
 def test_tsm_dollar_api_shows_adr_illustration_without_unlocking_alerts(archived):
     import wealth_routes
+    live = {"price": 324.31, "source": "Overnight", "epoch": datetime.now(timezone.utc).timestamp()}
     app = Flask(__name__)
     app.secret_key = "test"
     app.register_blueprint(wealth_routes.create_wealth_blueprint(
-        current_user=lambda: {"id": 1}, bars_lookup=lambda ticker: {},
+        current_user=lambda: {"id": 1}, bars_lookup=lambda ticker: {}, live_lookup=lambda ticker: live,
         fundamentals_lookup=lambda _: ({}, None),
         price_lookup=lambda ts: {t: {"price": 322.16, "as_of":"2026-12-15"} for t in ts}))
     c = app.test_client()
     path = "/api/wealth/intrinsic/TSM/dollar-value"
     d = c.get(path).get_json()
-    assert d["adr_scenario"] == pytest.approx(310.80) and d["price"] == 322.16
+    assert d["adr_scenario"] == pytest.approx(310.80) and d["price"] == 324.31
+    assert d["quote_source"] == "Overnight" and d["quote_as_of"]
+    assert c.get("/api/wealth/mcff/TSM").get_json()["price"] == d["price"]
+    live.clear()
+    assert c.get(path).get_json()["price"] == 322.16
     assert d["value"] is None and d["measures"] == {} and not d["can_alert"] and not d["ladder"]
     assert c.post(path, json={"discount_bps":2000}).status_code == 409
 
