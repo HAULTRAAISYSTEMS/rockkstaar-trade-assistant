@@ -1,0 +1,61 @@
+{
+  "report": {
+    "form": "20-F",
+    "filed": "2026-04-16",
+    "period_end": "2025-12-31",
+    "accession": "0001628280-26-025362",
+    "cik": "0001046179",
+    "url": "https://www.sec.gov/Archives/edgar/data/1046179/000162828026025362/tsm-20251231.htm"
+  },
+  "statement": {
+    "accession": "0001628280-26-025362",
+    "filed": "2026-04-16",
+    "form": "20-F",
+    "currency": "TWD",
+    "period_end": "2025-12-31",
+    "years": [
+      {
+        "revenue": 3809054300000.0,
+        "gross_profit": 2281294000000.0,
+        "operating_income": 1936091700000.0,
+        "net_income": 1695124900000.0,
+        "cfo": 2274975600000.0,
+        "capex": 1272410500000.0,
+        "sbc": null,
+        "diluted_shares": 25930600000.0,
+        "cash": 2767856400000.0,
+        "equity": 5396219200000.0,
+        "debt": 1032987700000.0,
+        "period_end": "2025-12-31"
+      },
+      {
+        "revenue": 2894307700000.0,
+        "gross_profit": 1624353600000.0,
+        "operating_income": 1322053000000.0,
+        "net_income": 1157523900000.0,
+        "cfo": 1826177100000.0,
+        "capex": 956006500000.0,
+        "sbc": null,
+        "diluted_shares": 25929700000.0,
+        "cash": 2127627000000.0,
+        "equity": 4279271600000.0,
+        "debt": 1018286800000.0,
+        "period_end": "2024-12-31"
+      },
+      {
+        "revenue": 2161735800000.0,
+        "gross_profit": 1175110600000.0,
+        "operating_income": 921465600000.0,
+        "net_income": 851027700000.0,
+        "cfo": 1241967300000.0,
+        "capex": 949816800000.0,
+        "sbc": null,
+        "diluted_shares": 25929300000.0,
+        "cash": 1465427800000.0,
+        "equity": 3453866500000.0,
+        "debt": null,
+        "period_end": "2023-12-31"
+      }
+    ]
+  }
+}

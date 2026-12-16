@@ -81,18 +81,27 @@ def _two_declines(years):
 
 def financial_strength(fund):
     """Filed figures that say whether the business can fund itself."""
+    fund = fund or {}
+    provenance = {"currency": fund.get("currency"), "warning": fund.get("annual_warning"), "report": fund.get("annual_report"),
+                  "pending": fund.get("pending_report")}
     years = _years(fund)
     if not years:
-        return {"available": False, "missing": ["annual filings"], "rows": []}
+        return {**provenance, "available": False, "missing": ["annual filings"], "rows": []}
     y = years[0]
     prev = years[1] if len(years) > 1 else {}
+    if prev:
+        try:
+            gap = (date.fromisoformat(y["period_end"]) - date.fromisoformat(prev["period_end"])).days
+            if not 300 <= gap <= 400:
+                prev = {}
+        except (TypeError, ValueError):
+            prev = {}
     rev, gp, oi, ni = (_num(y.get(k)) for k in ("revenue", "gross_profit", "operating_income", "net_income"))
     cfo, capex, sbc = _num(y.get("cfo")), _num(y.get("capex")), _num(y.get("sbc"))
     cash, debt = _num(y.get("cash")), _num(y.get("debt"))
-    cap = (fund or {}).get("capital") or {}
-    cash = cash if cash is not None else _num(cap.get("cash"))
-    debt = debt if debt is not None else _num(cap.get("debt"))
-    equity = _num(cap.get("equity"))
+    # A trailing or quarterly balance cannot fill a hole in an annual report.
+    cap = {} if provenance["report"] or provenance["warning"] else (fund.get("capital") or {})
+    equity = _num(y.get("equity", cap.get("equity")))
     fcf = cfo - abs(capex) if cfo is not None and capex is not None else None
     sh, sh0 = _num(y.get("diluted_shares")), _num(prev.get("diluted_shares"))
     share_change = sh / sh0 - 1 if sh and sh0 else None
@@ -126,7 +135,7 @@ def financial_strength(fund):
         flags.append("Net debt is more than three years of free cash flow.")
     if sh and sh0 and round(sh / sh0 - 1, 6) > 0.03:
         flags.append(f"Share count grew {_pct(sh / sh0 - 1)} in a year — owners are being diluted.")
-    return {"available": True, "period": period, "rows": rows, "flags": flags,
+    return {**provenance, "available": True, "period": period, "rows": rows, "flags": flags,
             "source": f"SEC annual filing, fiscal year ending {period}",
             "metrics": {"two_declines": _two_declines(years),
                         "revenue_growth": rev / rev0 - 1 if rev and rev0 else None,
@@ -188,6 +197,9 @@ def tripwires(strength, user_checks=None):
         if rule:
             out.append({"text": rule, "origin": "Your M.C.F.F. thesis check",
                         "status": "breached" if c.get("ok") is False else ("holding" if c.get("ok") else "unchecked")})
+    if (strength or {}).get("warning"):
+        return out + [{"text": "Verify the annual figures before evaluating financial checks.",
+                       "origin": "Annual filing", "status": "unchecked"}]
     m = (strength or {}).get("metrics") or {}
     if m.get("gross_margin") is not None:
         out.append({"text": f"Gross margin falls more than 5 points below the annual margin of {_pct(m['gross_margin'])} "
@@ -237,7 +249,9 @@ def prompt(f):
     s = f.get("strength") or {}
     lines = [f"Company: {f['company']} ({f['ticker']}). Sector: {f.get('sector') or 'unknown'}; "
              f"industry: {f.get('industry') or 'unknown'}."]
-    if s.get("available"):
+    if s.get("warning"):
+        lines.append(s["warning"] + " Verify the annual report before making financial claims.")
+    elif s.get("available"):
         lines.append(f"Filed figures (fiscal year ending {s['period']}): "
                      + "; ".join(f"{r['label']} {r['value']}" for r in s["rows"] if r["value"] != "—") + ".")
     mix = f.get("revenue_mix") or {}
