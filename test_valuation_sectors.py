@@ -81,9 +81,11 @@ def test_every_spec_ticker_gets_a_projection_based_decision(ticker):
     d = bd.decide(point=p, full=full)
     assert d["verdict"] in bd.ZONES and d["return_basis"] == "projection", (ticker, d["verdict"])
     assert d["expected"] is not None and d["expected_10y"] is not None
-    assert d["projection"]["available"] and d["fair_value"] == pytest.approx(base)
-    assert d["discounted_buy"] == pytest.approx(base * (1 - d["margin_of_safety_target"]), rel=1e-9)
-    assert d["mos"] == pytest.approx(1 - d["price"] / base, rel=1e-9)             # margin of safety uses the same fair value
+    assert d["blended"] and d["methods"][0]["value"] == pytest.approx(base)
+    fair = sum(m["weight"] * m["value"] for m in d["methods"])
+    assert d["projection"]["available"] and d["fair_value"] == pytest.approx(fair)
+    assert d["discounted_buy"] == pytest.approx(fair * (1 - d["margin_of_safety_target"]), rel=1e-9)
+    assert d["mos"] == pytest.approx(1 - d["price"] / fair, rel=1e-9)             # margin of safety uses the same fair value
 
 
 @pytest.mark.parametrize("ticker", ALL)
@@ -131,7 +133,8 @@ def test_fair_value_discounted_price_and_required_return_stay_separate(ticker):
     p, full, base = point_for(data, 0.8)
     a = bd.decide(point=p, full=full, margin_of_safety=0.10)
     b = bd.decide(point=p, full=full, margin_of_safety=0.40)
-    assert a["fair_value"] == pytest.approx(b["fair_value"]) == pytest.approx(base)   # the margin never moves fair value
+    assert a["methods"][0]["value"] == pytest.approx(base)
+    assert a["fair_value"] == pytest.approx(b["fair_value"])   # the margin never moves fair value
     assert a["discounted_buy"] > b["discounted_buy"]
     assert a["entry_20"] == pytest.approx(b["entry_20"])                          # nor does it move the 20% entry price
 

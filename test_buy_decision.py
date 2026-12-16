@@ -118,7 +118,7 @@ def test_filed_companies_produce_a_traceable_decision(ticker):
          "assumptions": model["defaults"], "confidence": model["confidence"], "quality": "Qualifies",
          "decision_current": True, "bear": model["scenarios"]["bear"]["value"], "bull": model["scenarios"]["bull"]["value"]}
     d = bd.decide(point=p, full=full)
-    assert d["methods"] and d["methods"][0]["value"] == p["value"]
+    assert d["methods"] and d["methods"][0]["value"] == pytest.approx(p["value"])
     if data["fcf"] - (data["sbc"] or 0) <= 0:
         assert all(m["key"] != "owner" for m in d["methods"])        # GOOG, TSLA: negative after stock pay
     # These filings resolve to low saved confidence: a direction, never a buy signal.

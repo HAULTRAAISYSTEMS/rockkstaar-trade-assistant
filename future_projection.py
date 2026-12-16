@@ -213,8 +213,10 @@ def build(data, s, *, price=None, margin_of_safety=DEFAULT_MARGIN_OF_SAFETY, tar
     return proj
 
 
-def _stream(proj, n, start=0):
-    d = proj["div_ps"]
+def _stream(proj, n, start=0, lens="fair"):
+    # An unchanged operating multiple uses the primary forecast's retained
+    # cash, so it must also use that forecast's payouts, not blended payouts.
+    d = proj.get("primary_div_ps", proj["div_ps"]) if lens == "multiple" else proj["div_ps"]
     return [d.get(start + k, 0.0) for k in range(1, n + 1)]
 
 
@@ -222,7 +224,7 @@ def return_at(proj, price, n, *, lens="fair", start=0):
     """Annual return of paying ``price`` at year ``start`` and selling ``n`` years later."""
     if not proj.get("available") or not price or price <= 0 or start + n > proj["total"] or n < 1:
         return None
-    divs = _stream(proj, n, start)
+    divs = _stream(proj, n, start, lens)
     if lens == "fair":
         exit_value = proj["fair"][start + n]
     elif lens == "multiple" and proj["method"] == "fcff" and start == 0:
@@ -252,7 +254,7 @@ def price_for_return(proj, target, n, *, lens="fair", start=0):
     """
     if not proj.get("available") or n < 1 or start + n > proj["total"]:
         return None
-    divs = _stream(proj, n, start)
+    divs = _stream(proj, n, start, lens)
     pv_div = sum(c / (1 + target) ** (k + 1) for k, c in enumerate(divs))
     q = (1 + target) ** n
     if lens == "fair":

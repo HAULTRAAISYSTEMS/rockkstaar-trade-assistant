@@ -163,6 +163,8 @@ def test_adr_card_does_not_promote_examples_to_targets(ready, pending, attempt):
     assert r["ok"] and "M.C.F.F. verdict" in r["html"]
     assert not r["decision"]["live"] and not r["decision"]["entry_20"]
     if ready:
+        assert "Blended P/E scenario" in r["html"] and "$248.64" in r["html"]
+        assert f"${310.80 / 1.2**5:.2f}" in r["html"] and "Discounted buy price" not in r["html"]
         assert "$15.54" in r["html"] and "$310.80" in r["html"] and "20.2×" in r["html"]
     elif pending and attempt < 8:
         assert "data-bd-building" in r["html"]

@@ -921,8 +921,10 @@ def unify(conn, user, ticker, point, *, full=None):
                       "margin_of_safety": c.get("margin_of_safety")})
     point["decision"] = {k: d.get(k) for k in (
         "verdict", "verdict_label", "live", "fair_value", "cents_fair", "central", "conservative", "optimistic", "cents_central",
-        "expected", "buy_below", "spread", "hurdle")}
-    point["decision"]["methods"] = [{"label": m["label"], "value": m["value"]} for m in d.get("methods") or []]
+        "expected", "blended", "fair_basis", "spread", "hurdle")}
+    for key in ("buy_below", "discounted_buy", "entry_20"):
+        point["decision"][key] = d.get(key) if d.get("live") else None
+    point["decision"]["methods"] = [{"label": m["label"], "value": m["value"], "weight": m.get("weight")} for m in d.get("methods") or []]
     return point
 
 

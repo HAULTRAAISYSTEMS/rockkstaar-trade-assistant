@@ -1,7 +1,7 @@
 {% set drv = d.drivers %}
 {% set sc = drv.scenarios %}
 <div class="ve-panel">
-  <div class="ve-title"><b>{{ drv.model or 'Saved model' }}</b>
+  <div class="ve-title"><b>{% if d.blended %}Primary model before weighting · {% endif %}{{ drv.model or 'Saved model' }}</b>
     <small>{% if drv.period %}Period ending {{ drv.period }}{% endif %}{% if drv.version %} · Model v{{ drv.version }}{% endif %}</small>
   </div>
   <div class="ve-assumptions">

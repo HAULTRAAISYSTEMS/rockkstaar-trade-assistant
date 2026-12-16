@@ -3,10 +3,8 @@
 Answers four questions from data the app already holds:
 
 1. Is the business worth owning?  The saved M.C.F.F. quality verdict.
-2. What is it worth?  A value range from independent intrinsic methods that
-   fit the business: the saved multi-stage DCF, an owner-earnings value built
-   from today's free cash flow after stock pay, and for financial companies
-   residual income and justified price to tangible book.
+2. What is it worth?  A weighted estimate from the filing model and
+   a compatible cash flow, profit, book or dividend comparison.
 3. Am I getting a discount?  Cents paid per $1 of value, against the central
    value and against the conservative (lowest) value.
 4. Is now a good time?  Expected 5-year annual return through two lenses —
@@ -21,6 +19,8 @@ from __future__ import annotations
 
 import logging
 from statistics import median
+
+import valuation_blend as blend
 
 logger = logging.getLogger(__name__)
 
@@ -88,18 +88,22 @@ def hurdle(raw=None):
 def owner_earnings_value(inputs, discount, growth):
     """Per-share value of today's free cash flow after stock pay.
 
-    Years 1-5 grow at the model's base growth less share dilution, capped at
-    25%; years 6-10 fade in a straight line to 3%; 3% after that. Discounted
-    at the model's own rate. Net cash (cash + short-term investments - debt)
-    is added per share.
+    Five years of capped growth fade to 3% by year ten. For filed models
+    stock pay is already expensed, so it is not also charged as dilution.
+    Financing is adjusted before applying the enterprise-to-equity bridge.
     """
     d = inputs or {}
     fcf, sbc, shares = _n(d.get("fcf")), _n(d.get("sbc")) or 0.0, _n(d.get("shares"))
     r, g = _n(discount), _n(growth)
     missing = [name for name, v in (("free cash flow", fcf), ("share count", shares),
                                     ("discount rate", r), ("growth assumption", g)) if v is None]
-    if missing:
-        return {"value": None, "missing": missing}
+    if d.get("filed_basis"):
+        if _n(d.get("sbc")) is None or sbc < 0:
+            missing.append("filed stock pay")
+        if _n(d.get("after_tax_interest")) is None and d.get("debt") != 0:
+            missing.append("interest on operating financing")
+    if missing or shares <= 0:
+        return {"value": None, "missing": missing or ["positive shares"]}
     # Normalize free cash flow over the business cycle: the median free cash flow
     # margin of the trailing year and up to four filed years, applied to trailing
     # revenue. One peak year (or one heavy-investment year) no longer sets the value.
@@ -111,11 +115,14 @@ def owner_earnings_value(inputs, discount, growth):
         normalized = median(margins)
         fcf = rev * normalized
     owner = fcf - sbc
+    if d.get("filed_basis"):
+        # Convert levered cash flow to firm cash before subtracting debt.
+        owner += (_n(d.get("after_tax_interest")) or 0) - (_n(d.get("after_tax_investment_interest")) or 0)
     if owner <= 0:
         return {"value": None, "missing": ["positive free cash flow after stock pay"]}
     if r <= LONG_RUN + 0.01:
         return {"value": None, "missing": ["a discount rate above long-run growth"]}
-    dilution = max(_n(d.get("dilution")) or 0.0, 0.0)
+    dilution = 0.0 if d.get("filed_basis") else max(_n(d.get("dilution")) or 0.0, 0.0)
     g1 = max(min(g - dilution, GROWTH_CAP), 0.0)
     per = owner / shares
     pv, f = 0.0, per
@@ -124,13 +131,20 @@ def owner_earnings_value(inputs, discount, growth):
         gt = g1 if t <= 5 else g1 + (LONG_RUN - g1) * (t - 5) / 5
         f *= 1 + gt
         pv += f / (1 + r) ** t
-        path.append(gt)
+        path.append(f)
     terminal = f * (1 + LONG_RUN) / (r - LONG_RUN) / (1 + r) ** 10
     net_cash = ((_n(d.get("cash")) or 0) + (_n(d.get("short_term_investments")) or 0) - (_n(d.get("debt")) or 0)) / shares
+    if d.get("filed_basis"):
+        import future_projection as fp
+        net_cash = fp._bridge(d) / shares
+        if d.get("after_tax_investment_interest") is None:
+            # Exclude investments whose income is still in owner cash.
+            net_cash -= (_n(d.get("bridge_investments")) or 0) / shares
     value = pv + terminal + net_cash
     if value <= 0:
         return {"value": None, "missing": ["positive value after net debt"]}
     return {"value": value, "owner_per_share": per, "growth_1_5": g1, "discount": r,
+            "cash_path": path, "terminal_growth": LONG_RUN,
             "normalized_margin": normalized, "margins_used": len(margins) if normalized is not None else 1,
             "terminal_share": terminal / (pv + terminal), "net_cash_per_share": net_cash,
             "formula": "Free cash flow after stock pay per share, grown 5 years, faded to 3% by year 10, "
@@ -269,7 +283,7 @@ def ladder(d):
         bp = pos(d["buy_below"])
         above.append({"kind": "hurdle", "value": d["buy_below"], "pos": bp,
                       "row": 1 if abs(bp - above[0]["pos"]) < 20 else 0})
-    return {"band_from": pos(vals[0]), "band_to": pos(vals[-1]), "central": pos(median(vals)),
+    return {"band_from": pos(vals[0]), "band_to": pos(vals[-1]), "central": pos(d.get("fair_value") or median(vals)),
             "above": above, "below": below, "rows_below": 1 + max(b["row"] for b in below),
             "rows_above": 1 + max(a["row"] for a in above)}
 
@@ -330,7 +344,7 @@ def believe(price, inputs, base, model_growth):
     return b
 
 
-def _projection(point, full, price, mos, scenario="base", **options):
+def _projection(point, full, price, mos, owner, scenario="base", **options):
     """Year-by-year projection of the saved model for one scenario, plus the returns it implies at ``price``.
 
     Returns None when the saved inputs are not a verified cash-flow, residual-income or dividend model."""
@@ -344,6 +358,7 @@ def _projection(point, full, price, mos, scenario="base", **options):
         model = fp.build(inputs, base, price=price, margin_of_safety=mos, **options)
         if not model.get("available"):
             return {"available": False, "reason": model.get("reason")}
+        model = blend.combine(model, inputs, owner)
         return {"available": True, "model": model, "returns": fp.expected_returns(model, price), "scenario": scenario}
     except Exception as exc:       # a malformed saved model must never break the decision
         logger.debug("projection: %s", exc)
@@ -373,6 +388,7 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
                  "residual_income": "Residual income"}[point["method"]]
         estimates.append({"key": "dcf" if point["method"] != "residual_income" else "residual_income",
                           "label": label, "value": dcf, "source": "Saved institutional model"})
+    saved_estimates = estimates.copy()
     oe = owner_earnings_value(inputs, r, g) if point.get("method") == "fcff" else {"value": None, "missing": []}
     if oe.get("value"):
         estimates.append({"key": "owner", "label": "Owner earnings", "value": oe["value"],
@@ -382,20 +398,35 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
                 and _n(row.get("value")) and not any(e["key"] == row["key"] for e in estimates):
             estimates.append({"key": row["key"], "label": row["label"], "value": _n(row["value"]),
                               "source": "Method table"})
-    out["methods"] = estimates
-    out["owner"] = oe
-
-    if not estimates or not price:
+    proj = _projection(point, full, price, mos, oe) if dcf and dcf > 0 else None
+    model = proj["model"] if proj and proj.get("available") else {}
+    if model.get("components"):
+        estimates = model["components"]
+        out["target_math"] = blend.target_math(model, ENTRY_TARGET)
+        out["blended"] = len(estimates) > 1
+        out["fair_basis"] = " + ".join(f"{m['weight']:.0%} {m['label']}" for m in estimates)
+    incomplete = inputs.get("filed_basis") and not model.get("components")
+    if incomplete:
+        # A saved USD value can still illustrate the gap, but never fill in
+        # missing filing data or turn a currency mismatch into an entry price.
+        estimates = saved_estimates if inputs.get("currency") == "USD" else []
+        oe = {"value": None, "missing": inputs.get("missing") or []}
+    out.update(methods=estimates, owner=oe)
+    if not estimates or not price or price <= 0:
         missing = []
         if not estimates:
             missing.append("a verified intrinsic value")
-        if not price:
+        if not price or price <= 0:
             missing.append("a current price")
-        out.update(verdict="nodata", missing=missing + (oe.get("missing") or []))
+        if model.get("components"):
+            out.update(fair_value=model["fair"][0], margin_of_safety_target=mos)
+        out.update(verdict="nodata", missing=missing if estimates else missing + (oe.get("missing") or []))
         return _finish(out)
 
     vals = sorted(e["value"] for e in estimates)
     central, conservative, optimistic = median(vals), vals[0], vals[-1]
+    if model.get("components"):
+        central = model["fair"][0]
     spread = vals[-1] / vals[0] - 1 if len(vals) > 1 else None
     out.update(central=central, conservative=conservative, optimistic=optimistic, spread=spread,
                bear=_n(point.get("bear")), bull=_n(point.get("bull")),
@@ -408,7 +439,9 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
     # the cases are in order and the methods agree, that reason no longer blocks.
     bear, bull = _n(point.get("bear")), _n(point.get("bull"))
     in_order = bool(bear and bull and dcf and bear <= dcf <= bull)
-    agree = spread is not None and spread <= MEDIUM_SPREAD
+    # A stress case sharing the main model's inputs cannot establish independent agreement.
+    agree = spread is not None and spread <= MEDIUM_SPREAD and any(
+        m["key"] in ("owner", "ptbv") for m in estimates)
     if in_order and agree and any(SPREAD_REASON in r for r in reasons):
         reasons = [r for r in reasons if SPREAD_REASON not in r]
         out["notes"].append(f"The DCF's bear and bull cases are far apart (${bear:,.2f} to ${bull:,.2f}). "
@@ -437,6 +470,10 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
     if spread is None and not (dcf and dcf > 0):
         level = "low"
         reasons.append("Only one valuation method fits this company right now")
+    if incomplete:
+        level = "low"
+        reasons.append("The saved value cannot be rebuilt from the current filing inputs")
+        out["notes"].append("Check filing inputs · " + ", ".join(inputs.get("missing") or ["projection unavailable"]))
     if not point.get("decision_current"):
         level = "low"
         reasons.append("The model or the quote is not current enough to act on")
@@ -459,7 +496,6 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
     out["confidence"] = {"level": level, "reasons": reasons, "plain": plain_reasons(reasons)}
 
     gap, yg = expected_returns(price, central, r, oe.get("owner_per_share"), oe.get("growth_1_5"))
-    proj = _projection(point, full, price, mos)
     out["projection"] = proj
     if proj and proj.get("available"):
         # Projection-based: growth, dividends paid, dilution, retained cash and the terminal value all
@@ -473,41 +509,31 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
         out["return_basis"] = "value_gap"
         out["expected_10y"] = ten_year_return(price, central, r)
     expected = min(lenses) if lenses else None
-    # One fair value for the whole card. When a projection exists it is the saved intrinsic model's own value (the
-    # number every projected return starts from), so the margin of safety and the discounted buy price describe the
-    # same business value the return is measured against. The median of methods stays as a cross-check.
     fair = central
-    out["fair_basis"] = "Median of the valuation methods"
-    if proj and proj.get("available"):
-        model_fair = _n((proj["model"].get("fair") or [None])[0])
-        if model_fair and model_fair > 0:
-            fair, out["fair_basis"] = model_fair, "Saved intrinsic model (the value the projection starts from)"
+    out.setdefault("fair_basis", "Median of the valuation methods")
+    if incomplete:
+        out["fair_basis"] = "Last saved value · incomplete filing inputs"
+    elif not model.get("components") and model.get("fair") and model["fair"].get(0):
+        fair, out["fair_basis"] = model["fair"][0], "Saved intrinsic model"
     out["cents_fair"] = price / fair * 100
     out.update(return_gap=gap, return_yield_growth=yg, expected=expected, ten_year_gap=ten_year_return(price, central, r),
                fair_value=fair, mos=1 - price / fair, discounted_buy=fair * (1 - mos), margin_of_safety_target=mos)
 
     def price_at(level):
         """Highest price whose conservative 5-year return is still at least ``level`` a year."""
+        if incomplete:
+            return None
         o, g1 = oe.get("owner_per_share"), oe.get("growth_1_5")
-        found = []
-        if proj and proj.get("available"):
-            import future_projection as fp
-            det = fp.entry_detail(proj["model"], level, 5)
-            if det["unattainable"] or not det["price"]:
-                return None        # no price clears this return under the strict no-re-rating test
-            found.append(det["price"])
-        else:
-            return hurdle_price(central, conservative, r, level, o, g1)
-        if o and g1 is not None and level > g1:
-            found.append(o / (level - g1))
-        return min(found) if found else None
+        if model:
+            return blend.strict_entry(model, level, oe)
+        return hurdle_price(central, conservative, r, level, o, g1)
 
     out["buy_below"] = price_at(h)
     out["entry_20"] = price_at(ENTRY_TARGET)
     bear_v = _n(point.get("bear"))
     out["load_boat_price"] = min(out["entry_20"], bear_v) if out["entry_20"] and bear_v else None
 
-    out["gap_reason"] = gap_reason(inputs, base, dcf, oe) if spread is not None and spread > HIGH_SPREAD else None
+    out["gap_reason"] = gap_reason(inputs, base, dcf, oe) if oe.get("value") and spread is not None and spread > HIGH_SPREAD else None
     out["young"] = young_outlook(point, full, h, price)
     if out["young"] and out.get("buy_below"):
         # Young companies: the buy price carries an extra risk premium on top of the hurdle.
@@ -563,6 +589,8 @@ def _finish(out):
     label, text = VERDICTS[out["verdict"]]
     if out["verdict"] == "withheld" and out.get("quality") == "Insufficient evidence":
         label, text = "Research incomplete", "All four M.C.F.F. checks need supporting evidence before entry prices are available."
+    if out["verdict"] == "nodata" and out.get("target_math"):
+        label, text = "Waiting for a market price", "The filing model is available. A current quote is needed to assess the stock."
     out["verdict_label"], out["verdict_text"] = label, text
     out["actionable"] = out["verdict"] in ZONES
     out["live"] = out["actionable"] and (out.get("confidence") or {}).get("level") in ("medium", "high")
