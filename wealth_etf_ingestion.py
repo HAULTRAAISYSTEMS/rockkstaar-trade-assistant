@@ -5,6 +5,8 @@ symbol-only identity matching. Network access is limited to HTTPS allowlisted ho
 """
 from __future__ import annotations
 import csv
+import zipfile
+from xml.etree import ElementTree
 import io
 import json
 import re
@@ -25,6 +27,59 @@ PUBLIC_EQUITY_FEEDS = {
             "hostname": "www.ishares.com", "identifier": "iShares Expanded Tech-Software Sector ETF",
             "source": "iShares · published equity holdings", "format": "ishares_equities"},
 }
+
+
+# Verified daily State Street exports. Require both the fund name and ticker.
+_STATE_STREET = {
+    "XLK": "Technology", "XLF": "Financial", "XLI": "Industrial", "XLP": "Consumer Staples",
+    "XLY": "Consumer Discretionary", "XLC": "Communication Services", "XLV": "Health Care",
+    "XLE": "Energy", "XLB": "Materials", "XLU": "Utilities", "XLRE": "Real Estate",
+    "SPY": "S&P 500 ETF Trust", "DIA": "Dow Jones Industrial Average ETF Trust",
+    "XBI": "S&P Biotech ETF", "KRE": "S&P Regional Banking ETF",
+}
+for _ticker in _STATE_STREET:
+    PUBLIC_EQUITY_FEEDS[_ticker] = {
+        "url": "https://www.ssga.com/library-content/products/fund-data/etfs/us/"
+               f"holdings-daily-us-en-{_ticker.lower()}.xlsx",
+        "hostname": "www.ssga.com", "identifier": _ticker,
+        "source": "State Street · daily equity holdings", "format": "spdr_equities"}
+
+
+def _spdr_equities(content, identifier):
+    # Only read the two data parts. Never extract the archive or evaluate formulas.
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as book:
+            def part(path):
+                if book.getinfo(path).file_size > 4_000_000:
+                    raise ValueError("Holdings sheet too large")
+                return ElementTree.fromstring(book.read(path))
+            strings = ["".join(x.itertext()) for x in part("xl/sharedStrings.xml")]
+            rows = []
+            for row in part("xl/worksheets/sheet1.xml").find("{*}sheetData"):
+                cells = {}
+                for c in row:
+                    v = c.findtext("{*}v")
+                    if v is not None:
+                        cells[re.sub(r"\d+$", "", c.get("r", ""))] = strings[int(v)] if c.get("t") == "s" else v
+                if cells:
+                    rows.append(cells)
+    except (zipfile.BadZipFile, ElementTree.ParseError, IndexError, RuntimeError) as exc:
+        raise ValueError("Invalid holdings sheet") from exc
+    if len(rows) < 5 or rows[1].get("B") != identifier or _STATE_STREET[identifier] not in rows[0]["B"].replace("®", ""):
+        raise ValueError("Issuer security identifier mismatch")
+    as_of = datetime.strptime(rows[2]["B"], "As of %d-%b-%Y").date().isoformat()
+    if rows[3].get("B") != "Ticker" or rows[3].get("E") != "Weight" or rows[3].get("D") != "SEDOL":
+        raise ValueError("Unrecognized holdings columns")
+    items = []
+    for row in rows[4:]:
+        symbol = row.get("B", "").replace("/", ".")
+        if not re.fullmatch(r"[A-Z][A-Z.-]{0,9}", symbol) or row.get("D", "-") == "-":
+            continue  # cash, derivatives and footnotes
+        weight = float(row["E"])
+        if weight > 0:
+            items.append({"ticker": symbol, "weight_pct": weight,
+                          "sector": _STATE_STREET[identifier] if identifier.startswith("XL") else None})
+    return {"as_of": as_of, "constituents": items}
 
 
 def configured_feeds(*, include_public=False):
@@ -97,7 +152,7 @@ def fetch_issuer_snapshots(tickers, *, fetch=None, include_public=False):
             response.raise_for_status()
             if len(response.content) > 2000000:
                 raise ValueError("Issuer response too large")
-            parser = {"ishares_equities": _ishares_equities, "amplify_top10": _amplify_top10}.get(cfg.get("format"))
+            parser = {"spdr_equities": _spdr_equities, "ishares_equities": _ishares_equities, "amplify_top10": _amplify_top10}.get(cfg.get("format"))
             if parser and include_public and cfg == PUBLIC_EQUITY_FEEDS.get(ticker):
                 data = parser(response.content, identifier)
             else:

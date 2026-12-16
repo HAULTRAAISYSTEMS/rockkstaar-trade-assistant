@@ -132,11 +132,20 @@
         <div class="cc3d-hud" data-cc3d-hud aria-live="off"><span>Status <b>Awaiting live quotes</b></span></div>
       </div>
       <div class="cmd27-orbit" id="cmd27-orbit" aria-label="Tickers in orbit around the globe"></div>
-      {# Market = the live tape; My Portfolio = your holdings (all Wealth portfolios combined). #}
+      {# Market = sector funds, watchlists and live tape; My Portfolio = your holdings (all Wealth portfolios combined). #}
       <div class="cmd27-mode" id="cmd27-mode" role="group" aria-label="What the globe shows">
-        <button type="button" data-mode="market" aria-pressed="true">Market</button>
-        <button type="button" data-mode="etfs" aria-pressed="false" aria-controls="globe-intelligence">Sectors &amp; ETFs</button>
+        <button type="button" data-mode="market" aria-pressed="true" aria-controls="globe-intelligence">Market</button>
         <button type="button" data-mode="portfolio" aria-pressed="false">My Portfolio</button>
+        <div id="gi-lens">
+          <select id="gi-target" aria-label="Zoom into an ETF or watchlist">
+            <option value="">ETF / watchlist</option>
+            <optgroup label="My watchlists" id="gi-lists"></optgroup>
+            <optgroup label="Sector ETFs" id="gi-sectors"></optgroup>
+            <optgroup label="Other funds" id="gi-funds"></optgroup>
+          </select>
+          <button type="button" id="gi-go">Zoom in</button>
+        </div>
+        <span id="gi-feedback" role="status" hidden></span>
         <span class="cmd27-mode__note" id="cmd27-mode-note" role="status" hidden></span>
       </div>
       {# Full screen only: nebula tinted by the Game Plan mood + sunlight + vignette, over the app's 3D scene. #}
@@ -184,12 +193,13 @@
 
     <section class="gi-workspace" id="globe-intelligence" data-ptab="Globe" hidden aria-labelledby="gi-heading">
       <div class="gi-head">
-        <div><h2 id="gi-heading">Sectors &amp; ETFs</h2><p id="gi-market-status" role="status">Loading market data…</p></div>
+        <div><h2 id="gi-heading">Market</h2><p id="gi-market-status" role="status">Loading market data…</p></div>
         <a href="{{ url_for('industry_map') }}">Industry Map ↗</a>
       </div>
-      <div class="gi-switch" role="group" aria-label="Sector view">
+      <div class="gi-switch" role="group" aria-label="Market view">
         <button type="button" data-gi-view="sectors" aria-pressed="true">11 sectors</button>
         <button type="button" data-gi-view="directory" aria-pressed="false">ETF directory</button>
+        <button type="button" data-gi-view="tape" aria-pressed="false">Live tape</button>
         <button type="button" data-gi-view="replay" aria-pressed="false">Market replay</button>
       </div>
       <form id="gi-directory" class="gi-controls" hidden>
@@ -203,6 +213,13 @@
         <label id="gi-timeline" hidden><span id="gi-frame-date">Session</span><input type="range" id="gi-frame" min="0" value="0"></label>
         <button type="button" id="gi-play" hidden>Play replay</button>
         <label id="gi-markers-label" hidden>Watchlist earnings <select id="gi-markers"><option value="">Jump to report date</option></select></label>
+      </div>
+      <div class="gi-controls" id="gi-pages" hidden>
+        <button type="button" id="gi-back">‹ Market</button>
+        <button type="button" id="gi-pin" hidden></button>
+        <button type="button" id="gi-prev">Previous</button>
+        <span id="gi-range"></span>
+        <button type="button" id="gi-next">Next</button>
       </div>
       <div id="gi-cards" class="gi-cards"></div>
       <details class="gi-overlap" id="gi-overlap">

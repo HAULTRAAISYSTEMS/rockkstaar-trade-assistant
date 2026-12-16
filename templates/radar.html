@@ -8,7 +8,7 @@
     <div class="rd-title">
       <span class="rd-badge">RADAR · DAY TRADING</span>
       <h1>Small-Cap Momentum</h1>
-      <p class="rd-sub">Every listed stock, scored on five pillars. Radar shows and scores; it never places an order.</p>
+      <p class="rd-sub">Radar screens listed stocks on five pillars. It shows potential moves and never places an order.</p>
     </div>
     <div class="rd-bar" role="status" aria-live="polite">
       <span class="rd-chip rd-clock" id="rd-clock" title="Eastern Time · US equity sessions: premarket 4:00, open 9:30, close 16:00, after hours to 20:00">ET —</span>
@@ -23,6 +23,7 @@
     </div>
   </header>
 
+  <div class="rd-coverage" id="rd-coverage" role="status" hidden></div>
   <nav class="rd-tabs" id="rd-tabs" role="tablist" aria-label="Scanners">
     <button type="button" role="tab" class="rd-tab" data-mode="early" aria-selected="false">Early Detection <b data-count="early">0</b></button>
     <button type="button" role="tab" class="rd-tab" data-mode="developing" aria-selected="false">Developing Momentum <b data-count="developing">0</b></button>
@@ -80,7 +81,7 @@
     <div class="rd-news-head">
       <h2 id="rd-feed-h">Breaking news · live</h2>
       <span class="rd-chip rd-news-state" id="rd-news-state" data-state="missing">News stream …</span>
-      <label class="rd-check"><input type="checkbox" id="rd-news-range" checked> Only my price range</label>
+      <label class="rd-check"><input type="checkbox" id="rd-news-range"> Only my price range</label>
       <label class="rd-check"><input type="checkbox" id="rd-news-sound"> Sound on new 60+ stories</label>
     </div>
     <ul class="rd-news-list rd-feed-list" id="rd-feed-list" aria-live="polite"><li class="rd-empty">Waiting for news…</li></ul>
@@ -183,7 +184,7 @@
     </section>
   </aside>
 
-  <p class="rd-fine rd-foot">Data: Schwab real-time quotes polled in batches (the whole market about every 90 s, movers about every 10 s) plus the Schwab stream for movers, ticker-tagged news, Nasdaq halts, float and SEC filings. Every row shows its age and every source its last successful update; when the market is closed the board says so and shows the closing quotes; when a feed goes stale alerts pause. Education and screening only — not a recommendation to buy or sell.</p>
+  <p class="rd-fine rd-foot">The primary scan uses Schwab real-time quotes polled in batches (the whole market about every 90 s, movers about every 10 s) plus the Schwab stream for movers, ticker-tagged news, Nasdaq halts, float and SEC filings. Every row shows its age and every source its last successful update; when the market is closed the board says so and shows the closing quotes; when a feed goes stale alerts pause. Education and screening only — not a recommendation to buy or sell.</p>
 </main>
 <script src="https://unpkg.com/lightweight-charts@4.1.3/dist/lightweight-charts.standalone.production.js" defer></script>
 <script src="{{ url_for('static', filename='js/depth_panel.js') }}" defer></script>

@@ -122,12 +122,12 @@
     var bl = $('rd-before-list');
     bl.textContent = '';
     var before = d.before || [];
-    if (!before.length) bl.appendChild(el('li', 'rd-empty', 'Nothing fresh and significant that hasn\'t already moved.'));
+    if (!before.length) bl.appendChild(el('li', 'rd-empty', root.dataset.quotes === 'waiting' ? 'Waiting for prices to measure moves since the news.' : 'Nothing fresh and significant that hasn\'t already moved.'));
     before.forEach(function (it) { bl.appendChild(item(it, true)); });
     var fl = $('rd-feed-list');
     fl.textContent = '';
     var items = (d.items || []).filter(inRange);
-    if (!items.length) fl.appendChild(el('li', 'rd-empty', st.configured === false ? 'News stream not configured (needs ALPACA_API_KEY / ALPACA_SECRET_KEY).' : 'No stories in the last 24 hours for this filter.'));
+    if (!items.length) fl.appendChild(el('li', 'rd-empty', (d.items || []).length ? 'No stories with a verified price in range. Uncheck “Only my price range” to see all news.' : st.configured === false ? 'News stream not configured.' : 'No company stories in the last 24 hours.'));
     var fresh = false;
     items.slice(0, 60).forEach(function (it) {
       if (!seen[it.id]) { seen[it.id] = 1; if (!first && (it.score || 0) >= 60 && !it.recycled) fresh = true; }
@@ -159,8 +159,11 @@
   function poll() {
     fetch('/api/radar/news', {credentials: 'same-origin', headers: {Accept: 'application/json'}})
       .then(function (r) { return r.ok ? r.json() : null; })
-      .then(function (d) { if (d) render(d); })
-      .catch(function () {});
+      .then(function (d) { if (!d) throw new Error(); render(d); })
+      .catch(function () {
+        $('rd-news-state').textContent = 'News update failed · retrying';
+        $('rd-news-state').dataset.state = 'failed';
+      });
   }
   try { $('rd-news-sound').checked = localStorage.getItem('rdNewsSound') === '1'; } catch (e) {}
   $('rd-news-sound').addEventListener('change', function () { try { localStorage.setItem('rdNewsSound', this.checked ? '1' : '0'); } catch (e) {} });

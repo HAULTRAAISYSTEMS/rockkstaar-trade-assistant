@@ -385,9 +385,11 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
     function clampZ(z) { return Math.max(ZMIN, Math.min(ZMAX, z)); }
     document.addEventListener('cmd27:zoom-cmd', function (e) {
       var d = e.detail && e.detail.dir;
-      if (d === 'in') zoomTo = clampZ(zoomTo * 1.45);
-      else if (d === 'out') { zoomTo = clampZ(zoomTo / 1.45); if (zoomTo <= 1.05) { zoomTo = 1; clearFocus(); } }
-      else if (d === 'reset') { zoomTo = 1; clearFocus(); }
+      if (d === 'explore') zoomTo = 1.65;
+      else if (d === 'in') zoomTo = clampZ(zoomTo * 1.45);
+      else if (d === 'out') { zoomTo = clampZ(zoomTo / 1.45); if (zoomTo <= (memberMode ? 1.15 : 1.05)) { zoomTo = 1; clearFocus(); } }
+      else if (d === 'reset') { zoomTo = 1; flyTo = null; clearFocus(); closeCard(); }
+      if (reduceMotion) requestAnimationFrame(function () { draw(0, 0); });
     });
     document.addEventListener('cmd27:sector-close', function () { clearFocus(); zoomTo = 1; });
     function clearFocus() {
@@ -403,10 +405,15 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
       flyTo = { fromY: rotY, toY: rotY + dY, fromX: rotX, toX: tX, t: 0, done: done || null };
       if (z) zoomTo = clampZ(z);
       velY = 0;
+      if (reduceMotion) requestAnimationFrame(function () { draw(0, 0); });
     }
     var focusT0 = 0;
     function focusRegion(k) {
       var rg = REGIONS[k]; if (!rg) return;
+      if (etfMode && !replayMode && !memberMode && nodeFor(rg.code)) {
+        exploreFund(rg.code);
+        return;
+      }
       if (focusKey !== k) {
         focusT0 = performance.now() / 1000;
         // Pins rise biggest movers first.
@@ -432,6 +439,7 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
     }
     document.addEventListener('cmd27:sector-open', function (e) {
       var d = e.detail;
+      if (d && memberMode && ETF_REGION[d.code] && /^XL/.test(d.code)) { exploreFund(d.code); return; }
       if (d) focusRegion(d.key || (d.code === 'pending' ? 'OTHER' : ETF_REGION[d.code]));
     });
     // Clear space between the side panels (wide screens), from the page.
@@ -442,22 +450,30 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
       ctlRects = (e.detail && e.detail.obst) || [];
     });
     // My Portfolio view: pins become your holdings (sized by $ value).
-    var pMode = false, etfMode = false, replayMode = false, lastTape = null;
+    var pMode = false, etfMode = false, memberMode = false, replayMode = false, lastTape = null;
+    function exploreFund(symbol) {
+      document.dispatchEvent(new CustomEvent('cmd27:explore', {detail: {symbol: symbol}}));
+    }
     document.addEventListener('cmd27:mode', function (e) {
-      var wasEtf = etfMode;
-      etfMode = e.detail.mode === 'etfs';
-      if (!etfMode) replayMode = false;
-      if (etfMode) {
-        clearFocus(); zoomTo = 1; setData([]);
-      } else if (wasEtf && !pMode) {
-        clearFocus(); zoomTo = 1; setData(lastTape || readTapeFromDom());
+      clearFocus(); closeCard(); zoomTo = 1; flyTo = null;
+      if (e.detail.mode === 'portfolio') {
+        etfMode = memberMode = replayMode = false;
+        if (!pMode) setData([]);
+        else setData(lastSet);
       }
+      if (reduceMotion) requestAnimationFrame(function () { draw(0, 0); });
     });
     document.addEventListener('cmd27:etf-data', function (e) {
-      if (etfMode) {
-        replayMode = !!e.detail.replay;
-        if (replayMode && exOpen) closeExch();
-        setData(e.detail.items);
+      var data = e.detail;
+      etfMode = !data.tape;
+      memberMode = !!data.members;
+      replayMode = !!data.replay;
+      if (replayMode && exOpen) closeExch();
+      if (data.center) clearFocus();
+      setData(data.tape ? lastTape || readTapeFromDom() : data.items);
+      if (data.center && nodes.length) {
+        var first = nodes[0];
+        flyToVec([first.x, first.y, first.z]);
       }
     });
     document.addEventListener('cmd27:portfolio', function (e) {
@@ -500,6 +516,8 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
     document.addEventListener('cmd27:chips', function (e) {
       chipSet = {}; ((e.detail && e.detail.tickers) || []).forEach(function (t) { chipSet[String(t).toUpperCase()] = 1; });
       chipRects = (e.detail && e.detail.rects) || [];
+      // The reduced-motion frame can precede the DOM chip measurements.
+      if (reduceMotion && ctx && !decor) requestAnimationFrame(function () { draw(0, 0); });
     });
     document.addEventListener('cmd27:orbit', function (e) {
       starred = {}; ((e.detail && e.detail.tickers) || []).forEach(function (t) { starred[String(t).toUpperCase()] = 1; });
@@ -843,11 +861,11 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
         return {
           symbol: t.symbol,
           price: t.price,
-          chg: t.change_pct, session: t.session || null,
+          chg: t.change_pct, session: t.session === 'regular' ? null : t.session || null,
           value: t.value, weight: t.weight, dollars: t.dollars,
-          source: t.source, asOf: t.as_of, replayDate: t.replayDate,
-          earn: etfMode ? null : earnDays(String(t.symbol).toUpperCase()),
-          score: etfMode ? null : SCORES[String(t.symbol).toUpperCase()] || null,
+          source: t.source, asOf: t.as_of, fundWeight: t.weight_pct, replayDate: t.replayDate,
+          earn: etfMode && !memberMode ? null : earnDays(String(t.symbol).toUpperCase()),
+          score: etfMode && !memberMode ? null : SCORES[String(t.symbol).toUpperCase()] || null,
           region: pp ? pp.region : null, rank: pp ? pp.rank : 0,
           x: pp ? pp.v[0] : Math.cos(th) * rad, y: pp ? pp.v[1] : y * 0.92, z: pp ? pp.v[2] : Math.sin(th) * rad,
           flash: prev && prev.price !== t.price ? 1 : (prev ? prev.flash : 0.6)
@@ -934,7 +952,7 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
       var el = hud && hud.querySelector('[data-cc3d-sync]');
       if (!el || !lastSync) return;
       var s = Math.round((Date.now() - lastSync) / 1000);
-      if (etfMode) { el.textContent = replayMode ? 'Historical replay' : 'ETF quotes'; return; }
+      if (etfMode) { el.textContent = replayMode ? 'Historical replay' : memberMode ? 'Stocks' : 'ETF quotes'; return; }
       el.textContent = 'Sync ';
       var b = document.createElement('b');
       b.textContent = s < 5 ? 'live' : (s < 60 ? s + 's' : Math.floor(s / 60) + 'm');
@@ -1000,6 +1018,7 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
           zoomTo = clampZ(pinch0.z * dd / pinch0.d); zoom = zoomTo;
           if (zoomTo <= 1.02) clearFocus();
           if (selected) closeCard();
+          if (reduceMotion) draw(0, 0);
           return;
         }
         if (!dragging) {
@@ -1048,10 +1067,10 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
             if (dPin < dEx) exc = null; else h = null;
           }
           if (exc) { lastTap = 0; openExch(exc); return; }
-          if (h) { lastTap = 0; openCard(h.symbol); return; }
+          if (h) { lastTap = 0; if (etfMode && !memberMode && !replayMode) exploreFund(h.symbol); else openCard(h.symbol); return; }
           // Double-tap on open globe: zoom in; double-tap when deep: back out.
           var now = Date.now();
-          if (useRegions && now - lastTap < 320) { lastTap = 0; if (zoomTo >= 3) { zoomTo = 1; clearFocus(); } else zoomTo = clampZ(zoomTo * 1.6); return; }
+          if (useRegions && now - lastTap < 320) { lastTap = 0; if (zoomTo >= 3) { zoomTo = 1; clearFocus(); } else zoomTo = clampZ(zoomTo * 1.6); if (reduceMotion) draw(0, 0); return; }
           lastTap = now;
           closeCard();
         } else if (!selected && !reduceMotion && Math.abs(velY) < 0.06 && zoomTo <= 1.15 && !focusKey) velY = 0.1;
@@ -1064,6 +1083,7 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
         e.preventDefault();
         zoomTo = clampZ(zoomTo * Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0018)));
         if (zoomTo <= 1.02) { zoomTo = 1; clearFocus(); }
+        if (reduceMotion) draw(0, 0);
       }, { passive: false });
       host.addEventListener('pointerleave', function () { hovered = null; canvas.style.cursor = ''; });
       document.addEventListener('pointerdown', function (e) { if (selected && !host.contains(e.target)) closeCard(); });
@@ -1110,6 +1130,7 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
         src.textContent = nd.replayDate + ' · ' + nd.source + ' · price return';
       } else if (etfMode) {
         src.textContent = nd.source || 'Quote unavailable';
+        if (nd.fundWeight != null) src.textContent += ' · ' + nd.fundWeight.toFixed(2) + '% of fund';
         if (nd.asOf) src.textContent += ' · ' + new Date(nd.asOf * 1000).toLocaleTimeString('en-US', {timeZone: 'America/New_York'}) + ' ET';
       }
       if (pMode && nd.value != null) {
@@ -1163,6 +1184,7 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
     document.addEventListener('cmd27:focus', function (e) {
       var sym = String((e.detail && e.detail.symbol) || '').toUpperCase(), nd = nodeFor(sym);
       if (!nd) return;
+      if (etfMode && !memberMode && !replayMode) { exploreFund(sym); return; }
       flyToVec([nd.x, nd.y, nd.z], Math.max(zoomTo, 1.8), function () { openCard(sym); });
     });
     function placeCard() {
@@ -1326,7 +1348,12 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
       if (Math.abs(zoom - zoomSent) > 0.04 || (zoom === zoomTo && zoomSent !== zoom)) {
         zoomSent = zoom;
         host.classList.toggle('is-zoomed', zoom > 1.15);
-        document.dispatchEvent(new CustomEvent('cmd27:zoom', { detail: { zoom: zoom } }));
+        var nearest = null, depth = -Infinity;
+        if (etfMode && !memberMode && !replayMode && zoom >= 1.2) nodes.forEach(function (node) {
+          var z = project(node.x, node.y, node.z, 1, 0, 0)[2];
+          if (z > depth) { nearest = node.symbol; depth = z; }
+        });
+        document.dispatchEvent(new CustomEvent('cmd27:zoom', { detail: { zoom: zoom, goal: zoomTo, nearest: nearest } }));
       }
       ctx.clearRect(0, 0, W, H);
       // Bigger canvas, bigger globe: fill more of it once there is room.
@@ -1566,7 +1593,7 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
         return true;
       }
       // Overview (whole globe): sector tabs only — no pins (see the pin loop).
-      var overview = useRegions && zoom < 1.2 && !focusKey;
+      var overview = useRegions && zoom < 1.2 && !focusKey && !memberMode;
       // Sector territories: a faint tint on the land + a sign (drawn last, on top).
       var signQueue = [];
       if (useRegions && nodes.length) {
@@ -1634,9 +1661,12 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
             if (!small && !pMode && st.best && st.worst && st.best !== st.worst)
               line3 = '▲ ' + st.best.symbol + ' ' + (st.best.chg >= 0 ? '+' : '') + st.best.chg.toFixed(1) + '%   ▼ ' + st.worst.symbol + ' ' + (st.worst.chg >= 0 ? '+' : '') + st.worst.chg.toFixed(1) + '%';
             var lift = project(cen[0] * 1.2, cen[1] * 1.2, cen[2] * 1.2, R, cx, cy);
-            var name = rg.name, pctT = avg == null ? '—' : (st.x ? '24H ' : '') + (avg >= 0 ? '+' : '') + avg.toFixed(2) + '%';
+            var sectorETF = etfMode && !memberMode && st.n === 1 && nodeFor(rg.code);
+            var name = sectorETF ? rg.code + ' · ' + rg.name : rg.name;
+            var pctT = avg == null ? '—' : (st.x && !etfMode ? '24H ' : '') + (avg >= 0 ? '+' : '') + avg.toFixed(2) + '%';
             var sub = small ? '' : pMode ? ('YOU ' + (st.w >= 10 ? st.w.toFixed(0) : st.w.toFixed(1)) + '%  ·  ' + st.n + (st.n === 1 ? ' holding' : ' holdings'))
               : ('▲' + st.up + '  ▼' + st.dn + '  ·  ' + st.n + (st.n === 1 ? ' stock' : ' stocks') + (more ? '  ·  +' + more + ' hidden' : ''));
+            if (etfMode && !memberMode) sub = small ? '' : st.n + (st.n === 1 ? ' ETF' : ' ETFs');
             var f1 = Math.round((small ? (W <= 520 ? 10.5 : 11.5) : 13) * big), f2 = Math.round((small ? 9 : 10.5) * big);
             ctx.textBaseline = 'middle';
             var hasLS = 'letterSpacing' in ctx;
@@ -1645,6 +1675,10 @@ ctx.strokeStyle = (gx % 2 === 0) ? vg : vg2;
             var wName = ctx.measureText(name).width;
             if (hasLS) ctx.letterSpacing = '0px';
             var wPct = ctx.measureText(pctT).width;
+            if (small && sectorETF && wName + wPct + 36 > W * 0.75) {
+              name = rg.code;
+              wName = ctx.measureText(name).width + 3;
+            }
             ctx.font = '600 ' + f2 + 'px "IBM Plex Mono", ui-monospace, monospace';
             var wSub = Math.max(ctx.measureText(sub).width, line3 ? ctx.measureText(line3).width : 0);
             var padX = small ? 9 : 12, ph2 = small ? (W <= 520 ? 22 : 25) : (line3 ? 57 : 44) * big;

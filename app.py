@@ -11590,19 +11590,78 @@ def api_live_board():
     return resp
 
 
+def _globe_quotes(tickers):
+    """Keep fund membership and watchlists usable during quote outages."""
+    from market_engine import live_quotes
+    try:
+        return live_quotes(tickers) or {}
+    except Exception as exc:
+        logger.warning("Globe prices unavailable: %s", type(exc).__name__)
+        return {}
+
+
 @app.get("/api/globe/etfs")
 def api_globe_etfs():
     import globe_intelligence as gi
-    from market_engine import live_quotes
     query = re.sub(r"[^A-Za-z0-9 .&'-]", "", request.args.get("q") or "").strip()[:40]
     extra = []
     if len(query) >= 2:
         extra = [{"symbol": row["symbol"], "name": row["name"], "group": "ETF / ETP search", "sector": "INDEX"}
                  for row in _symbol_search_results(query)
                  if row["type"] == "ETF" and row["symbol"] not in gi.SYMBOLS][:10]
-    quotes = live_quotes([*gi.SYMBOLS, *(row["symbol"] for row in extra)])
+    quotes = _globe_quotes([*gi.SYMBOLS, *(row["symbol"] for row in extra)])
     return jsonify(rows=gi.quote_rows(quotes), matches=gi.quote_rows(quotes, extra),
                    search_configured=bool(os.getenv("FINNHUB_API_KEY", "").strip()))
+
+
+@app.get("/api/globe/members")
+def api_globe_members():
+    """One dated fund or one owned watchlist. Only request quotes for visible pins."""
+    import globe_intelligence as gi
+    import globe_sectors
+    from wealth_etf_lookthrough import load_snapshots
+    from wealth_etf_refresh import refresh
+
+    uid = current_user_id()
+    if not uid:
+        return jsonify(error="Sign in to browse holdings."), 401
+    fund = request.args.get("fund", "").strip().upper()
+    list_id = request.args.get("list", type=int)
+    page = request.args.get("page", 0, type=int)
+    if page is None or page < 0 or (fund and "list" in request.args):
+        return jsonify(error="Choose one fund or watchlist."), 400
+    info = {}
+    if "list" in request.args:
+        owned = _owned_watchlist(list_id) if list_id else None
+        if not owned:
+            return jsonify(error="Watchlist unavailable."), 404
+        info["name"] = owned["name"]
+        members = [{"ticker": sym} for sym in get_watchlist_stocks(list_id)]
+    elif fund:
+        if not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,9}", fund):
+            return jsonify(error="Invalid ETF symbol."), 400
+        snap = load_snapshots([fund]).get(fund)
+        if not snap:
+            fetched, _, _ = refresh([fund], include_public=True)
+            snap = fetched.get(fund)
+        if not snap:
+            return jsonify(error=f"No verified holdings available for {fund}. Choose another fund or a watchlist."), 404
+        info = {k: snap[k] for k in ("source", "as_of", "coverage_pct")}
+        info["name"] = fund
+        members = sorted(snap["constituents"], key=lambda m: -m["weight_pct"])
+    else:
+        lists = [{"id": w["id"], "name": w["name"]} for w in get_all_watchlists(uid)]
+        return jsonify(lists=lists), 200, {"Cache-Control": "private, no-store"}
+
+    size = 40
+    chunk = members[page * size:(page + 1) * size]
+    tickers = [m["ticker"] for m in chunk]
+    sectors = globe_sectors.sector_map(tickers) if tickers and fund not in gi.SECTORS else {}
+    catalog = [{"symbol": m["ticker"], "weight_pct": m.get("weight_pct"),
+                "sector": fund if fund in gi.SECTORS else
+                globe_sectors.etf_for(m.get("sector")) or sectors.get(m["ticker"])} for m in chunk]
+    return jsonify(**info, page=page, page_size=size, total=len(members),
+                   rows=gi.quote_rows(_globe_quotes(tickers), catalog)), 200, {"Cache-Control": "private, no-store"}
 
 
 @app.get("/api/globe/replay")
@@ -14294,7 +14353,7 @@ def api_radar_news():
     try:
         crit = radar.get_criteria(current_user_id())
         now = datetime.now(timezone.utc)
-        rows = {r["symbol"]: r for r in (radar.snapshot().get("rows") or [])}
+        rows = radar.recent_news_rows(radar.snapshot(), now.timestamp())
         hours = min(max(float(request.args.get("hours", 24) or 24), 1), 72)
         items = [radar_news.feed_item(s, rows, now) for s in radar_news.recent(hours, limit=150)]
         if request.args.get("all") != "1":

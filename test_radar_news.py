@@ -121,6 +121,7 @@ def test_before_the_move_and_feed_item(conn, monkeypatch):
     assert x["move_since_pct"] == 1.0 and x["volume_since"] == 350_000 and x["float"] == 5e6
     assert x["price_at_detect"] == 4.00 and x["price_is_publication"]
     crit = radar.clean_criteria({})
+    assert not rn.before_the_move([dict(x, move_since_pct=None), dict(x, move_since_pct=-4)], crit)
     before = rn.before_the_move(items, crit)
     assert [b["lead"] for b in before] == ["XYZQ"]           # MOVQ already ran +25% since the news
 
@@ -195,12 +196,17 @@ def test_news_route(monkeypatch, conn):
     m = msg(30, "XYZQ Awarded $40 Million Department of Defense Contract")
     m["created_at"] = m["updated_at"] = (real - timedelta(minutes=1)).isoformat().replace("+00:00", "Z")
     rn.ingest(m, now=real, conn=conn, context=lambda syms: {"XYZQ": {"price": 4.0, "volume": 1000}})
-    radar._write(radar.DIR / radar.SNAPSHOT, {"rows": [{"symbol": "XYZQ", "price": 4.02, "volume": 5000, "gain_pct": 0.8}]})
+    radar._write(radar.DIR / radar.SNAPSHOT, {"rows": [{"symbol": "XYZQ", "price": 4.02, "volume": 5000, "gain_pct": 0.8, "quote_epoch": real.timestamp()}]})
     c = web_app.app.test_client()
     with c.session_transaction() as s:
         s["user_id"] = 1
     d = c.get("/api/radar/news").get_json()
     assert d["ok"] and d["items"][0]["lead"] == "XYZQ" and d["before"][0]["id"] == "30"
     assert "not a probability" in d["note"]
+    radar._write(radar.DIR / radar.SNAPSHOT, {"news_quotes": {
+        "XYZQ": {"price": 4.02, "quote_epoch": real.timestamp() - 200}}})
+    stale = c.get("/api/radar/news").get_json()
+    assert stale["items"][0]["lead"] == "XYZQ" and stale["items"][0]["price"] is None
+    assert not stale["before"]
     html = c.get("/radar").get_data(as_text=True)
     assert "Breaking before the move" in html and "js/radar_news.js" in html

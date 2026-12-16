@@ -135,4 +135,79 @@ def test_command_center_market_apis_and_markup(monkeypatch):
     assert client.get("/api/globe/replay?window=unknown").status_code == 400
     assert client.get("/api/wealth/etf-overlap?fund=NotAFund").status_code == 400
     html = client.get("/").get_data(as_text=True)
-    assert 'data-mode="etfs"' in html and 'id="gi-overlap-form"' in html
+    assert 'data-mode="etfs"' not in html and 'id="gi-target"' in html and 'id="gi-overlap-form"' in html
+
+
+def test_market_zoom_uses_owned_list_only_and_keeps_unquoted_members(monkeypatch):
+    import app
+    import globe_sectors
+    import market_engine
+    import web_app
+    client = web_app.app.test_client()
+    with client.session_transaction() as sess:
+        sess["user_id"] = 1
+    monkeypatch.setattr(app, "get_all_watchlists", lambda uid: [{"id": 7, "name": "My list"}] if uid == 1 else [])
+    monkeypatch.setattr(app, "get_watchlist_by_id", lambda i: {"user_id": 1 if i == 7 else 2, "name": "My list"})
+    monkeypatch.setattr(app, "get_watchlist_stocks", lambda i: ["MSFT", "AAPL"] if i == 7 else pytest.fail())
+    monkeypatch.setattr(globe_sectors, "sector_map", lambda tickers: {"MSFT": "XLK"})
+    monkeypatch.setattr(market_engine, "live_quotes", lambda tickers: {"MSFT": {"price": 411}})
+    url = "/api/globe/members"
+    assert client.get(url).get_json()["lists"] == [{"id": 7, "name": "My list"}]
+    assert client.get(url + "?list=8").status_code == 404
+    assert client.get(url + "?list=7&fund=XLK").status_code == 400
+    result = client.get(url + "?list=7")
+    assert result.cache_control.no_store
+    a, b = result.get_json()["rows"]
+    assert a["symbol"] == "MSFT" and a["sector"] == "XLK" and a["price"] == 411
+    assert b["symbol"] == "AAPL" and b["price"] is None
+
+    def offline(_):
+        raise TimeoutError()
+    monkeypatch.setattr(market_engine, "live_quotes", offline)
+    assert client.get(url + "?list=7").get_json()["rows"][0]["price"] is None
+    assert len(client.get("/api/globe/etfs").get_json()["rows"]) == len(globe.SYMBOLS)
+
+
+def test_market_zoom_uses_dated_weights_and_only_quotes_current_page(monkeypatch):
+    import json
+    from datetime import date
+    import market_engine
+    import web_app
+    client = web_app.app.test_client()
+    with client.session_transaction() as sess:
+        sess["user_id"] = 1
+    tickers = []
+    monkeypatch.setattr(market_engine, "live_quotes", lambda syms: tickers.extend(syms) or {})
+    monkeypatch.setenv("TRADESTAAR_ETF_HOLDINGS_JSON", json.dumps({
+        "XLK": {"source": "Test issuer", "as_of": date.today().isoformat(),
+                "constituents": [{"ticker": f"T{i}", "weight_pct": i / 10} for i in range(1, 42)]}}))
+    url = "/api/globe/members?fund="
+    assert client.get(url + "NONE").status_code == 404
+    assert client.get(url + "XLK&page=-1").status_code == 400
+    page = client.get(url + "XLK&page=1").get_json()
+    assert page["total"] == 41 and page["coverage_pct"] == 86.1 and tickers == ["T1"]
+    assert page["rows"][0]["weight_pct"] == 0.1 and page["rows"][0]["sector"] == "XLK"
+
+
+def test_spdr_issuer_sheet_checks_identity_and_omits_cash():
+    from io import BytesIO
+    from zipfile import ZipFile
+    from wealth_etf_ingestion import _spdr_equities
+    book = BytesIO()
+    with ZipFile(book, "w") as z:
+        z.writestr("xl/sharedStrings.xml", "<sst><si><t>Technology Select Sector SPDR</t></si></sst>")
+        z.writestr("xl/worksheets/sheet1.xml", """<worksheet><sheetData>
+        <row><c r="B1" t="s"><v>0</v></c></row>
+        <row><c r="B2"><v>XLK</v></c></row>
+        <row><c r="B3"><v>As of 04-Dec-2026</v></c></row>
+        <row><c r="B4"><v>Ticker</v></c><c r="D4"><v>SEDOL</v></c><c r="E4"><v>Weight</v></c></row>
+        <row><c r="B5"><v>NVDA</v></c><c r="D5"><v>1234567</v></c><c r="E5"><v>8.25</v></c></row>
+        <row><c r="B6"><v>USD</v></c><c r="D6"><v>-</v></c><c r="E6"><v>0.9</v></c></row>
+        </sheetData></worksheet>""")
+    parsed = _spdr_equities(book.getvalue(), "XLK")
+    assert parsed == {"as_of": "2026-12-04", "constituents": [
+        {"ticker": "NVDA", "weight_pct": 8.25, "sector": "Technology"}]}
+    with pytest.raises(ValueError):
+        _spdr_equities(book.getvalue(), "XLF")
+    with pytest.raises(ValueError):
+        _spdr_equities(b"unavailable", "XLK")

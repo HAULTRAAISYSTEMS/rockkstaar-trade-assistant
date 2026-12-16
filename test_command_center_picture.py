@@ -382,7 +382,9 @@ def test_globe_calm_view_shows_detail_on_demand():
 def test_globe_overview_is_sector_tabs_and_tap_opens_the_sector():
     js = (ROOT / "static/js/command_center_3d.js").read_text(encoding="utf-8")
     # Whole globe: tabs only — pins are skipped unless selected.
-    assert "var overview = useRegions && zoom < 1.2 && !focusKey;" in js
+    # Keep member pins visible until zoom-out returns to the sector overview.
+    assert "var overview = useRegions && zoom < 1.2 && !focusKey && !memberMode;" in js
+    assert "exploreFund(rg.code)" in js and "goal: zoomTo, nearest: nearest" in js
     assert "if (overview) continue;" in js and "if (focusKey && nd.region !== focusKey) continue;" in js
     # Tabs: sized by sector, best/worst line, gold pulse when an alert/buy zone is inside.
     assert "0.86 + 0.3 * Math.sqrt(st.n / maxN)" in js

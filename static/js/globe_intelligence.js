@@ -11,7 +11,11 @@
   async function json(url) {
     const response = await fetch(url, {credentials: 'same-origin', cache: 'no-store'});
     const body = await response.json();
-    if (!response.ok) throw new Error(body.error || 'Data is temporarily unavailable.');
+    if (!response.ok) {
+      const error = new Error(body.error || 'Data is temporarily unavailable.');
+      error.status = response.status;
+      throw error;
+    }
     return body;
   }
   const signed = v => Number.isFinite(v) ? (v > 0 ? '+' : '') + v.toFixed(2) + '%' : 'Unavailable';
@@ -31,9 +35,143 @@
     let lookup = '', searchNote = '', searchRows = [];
     const views = Array.from(panel.querySelectorAll('[data-gi-view]'));
     const isSector = r => r.group === 'Sectors';
-    function emitPins(items) {
-      emit('cmd27:etf-data', {items, replay: view === 'replay'});
+    const target = get('gi-target'), pages = get('gi-pages'), go = get('gi-go');
+    const heading = get('gi-heading'), orb = document.querySelector('[data-cc3d-orb]');
+    let selection = '', memberRequest = 0, currentPage = 0, zoom = 1;
+    let retryQuotes, retryMembers, warming = 0, autoFocus = false;
+    const feedback = get('gi-feedback'), pin = get('gi-pin');
+    function message(text) {
+      feedback.hidden = !text;
+      feedback.textContent = text;
     }
+    function updatePin() {
+      pin.hidden = !selection.startsWith('fund:');
+      const symbol = selection.slice(5);
+      pin.textContent = pinned.has(symbol) ? 'Remove ' + symbol + ' from orbit' : 'Pin ' + symbol + ' to orbit';
+    }
+    pin.addEventListener('click', () => emit('cmd27:orbit-toggle', {symbol: selection.slice(5)}));
+    const zoomCmd = dir => emit('cmd27:zoom-cmd', {dir});
+    const detailView = () => active && view !== 'replay' && view !== 'tape';
+    function emitPins(items) {
+      emit('cmd27:etf-data', {items, replay: view === 'replay', tape: view === 'tape'});
+    }
+    async function listChoices() {
+      const menu = get('gi-lists');
+      try {
+        const data = await json('/api/globe/members');
+        menu.replaceChildren();
+        for (const list of data.lists) menu.append(new Option(list.name, 'list:' + list.id));
+        if (!data.lists.length) menu.append(new Option('No saved watchlists', ''));
+      } catch {
+        menu.append(new Option('Watchlists unavailable', ''));
+      }
+    }
+    function leaveDetails(reset = true) {
+      ++memberRequest;
+      clearTimeout(retryMembers);
+      selection = '';
+      if (autoFocus) target.value = '';
+      autoFocus = false;
+      message('');
+      go.textContent = 'Zoom in';
+      heading.textContent = 'Market';
+      pages.hidden = true;
+      if (reset) zoomCmd('reset');
+    }
+    function explore(key, auto = false) {
+      if (!detailView() || !key) return;
+      selection = key;
+      autoFocus = auto;
+      updatePin();
+      target.value = key;
+      go.textContent = '‹ Market';
+      heading.textContent = target.selectedOptions[0]?.textContent || key.slice(5);
+      get('gi-directory').hidden = true;
+      grid.replaceChildren();
+      pages.hidden = false;
+      get('gi-range').textContent = '';
+      get('gi-prev').disabled = get('gi-next').disabled = true;
+      message('Loading stocks…');
+      status.textContent = 'Loading stocks…';
+      emit('cmd27:etf-data', {items: [], members: true, center: true});
+      if (zoom < 1.2) zoomCmd('explore');
+      loadMembers(0, true);
+    }
+    async function loadMembers(page, center, retry = 0) {
+      if (!selection || !active) return;
+      if (document.hidden && !center) {
+        retryMembers = setTimeout(() => loadMembers(page, false, retry), 20000);
+        return;
+      }
+      const token = ++memberRequest;
+      clearTimeout(retryMembers);
+      const [kind, id] = selection.split(':');
+      const params = new URLSearchParams({[kind]: id, page});
+      try {
+        const data = await json('/api/globe/members?' + params);
+        if (token !== memberRequest) return;
+        currentPage = page;
+        if (page > 0 && page * data.page_size >= data.total) {
+          loadMembers(0, true);
+          return;
+        }
+        const items = data.rows;
+        message(items.length ? '' : 'This watchlist is empty.');
+        const count = items.filter(r => Number.isFinite(r.change_pct)).length;
+        const info = data.source ? [data.source, data.as_of, data.coverage_pct + '% of fund'] : ['My watchlist'];
+        heading.textContent = data.name + (data.source ? ' · Holdings' : '');
+        status.textContent = [...info, count + ' of ' + items.length + ' moves available'].join(' · ');
+        get('gi-prev').disabled = page === 0;
+        get('gi-next').disabled = (page + 1) * data.page_size >= data.total;
+        const offset = page * data.page_size;
+        get('gi-range').textContent = data.total ? (offset + 1) + '–' + (offset + items.length) + ' of ' + data.total : 'Empty watchlist';
+        const focused = grid.contains(document.activeElement) ? document.activeElement.dataset.fund : null;
+        grid.replaceChildren();
+        for (const item of items) addCard(item, null, true);
+        if (focused) grid.querySelector('[data-fund="' + CSS.escape(focused) + '"]')?.focus({preventScroll: true});
+        emit('cmd27:etf-data', {items, members: true, center});
+        retryMembers = setTimeout(() => loadMembers(page, false, retry + 1),
+          count < items.length && retry < 3 ? 3500 : 20000);
+      } catch (error) {
+        if (token !== memberRequest) return;
+        message(error.message);
+        status.textContent = error.message + (grid.children.length ? ' Showing the last update.' : '');
+        if (error.status === 404) {
+          grid.replaceChildren();
+          emit('cmd27:etf-data', {items: [], members: true});
+          status.textContent = error.message;
+        } else if (retry < 2) retryMembers = setTimeout(() => loadMembers(page, center, retry + 1), 30000);
+      }
+    }
+    function back(reset = true) {
+      leaveDetails(reset);
+      get('gi-directory').hidden = view !== 'directory';
+      draw();
+      loadQuotes();
+    }
+    get('gi-back').addEventListener('click', () => back());
+    get('gi-prev').addEventListener('click', () => loadMembers(currentPage - 1, true));
+    get('gi-next').addEventListener('click', () => loadMembers(currentPage + 1, true));
+    target.addEventListener('change', () => target.value ? explore(target.value) : back());
+    go.addEventListener('click', () => {
+      if (selection) back();
+      else if (target.value) explore(target.value);
+      else zoomCmd('in');
+    });
+    document.addEventListener('cmd27:explore', e => explore('fund:' + e.detail.symbol));
+    document.addEventListener('cmd27:zoom-cmd', e => {
+      if (e.detail.dir === 'reset' && selection) back(false);
+    });
+    document.addEventListener('cmd27:zoom', e => {
+      zoom = e.detail.zoom;
+      if (!detailView()) return;
+      if (zoom <= 1.1 && e.detail.goal <= 1.1 && selection) back(false);
+      else if (zoom >= 1.2 && e.detail.goal >= 1.2 && !selection && e.detail.nearest) {
+        const auto = !target.value;
+        const key = target.value || 'fund:' + e.detail.nearest;
+        explore(key, auto);
+      }
+    });
     function fillOptions() {
       if (group.options.length > 1) return;
       const names = new Set(rows.map(r => r.group));
@@ -42,12 +180,13 @@
       const funds = [...rows].sort((a, b) => a.symbol.localeCompare(b.symbol));
       for (const row of funds) {
         const label = row.symbol + ' · ' + row.name;
+        get(isSector(row) ? 'gi-sectors' : 'gi-funds').append(new Option(label, 'fund:' + row.symbol));
         get('gi-fund').add(new Option(label, row.symbol));
         get('gi-peer').add(new Option(label, row.symbol));
       }
       get('gi-fund').value = 'HACK';
     }
-    function addCard(row, benchmark) {
+    function addCard(row, benchmark, member = false) {
       const up = row.change_pct > 0, down = row.change_pct < 0;
       const tone = up ? 'gi-up' : down ? 'gi-down' : '';
       const card = element('button', null, 'gi-card ' + tone);
@@ -55,7 +194,10 @@
       card.dataset.fund = row.symbol;
       const head = element('span', null, 'gi-card-head');
       head.append(element('strong', row.symbol), element('span', signed(row.change_pct), 'gi-level ' + tone));
-      card.append(head, element('small', row.name));
+      card.append(head);
+      if (row.name) card.append(element('small', row.name));
+      if (Number.isFinite(row.weight_pct)) card.append(element('small', row.weight_pct.toFixed(2) + '% of fund'));
+      if (!member && view !== 'replay') card.title = 'Explore ' + row.symbol + ' holdings';
       if (Number.isFinite(benchmark) && Number.isFinite(row.change_pct) && row.symbol !== 'SPY') {
         const diff = row.change_pct - benchmark;
         card.append(element('small', (diff > 0 ? '+' : '') + diff.toFixed(2) + ' pp vs SPY'));
@@ -64,16 +206,21 @@
         card.append(element('small', [dollars(row.price), row.source, et(row.as_of)].filter(Boolean).join(' · ')));
       }
       card.addEventListener('click', () => {
-        const orb = panel.parentElement.querySelector('[data-cc3d-orb]');
         if (orb) orb.scrollIntoView({block: 'nearest', behavior: 'auto'});
-        emit('cmd27:focus', {symbol: row.symbol});
+        if (member || view === 'replay') emit('cmd27:focus', {symbol: row.symbol});
+        else explore('fund:' + row.symbol);
       });
       grid.append(card);
     }
     function draw() {
-      if (!active) return;
+      if (!active || selection) return;
       const focused = grid.contains(document.activeElement) ? document.activeElement.dataset.fund : null;
       grid.replaceChildren();
+      if (view === 'tape') {
+        status.textContent = 'Live tape · zoom into sectors to see individual symbols.';
+        emitPins([]);
+        return;
+      }
       if (view === 'replay') {
         const index = Number(slider.value);
         const frame = replay && replay.frames[index];
@@ -100,6 +247,7 @@
       visible.sort((a, b) => (b.change_pct ?? -Infinity) - (a.change_pct ?? -Infinity));
       const quoted = visible.filter(row => Number.isFinite(row.change_pct)).length;
       status.textContent = rows.length ? quoted + ' of ' + visible.length + ' showing quotes · As available by provider' : 'Loading ETF directory…';
+      if (!quoted && visible.length) status.textContent = warming < 4 ? 'Refreshing quotes…' : 'Quotes unavailable · retrying automatically';
       if (searchNote && view === 'directory') status.textContent += ' · ' + searchNote;
       if (!visible.length && rows.length) grid.append(element('p', group.value === 'pinned' && !query ?
         'Choose a fund on the globe and add it to your orbit.' : 'No ETFs match this search.'));
@@ -113,7 +261,8 @@
       if (focused) grid.querySelector('[data-fund="' + CSS.escape(focused) + '"]')?.focus({preventScroll: true});
     }
     async function loadQuotes() {
-      if (!active || quotePending) return;
+      if (!active || quotePending || document.hidden) return;
+      clearTimeout(retryQuotes);
       quotePending = true;
       try {
         const requested = lookup;
@@ -125,9 +274,12 @@
             searchRows.length ? searchRows.length + ' additional ETF / ETP matches' : 'No additional matches from the provider';
         }
         fillOptions();
+        if (rows.some(r => isSector(r) && !Number.isFinite(r.change_pct)) && warming++ < 4)
+          retryQuotes = setTimeout(loadQuotes, 3500);
+        if (rows.every(r => !isSector(r) || Number.isFinite(r.change_pct))) warming = 0;
         draw();
       } catch {
-        if (active && view !== 'replay') status.textContent = 'ETF quotes are temporarily unavailable.';
+        if (active && !selection && view !== 'replay' && view !== 'tape') status.textContent = 'ETF quotes are temporarily unavailable.';
       } finally {
         quotePending = false;
       }
@@ -181,7 +333,10 @@
       stop();
       clearTimeout(replayRetry);
       ++generation;
+      leaveDetails();
+      target.value = '';
       view = button.dataset.giView;
+      get('gi-lens').hidden = !detailView();
       for (const choice of views) choice.setAttribute('aria-pressed', choice === button);
       get('gi-directory').hidden = view !== 'directory';
       get('gi-replay').hidden = view !== 'replay';
@@ -214,6 +369,7 @@
     });
     document.addEventListener('cmd27:orbit', event => {
       pinned = new Set(event.detail.tickers || []);
+      updatePin();
       if (active && view === 'directory' && group.value === 'pinned') draw();
     });
     get('gi-directory').addEventListener('submit', event => {
@@ -231,7 +387,10 @@
     });
     group.addEventListener('change', draw);
     function mode(value) {
-      active = value === 'etfs';
+      active = value === 'market';
+      leaveDetails();
+      get('gi-lens').hidden = !detailView();
+      get('gi-directory').hidden = view !== 'directory';
       panel.hidden = !active;
       if (!active) { ++generation; clearTimeout(replayRetry); stop(); return; }
       loadQuotes();
@@ -239,9 +398,13 @@
       else draw();
     }
     document.addEventListener('cmd27:mode', event => mode(event.detail.mode));
-    if (document.querySelector('#cmd27-mode [data-mode="etfs"][aria-pressed="true"]')) mode('etfs');
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && active && !selection && detailView()) loadQuotes();
+    });
+    listChoices();
+    mode('market');
     setInterval(() => {
-      if (active && !document.hidden && view !== 'replay') loadQuotes();
+      if (active && !document.hidden && !selection && view !== 'replay' && view !== 'tape') loadQuotes();
     }, 20000);
 
     get('gi-overlap-form').addEventListener('submit', async event => {

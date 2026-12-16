@@ -13,7 +13,7 @@ push reach the user when the page is closed (if they enabled push).
 
 | Piece | Module | Source | Refresh |
 |---|---|---|---|
-| Whole-market quotes | `radar.py` | Schwab Market Data (existing OAuth) | all ~11k listed stocks every ~90 s, movers every 10 s |
+| Whole-market quotes | `radar.py` | Schwab Market Data (existing OAuth) | listed universe every ~90 s, movers every 10 s |
 | Mover stream | `market_depth.py` | Schwab streamer (existing) | tick-by-tick for up to 150 movers |
 | Breaking news | `radar_news.py` | Benzinga via Alpaca News WebSocket (existing keys) | real time; REST backfill on reconnect |
 | Halts / resumptions | `radar.py` | Nasdaq Trader halt RSS | every 15 s |
@@ -66,9 +66,24 @@ New, all optional:
 | `RADAR_SLIPPAGE_PCT` | 0.25 | Slippage per round trip used in simulated alert results (on top of the spread). |
 | `RADAR_DIR` | `/tmp/radar` | Where the shared scan snapshot and stream status live. |
 
-Missing credentials are handled: without Alpaca keys the news stream shows
-"not configured" and Radar falls back to per-ticker news lookups; without Schwab
-the board says quotes are unavailable and alerts pause.
+## When quotes are interrupted
+
+If Schwab stops returning usable batches during a trading session, Radar
+clears its momentum history and retries the primary feed every 10 seconds,
+subject to provider backoff. During the interruption it requests up to 600
+rotating symbols plus recent news names and movers via existing Alpaca
+snapshots. The shared quote service also covers a smaller priority list.
+These requests use existing provider quotas. Premarket coverage can be thin.
+
+Backup prices require a trade timestamp within 120 seconds and a positive
+comparison close. The coverage count reflects available prices. Volume,
+spread and momentum alerts stay unavailable until the primary scan recovers.
+If neither feed supplies a current price, Radar shows the outage and retries.
+
+Breaking news remains readable without a price unless the user selects
+**Only my price range**. **Breaking before the move** requires both a
+detection price and a current price, with a move under 2% in either direction.
+Without Alpaca credentials, the news stream reports that it is unconfigured.
 
 No new Python dependencies (`simple-websocket` comes with `flask-sock`,
 `yfinance` was already installed).

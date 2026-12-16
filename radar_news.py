@@ -488,7 +488,7 @@ def _context(symbols: list[str]) -> dict:
     import radar
     import radar_data
     snap = radar.snapshot()
-    rows = {r["symbol"]: r for r in snap.get("rows") or []}
+    rows = radar.recent_news_rows(snap, time.time())
     out = {}
     missing = []
     for s in symbols:
@@ -506,7 +506,7 @@ def _context(symbols: list[str]) -> dict:
             got = schwab.fetch_quotes(missing[:20], fields="quote") or {}
             for s, entry in got.items():
                 q = schwab.parse_quote_entry(entry) or {}
-                if q.get("price"):
+                if q.get("price") and 0 <= time.time() - q["epoch"] <= radar.RECENT_TRADE_SECONDS:
                     out[s] = {"price": q["price"], "volume": q.get("day_volume"), "gain_pct": q.get("change_pct")}
         except Exception as exc:
             logger.debug("news quotes: %s", exc)
@@ -759,8 +759,9 @@ def before_the_move(items: list[dict], crit: dict) -> list[dict]:
         p = it["price"]
         if p is None or not crit["price_min"] <= p <= crit["price_max"]:
             continue
-        moved = it["move_since_pct"] if it["move_since_pct"] is not None else it["gain_pct"]
-        if moved is None or moved >= 2.0:
+        # Daily gain cannot establish the move since detection.
+        moved = it["move_since_pct"]
+        if moved is None or abs(moved) >= 2.0:
             continue
         out.append(it)
     out.sort(key=lambda x: (-(x["score"] or 0), x["age_s"] or 0))
