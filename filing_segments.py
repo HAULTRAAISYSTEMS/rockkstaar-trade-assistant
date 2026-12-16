@@ -29,7 +29,8 @@ logger = logging.getLogger(__name__)
 
 MAX_DOCUMENT = 20 * 1024 * 1024
 REVENUE = ("us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax", "us-gaap:Revenues",
-           "us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax", "ifrs-full:Revenue")
+           "us-gaap:RevenueFromContractWithCustomerIncludingAssessedTax", "ifrs-full:Revenue",
+           "ifrs-full:RevenueFromContractsWithCustomers", "us-gaap:RevenuesNetOfInterestExpense")
 AXES = {"srt:StatementBusinessSegmentsAxis": "Segments", "us-gaap:StatementBusinessSegmentsAxis": "Segments", "srt:ProductOrServiceAxis": "Products & services",
         "srt:StatementGeographicalAxis": "Geography", "ifrs-full:SegmentsAxis": "Segments",
         "ifrs-full:ProductsAndServicesAxis": "Products & services", "ifrs-full:GeographicalAreasAxis": "Geography"}
@@ -186,7 +187,8 @@ def fetch(ticker: str, *, get=None) -> dict:
             doc = latest_annual(cik, get=get, headers=fe._EDGAR_HEADERS)
             if not doc:
                 return {"available": False, "note": "No annual report (10-K, 20-F or 40-F) on file."}
-            r = get(doc["url"], timeout=20, headers=fe._EDGAR_HEADERS, stream=True)
+            headers = {k: v for k, v in fe._EDGAR_HEADERS.items() if k.lower() != "host"}
+            r = get(doc["url"], timeout=20, headers=headers, stream=True)
             if r.status_code != 200:
                 return {"available": False, "note": "The annual report could not be read from the SEC."}
             size = [0]

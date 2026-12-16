@@ -2723,6 +2723,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             m = {}
         checks = (m.get("v2") or {}).get("checks") or []
         facts = thesis_intel.facts(t, fund or {}, segments=seg, evaluation=m.get("evaluation"), user_checks=checks)
+        facts["pending"] = bool((seg or {}).get("pending"))
         if t == "TSM":
             import tsm_statements
             mix = tsm_statements.revenue_mix()
@@ -2737,7 +2738,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         t = _tk(ticker)
         f = _thesis_facts(user_id, t)
         saved = (wealth_store.ai_job_latest(user_id, "THESIS:" + t, _time.time() - 120 * 86400) or {}).get("thesis")
-        return jsonify({"ok": True, "html": render_template("_thesis_intel.html", ti=f, ai=saved, ticker=t,
+        return jsonify({"ok": True, "pending": f.get("pending"), "html": render_template("_thesis_intel.html", ti=f, ai=saved, ticker=t,
                                                             budget=_ai_budget(user_id))})
 
     @bp.post("/api/wealth/thesis-intel/<ticker>/draft")

@@ -278,7 +278,17 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
         elif not cover and (bars or {}).get("splits"):
             # Known split events with insufficient history cannot be ignored.
             filed_shares = None
-    if ticker == "DE" and filed_basis and not cover and not filed_shares:
+    class_evidence = latest.get("class_count") if ticker != "V" and not filed_shares and not cover else None
+    if class_evidence and filed_basis:
+        # Reconcile two independent dates and EPS. Keep this research-only
+        # until equal economic rights have been independently established.
+        cover = _cover_share_basis(ticker, dict(latest, cover_shares=class_evidence), bars, today)
+        if cover:
+            cover["source"] = "SEC common classes combined · equal economics assumed"
+            notes.append("The share count sums disclosed common classes. Equal per-share economics require review.")
+        else:
+            missing.append("Split history to reconcile the reported share classes")
+    if filed_basis and ticker != "V" and not cover and not filed_shares and not class_evidence:
         # If split history is temporarily unavailable, allow the period-end
         # count for research only when the EPS denominator corroborates it.
         e = latest.get("cover_shares") or {}
@@ -286,12 +296,12 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
         if (count and avg and .95 <= count / avg <= 1.05 and e.get("as_of") == latest.get("period_end")
                 and e.get("filed") == latest.get("filed") and iv.recent(e.get("as_of"), today, FILING_MAX_AGE)
                 and iv.recent(e.get("filed"), today, ACTION_FILING_MAX_AGE)
-                and not (bars or {}).get("splits") and (bars or {}).get("symbol") in ("DE", None)
+                and not (bars or {}).get("splits") and (bars or {}).get("symbol") in (ticker, None)
                 and (bars or {}).get("currency") in ("USD", None)):
             filed_shares = count
             filed_source = "SEC filing cover page (split check pending)"
     shares = cover["value"] if cover else filed_shares
-    if shares is None and ticker != "V":
+    if shares is None and ticker != "V" and not class_evidence:
         shares = iv.positive(capital.get("current_shares"))
     if shares is None:
         missing.append("Current shares outstanding on the quote share basis")
@@ -395,6 +405,37 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
             notes.append("Stock-based pay isn't in the filings read, so free cash flow is not reduced for it — "
                          "the value may be overstated for companies that pay heavily in stock.")
     dividends, earnings = (_total(tail, k) for k in ("dividends", "net_income"))
+    payout_basis = "Paid common dividends"
+    if method == "residual_income" and filed_basis:
+        # Residual income is a common-equity calculation. Use one complete
+        # dividend series for retention. DDM still requires cash payments.
+        if dividends is None and _total(tail, "declared_common") is not None:
+            dividends = _total(tail, "declared_common")
+            payout_basis = "Declared common dividends"
+            notes.append("Retention uses four quarters of declared common dividends.")
+        if dividends is None and shares and all(
+                iv.positive(r.get("basic_shares")) and .90 <= r["basic_shares"] / shares <= 1.10
+                and iv.number(r.get("declared_dps")) is not None and r["declared_dps"] >= 0 for r in tail):
+            dividends = sum(r["declared_dps"] * r["basic_shares"] for r in tail)
+            payout_basis = "Estimated from declared dividends per share"
+            notes.append("Retention uses declared dividends per share times each quarter’s average basic shares.")
+        common = _total(tail, "common_income")
+        pref = iv.number(latest.get("preferred"))
+        pref_flow = _total(tail, "preferred_dividends")
+        if common is not None:
+            earnings = common
+        elif pref_flow is not None and earnings is not None:
+            earnings -= pref_flow
+        elif pref or any(r.get("preferred_dividends") for r in tail):
+            missing.append("Net income available to common shareholders")
+        if pref is not None and pref < 0:
+            missing.append("Nonnegative preferred stock balance")
+        elif pref is not None and equity is not None:
+            equity -= pref
+            if pref:
+                notes.append("Preferred stock is deducted from shareholders’ equity.")
+        elif any(r.get("preferred_dividends") for r in tail):
+            missing.append("Preferred stock carrying value to isolate common equity")
     ttm_eps = None
     weighted_shares = [iv.positive(r.get("diluted_shares")) for r in tail]
     if weighted_shares and all(weighted_shares) and min(weighted_shares) >= max(weighted_shares) * .75:
@@ -421,8 +462,13 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     if business == "captive" and method == "residual_income":
         notes.append("Industrial with a lending arm: most of its debt funds customer loans, so it is valued on "
                      "common equity and the returns it earns, not as an enterprise DCF.")
-    if method == "residual_income" and (not iv.positive(roe) or roe > roe_ceiling or dividends is None or dividends < 0):
-        missing.append("Positive common book equity, sustainable trailing ROE and common dividends")
+    if method == "residual_income":
+        if not iv.positive(equity):
+            missing.append("Positive common book equity")
+        if not iv.positive(roe) or roe > roe_ceiling:
+            missing.append("Sustainable positive return on common equity")
+        if dividends is None or dividends < 0:
+            missing.append("Four quarters of common dividends")
     if method == "ddm" and not iv.positive(dividends):
         missing.append("Reported recurring common cash dividends")
     if method == "ddm":
@@ -439,7 +485,8 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
             notes.append("Separately reported finance-lease liabilities are included with debt when absent from the debt tag. Operating leases remain operating expenses.")
     guide = _guide(release, tail, end)
     past_tail = _four(rows[:-4])
-    equity_growth = iv.growth(earnings, _total(past_tail, "net_income"))
+    income_key = "common_income" if method == "residual_income" and filed_basis and _total(tail, "common_income") is not None else "net_income"
+    equity_growth = iv.growth(earnings, _total(past_tail, income_key))
     if method == "ddm":
         equity_growth = iv.growth(dividends, _total(past_tail, "dividends"))
     latest_revenue_growth = iv.growth(revenue, _total(past_tail, "revenue"))
@@ -470,7 +517,9 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     mix = _sales_mix(fund, today) if cycle else None
     return {"method": method, "method_label": METHOD_NAMES[method], "currency": currency,
             "cycle": cycle, "sales_mix": mix, "fcff": owner_fcff, "fcff_before_sbc": fcff_before_sbc,
-            "filed_basis": filed_basis, "share_basis_verified": bool(cover),
+            "filed_basis": filed_basis, "share_basis_verified": bool(cover and not class_evidence),
+            "class_evidence": class_evidence, "payout_basis": payout_basis,
+            "supplement_url": latest.get("supplement_url"),
             "aged_share_count": aged,
             "debt_basis": latest.get("debt_basis"), "debt_disclosure": latest.get("debt_disclosure"),
             "quarter_schema": quarters.get("schema"), "operating_income": stage_ebit,
@@ -549,6 +598,10 @@ def model_confidence(data, values, *, pending=False, version=iv.VERSION, termina
     schema = data.get("quarter_schema")
     if schema is not None and schema < hub.QUARTERS_SCHEMA:
         reasons.append("Cached filings need a refresh for the current cash and debt breakdown")
+    if data.get("payout_basis") == "Estimated from declared dividends per share":
+        reasons.append("Common payouts use quarterly average shares. Review the dividend estimate.")
+    if data.get("class_evidence"):
+        reasons.append("The class totals reconcile. Equal economic rights remain unverified.")
     if not data.get("filed_basis"):
         reasons.append("Four consecutive quarters lack original filing provenance")
     if not data.get("share_basis_verified"):
@@ -665,6 +718,7 @@ def record(conn, ticker, model, *, release=None, now=None):
         evidence_inputs.append("aged_share_count")
     if release.get("evidence"):
         evidence_inputs.append(release["evidence"])
+    evidence_inputs.append([data.get("class_evidence"), data.get("payout_basis"), data.get("supplement_url")])
     evidence = hub.digest(evidence_inputs)
     market_evidence = (bool(model["capital_cost"]["market_equity"]), bool(data.get("risk_free")))
     key = hub.digest([evidence, market_evidence])

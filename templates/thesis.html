@@ -55,8 +55,9 @@
         <small class="vz-stamp {{ 'is-live' if ps.live else 'is-stale' }}" id="vz-stamp">● {% if ps.live %}Live · {{ ps.source }}{% if ps.as_of %} · {{ ps.as_of }}{% endif %}{% else %}{{ ps.source }} · {{ ps.note }}{% endif %}</small></div>
     </div>
     <div class="th-score">
-      <div><span>Quality score</span><strong>{{ thesis.score if thesis.score is not none else '—' }}<small>/40</small></strong></div>
-      <em class="th-verdict">{{ thesis.verdict }}</em>
+      {% set partial = thesis.coverage is number and thesis.coverage < 28 %}
+      <div><span>Filing score</span><strong>{% if partial %}Partial{% else %}{{ thesis.score if thesis.score is not none else '—' }}<small>/40</small>{% endif %}</strong></div>
+      <em class="th-verdict">{% if partial %}{{ thesis.evaluated or 0 }} of {{ thesis.metric_count or 0 }} metrics scored{% else %}{{ thesis.verdict }}{% endif %}</em>
     </div>
   </section>
 
@@ -431,7 +432,7 @@
   </details>
   {% endif %}
   <section data-pane="thesis" class="th-section wa-card">
-    <div class="th-section__head"><div><span>Quality scorecard</span><h2>Factor flags</h2></div><small>From the {{ thesis.score }}/40 filing scorecard</small></div>
+    <div class="th-section__head"><div><span>Quality scorecard</span><h2>Factor flags</h2></div><small>{% if partial %}Partial filing coverage{% else %}From the {{ thesis.score }}/40 filing scorecard{% endif %}</small></div>
     <div class="th-flags">
       {% for group in thesis.flags %}
       <article class="th-flag-group">
