@@ -340,6 +340,21 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     elif cover_matches_end and diluted_shares and diluted_shares < current_shares:
         notes.append("The cover and quarter-end counts agree within 1%. The lower EPS denominator needs separate review.")
     debt, cash, equity = (iv.number(latest.get(k)) for k in ("debt", "cash", "equity"))
+    cash_disclosure = None
+    combined_cash = latest.get("cash_tag") == hub.COMBINED_CASH
+    if combined_cash:
+        evidence = latest.get("cash_disclosure") or {}
+        restricted = iv.number(evidence.get("restricted"))
+        if (filed_basis and cash is not None and evidence.get("period_end") == end
+                and evidence.get("combined") == cash and restricted is not None and 0 <= restricted <= cash
+                and isinstance(evidence.get("rounded"), bool)
+                and (evidence.get("url") or "").startswith(latest["url"])):
+            cash_disclosure = evidence
+            cash -= restricted
+            precision = "approximately " if evidence.get("rounded") else ""
+            notes.append(f"Excluded {precision}${restricted / 1e6:,.1f}M of restricted cash from the reported total.")
+        else:
+            cash = None
     revenue, cfo, capex = (_total(tail, k) for k in ("revenue", "cfo", "capex"))
     software_capex = _total(tail, "software_capex")
     software_partial = software_capex is None and any(r.get("software_capex") is not None for r in tail)
@@ -389,16 +404,20 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
     if method == "fcff":
         if not iv.positive(revenue) or (fcf is None and stage_ebit is None):
             missing.append("Trailing revenue, operating cash flow and capital expenditures")
-        if (debt is None or debt < 0 or cash is None or cash < 0
-                or latest.get("cash_tag") == "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"):
+        if debt is None or debt < 0 or (not combined_cash and (cash is None or cash < 0)):
             missing.append("Reported cash and total debt from the same balance-sheet date")
+        if combined_cash and cash is None:
+            missing.append("Restricted cash breakdown for the same reporting date")
         if stage_ebit is None and (interest is None or latest.get("source") != "SEC XBRL"):
             missing.append("US-GAAP cash-flow classification and reported interest or explicit zero debt")
         if projection_fcff is not None and projection_fcff < 0:
             notes.append("Negative starting FCFF. Positive terminal margins imply a turnaround; inspect the cash-flow projection.")
         if interest is not None and interest_source == "Interest expense proxy":
             notes.append("Interest expense approximates the cash interest in operating cash flow.")
-        if sbc_ok:
+        if sbc_ok and stage_ebit is not None:
+            notes.append(f"Operating profit already includes ${sbc / 1e6:,.1f}M of trailing stock compensation. "
+                         "The forecast starts from profit before interest and counts stock pay once.")
+        elif sbc_ok:
             notes.append(f"Stock-based pay ({sbc / 1e9:,.2f}B over the last four quarters) is subtracted from free cash flow "
                          "as a real cost; the share count is not diluted again on top.")
         else:
@@ -521,6 +540,7 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
             "class_evidence": class_evidence, "payout_basis": payout_basis,
             "supplement_url": latest.get("supplement_url"),
             "aged_share_count": aged,
+            "cash_disclosure": cash_disclosure,
             "debt_basis": latest.get("debt_basis"), "debt_disclosure": latest.get("debt_disclosure"),
             "quarter_schema": quarters.get("schema"), "operating_income": stage_ebit,
             "operating_margin": operating_margin, "normalized_operating_margin": normalized_margin,
@@ -609,6 +629,8 @@ def model_confidence(data, values, *, pending=False, version=iv.VERSION, termina
     if data.get("aged_share_count"):
         reasons.append("A more recent filed share count is required for entry prices")
     if data.get("method") == "fcff":
+        if (data.get("cash_disclosure") or {}).get("rounded"):
+            reasons.append("The filing rounds restricted cash. The estimate uses an approximate cash balance.")
         if data.get("sbc") is None:
             reasons.append("Trailing stock-based compensation is incomplete")
         if not data.get("debt_basis"):
@@ -714,6 +736,8 @@ def record(conn, ticker, model, *, release=None, now=None):
                                                        "after_tax_investment_interest", "finance_lease_debt", "minority_claims")},
                            data["missing"],
                            release.get("event_id"), release.get("pending")]
+    if data.get("cash_disclosure"):
+        evidence_inputs.append(data["cash_disclosure"])
     if data.get("aged_share_count"):
         evidence_inputs.append("aged_share_count")
     if release.get("evidence"):

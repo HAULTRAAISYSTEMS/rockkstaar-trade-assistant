@@ -33,6 +33,10 @@ def audit(full, price):
                diluted=iv.positive(d.get("reported_diluted_shares")), shares=shares,
                ending=iv.positive(d.get("period_end_shares")), corroborated=d.get("cover_matches_end"),
                aligned=d.get("diluted_basis_aligned"), terminal_share=iv.number(full.get("terminal_share")))
+    disclosure = d.get("cash_disclosure")
+    if disclosure:
+        out.update(cash_disclosure=disclosure, cash=d["cash"], debt=d["debt"],
+                   operating_income=d.get("operating_income"))
     fcf, sbc = iv.number(d.get("fcf")), iv.number(d.get("sbc"))
     if fcf is not None and sbc is not None:
         out.update(fcf=fcf, sbc=sbc, owner=fcf-sbc)
