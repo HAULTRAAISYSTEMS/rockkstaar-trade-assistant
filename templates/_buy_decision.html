@@ -15,8 +15,13 @@
   <div class="bdx-hero">
     <div class="bdx-verdict"{% if d.building %} data-bd-building{% endif %}>
       {% if d.building %}
+      {% if ticker == 'TSM' %}
+      <h2>Checking ADR earnings</h2>
+      <p>Looking up TSMC’s latest quarterly earnings in its SEC 6-K releases. This card updates automatically.</p>
+      {% else %}
       <h2>Building the valuation</h2>
       <p>Loading this company's SEC filings and running the model. This card updates by itself in about a minute.</p>
+      {% endif %}
       {% else %}
       <h2>{{ d.verdict_label }}</h2>
       <p>{{ d.verdict_text }}</p>
@@ -46,10 +51,37 @@
     {% endif %}
   </div>
 
+  {% if d.share_note and d.share_note.count and d.share_note.source %}
+  <p class="bdx-note">{{ d.share_note.method }} · {{ d.share_note.source }}
+    {% if d.share_note.reported %} · {{ '{:,.0f}'.format(d.share_note.reported) }} shares{% endif %}
+    {% if d.share_note.date %} as of {{ d.share_note.date }}{% endif %}
+    {% if d.share_note.count != d.share_note.reported %} · Model uses the higher diluted average of {{ '{:,.0f}'.format(d.share_note.count) }}{% endif %}
+    {% if d.share_note.aged %} · Awaiting a newer filing for entry prices{% endif %}</p>
+  {% endif %}
   {% if d.verdict == 'nodata' %}
+    {% if d.adr %}
+      <div class="bdx-strip is-muted" aria-label="Illustrative ADR values">
+        <div><span>Trailing diluted EPS</span><b>{{ usd(d.adr.eps) }}</b><small>Per ADR through {{ d.adr.period_end }}</small></div>
+        {% for case in d.adr.cases %}
+        <div><span>At {{ case.multiple }}× earnings</span><b>{{ usd(case.value) }}</b><small>Illustrative price per ADR</small></div>
+        {% endfor %}
+      </div>
+      {% if d.price and d.price > 0 %}<p class="bdx-note">At {{ usd(d.price) }}, the market price is {{ '%.1f'|format(d.price / d.adr.eps) }}× trailing earnings.</p>{% endif %}
+      <p class="bdx-note">Research only · Each price multiplies trailing earnings by an assumed P/E. These examples do not establish intrinsic value or unlock buy targets.</p>
+      {% if d.adr.refresh_failed %}<p class="bdx-note">Refresh failed. Showing the last complete set of releases.</p>{% endif %}
+      <details class="bdx-sec"><summary>Check the four earnings releases</summary>
+        {% for row in d.adr.reports %}<p><a href="{{ row.url }}" target="_blank" rel="noopener">TSMC 6-K · {{ row.period_end }} · {{ usd(row.eps) }} per ADR</a></p>{% endfor %}
+      </details>
+    {% endif %}
+    <p class="bdx-note"><a href="/wealth/research/{{ ticker }}">M.C.F.F. verdict · {{ d.quality }}</a>
+      {% for g in d.gates or [] %} · {{ g.name }} {{ 'passed' if g.passed is sameas true else ('failed' if g.passed is sameas false else 'pending') }}{% endfor %}</p>
+    {% if d.financial_review %}{% include "_valuation_review.html" %}{% endif %}
     {% if not d.building %}
-      {% if 'Four consecutive comparable reported quarters' in (d.missing or []) %}<p class="bdx-note">This company hasn't filed a full year of quarterly results yet (common right after an IPO). The valuation starts automatically once four quarters are on file — keep it on your watchlist.</p>{% endif %}
-      <p class="bdx-note">Missing: {{ d.missing|join('; ') }}.</p>
+      {% if d.missing %}<p class="bdx-note">Still needed · {{ d.missing|join(' · ') }}</p>{% endif %}
+      {% if not d.adr or d.adr.refresh_failed %}
+      <p class="bdx-rebuild"><button type="button" class="bdx-btn" data-bd-rebuild>{{ 'Retry SEC 6-K releases' if ticker == 'TSM' else 'Rebuild from SEC filings now' }}</button>
+        <small data-bd-rebuild-msg aria-live="polite"></small></p>
+      {% endif %}
     {% endif %}
   {% else %}
   {% if d.thesis_compromised %}

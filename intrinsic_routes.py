@@ -165,7 +165,7 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
             q = hub._shape_q(snap) if snap else {}
         rels = hub.releases(conn, ticker)
         rows = q.get("quarters") or []
-        if bars is None and rows and (rows[-1].get("cover_shares") or rows[-1].get("common_shares")):
+        if bars is None and rows and any(rows[-1].get(k) for k in ("cover_shares", "converted_shares", "common_shares")):
             bars = market_bars(ticker)
         data = research.inputs(ticker, fund, q, rels[-1] if rels else None, today=_today(), bars=bars)
         data["risk_free"] = _risk_free()
@@ -188,6 +188,18 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
         when they arrive the 'quarters.updated' handler refreshes the model."""
         try:
             previous = research.latest(conn, ticker)
+            # A stored failed model used to stop retries indefinitely. Ask the
+            # quarter cache for a refresh and re-evaluate newly usable evidence.
+            prior = (previous or {}).get("inputs") or {}
+            if prior.get("filed_basis") and (not prior.get("shares") or (ticker == "V" and prior.get("missing"))):
+                q = hub.quarters(ticker, conn=conn, valuation=True, upgrade_schema=True) or {}
+                if q.get("valuation_refresh_pending"):
+                    return True
+                rows = q.get("quarters") or []
+                if rows and (rows[-1].get("converted_shares") if ticker == "V" else
+                             rows[-1].get("cover_shares") or rows[-1].get("common_shares")):
+                    compute(conn, ticker, fetch_quarters=False)
+                return False
             if not previous or previous.get("version") != iv.VERSION or (
                 (previous["inputs"].get("quarter_schema") or 0) < hub.QUARTERS_SCHEMA
                 and not previous["inputs"].get("filed_basis")
