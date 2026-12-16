@@ -145,7 +145,7 @@ def _route_checks(legacy, client, ctx, saved, patch):
             patch.object(legacy, "set_user_setting", side_effect=lambda u, k, v: saved.__setitem__(k, v)), \
             patch.object(legacy, "get_user_setting", side_effect=lambda u, k, d=None: saved.get(k, d)):
         r = client.get("/api/thesis/decision/ACME").get_json()
-        assert r["ok"] and "5+ year buy signal" in r["html"] and "bdx-ladder__now" in r["html"] and "bdx-ladder__method" in r["html"] and r["decision"]["hurdle"] == .10
+        assert r["ok"] and "5+ year buy signal" in r["html"] and "data-market-key" in r["html"] and "tw-rail" in r["html"] and r["decision"]["hurdle"] == .10
         r = client.post("/api/thesis/decision/ACME", json={"hurdle": 14}).get_json()
         assert r["decision"]["hurdle"] == .14 and saved[bd.HURDLE_SETTING] == "0.14"
         bad = client.post("/api/thesis/decision/ACME", json={"hurdle": 40})
@@ -423,7 +423,10 @@ def test_worth_owning_shows_each_saved_gate_and_rebuild_route():
             patch.object(legacy, "_thesis_methods_context", return_value=ctx), \
             patch.object(ir, "saved_gates", return_value=gates):
         html = client.get("/api/thesis/decision/ACME").get_json()["html"]
-    assert "2 of 4 M.C.F.F. gates pass" in html and "Moat 6.5 ✗" in html and "CEO 7 ✓" in html
+    assert "2 of 4 M.C.F.F. gates pass" in html
+    import re
+    visible = " ".join(re.sub("<[^>]*>", "", html).split())
+    assert "Moat 6.5/10 ✗" in visible and "CEO 7/10 ✓" in visible
     legacy.app.config["WTF_CSRF_ENABLED"] = False
     try:
         with legacy.app.app_context():

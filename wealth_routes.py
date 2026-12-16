@@ -2250,7 +2250,8 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         bt = buy_targets_for(user_id, t)
         return jsonify({"ok": True, "ticker": t, "status": bt.get("status"), "actionable": bt.get("actionable", False),
                         "maximum_entry": bt.get("entry_target"), "dollar_value": bt["dollar_value"],
-                        "html": render_template("_buy_targets.html", bt=bt, ticker=t)})
+                        "html": render_template("_buy_targets.html", bt=bt, ticker=t,
+                                                zones_only=request.args.get("view") == "zones")})
 
     @bp.post("/api/wealth/buy-targets/settings")
     def buy_targets_settings():

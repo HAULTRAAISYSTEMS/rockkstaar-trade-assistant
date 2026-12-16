@@ -7,12 +7,11 @@
   var ticker = slot.getAttribute('data-ticker');
   function csrf() { var m = document.querySelector('meta[name="csrf-token"]'); return m ? m.getAttribute('content') : ''; }
   function load() {
-    fetch('/api/wealth/buy-targets/' + encodeURIComponent(ticker), {credentials: 'same-origin', headers: {Accept: 'application/json'}})
+    fetch('/api/wealth/buy-targets/' + encodeURIComponent(ticker) + '?view=zones', {credentials: 'same-origin', headers: {Accept: 'application/json'}})
       .then(function (r) { return r.ok ? r.json() : null; })
       .then(function (d) {
         if (!d || !d.html) { slot.innerHTML = '<p class="vz-note">Buy targets are unavailable right now.</p>'; return; }
         slot.innerHTML = d.html;
-        window.DollarValue?.render(document.getElementById('dollar-value'), d.dollar_value);
         wire();
       })
       .catch(function () { slot.innerHTML = '<p class="vz-note">Buy targets are unavailable right now.</p>'; });
@@ -46,5 +45,11 @@
     if (reset) reset.addEventListener('click', function () { save({reset: true}); });
   }
   document.addEventListener("tradestaar:intrinsic-ready", load);
-  load();
+  var section = slot.closest('details');
+  if (!section || section.open) load();
+  else section.addEventListener('toggle', function firstOpen() {
+    if (!section.open) return;
+    section.removeEventListener('toggle', firstOpen);
+    load();
+  });
 })();

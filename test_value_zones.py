@@ -161,6 +161,10 @@ def test_thesis_page_renders_ladder_timing_plan_and_whatif(monkeypatch):
               "What today's price assumes", "Vs. its own past", "Is the chart turning up?",
               "Move the assumptions", 'id="vz-model"', "js/thesis.js"):
         assert s in html, s
+    assert all(f'data-section="{name}"' in html for name in ("overview", "model", "thesis", "history"))
+    assert html.count('id="bd-slot"') == 1 and 'id="dcf-slot"' not in html
+    assert 'id="dollar-value"' not in html and 'js/dcf_card.js' not in html
+    assert 'js/thesis_workspace.js' in html and 'id="zones"' in html
     # One zone ladder on the page (buy targets); the old duplicate ladder and
     # the third buy plan were removed.
     assert "Scale in, don't guess the bottom" not in html and 'class="vz-ladder"' not in html

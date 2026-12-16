@@ -167,6 +167,9 @@ def test_card_template_renders_inspect_buttons_ladder_and_study():
     r = _build(85.0, bull=150.0, facts={"last_update": "2026-10-23", "verification": "SEC reconciled"})
     with app.test_request_context():
         html = render_template("_buy_targets.html", bt=r, ticker="TEST")
+        zones = render_template("_buy_targets.html", bt=r, ticker="TEST", zones_only=True)
+    assert "Entry safeguards" in zones and "data-bt-form" in zones
+    assert "bt-scen" not in zones and "bt-facts" not in zones and "bt-head" not in zones
     assert html.count("data-inspect=") >= 7
     assert "bt-bar__mark--price" in html and "Study mode" in html and "2026-10-23" in html
 

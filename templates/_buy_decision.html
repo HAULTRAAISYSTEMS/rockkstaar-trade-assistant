@@ -2,22 +2,32 @@
 {% macro drop(target, price) %}{% if target is none or price is none %}—{% elif target >= price %}at or below today's price{% else %}{{ '%.0f'|format((1 - target / price) * 100) }}% below today's price{% endif %}{% endmacro %}
 {% macro rng(m) %}{% if m %}{{ '%.0f'|format(m.low * 100) }}{% if (m.high * 100)|round|int != (m.low * 100)|round|int %}–{{ '%.0f'|format(m.high * 100) }}{% endif %}%{% else %}n/a{% endif %}{% endmacro %}
 {% macro pct(v) %}{% if v is not defined or v is none %}—{% else %}{{ '%.1f'|format(v * 100) }}%{% endif %}{% endmacro %}
-{% macro research_prices(d, math) %}
-    <div><span>{{ '%.0f'|format(d.margin_of_safety_target * 100) }}% discount scenario</span><b>{{ usd(math.discount) }}</b><small>Research only · discount to modeled value</small></div>
-    <div><span>20% annual return · 5 years</span><b>{{ usd(math.entry) }}</b><small>Research only · assumes price reaches modeled value</small></div>
-{% endmacro %}
 {% set lvl = (d.confidence or {}).level or 'low' %}
 {% set act = d.actionable and lvl in ('medium', 'high') %}
-<div class="bdx bdx--{{ d.verdict }}{% if act %} is-live{% else %} is-research{% endif %}">
-  <header class="bdx-head">
-    <span class="bdx-eyebrow"><i class="bdx-pulse" aria-hidden="true"></i>5+ year buy signal{% if d.price_as_of %} · {{ d.price_as_of[:10] }}{% endif %}</span>
-    <span class="bdx-conf bdx-conf--{{ lvl }}" title="{{ ((d.confidence or {}).reasons or [])|join('; ') }}">
-      <i class="bdx-dots" aria-hidden="true"><b></b><b class="{{ 'on' if lvl in ('medium','high') }}"></b><b class="{{ 'on' if lvl == 'high' }}"></b></i>
-      {{ 'Moderate' if lvl == 'medium' else lvl|capitalize }} confidence</span>
-  </header>
 
-  <div class="bdx-hero">
-    <div class="bdx-verdict"{% if d.building %} data-bd-building{% endif %}>
+{% set math = d.target_math %}
+{% set pj = d.projection %}
+{% set margin = d.margin_of_safety_target if d.margin_of_safety_target is number else 0.2 %}
+{% set adr = d.adr.illustration if d.adr else none %}
+{% set fair = adr.fair if adr else (d.fair_value or d.central) %}
+{% set cut = d.discounted_buy if act else (adr.discount if adr else (math.discount if math else none)) %}
+{% set goal = d.entry_20 if act else (adr.entry if adr else (math.entry if math else none)) %}
+{% set gs = d.gates or [] %}
+{% set bad = gs|selectattr('passed','sameas',false)|map(attribute='name')|list %}
+{% set judged = gs|selectattr('passed','sameas',true)|list|length %}
+{% set plain = (d.confidence or {}).plain or [] %}
+{% macro target(label, value, note, color) %}
+  <div class="tw-target tw-{{ color }}" data-amount="{{ value if value else '' }}">
+    <div><span>{{ label }}</span><strong>{{ usd(value) }}</strong></div>
+    <div class="tw-rail" aria-hidden="true"><i></i></div>
+    <small>{{ note }}</small>
+  </div>
+{% endmacro %}
+<div class="bdx bdx--{{ d.verdict }}{% if act %} is-live{% else %} is-research{% endif %}">
+  <div data-pane="overview" class="tw-overview">
+    <div class="tw-hero">
+      <section class="tw-verdict"{% if d.building %} data-bd-building{% endif %}>
+        <div class="tw-eyebrow"><i></i>{{ '5+ year buy signal' if act else 'Research only' }}</div>
       {% if d.building %}
       {% if ticker == 'TSM' %}
       <h2>Checking ADR earnings</h2>
@@ -28,33 +38,67 @@
       {% endif %}
       {% else %}
       <h2>{{ d.verdict_label }}</h2>
-      <p>{{ d.verdict_text }}</p>
+      {% if d.thesis_compromised %}
+        <p role="alert">M.C.F.F. failed{% if bad %} on {{ bad|join(', ') }}{% endif %}. Review the evidence before using entry prices.</p>
+      {% else %}<p>{{ d.verdict_text }}</p>{% endif %}
       {% endif %}
-      {% if d.gap_reason %}<p class="bdx-gap"><b>Why the methods differ</b> {{ d.gap_reason }}</p>{% endif %}
-      {% set plain = (d.confidence or {}).plain or [] %}
-      {% if lvl == 'low' and plain %}
-      <ul class="bdx-why" aria-label="Why confidence is low">
-        {% for r in plain[:3] %}<li class="bdx-why--{{ r.kind }}"><b>{{ 'Data gap' if r.kind == 'data' else 'Business limit' }}</b>{{ r.text }}</li>{% endfor %}
-      </ul>
-      {% if plain|selectattr('kind', 'equalto', 'data')|list %}
-      <p class="bdx-rebuild"><button type="button" class="bdx-btn" data-bd-rebuild>Rebuild from SEC filings now</button>
-        <small data-bd-rebuild-msg>Re-reads this company's latest 10-Q / 10-K and rebuilds the valuation (about 10–30 seconds).</small></p>
+      {% if act and d.expected is number %}
+        <div class="tw-return"><strong>{{ pct(d.expected) }}</strong> projected per year over 5 years</div>
+      {% elif fair %}
+        <div class="tw-lock">Entry prices withheld</div>
       {% endif %}
+      {% if d.verdict == 'nodata' and not d.building %}
+      {% if d.missing %}<p class="bdx-note">Still needed · {{ d.missing|join(' · ') }}</p>{% endif %}
+      {% if not d.adr or d.adr.refresh_failed %}
+      <p class="bdx-rebuild"><button type="button" class="bdx-btn" data-bd-rebuild>{{ 'Retry SEC 6-K releases' if ticker == 'TSM' else 'Rebuild from SEC filings now' }}</button>
+        <small data-bd-rebuild-msg aria-live="polite"></small></p>
+      {% endif %}
+      {% endif %}
+      </section>
+      {% if fair %}
+      <section class="tw-targets" aria-label="Key prices" data-compare="{{ d.price or '' }}">
+        <div class="tw-scale"><b>{{ 'ADR scenarios' if adr else 'Value per share' }}</b><span data-market-key><i></i>Market price</span></div>
+        {{ target('Blended P/E scenario' if adr else ('Blended fair value' if d.blended else 'Intrinsic fair value'),
+            fair, '25% low · 50% middle · 25% high' if adr else (d.fair_basis or 'Model estimate'), 'mint') }}
+        {% if act or math or adr %}
+          {{ target('Discounted buy price' if act else ('%.0f'|format(margin * 100) ~ '% discount scenario'),
+               cut, ('%.0f'|format(margin * 100) ~ '% margin of safety') if act else 'Illustrative discount to the estimate', 'blue') }}
+          {{ target('20% return entry price' if act else '20% annual return · 5 years',
+               goal, ('Annualized over 5 years' if goal else 'No price clears the strict test') if act else
+               ('Flat earnings and multiple, excluding dividends' if adr else 'Assumes price reaches modeled value in year five'), 'gold') }}
+        {% endif %}
+      </section>
+      {% else %}
+      <div class="tw-empty"><b>{{ 'Review in progress' if d.building else 'Valuation pending' }}</b>
+        <p>Prices appear when the model has enough verified inputs.</p></div>
       {% endif %}
     </div>
-    {% if act and d.expected is defined and d.expected is not none %}
-    {% set cap = [d.hurdle * 2, 0.3]|max %}{% set frac = ([[d.expected, 0]|max, cap]|min) / cap %}{% set hfrac = d.hurdle / cap %}
-    <figure class="bdx-ring" aria-label="Conservative 5-year scenario {{ pct(d.expected) }} a year against a {{ pct(d.hurdle) }} hurdle">
-      <svg viewBox="0 0 120 120" aria-hidden="true">
-        <circle class="bdx-ring__bg" cx="60" cy="60" r="50"/>
-        {% if frac > 0 %}<circle class="bdx-ring__val" cx="60" cy="60" r="50" pathLength="100" stroke-dasharray="{{ '%.1f'|format(frac * 100) }} 100"/>{% endif %}
-        <line class="bdx-ring__hurdle" x1="60" y1="4" x2="60" y2="18" transform="rotate({{ '%.1f'|format(hfrac * 360) }} 60 60)"/>
-      </svg>
-      <figcaption><b>{{ pct(d.expected) }}</b><span>{{ 'a year · 5 yrs' if act else 'research only' }}</span><small>hurdle {{ pct(d.hurdle) }}</small></figcaption>
-    </figure>
-    {% endif %}
-  </div>
-
+    <section class="tw-checks">
+      <div class="tw-check-head">
+        <h3>M.C.F.F. verdict</h3>
+        <a href="/wealth/research/{{ ticker }}">{{ (judged ~ ' of 4 M.C.F.F. gates pass') if gs else (d.quality or 'Review company') }} ↗</a>
+      </div>
+      {% if gs %}<div class="tw-gates">
+      {% for g in gs %}
+        <a href="/wealth/research/{{ ticker }}" class="{{ 'pass' if g.passed is sameas true else ('fail' if g.passed is sameas false else 'pending') }}">
+          <span>{{ g.name }}</span> <b>{{ '%g'|format(g.score) if g.score is number else '—' }}<small>/10</small></b>
+          <i role="img" aria-label="{{ 'Pass' if g.passed is sameas true else ('Fail' if g.passed is sameas false else 'Pending') }}">{{ '✓' if g.passed is sameas true else ('✗' if g.passed is sameas false else '?') }}</i>
+        </a>
+      {% endfor %}
+      </div>{% endif %}
+      <div class="tw-evidence">
+        <span class="tw-confidence {{ lvl }}">{{ 'Moderate' if lvl == 'medium' else lvl|capitalize }} confidence</span>
+        {% if d.spread is number %}<span>Methods {{ '%.0f'|format(d.spread * 100) }}% apart</span>{% endif %}
+        {% if d.audit and d.audit.period %}<span>Filed through {{ d.audit.period }}</span>{% endif %}
+        <a href="#model">{{ 'How the blend works' if d.blended else 'Review the evidence' }} →</a>
+      </div>
+      {% if plain or d.gap_reason or d.share_note or (d.confidence and d.confidence.reasons) %}
+      <details class="tw-reasons" {% if lvl=='low' and plain %}open{% endif %}>
+        <summary>What affects confidence</summary>
+        {% if plain %}
+        <ul>{% for r in plain %}<li>{{ r.text }}</li>{% endfor %}</ul>
+        {% elif d.confidence and d.confidence.reasons %}<ul>{% for r in d.confidence.reasons %}<li>{{ r }}</li>{% endfor %}</ul>{% endif %}
+      {% if d.gap_reason %}<p class="bdx-gap"><b>Why the methods differ</b> {{ d.gap_reason }}</p>{% endif %}
   {% if d.share_note and d.share_note.count and d.share_note.source %}
   <p class="bdx-note">{{ d.share_note.method }} · {{ d.share_note.source }}
     {% if d.share_note.reported %} · {{ '{:,.0f}'.format(d.share_note.reported) }} shares{% endif %}
@@ -62,76 +106,50 @@
     {% if d.share_note.count != d.share_note.reported %} · Model uses the higher diluted average of {{ '{:,.0f}'.format(d.share_note.count) }}{% endif %}
     {% if d.share_note.aged %} · Awaiting a newer filing for entry prices{% endif %}</p>
   {% endif %}
-  {% if d.verdict == 'nodata' %}
-    {% if d.target_math %}
-      <div class="bdx-strip is-muted" aria-label="Research without a market quote">
-        <div><span>{{ 'Blended fair value' if d.blended else 'Intrinsic fair value' }}</span><b>{{ usd(d.fair_value) }}</b><small>{{ d.fair_basis }}</small></div>
-        {{ research_prices(d, d.target_math) }}
-      </div>
-    {% endif %}
-    {% if d.adr %}
-      {% if d.adr.illustration %}
-      {% set example = d.adr.illustration %}
-      <div class="bdx-strip is-muted" aria-label="Research only ADR scenarios">
-        <div><span>Blended P/E scenario</span><b>{{ usd(example.fair) }}</b><small>25% low · 50% middle · 25% high</small></div>
-        <div><span>20% discount scenario</span><b>{{ usd(example.discount) }}</b><small>Research only</small></div>
-        <div><span>20% annual return · 5 years</span><b>{{ usd(example.entry) }}</b><small>Flat earnings and unchanged scenario multiple, excluding dividends</small></div>
-      </div>
+        {% if d.verdict != 'nodata' and plain|selectattr('kind','equalto','data')|list %}
+      <p class="bdx-rebuild"><button type="button" class="bdx-btn" data-bd-rebuild>Rebuild from SEC filings now</button>
+        <small data-bd-rebuild-msg>Re-reads this company's latest 10-Q / 10-K and rebuilds the valuation (about 10–30 seconds).</small></p>
       {% endif %}
+      </details>
+      {% endif %}
+    </section>
+    <div class="tw-actions">
+  <form class="bdx-hurdle" data-bd-hurdle>
+    <label for="bd-h">Hurdle rate</label>
+    <input id="bd-h" name="hurdle" type="number" min="4" max="25" step="0.5" value="{{ '%.1f'|format(d.hurdle * 100) }}" aria-describedby="bd-h-help"><span>%</span>
+    <button type="submit">Update</button>
+    <small id="bd-h-help">The minimum yearly return worth buying for.</small>
+  </form>
+  {% if act and alert_price %}
+  <div class="bdx-alert">
+    <button type="button" data-bd-alert="{{ '%.2f'|format(alert_price) }}"><i aria-hidden="true">◉</i> Alert me below {{ usd(alert_price) }}</button>
+    <small>Fires when a fresh price trades under the price that clears your hurdle. It follows new filings and pauses if confidence drops.</small>
+    <output data-bd-alert-msg aria-live="polite"></output>
+  </div>
+  {% endif %}
+    </div>
+  </div>
+
+  <div data-pane="model" class="tw-panel">
+    <header class="tw-title"><h2>Valuation inputs</h2><a href="/wealth/valuation?ticker={{ ticker }}">Edit assumptions ↗</a></header>
+    {% if d.adr %}
       <div class="bdx-strip is-muted" aria-label="Illustrative ADR values">
         <div><span>Trailing diluted EPS</span><b>{{ usd(d.adr.eps) }}</b><small>Per ADR through {{ d.adr.period_end }}</small></div>
         {% for case in d.adr.cases %}
         <div><span>At {{ case.multiple }}× earnings</span><b>{{ usd(case.value) }}</b><small>Illustrative price per ADR</small></div>
         {% endfor %}
       </div>
-      {% if d.price and d.price > 0 %}<p class="bdx-note">At {{ usd(d.price) }}, the market price is {{ '%.1f'|format(d.price / d.adr.eps) }}× trailing earnings.</p>{% endif %}
+      {% if d.price and d.price > 0 %}<p class="bdx-note">The market price is {{ '%.1f'|format(d.price / d.adr.eps) }}× trailing earnings.</p>{% endif %}
       <p class="bdx-note">Research only · Each price multiplies trailing earnings by an assumed P/E. These examples do not establish intrinsic value or unlock buy targets.</p>
       {% if d.adr.refresh_failed %}<p class="bdx-note">Refresh failed. Showing the last complete set of releases.</p>{% endif %}
       <details class="bdx-sec"><summary>Check the four earnings releases</summary>
         {% for row in d.adr.reports %}<p><a href="{{ row.url }}" target="_blank" rel="noopener">TSMC 6-K · {{ row.period_end }} · {{ usd(row.eps) }} per ADR</a></p>{% endfor %}
       </details>
     {% endif %}
-    <p class="bdx-note"><a href="/wealth/research/{{ ticker }}">M.C.F.F. verdict · {{ d.quality }}</a>
-      {% for g in d.gates or [] %} · {{ g.name }} {{ 'passed' if g.passed is sameas true else ('failed' if g.passed is sameas false else 'pending') }}{% endfor %}</p>
-    {% if d.financial_review %}{% include "_valuation_review.html" %}{% endif %}
-    {% if not d.building %}
-      {% if d.missing %}<p class="bdx-note">Still needed · {{ d.missing|join(' · ') }}</p>{% endif %}
-      {% if not d.adr or d.adr.refresh_failed %}
-      <p class="bdx-rebuild"><button type="button" class="bdx-btn" data-bd-rebuild>{{ 'Retry SEC 6-K releases' if ticker == 'TSM' else 'Rebuild from SEC filings now' }}</button>
-        <small data-bd-rebuild-msg aria-live="polite"></small></p>
-      {% endif %}
-    {% endif %}
-  {% else %}
-  {% if d.thesis_compromised %}
-  <div class="bdx-compromised" role="alert">
-    <b>{{ d.verdict_label }}.</b> M.C.F.F. failed{% set bad = (d.gates or [])|selectattr('passed', 'sameas', false)|map(attribute='name')|list %}{% if bad %} on {{ bad|join(', ') }}{% endif %}. Entry prices stay locked until all four checks pass and the valuation is reliable.
-  </div>
-  {% endif %}
-  {% set pj = d.projection %}
-  <div class="bdx-strip{% if not act %} is-muted{% endif %}" aria-label="Key prices">
-    {% set math = d.target_math %}
-    <div><span>{{ 'Blended fair value' if d.blended else 'Intrinsic fair value' }}</span><b>{{ usd(d.fair_value or d.central) }}</b><small>{{ d.fair_basis or 'Median of the valuation methods' }}{% if math and not d.blended %} · No suitable second estimate{% endif %}</small></div>
-    {% if act %}
-    <div><span>Discounted buy price</span><b>{{ usd(d.discounted_buy) }}</b><small>{{ '%.0f'|format((d.margin_of_safety_target or 0) * 100) }}% margin of safety · now {{ pct(d.mos) }}</small></div>
-    <div><span>20% return entry price</span><b>{{ usd(d.entry_20) }}</b><small>Annualized over 5 years · {% if d.entry_20 %}{{ drop(d.entry_20, d.price) }}{% else %}no price clears the strict test{% if math and math.entry %} · {{ usd(math.entry) }} if price reaches modeled value{% endif %}{% endif %}</small></div>
-    {% elif math %}
-      {{ research_prices(d, math) }}
-    {% endif %}
-    <div><span>Market price</span><b>{{ usd(d.price) }}</b><small>{{ (d.price_as_of or '')[:10] }}</small></div>
-    {% if act %}
-    <div><span>Load the boat price</span><b>{{ usd(d.load_boat_price) }}</b><small>{% if d.load_boat_price %}20% return and inside the bear case{% else %}needs a 20% price and a bear value{% endif %}</small></div>
-    {% else %}
-    <div class="ve-hold"><span>Entry prices withheld</span><b>Research only</b><small>Check model confidence, data freshness and M.C.F.F. before using buy targets.</small></div>
-    {% endif %}
-    {% if pj and pj.available %}
-    <div><span>Five-year scenarios · annualized</span><b>{{ pct(pj.returns[5].fair) }}</b><small>Price returns to modeled value</small></div>
-    {% if pj.returns[5].multiple is number %}<div><span>Same valuation multiple</span><b>{{ pct(pj.returns[5].multiple) }}</b><small>Current multiple persists for five years</small></div>{% endif %}
-    {% else %}<div><span>Five-year estimate · annualized</span><b>{{ pct(d.expected) }}</b><small>Full projection unavailable</small></div>{% endif %}
-    {% if d.audit and d.audit.goal_exit %}<div><span>20% annual goal</span><b>{{ usd(d.audit.goal_exit) }}</b><small>Required share price in five years without dividends · scenario only</small></div>{% endif %}
-  </div>
+    {% if d.verdict == 'nodata' and not d.adr and not math %}<p>No verified model yet. Check the missing inputs in Overview.</p>{% endif %}
   {% if math %}
-  <details class="bdx-detail">
-    <summary>Intrinsic fair value · {{ 'How the blend works' if d.blended else 'Single method' }} and the 20% calculation</summary>
+  <details class="bdx-detail" open>
+    <summary>{{ 'How the blend works' if d.blended else 'Single method' }} and the 20% calculation</summary>
     <ul>
       {% for m in d.methods %}<li><b>{{ m.label }}</b> · {{ usd(m.value) }} × {{ '%.0f'|format(m.weight * 100) }}% = {{ usd(m.value * m.weight) }} per share. {{ m.source }}</li>{% endfor %}
       {% if d.blended %}<li>Weights are research assumptions. The methods share inputs and can both be wrong. The same weights apply to future values and payouts.</li>{% endif %}
@@ -141,100 +159,19 @@
   </details>
   {% endif %}
   {% if d.audit or d.financial_review %}{% include "_valuation_review.html" %}{% endif %}
+    {% if d.verdict != 'nodata' %}
   {% if d.drivers %}{% include "_valuation_scenarios.html" %}{% endif %}
-  {% if d.audit and d.audit.revenue and d.audit.shares %}
-  <details class="bdx-sec vr-review" data-v8-case data-sales="{{ d.audit.revenue/1e9 }}">
-    <summary><b>Test a five-year earnings scenario</b><span>Independent estimate · no changes to your saved model</span></summary>
-    <p>Start with {{ usd(d.audit.revenue/1e9) }}B of trailing sales. Enter annual growth, net profit margin in year five, the final P/E and the return you require. Include any expected dilution in year-five shares.</p>
-    <div class="ve-controls">
-      {% for key, label, minimum, maximum in [('growth','Sales growth %',-90,100), ('margin','Net margin %',0.01,100), ('pe','Exit P/E',0.1,250), ('shares','Shares in billions',0.000001,1000), ('rate','Required return %',0,100)] %}
-      <label>{{ label }}<input data-v8-field="{{ key }}" type="number" inputmode="decimal" min="{{ minimum }}" max="{{ maximum }}" step="any" required {% if key == 'shares' %}value="{{ d.audit.shares/1e9 }}"{% endif %}></label>
-      {% endfor %}
-      <button type="button" data-v8-reset>Reset</button>
-    </div>
-    <output aria-live="polite">Complete the inputs to compare this case with the saved valuation.</output>
-    <p class="bdx-note">Year-five price equals projected net income per share times the exit P/E. Present value discounts that price for five years. Excludes dividends, taxes on your investment and fees. This exercise cannot unlock buy alerts.</p>
-  </details>
-  {% endif %}
-  {% set L = d.ladder %}
-  {% if L %}
-  <div class="bdx-ladder" style="--rows-a:{{ L.rows_above }};--rows-b:{{ L.rows_below }}" role="img" aria-label="Price {{ usd(d.price) }} against values of {% for m in L.below %}{{ m.label }} {{ usd(m.value) }}{{ ', ' if not loop.last }}{% endfor %}{% if act and d.buy_below %}; clears your hurdle below {{ usd(d.buy_below) }}{% endif %}">
-    <div class="bdx-ladder__rail"></div>
-    <div class="bdx-ladder__band" style="left:{{ L.band_from }}%;width:{{ [L.band_to - L.band_from, 0.6]|max }}%"></div>
-    <div class="bdx-ladder__mid" style="left:{{ L.central }}%"></div>
-    {% for a in L.above %}
-      {% if a.kind == 'hurdle' %}<div class="bdx-ladder__hurdle" style="left:{{ a.pos }}%;--row:{{ a.row }}"><span>buy below {{ usd(a.value) }}</span></div>
-      {% else %}<div class="bdx-ladder__now" style="left:{{ a.pos }}%;--row:{{ a.row }}"><span>now {{ usd(a.value) }}</span></div>{% endif %}
-    {% endfor %}
-    {% for m in L.below %}<div class="bdx-ladder__method" style="left:{{ m.pos }}%;--row:{{ m.row }}"><i></i><span>{{ m.label }} <b>{{ usd(m.value) }}</b></span></div>{% endfor %}
-  </div>
-  <p class="bdx-range">Method range {{ usd(d.conservative) }}{% if d.optimistic != d.conservative %} – {{ usd(d.optimistic) }} · central {{ usd(d.central) }}{% endif %}{% if not act %} · <em>research only</em>{% endif %}</p>
-  {% endif %}
-
-  <div class="bdx-stats{% if not act %} is-muted{% endif %}">
-    <div><span>Per $1 of fair value</span><b>{{ '%.0f'|format(d.cents_fair or d.cents_central) }}<i>¢</i></b><small>{{ '%.0f'|format(d.cents_conservative) }}¢ vs conservative</small></div>
-    <div><span>M.C.F.F. verdict</span><b class="bdx-q">{{ d.quality }}</b>
-      {% set gs = d.gates or [] %}{% set judged = gs|selectattr('passed', 'sameas', true)|list|length %}
-      {% if gs %}<small class="bdx-gates">{{ judged }} of 4 M.C.F.F. gates pass ·
-        {% for g in gs %}<a href="/wealth/research/{{ ticker }}" class="bdx-gate {{ 'is-ok' if g.passed is sameas true else ('is-no' if g.passed is sameas false else 'is-unknown') }}" title="{{ g.name }}: {{ 'passes' if g.passed is sameas true else ('fails' if g.passed is sameas false else 'not judged yet') }}">{{ g.name }}{% if g.score is not none %} {{ '%g'|format(g.score) }}{% endif %} {{ '✓' if g.passed is sameas true else ('✗' if g.passed is sameas false else '?') }}</a>{% endfor %}</small>
-      {% else %}<small>{% if d.quality == 'Qualifies' %}M.C.F.F. passed{% elif d.quality == 'Does not qualify' %}<a href="/wealth/research/{{ ticker }}">An M.C.F.F. gate failed — see which</a>{% else %}<a href="/wealth/research/{{ ticker }}">Run M.C.F.F.</a> to unlock Buy zone{% endif %}</small>{% endif %}</div>
-    <div><span>Method spread</span><b>{% if d.spread is not none %}{{ '%.0f'|format(d.spread * 100) }}<i>% apart</i>{% else %}1<i> method</i>{% endif %}</b><small>{{ d.methods|map(attribute='label')|join(' · ') }}</small></div>
-  </div>
-
-  {% set yo = d.young %}
-  {% if yo %}
-  <div class="bdx-young">
-    <span class="bdx-sy__label">5-year outlook · young company</span>
-    <p>{{ yo.note }}</p>
-    <div class="bdx-young__grid">
-      <div><span>Revenue today</span><b>{% if yo.revenue %}${{ '{:,.2f}'.format(yo.revenue / 1e9) }}B{% else %}—{% endif %}</b><small>last four quarters</small></div>
-      {% for case in ['bear', 'base', 'bull'] %}{% set pth = yo.paths[case] %}
-      <div class="bdx-young--{{ case }}"><span>{{ case|capitalize }} · year 5</span>
-        <b>{% if pth.revenue_y5 %}${{ '{:,.2f}'.format(pth.revenue_y5 / 1e9) }}B{% else %}—{% endif %}</b>
-        <small>starts at {{ pct(pth.growth) }} growth · worth {{ usd(pth.value) }} today</small></div>
-      {% endfor %}
-    </div>
-    {% if act and d.buy_below %}<p class="bdx-note">Price to consider: <b>below {{ usd(d.buy_below) }}</b> — that clears {{ pct(yo.hurdle) }} a year (your {{ pct(d.hurdle) }} hurdle + {{ pct(yo.premium) }} young-company premium){% if yo.buy_below_plain %}; without the premium it would be {{ usd(yo.buy_below_plain) }}{% endif %}.{% if not act %} Research only until confidence improves.{% endif %}</p>{% endif %}
-  </div>
-  {% endif %}
-
-  {% set sy = d.shareholder %}
-  {% if sy %}
-  <div class="bdx-sy">
-    <span class="bdx-sy__label">Cash returned to you</span>
-    <div class="bdx-sy__row">
-      <div><b>{{ pct(sy.dividend_yield) }}</b><small>dividends</small></div>
-      <i aria-hidden="true">{{ '+' if (sy.net_buyback_yield or 0) >= 0 else '−' }}</i>
-      <div><b>{% if sy.net_buyback_yield is none %}—{% else %}{{ pct(sy.net_buyback_yield|abs) }}{% endif %}</b><small>{{ 'buybacks' if (sy.net_buyback_yield or 0) >= 0 else 'dilution' }}</small></div>
-      <i aria-hidden="true">=</i>
-      <div class="bdx-sy__total{% if sy.total is not none and sy.total < 0 %} is-neg{% endif %}"><b>{% if sy.total is none %}—{% else %}{{ pct(sy.total) }}{% endif %}</b><small>shareholder yield</small></div>
-      {% if sy.owner_yield %}<div class="bdx-sy__vs"><b>{{ pct(sy.owner_yield) }}</b><small>free cash flow yield</small></div>{% endif %}
-    </div>
-    {% for n in sy.notes %}<p class="bdx-note">{{ n }}</p>{% endfor %}
-  </div>
-  {% endif %}
-
-  {% set hc = d.history %}
-  {% if hc %}
-  <div class="bdx-hist">
-    <span class="bdx-sy__label">History check · when it was this cheap before</span>
-    {% if hc.available %}
-    <p>In <b>{{ hc.months }}</b> month-ends across <b>{{ hc.episodes }}</b> separate stretches ({{ hc.first }} to {{ hc.last }}), its {{ hc.metric }} was at or above today's {{ pct(hc.today_yield) }}. Five years later the stock had returned:</p>
-    <div class="bdx-hist__row">
-      <div><b>{{ pct(hc.median) }}</b><small>median a year</small></div>
-      <div><b>{{ pct(hc.worst) }}</b><small>worst</small></div>
-      <div><b>{{ pct(hc.best) }}</b><small>best</small></div>
-      <div><b>{{ '%.0f'|format(hc.hit_rate * 100) }}%</b><small>beat your hurdle</small></div>
-      {% if hc.baseline_median is not none %}<div class="bdx-sy__vs"><b>{{ pct(hc.baseline_median) }}</b><small>any month, median</small></div>{% endif %}
-    </div>
-    {% else %}
-    <p>{% if hc.months == 0 and hc.metric %}It has never been this cheap on {{ hc.metric }} with five years of price history after it, so there's nothing to compare.{% else %}{{ hc.reason }}{% endif %}</p>
-    {% endif %}
-    <p class="bdx-note">{{ hc.limits or '' }}</p>
-  </div>
-  {% endif %}
-
-
+    <details class="bdx-sec">
+      <summary><b>Five-year scenarios · annualized</b><span>Different assumptions about the future price</span></summary>
+      <div class="bdx-strip">
+    {% if act and d.load_boat_price %}<div><span>Load the boat price</span><b>{{ usd(d.load_boat_price) }}</b><small>Meets the 20% goal inside the bear case</small></div>{% endif %}
+    {% if pj and pj.available %}
+    <div><span>At modeled value</span><b>{{ pct(pj.returns[5].fair) }}</b><small>Price reaches the forecast value in year five</small></div>
+    {% if pj.returns[5].multiple is number %}<div><span>Same valuation multiple</span><b>{{ pct(pj.returns[5].multiple) }}</b><small>Current multiple persists for five years</small></div>{% endif %}
+    {% else %}<div><span>Five-year estimate · annualized</span><b>{{ pct(d.expected) }}</b><small>Full projection unavailable</small></div>{% endif %}
+    {% if d.audit and d.audit.goal_exit %}<div><span>20% annual goal</span><b>{{ usd(d.audit.goal_exit) }}</b><small>Required share price in five years without dividends · scenario only</small></div>{% endif %}
+      </div>
+    </details>
   {% if act %}
   {% set rc = d.reach %}
   <details class="bdx-sec" data-bd-sec="reach">
@@ -265,24 +202,11 @@
     {% else %}
     <p class="bdx-note">{{ (rc.reason if rc else None) or 'Insufficient data: price history is not available right now.' }}</p>
     {% endif %}
-  {% else %}
-  <details class="bdx-sec" data-bd-sec="multiples">
-    <summary><b>Historical multiples</b><span>Comparison only</span></summary>
-  {% endif %}
-    {% set mh = d.multiples %}
-    {% if mh and mh.available %}
-    <span class="bdx-sy__label">Valuation multiples against its own history</span>
-    <div class="hm-wrap" tabindex="0" role="region" aria-label="Historical valuation multiples"><table class="hm-table bdx-table">
-      <thead><tr><th scope="col">Multiple</th><th scope="col">Today</th><th scope="col">Typical</th><th scope="col">Range</th><th scope="col">Window</th></tr></thead>
-      <tbody>{% for r in mh.rows %}<tr><th scope="row">{{ r.label }}</th><td>{{ r.today }}</td><td>{{ r.median }}</td><td>{{ r.low }} – {{ r.high }}</td><td>{{ r.years }} yrs</td></tr>{% endfor %}</tbody>
-    </table></div>
-    <p class="bdx-note">{{ mh.label }}.</p>
-    {% elif mh %}<p class="bdx-note">Valuation multiples: {{ mh.reason }}</p>{% endif %}
   </details>
-
+  {% endif %}
   <details class="bdx-sec" data-bd-sec="projection" data-bd-projection data-research="{{ 0 if act else 1 }}">
     <summary><b>Future fair value projections</b>
-      <span>{% if pj and pj.available %}{{ usd(d.fair_value or d.central) }} today{% set rows = pj.model.rows %} → {{ usd(rows[5].fair_value) }} in 5 years → {{ usd(rows[10].fair_value) }} in 10 years{% else %}{{ (pj.reason if pj else None) or 'Needs a verified model' }}{% endif %}</span></summary>
+      <span>{% if pj and pj.available %}{% set rows = pj.model.rows %} {{ usd(rows[5].fair_value) }} in 5 years → {{ usd(rows[10].fair_value) }} in 10 years{% else %}{{ (pj.reason if pj else None) or 'Needs a verified model' }}{% endif %}</span></summary>
     <div data-pj-body><p class="bdx-note">Opens with the saved model's own growth, margin and terminal value. Adjust any of them; nothing is saved.</p></div>
   </details>
 
@@ -307,10 +231,69 @@
     {% else %}<p class="bdx-note">Analyst estimates are not available from the connected data sources, so no comparison is shown.</p>{% endif %}
     {% else %}<p class="bdx-note">{{ (rv.reason if rv else None) or 'A verified model is needed first.' }}</p>{% endif %}
   </details>
+  {% if d.audit and d.audit.revenue and d.audit.shares %}
+  <details class="bdx-sec vr-review" data-v8-case data-sales="{{ d.audit.revenue/1e9 }}">
+    <summary><b>Test a five-year earnings scenario</b><span>Independent estimate · no changes to your saved model</span></summary>
+    <p>Start with {{ usd(d.audit.revenue/1e9) }}B of trailing sales. Enter annual growth, net profit margin in year five, the final P/E and the return you require. Include any expected dilution in year-five shares.</p>
+    <div class="ve-controls">
+      {% for key, label, minimum, maximum in [('growth','Sales growth %',-90,100), ('margin','Net margin %',0.01,100), ('pe','Exit P/E',0.1,250), ('shares','Shares in billions',0.000001,1000), ('rate','Required return %',0,100)] %}
+      <label>{{ label }}<input data-v8-field="{{ key }}" type="number" inputmode="decimal" min="{{ minimum }}" max="{{ maximum }}" step="any" required {% if key == 'shares' %}value="{{ d.audit.shares/1e9 }}"{% endif %}></label>
+      {% endfor %}
+      <button type="button" data-v8-reset>Reset</button>
+    </div>
+    <output aria-live="polite">Complete the inputs to compare this case with the saved valuation.</output>
+    <p class="bdx-note">Year-five price equals projected net income per share times the exit P/E. Present value discounts that price for five years. Excludes dividends, taxes on your investment and fees. This exercise cannot unlock buy alerts.</p>
+  </details>
+  {% endif %}
+  {% set fb = ((d.case_base or {})) %}
+  {% if d.case_base %}
+  <details class="bdx-case" data-bd-case>
+    <summary>Make your own case</summary>
+    <p class="bdx-note">Drag the three assumptions that matter most. The saved model reruns with your numbers; nothing is saved.</p>
+    <div class="bdx-case__sliders">
+      <label><span>Starting growth <output data-out="growth">{{ pct(fb.growth) }}</output></span>
+        <input type="range" name="growth" min="-10" max="50" step="0.5" value="{{ '%.1f'|format(fb.growth * 100) }}" data-model="{{ '%.1f'|format(fb.growth * 100) }}"></label>
+      {% if fb.margin is not none %}<label><span>Long-run margin <output data-out="margin">{{ pct(fb.margin) }}</output></span>
+        <input type="range" name="margin" min="0" max="60" step="0.5" value="{{ '%.1f'|format(fb.margin * 100) }}" data-model="{{ '%.1f'|format(fb.margin * 100) }}"></label>{% endif %}
+      <label><span>Discount rate <output data-out="discount">{{ pct(fb.discount) }}</output></span>
+        <input type="range" name="discount" min="6" max="15" step="0.25" value="{{ '%.2f'|format(fb.discount * 100) }}" data-model="{{ '%.2f'|format(fb.discount * 100) }}"></label>
+    </div>
+    <div class="bdx-case__out" data-case-out>
+      <div><span>Your verdict</span><b data-k="verdict_label">{{ d.verdict_label }}</b></div>
+      <div><span>Central value</span><b data-k="central">{{ usd(d.central) }}</b></div>
+      <div><span>Per $1</span><b data-k="cents_central">{% if d.cents_central %}{{ '%.0f'|format(d.cents_central) }}¢{% else %}—{% endif %}</b></div>
+      <div><span>5-yr return</span><b data-k="expected">{{ pct(d.expected) }}</b></div>
+      {% if act %}<div><span>Buy below</span><b data-k="buy_below">{{ usd(d.buy_below) }}</b></div>{% endif %}
+    </div>
+    <div class="bdx-case__foot"><button type="button" data-case-reset>Reset to model</button><output data-case-msg aria-live="polite"></output></div>
+  </details>
+  {% endif %}
+  <details class="bdx-detail">
+    <summary>Return checks and assumptions</summary>
+    <ul>
+      {% if not math %}{% for m in d.methods %}<li><b>{{ m.label }}</b> {{ usd(m.value) }} <small>{{ m.source }}</small></li>{% endfor %}{% endif %}
+      {% if d.owner and d.owner.value %}<li>Owner earnings: {{ usd(d.owner.owner_per_share) }} free cash flow after stock pay per share{% if d.owner.normalized_margin is not none %} (at the {{ pct(d.owner.normalized_margin) }} median free cash flow margin of {{ d.owner.margins_used }} years, so one unusual year doesn't set the value){% endif %}, growing {{ pct(d.owner.growth_1_5) }} for 5 years, fading to 3% by year 10, discounted at {{ pct(d.owner.discount) }}, plus {{ usd(d.owner.net_cash_per_share) }} net cash per share.</li>
+      {% elif d.owner and d.owner.missing %}<li>Owner earnings not used — missing {{ d.owner.missing|join(', ') }}.</li>{% endif %}
+      {% if d.return_basis == 'projection' %}
+      <li>Expected return is worked from a year-by-year projection of the valuation methods. Growth, dividends paid, share dilution, retained cash and the terminal value all count. Two exits are tested and the lower decides: the market re-rates to fair value, or it keeps today's multiple of after-tax operating profit.</li>
+      {% else %}
+      <li>Value gap closing over 5 years: {{ pct(d.return_gap) }} a year (model discount rate {{ pct(d.discount) }}). A full projection was not available for this model.</li>
+      {% endif %}
+      {% if d.return_yield_growth is not none %}<li>Cross-check, cash yield plus growth with the multiple unchanged: {{ pct(d.return_yield_growth) }} a year. The lower number is used.</li>{% endif %}
+      <li>A starter position clears your hurdle. Accumulation clears it by 3 points. Strong buy needs a 20% return, a {{ '%.0f'|format((d.margin_of_safety_target or 0) * 100) }}% margin of safety and a passing M.C.F.F. Load the boat adds a price inside the bear case. A falling price alone never moves a stock up a zone.</li>
+      <li>Intrinsic value, margin of safety and required return are kept separate: the margin of safety is a discount to value, and a higher required return lowers the entry price without changing value.</li>
+    </ul>
+    {% for n in d.notes %}<p class="bdx-note">{{ n }}</p>{% endfor %}
+  </details>
+    {% endif %}
+  </div>
 
+  {% if d.verdict != 'nodata' %}
+  <div data-pane="history" class="tw-panel">
+    <header class="tw-title"><h2>What changed over time</h2></header>
   {% set vh = d.valuation_history %}
   <details class="bdx-sec" data-bd-sec="history">
-    <summary><b>Valuation history</b>
+    <summary><b>Valuation history · primary model</b>
       <span>{% if vh and vh.available %}{% if vh.change %}{{ vh.change.label }}{% else %}{{ vh.count }} saved valuation{{ '' if vh.count == 1 else 's' }}{% endif %}{% else %}{{ (vh.reason if vh else None) or 'No history yet' }}{% endif %}</span></summary>
     {% if vh and vh.available %}
     {% set ch = vh.change %}
@@ -344,75 +327,73 @@
     <p class="bdx-note">Every saved valuation keeps its inputs and assumptions, so a change in value can always be traced to new filed results or to a changed assumption.</p>
     {% else %}<p class="bdx-note">{{ (vh.reason if vh else None) or 'Saved valuation history is unavailable.' }}</p>{% endif %}
   </details>
-
-  {% if d.verdict != 'nodata' %}<div class="bdx-peers-slot" data-bd-peers><p class="bdx-note">Loading peers…</p></div>{% endif %}
-
-  {% if d.belief and d.belief.sentence %}
-  <div class="bdx-believe bdx-believe--{{ d.belief.tone }}">
-    <span>What you have to believe</span>
-    <p>{{ d.belief.sentence }}</p>
-    <b>{{ d.belief.verdict }}</b>
+  {% set hc = d.history %}
+  {% if hc %}
+  <div class="bdx-hist">
+    <span class="bdx-sy__label">History check · when it was this cheap before</span>
+    {% if hc.available %}
+    <p>In <b>{{ hc.months }}</b> month-ends across <b>{{ hc.episodes }}</b> separate stretches ({{ hc.first }} to {{ hc.last }}), its {{ hc.metric }} was at or above today's {{ pct(hc.today_yield) }}. Five years later the stock had returned:</p>
+    <div class="bdx-hist__row">
+      <div><b>{{ pct(hc.median) }}</b><small>median a year</small></div>
+      <div><b>{{ pct(hc.worst) }}</b><small>worst</small></div>
+      <div><b>{{ pct(hc.best) }}</b><small>best</small></div>
+      <div><b>{{ '%.0f'|format(hc.hit_rate * 100) }}%</b><small>beat your hurdle</small></div>
+      {% if hc.baseline_median is not none %}<div class="bdx-sy__vs"><b>{{ pct(hc.baseline_median) }}</b><small>any month, median</small></div>{% endif %}
+    </div>
+    {% else %}
+    <p>{% if hc.months == 0 and hc.metric %}It has never been this cheap on {{ hc.metric }} with five years of price history after it, so there's nothing to compare.{% else %}{{ hc.reason }}{% endif %}</p>
+    {% endif %}
+    <p class="bdx-note">{{ hc.limits or '' }}</p>
+  </div>
+  {% endif %}
+  <details class="bdx-sec" data-bd-sec="multiples">
+    <summary><b>Historical multiples</b><span>Comparison only</span></summary>
+    {% set mh = d.multiples %}
+    {% if mh and mh.available %}
+    <span class="bdx-sy__label">Valuation multiples against its own history</span>
+    <div class="hm-wrap" tabindex="0" role="region" aria-label="Historical valuation multiples"><table class="hm-table bdx-table">
+      <thead><tr><th scope="col">Multiple</th><th scope="col">Today</th><th scope="col">Typical</th><th scope="col">Range</th><th scope="col">Window</th></tr></thead>
+      <tbody>{% for r in mh.rows %}<tr><th scope="row">{{ r.label }}</th><td>{{ r.today }}</td><td>{{ r.median }}</td><td>{{ r.low }} – {{ r.high }}</td><td>{{ r.years }} yrs</td></tr>{% endfor %}</tbody>
+    </table></div>
+    <p class="bdx-note">{{ mh.label }}.</p>
+    {% elif mh %}<p class="bdx-note">Valuation multiples: {{ mh.reason }}</p>{% endif %}
+  </details>
+  <div class="bdx-peers-slot" data-bd-peers><p class="bdx-note">Loading peers…</p></div>
+  </div>
+  {% if d.young or d.shareholder %}<div data-pane="thesis" class="tw-panel">
+    <header class="tw-title"><h2>Shareholder returns</h2></header>
+  {% set yo = d.young %}
+  {% if yo %}
+  <div class="bdx-young">
+    <span class="bdx-sy__label">5-year outlook · young company</span>
+    <p>{{ yo.note }}</p>
+    <div class="bdx-young__grid">
+      <div><span>Revenue today</span><b>{% if yo.revenue %}${{ '{:,.2f}'.format(yo.revenue / 1e9) }}B{% else %}—{% endif %}</b><small>last four quarters</small></div>
+      {% for case in ['bear', 'base', 'bull'] %}{% set pth = yo.paths[case] %}
+      <div class="bdx-young--{{ case }}"><span>{{ case|capitalize }} · year 5</span>
+        <b>{% if pth.revenue_y5 %}${{ '{:,.2f}'.format(pth.revenue_y5 / 1e9) }}B{% else %}—{% endif %}</b>
+        <small>starts at {{ pct(pth.growth) }} growth · worth {{ usd(pth.value) }} today</small></div>
+      {% endfor %}
+    </div>
+    {% if act and d.buy_below %}<p class="bdx-note">Price to consider: <b>below {{ usd(d.buy_below) }}</b> — that clears {{ pct(yo.hurdle) }} a year (your {{ pct(d.hurdle) }} hurdle + {{ pct(yo.premium) }} young-company premium){% if yo.buy_below_plain %}; without the premium it would be {{ usd(yo.buy_below_plain) }}{% endif %}.{% if not act %} Research only until confidence improves.{% endif %}</p>{% endif %}
   </div>
   {% endif %}
 
-  {% set fb = ((d.case_base or {})) %}
-  {% if d.case_base %}
-  <details class="bdx-case" data-bd-case>
-    <summary>Make your own case</summary>
-    <p class="bdx-note">Drag the three assumptions that matter most. The saved model reruns with your numbers; nothing is saved.</p>
-    <div class="bdx-case__sliders">
-      <label><span>Starting growth <output data-out="growth">{{ pct(fb.growth) }}</output></span>
-        <input type="range" name="growth" min="-10" max="50" step="0.5" value="{{ '%.1f'|format(fb.growth * 100) }}" data-model="{{ '%.1f'|format(fb.growth * 100) }}"></label>
-      {% if fb.margin is not none %}<label><span>Long-run margin <output data-out="margin">{{ pct(fb.margin) }}</output></span>
-        <input type="range" name="margin" min="0" max="60" step="0.5" value="{{ '%.1f'|format(fb.margin * 100) }}" data-model="{{ '%.1f'|format(fb.margin * 100) }}"></label>{% endif %}
-      <label><span>Discount rate <output data-out="discount">{{ pct(fb.discount) }}</output></span>
-        <input type="range" name="discount" min="6" max="15" step="0.25" value="{{ '%.2f'|format(fb.discount * 100) }}" data-model="{{ '%.2f'|format(fb.discount * 100) }}"></label>
+  {% set sy = d.shareholder %}
+  {% if sy %}
+  <div class="bdx-sy">
+    <span class="bdx-sy__label">Cash returned to you</span>
+    <div class="bdx-sy__row">
+      <div><b>{{ pct(sy.dividend_yield) }}</b><small>dividends</small></div>
+      <i aria-hidden="true">{{ '+' if (sy.net_buyback_yield or 0) >= 0 else '−' }}</i>
+      <div><b>{% if sy.net_buyback_yield is none %}—{% else %}{{ pct(sy.net_buyback_yield|abs) }}{% endif %}</b><small>{{ 'buybacks' if (sy.net_buyback_yield or 0) >= 0 else 'dilution' }}</small></div>
+      <i aria-hidden="true">=</i>
+      <div class="bdx-sy__total{% if sy.total is not none and sy.total < 0 %} is-neg{% endif %}"><b>{% if sy.total is none %}—{% else %}{{ pct(sy.total) }}{% endif %}</b><small>shareholder yield</small></div>
+      {% if sy.owner_yield %}<div class="bdx-sy__vs"><b>{{ pct(sy.owner_yield) }}</b><small>free cash flow yield</small></div>{% endif %}
     </div>
-    <div class="bdx-case__out" data-case-out>
-      <div><span>Your verdict</span><b data-k="verdict_label">{{ d.verdict_label }}</b></div>
-      <div><span>Central value</span><b data-k="central">{{ usd(d.central) }}</b></div>
-      <div><span>Per $1</span><b data-k="cents_central">{% if d.cents_central %}{{ '%.0f'|format(d.cents_central) }}¢{% else %}—{% endif %}</b></div>
-      <div><span>5-yr return</span><b data-k="expected">{{ pct(d.expected) }}</b></div>
-      {% if act %}<div><span>Buy below</span><b data-k="buy_below">{{ usd(d.buy_below) }}</b></div>{% endif %}
-    </div>
-    <div class="bdx-case__foot"><button type="button" data-case-reset>Reset to model</button><output data-case-msg aria-live="polite"></output></div>
-  </details>
-  {% endif %}
-
-  <details class="bdx-detail">
-    <summary>How this was worked out</summary>
-    <ul>
-      {% for m in d.methods %}<li><b>{{ m.label }}</b> {{ usd(m.value) }} <small>{{ m.source }}</small></li>{% endfor %}
-      {% if d.owner and d.owner.value %}<li>Owner earnings: {{ usd(d.owner.owner_per_share) }} free cash flow after stock pay per share{% if d.owner.normalized_margin is not none %} (at the {{ pct(d.owner.normalized_margin) }} median free cash flow margin of {{ d.owner.margins_used }} years, so one unusual year doesn't set the value){% endif %}, growing {{ pct(d.owner.growth_1_5) }} for 5 years, fading to 3% by year 10, discounted at {{ pct(d.owner.discount) }}, plus {{ usd(d.owner.net_cash_per_share) }} net cash per share.</li>
-      {% elif d.owner and d.owner.missing %}<li>Owner earnings not used — missing {{ d.owner.missing|join(', ') }}.</li>{% endif %}
-      {% if d.return_basis == 'projection' %}
-      <li>Expected return is worked from a year-by-year projection of the valuation methods. Growth, dividends paid, share dilution, retained cash and the terminal value all count. Two exits are tested and the lower decides: the market re-rates to fair value, or it keeps today's multiple of after-tax operating profit.</li>
-      {% else %}
-      <li>Value gap closing over 5 years: {{ pct(d.return_gap) }} a year (model discount rate {{ pct(d.discount) }}). A full projection was not available for this model.</li>
-      {% endif %}
-      {% if d.return_yield_growth is not none %}<li>Cross-check, cash yield plus growth with the multiple unchanged: {{ pct(d.return_yield_growth) }} a year. The lower number is used.</li>{% endif %}
-      <li>Zones: Starter position clears your hurdle; Accumulation clears it by 3 points; Strong buy needs a 20% return, a {{ '%.0f'|format((d.margin_of_safety_target or 0) * 100) }}% margin of safety and a passing M.C.F.F.; Load the boat adds a price inside the bear case. A falling price alone never moves a stock up a zone.</li>
-      <li>Intrinsic value, margin of safety and required return are kept separate: the margin of safety is a discount to value, and a higher required return lowers the entry price without changing value.</li>
-      {% if d.bear and d.bull %}<li>Model bear / bull: {{ usd(d.bear) }} / {{ usd(d.bull) }}.</li>{% endif %}
-    </ul>
-    {% if d.confidence and d.confidence.reasons %}<p class="bdx-note">Holding confidence down: {{ d.confidence.reasons|join('; ') }}.</p>{% endif %}
-    {% for n in d.notes %}<p class="bdx-note">{{ n }}</p>{% endfor %}
-  </details>
-  {% endif %}
-
-  {% if act and alert_price %}
-  <div class="bdx-alert">
-    <button type="button" data-bd-alert="{{ '%.2f'|format(alert_price) }}"><i aria-hidden="true">◉</i> Alert me below {{ usd(alert_price) }}</button>
-    <small>Fires when a fresh price trades under the price that clears your hurdle. It follows new filings and pauses if confidence drops.</small>
-    <output data-bd-alert-msg aria-live="polite"></output>
+    {% for n in sy.notes %}<p class="bdx-note">{{ n }}</p>{% endfor %}
   </div>
   {% endif %}
-
-  <form class="bdx-hurdle" data-bd-hurdle>
-    <label for="bd-h">Hurdle rate</label>
-    <input id="bd-h" name="hurdle" type="number" min="4" max="25" step="0.5" value="{{ '%.1f'|format(d.hurdle * 100) }}" aria-describedby="bd-h-help"><span>%</span>
-    <button type="submit">Update</button>
-    <small id="bd-h-help">The minimum yearly return worth buying for.</small>
-  </form>
-  <p class="bdx-note">Research tool, not financial advice. A lower price alone is never a reason to buy more.</p>
+  </div>{% endif %}
+  {% endif %}
 </div>

@@ -1,5 +1,6 @@
 {# Institutional buy targets — fundamental entry zones (buy_targets.py). #}
 <div class="bt tone-{{ bt.tone }}" data-bt-ticker="{{ ticker }}">
+  {% if not zones_only %}
   <div class="bt-head">
     <div>
       <span class="vz-kicker">Intrinsic valuation &amp; entry</span>
@@ -12,7 +13,9 @@
     </div>
   </div>
 
+  {% endif %}
   {% if bt.available %}
+  {% if not zones_only %}
   <div class="bt-facts">
     <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.price|tojson }}'><small>Price</small><b>{{ bt.price_fmt }}</b>{% if bt.facts.price_source %}<em>{{ bt.facts.price_source }}</em>{% endif %}</button>
     <button type="button" class="bt-fact" data-inspect='{{ bt.inspect.fair|tojson }}'><small>{{ 'Base-case research estimate' if bt.research_only else 'Base-case fair value' }}</small><b>{{ bt.fair_fmt }}</b>{% if bt.fair_source %}<em>{{ bt.fair_source }}</em>{% endif %}</button>
@@ -51,11 +54,12 @@
     </div>
     <div class="bt-bar__ends"><span>{{ L.lo_fmt }}</span><span>{{ L.hi_fmt }}</span></div>
   </div>
+  {% endif %}
 
   {% endif %}
-  {% if bt.zones_withheld %}
+  {% if bt.zones_withheld and not zones_only %}
   <div class="bt-withheld"><b>Accumulation zones withheld.</b> {{ bt.text }}</div>
-  {% elif bt.intrinsic %}<p class="bt-position">{{ bt.position_text }}</p>{% endif %}
+  {% elif bt.intrinsic and not bt.zones_withheld %}<p class="bt-position">{{ bt.position_text }}</p>{% endif %}
   {% if not bt.zones_withheld and (not bt.research_only or bt.intrinsic) %}
   <ol class="bt-ladder{% if bt.research_only %} is-research{% endif %}" aria-label="Strategic valuation zones for {{ ticker }}">
     {% for r in bt.rows %}
@@ -74,7 +78,11 @@
     {% endfor %}
   </ol>
   {% endif %}
+  {% if zones_only and (bt.zones_withheld or bt.research_only) %}
+  <p class="vz-note">Zones are for research only. See Overview for the decision and confidence checks.</p>
+  {% elif not zones_only %}
   {% if bt.research_only %}<p class="vz-note bt-warn">Research levels only. Entry signals require verified inputs and all four M.C.F.F. gates.</p>{% endif %}
+  {% endif %}
 
   <details class="bt-ltb"{% if not bt.intrinsic and bt.zone in ('load', 'strong') %} open{% endif %}>
     <summary>Entry safeguards · {{ bt.met }} of {{ bt.checks|length }} qualifications pass</summary>
@@ -88,6 +96,7 @@
     </ul>
     {% if not bt.intrinsic %}<p class="vz-note">All seven must pass, plus a price under {{ '%.0f'|format(bt.settings.strong_low * 100) }}% of fair value. A low price on its own never qualifies.</p>{% endif %}
   </details>
+  {% if not zones_only %}
 
   {% set vh = bt.history %}
   {% if vh and vh.available %}
@@ -108,6 +117,9 @@
   </details>
   {% endif %}
   {% endif %}
+  {% elif zones_only %}<p class="vz-note">{{ bt.text or 'No verified zone information is available.' }}</p>
+  {% endif %}
+  {% if not zones_only %}
 
   {% if bt.confidence.reasons %}
   <details class="bt-why">
@@ -126,6 +138,7 @@
       </li>
     {% endfor %}</ol>
   </details>
+  {% endif %}
   {% endif %}
   {% if bt.intrinsic %}
   <details class="bt-settings">
@@ -153,5 +166,7 @@
     </form>
   </details>
   {% endif %}
+  {% if not zones_only %}
   <p class="vz-note">Tap any number to see its formula, inputs and source. Fundamental targets only — chart support and timing are in the buy-price card. Your personal return goal is not used as a discount rate. Not investment advice.</p>
+  {% endif %}
 </div>

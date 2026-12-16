@@ -19,6 +19,7 @@
       })
       .catch(function () { var b = slot.querySelector('[data-bd-peers]'); if (b) b.remove(); });
   }
+  document.addEventListener('thesis:history', loadPeers);
   function earningsCase(box, reset) {
     var fields = {}, valid = true;
     box.querySelectorAll('[data-v8-field]').forEach(function (el) {
@@ -68,12 +69,18 @@
     var methods = document.getElementById('vm-slot');
     if (methods) methods.innerHTML = (d && d.ok && d.methods_html) || '<p class="vz-note">Methods unavailable for this valuation.</p>';
     if (!d || !d.ok) {
-      slot.textContent = (d && d.error) || 'The buy decision is unavailable right now.';
+      slot.textContent = 'The valuation could not load. ';
+      var retry = document.createElement('button');
+      retry.className = 'bdx-btn';
+      retry.type = 'button';
+      retry.textContent = 'Try again';
+      retry.addEventListener('click', function () { retry.disabled = true; load(); });
+      slot.appendChild(retry);
       return;
     }
     slot.innerHTML = d.html;
     peersHtml = null;
-    loadPeers();
+    if (document.querySelector('.tw[data-view="history"]')) loadPeers();
     clearTimeout(buildTimer);
     if (slot.querySelector('[data-bd-building]')) {
       // First visit: the model is being built from SEC filings. Check again shortly.
