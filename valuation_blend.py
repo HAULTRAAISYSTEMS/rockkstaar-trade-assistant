@@ -103,11 +103,9 @@ def combine(proj, data, owner):
 
 def strict_entry(model, target, owner):
     """Require all computable five-year tests to clear the goal."""
-    price = fp.entry_detail(model, target, 5)["price"]
     cash, growth = owner.get("owner_per_share"), owner.get("growth_1_5")
-    if price and cash and growth is not None and target > growth:
-        return min(price, cash / (target - growth))
-    return price
+    ceiling = cash / (target - growth) if cash and growth is not None and target > growth else None
+    return fp.entry_detail(model, target, 5, ceiling=ceiling)["price"]
 
 
 def target_math(model, target=.20):

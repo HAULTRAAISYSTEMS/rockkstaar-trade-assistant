@@ -91,3 +91,21 @@ def test_missing_quote_preserves_research_prices_without_unlocking_a_signal():
     assert missing["fair_value"] == original["fair_value"]
     assert missing["target_math"] == original["target_math"]
     assert missing["missing"] == ["a current price"] and not missing["live"]
+
+
+@pytest.mark.parametrize("ticker", ALL)
+def test_five_year_entry_round_trips_across_goals_and_discounts(ticker):
+    p, full, _ = point_for(case(ticker), .9)
+    original = bd.decide(point=p, full=full)
+    for margin in (5, 20, 40):
+        last = float("inf")
+        for goal in (8, 10, 12, 15, 19, 20, 21, 25, 30):
+            v = tv.projection_payload(full, p["price"], {"required_return": goal, "margin_of_safety": margin})
+            assert v["fair_value"] == original["fair_value"]
+            assert v["discounted_buy"] == pytest.approx(original["fair_value"] * (1 - margin / 100))
+            entry = v["entry"]["required"]
+            assert (entry or 0) <= last
+            if entry:
+                checked = bd.decide(point=dict(p, price=entry), full=full)
+                assert checked["expected"] == pytest.approx(goal / 100)
+            last = entry or 0
