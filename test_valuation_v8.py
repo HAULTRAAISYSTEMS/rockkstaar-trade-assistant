@@ -110,7 +110,8 @@ def test_decision_uses_current_score_and_shared_methods():
     assert "Financial review required" in response["html"] and "5.5/10" in response["html"]
     assert "Thesis compromised" not in response["html"]
     assert "Entry prices withheld" in response["html"] and d["entry_20"] is None
-    assert f"${d['fair_value']:,.2f}" in response["methods_html"]
+    assert f"${d['fair_value']:,.2f}" in response["html"]
+    assert "Blended fair value" not in response["methods_html"]
     assert "Check the valuation math" in response["html"]
 
 

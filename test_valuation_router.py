@@ -124,4 +124,5 @@ def test_methods_endpoint_and_page_slot(monkeypatch):
         page = client.get("/thesis?ticker=JPM").get_data(as_text=True)
     assert d["ok"] and "Price to tangible book" in d["html"] and "Not applicable" in d["html"]
     assert "$137.14" in d["html"] and "Primary" in d["html"]
-    assert 'id="vm-slot"' in page and "valuation_methods.js" in page
+    assert 'id="vm-slot"' in page and "buy_decision.js" in page
+    assert "valuation_methods.js" not in page  # one response supplies both views

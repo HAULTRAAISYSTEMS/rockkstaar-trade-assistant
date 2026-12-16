@@ -70,7 +70,16 @@
       .catch(function () { bp.querySelectorAll('[data-bp-loading]').forEach(function (x) { x.textContent = 'Unavailable right now'; }); });
   }
   var bp = $('buy-price');
-  if (bp && bp.hasAttribute('data-bp-pending')) loadBuyPrice(bp, 0);
+  var historyPanel = $('historical-prices');
+  function onHistory(fn) {
+    if (!historyPanel || historyPanel.open) return fn();
+    historyPanel.addEventListener('toggle', function firstOpen() {
+      if (!historyPanel.open) return;
+      historyPanel.removeEventListener('toggle', firstOpen);
+      fn();
+    });
+  }
+  if (bp && bp.hasAttribute('data-bp-pending')) onHistory(function () { loadBuyPrice(bp, 0); });
   var planBtn = $('vz-plan-alerts');
   if (planBtn) planBtn.addEventListener('click', function () {
     planBtn.disabled = true;
@@ -133,7 +142,7 @@
   }
 
   /* ---- Peers (loaded after the page paints) ---- */
-  (function loadPeers() {
+  onHistory(function loadPeers() {
     var card = $('vz-peers');
     if (!card) return;
     var q = '?price=' + encodeURIComponent(M.price) + '&pe=' + encodeURIComponent(M.pe > 0 ? M.pe : '') + '&growth=' + encodeURIComponent(M.growth);
@@ -157,7 +166,7 @@
         $('vz-peers-read').innerHTML = d.read + (d.price_at_peer_fmt && d.price_at_peer_fmt !== '—'
           ? ' At the peer median ' + lbl + ', ' + M.ticker + ' would be <b>' + d.price_at_peer_fmt + '</b>.' : '');
       }).catch(function () {});
-  })();
+  });
 
   /* ---- What-if ---- */
   var gIn = $('vz-g'), mIn = $('vz-m'), sIn = $('vz-s');

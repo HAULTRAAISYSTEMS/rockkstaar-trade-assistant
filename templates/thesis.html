@@ -1,20 +1,28 @@
 {% extends "hx_base.html" %}
 {% block title %}Thesis — Tradestaar Elite{% endblock %}
-{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/thesis.css') }}">{% endblock %}
+{% block head_extra %}<link rel="stylesheet" href="{{ url_for('static', filename='css/thesis.css') }}"><link rel="stylesheet" href="{{ url_for('static', filename='css/thesis_workspace.css') }}">{% endblock %}
 
 {% block hx_content %}
-<main class="th-shell">
+{% set ready = ticker and thesis and not thesis.error %}
+<main class="th-shell{% if ready %} tw{% endif %}"{% if ready %} data-view="overview"{% endif %}>
 {% set company_symbol = thesis.ticker if thesis else ticker %}
-{% if company_symbol %}{% include "_company_context_nav.html" %}{% endif %}
-  <header class="elite-hero">
+{% if company_symbol and not ready %}{% include "_company_context_nav.html" %}{% endif %}
+  <header class="{{ 'tw-head' if ready else 'elite-hero' }}">
+    {% if ready %}
+    <h1>Thesis <span>&amp;</span> valuation</h1>
+    <details class="tw-links"><summary>Company links</summary>
+      {% include "_company_context_nav.html" %}
+    </details>
+    {% else %}
     <div>
       <div class="elite-hero-eyebrow"><span class="elite-live-dot"></span>Tradestaar Thesis</div>
       <h1 class="elite-hero-title">Should I <span class="accent">own this?</span></h1>
-      <p class="elite-hero-sub">Bear, base and bull targets with the math on screen — built from the same filing-based fundamentals as Company Research. A starting point for judgment, not a prediction.</p>
+      <p class="elite-hero-sub">Compare the quote with your filing-based estimate, check the business and test your five-year return goal.</p>
     </div>
-    <form class="th-search elite-hero-actions" method="get" action="{{ url_for('thesis_view') }}">
+    {% endif %}
+    <form class="th-search" method="get" action="{{ url_for('thesis_view') }}">
       <label for="thesis-ticker">Company ticker</label>
-      <div><input id="thesis-ticker" name="ticker" value="{{ ticker or '' }}" placeholder="NVDA" maxlength="12" autocomplete="off" spellcheck="false" required><button type="submit">Thesis</button></div>
+      <div><input id="thesis-ticker" name="ticker" value="{{ ticker or '' }}" placeholder="NVDA" maxlength="12" autocomplete="off" spellcheck="false" required><button type="submit">Research <span aria-hidden="true">→</span></button></div>
     </form>
   </header>
 
@@ -34,9 +42,9 @@
 
   {% if error %}<div class="th-error"><b>Could not build the {{ ticker }} thesis.</b><span>{{ error }}</span></div>{% endif %}
 
-  {% if ticker and thesis and not thesis.error %}
+  {% if ready %}
   {% set t = thesis.targets %}
-  <section class="th-company wa-card">
+  <section class="th-company tw-company">
     <div class="th-identity">
       <span class="th-symbol">{{ thesis.ticker }}</span>
       <div><h2>{{ thesis.company_name }}</h2><p>{% if thesis.sector %}{{ thesis.sector }}{% endif %}{% if thesis.sector and thesis.industry %} · {% endif %}{% if thesis.industry %}{{ thesis.industry }}{% endif %}</p></div>
@@ -52,44 +60,47 @@
     </div>
   </section>
 
-  <section class="th-section wa-card bd-slot" id="bd-slot" data-ticker="{{ thesis.ticker }}" aria-live="polite">
-    <p class="vz-note">Working out the long-term buy decision…</p>
-  </section>
+  <nav class="tw-nav" aria-label="Thesis sections">
+    {% for key, label, icon in [
+      ('overview','Overview','M3 3h7v7H3z M14 3h7v7h-7z M3 14h7v7H3z M14 14h7v7h-7z'),
+      ('thesis','My thesis','M5 3h14v18H5z M9 8h6 M9 12h6 M9 16h4'),
+      ('model','Model lab','M3 6h8m4 0h6 M3 18h2m4 0h12 M3 12h12m4 0h2 M11 4h4v4h-4z M5 16h4v4H5z M15 10h4v4h-4z'),
+      ('history','History','M3 11a9 9 0 1 1 2 7 M3 5v6h6 M12 7v5l3 2')] %}
+    <a href="#{{ key }}" data-section="{{ key }}"{% if loop.first %} aria-current="page"{% endif %}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="{{ icon }}"/></svg>{{ label }}</a>
+    {% endfor %}
+  </nav>
 
-  <section class="th-section wa-card oj-slot" id="oj-slot" data-ticker="{{ thesis.ticker }}" aria-live="polite">
-    <p class="vz-note">Loading your journal…</p>
+  <section class="bd-slot" id="bd-slot" data-ticker="{{ thesis.ticker }}" aria-live="polite">
+    <p class="tw-loading">Checking the latest filings and valuation for {{ thesis.ticker }}…</p>
   </section>
-
-  {% with ticker=thesis.ticker, dollar_embedded=true %}{% include "_dollar_value_slot.html" %}{% endwith %}
-  <section class="th-section wa-card bt-slot" id="bt-slot" data-ticker="{{ thesis.ticker }}" aria-live="polite">
-    <p class="vz-note">Loading buy targets — M.C.F.F. gates, valuation confidence and your position…</p>
-  </section>
-
-  <section class="th-section wa-card ti-slot" id="ti-slot" data-ticker="{{ thesis.ticker }}" aria-live="polite">
-    <p class="vz-note">The investment thesis loads when you scroll here.</p>
-  </section>
-
-  <section class="th-section wa-card vm-slot" id="vm-slot" data-ticker="{{ thesis.ticker }}" aria-live="polite">
-    <p class="vz-note">Choosing the valuation methods that fit {{ thesis.ticker }}…</p>
-  </section>
-
-  <section class="th-section wa-card ej-slot" id="ej-slot" data-ticker="{{ thesis.ticker }}" aria-live="polite">
-    <p class="vz-note">The valuation journal loads when you scroll here.</p>
-  </section>
-
-  <section class="th-section wa-card dcf-slot" id="dcf-slot" data-ticker="{{ thesis.ticker }}"{% if thesis.price %} data-price="{{ '%.4f'|format(thesis.price) }}"{% endif %} aria-live="polite">
-    <p class="vz-note">The DCF and its sensitivity heatmap load when you scroll here.</p>
+  <div data-pane="thesis">
+    <section class="th-section wa-card oj-slot" id="oj-slot" data-ticker="{{ thesis.ticker }}" aria-live="polite">
+      <p class="vz-note">Loading your journal…</p>
+    </section>
+    <section class="th-section wa-card ti-slot" id="ti-slot" data-ticker="{{ thesis.ticker }}" aria-live="polite">
+      <p class="vz-note">Loading the investment thesis…</p>
+    </section>
+  </div>
+  <div data-pane="model">
+    <details class="tw-fold" id="zones">
+      <summary>Entry safeguards &amp; zone settings</summary>
+      <div class="bt-slot" id="bt-slot" data-ticker="{{ thesis.ticker }}" aria-live="polite">Loading safeguards…</div>
+    </details>
+    <details class="tw-fold" id="methods">
+      <summary>Other valuation methods</summary>
+      <div class="vm-slot" id="vm-slot" data-ticker="{{ thesis.ticker }}">Checking available methods…</div>
+    </details>
+  </div>
+  <section data-pane="history" class="th-section wa-card ej-slot" id="ej-slot" data-ticker="{{ thesis.ticker }}" aria-live="polite">
+    <p class="vz-note">Loading your earnings journal…</p>
   </section>
 
   {% set v = thesis.value %}
   {% if v.available %}
-  <details class="th-section wa-card">
+  <div data-pane="history">
+  <details class="tw-fold" id="historical-prices">
     <summary>Historical price and multiple research</summary>
-    <p>These calculations describe historical pricing relationships. See Intrinsic valuation &amp; entry for the current investment thresholds.</p>
-  </details>
-  <details class="th-section wa-card">
-    <summary>Historical support and valuation methods</summary>
-    <p>Reference calculations for studying how the market has priced this company.</p>
+    <p class="vz-note">Historical support and valuation methods use separate assumptions. Only Overview shows the current investment decision.</p>
   {% if bp and bp.available %}{% include "_buy_price.html" %}{% endif %}
 
   {% set pm = v.map %}
@@ -177,7 +188,7 @@
   <div class="vz-moved" id="vz-moved" hidden><span></span><a href="">Refresh</a></div>
 
   <section class="th-section wa-card">
-    <div class="th-section__head"><div><span>01 · What the price assumes</span><h2>Historical valuation assumptions</h2></div>
+    <div class="th-section__head"><div><span>What the price assumes</span><h2>Historical valuation assumptions</h2></div>
       <div class="vz-basis" role="group" aria-label="Value it on">
         <small>Value it on</small>
         {% for key, label in (('earnings', 'Reported profit'), ('fcf', 'Cash earned')) %}{% if key in t.basis_options %}
@@ -295,10 +306,15 @@
   {% endif %}
 
   </details>
+  </div>
+  <details class="tw-fold" data-pane="model" id="segments">
+    <summary>Value each business segment</summary>
   <section class="th-section wa-card sotp-slot" id="sotp-slot" data-ticker="{{ thesis.ticker }}" aria-live="polite">
-    <p class="vz-note">Sum of the parts loads when you scroll here.</p>
+    <p class="vz-note">Loading business segments…</p>
   </section>
 
+  </details>
+  <div data-pane="history">
   {% set tk = v.track %}
   <section class="th-section wa-card">
     <div class="th-section__head"><div><span>Track record</span><h2>Have these zones worked for {{ thesis.ticker }}?</h2></div><small>Next-12-month return by zone{% if tk.available %} · {{ tk.first }} to {{ tk.last }}{% endif %}</small></div>
@@ -318,10 +334,12 @@
     {% endif %}
   </section>
 
+  </div>
+  <div data-pane="model">
   {% set pro = v.pro or {} %}
   {% if pro.available %}
   {% set L = pro.owner_lens if pro.default == 'owner' else pro.fcf_lens %}
-  <details class="th-section wa-card">
+  <details class="tw-fold">
     <summary>Alternative cash-flow exercise · separate assumptions</summary>
     <p class="vz-note">This exercise uses annual stock pay and its own growth and discount rates. Use the saved model above for the primary valuation and entry checks.</p>
   <section class="pl" id="pro-lens">
@@ -376,8 +394,10 @@
   <script id="pl-model" type="application/json">{{ pro.model|tojson }}</script>
   {% endif %}
 
+  </div>
+  <div data-pane="history">
   <section class="th-section wa-card">
-    <div class="th-section__head"><div><span>02 · Timing</span><h2>Is the chart turning up?</h2></div><small>Daily chart · value says where, trend says when</small></div>
+    <div class="th-section__head"><div><span>Timing</span><h2>Is the chart turning up?</h2></div><small>Daily chart · value says where, trend says when</small></div>
     {% set tr = v.trend %}
     {% if tr.available %}
     <div class="vz-trend">
@@ -388,8 +408,11 @@
   </section>
 
 
+  </div>
+  <details class="tw-fold" data-pane="model" id="exercise">
+    <summary>Try a different growth rate and multiple</summary>
   <section class="th-section wa-card">
-    <div class="th-section__head"><div><span>04 · What if</span><h2>Move the assumptions</h2></div><button type="button" class="vz-reset" id="vz-reset">Reset</button></div>
+    <div class="th-section__head"><div><span>Independent exercise</span><h2>Move the assumptions</h2></div><button type="button" class="vz-reset" id="vz-reset">Reset</button></div>
     <div class="vz-whatif">
       <label><span>Earnings growth <b id="vz-g-out"></b></span><input id="vz-g" type="range" min="-20" max="60" step="0.1"></label>
       <label><span>Fair P/E multiple <b id="vz-m-out"></b></span><input id="vz-m" type="range" min="5" max="60" step="0.1"></label>
@@ -405,14 +428,10 @@
     </div>
     <p class="vz-whatif__read" id="vz-wi-read"></p>
   </section>
-  {% elif t.available %}
-  <section class="th-section wa-card"><div class="th-unavailable"><b>Zones unavailable.</b><span>No live price for {{ thesis.ticker }} right now.</span></div></section>
-  {% else %}
-  <section class="th-section wa-card"><div class="th-unavailable"><b>Targets unavailable.</b><span>{{ t.note }}</span></div></section>
+  </details>
   {% endif %}
-
-  <section class="th-section wa-card">
-    <div class="th-section__head"><div><span>05 · The evidence</span><h2>Factor flags</h2></div><small>From the {{ thesis.score }}/40 filing scorecard</small></div>
+  <section data-pane="thesis" class="th-section wa-card">
+    <div class="th-section__head"><div><span>Quality scorecard</span><h2>Factor flags</h2></div><small>From the {{ thesis.score }}/40 filing scorecard</small></div>
     <div class="th-flags">
       {% for group in thesis.flags %}
       <article class="th-flag-group">
@@ -429,8 +448,8 @@
   </section>
 
   {% if t.available %}
-  <section class="th-section wa-card">
-    <div class="th-section__head"><div><span>06 · The math</span><h2>Assumptions, on screen</h2></div><small>Simple by design</small></div>
+  <details data-pane="model" class="tw-fold">
+    <summary>Inputs for the multiple exercise</summary>
     <div class="th-math">
       <div><span>Earnings power</span><strong>{{ t.power_fmt }}</strong><em>{% if t.uses_ttm %}{{ t.basis }} (through the latest quarter){% elif t.growth >= 0 %}latest annual {{ t.basis }}{% else %}median of positive annual {{ t.basis }}{% endif %}</em></div>
       <div><span>Growth anchor</span><strong>{{ t.growth_pct }}</strong><em>{% if t.growth_source == 'spike' %}mostly the multi-year revenue trend ({{ '%+.0f%%'|format(t.growth_history * 100) }}); the last 12 months ({{ '%+.0f%%'|format(t.growth_ttm * 100) }}) is a one-year spike, so it counts a quarter — the earnings already include it{% elif t.growth_source == 'blend' %}half the multi-year revenue trend ({{ '%+.0f%%'|format(t.growth_history * 100) }}), half the last 12 months ({{ '%+.0f%%'|format(t.growth_ttm * 100) }}){% elif t.growth_source == 'ttm' %}revenue growth, last 12 months{% else %}multi-year revenue trend{% endif %}, kept between −10% and +30%</em></div>
@@ -439,10 +458,11 @@
       <div><span>Method</span><strong>Forward {{ t.basis }} × scenario multiple</strong><em>base {{ '%.1f'|format(t.base_multiple) }}x, scaled to growth · bear 0.6x · bull 1.35x</em></div>
     </div>
     <p class="th-disclaimer">{{ t.note }} Nothing here is investment advice — verify the fundamentals yourself before acting.</p>
-  </section>
+  </details>
   {% endif %}
 
-  <div class="th-deep-link"><div><b>Want the full evidence trail?</b><span>Statements, filings, catalysts, changes and your notes live on the Company Research page.</span></div><a href="{{ url_for('research_page', ticker=thesis.ticker) }}">Open Company Research →</a></div>
+  <div data-pane="thesis" class="th-deep-link"><div><b>Want the full evidence trail?</b><span>Statements, filings, catalysts, changes and your notes live on the Company Research page.</span></div><a href="{{ url_for('research_page', ticker=thesis.ticker) }}">Open Company Research →</a></div>
+  <p class="tw-footer">Research estimates depend on the assumptions you choose. Returns are not guaranteed.</p>
   {% endif %}
 </main>
 {% if thesis and thesis.value and thesis.value.available %}
@@ -450,15 +470,13 @@
 <script src="{{ url_for('static', filename='js/thesis.js') }}"></script>
 {% endif %}
 {% if thesis %}
-{% include "_dollar_assets.html" %}
+<script src="{{ url_for('static', filename='js/thesis_workspace.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/buy_targets.js') }}" defer></script>
-<script src="{{ url_for('static', filename='js/valuation_methods.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/thesis_intel.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/buy_decision.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/own_journal.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/earnings_journal.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/inspect.js') }}" defer></script>
-<script src="{{ url_for('static', filename='js/dcf_card.js') }}" defer></script>
 <script src="{{ url_for('static', filename='js/sotp.js') }}" defer></script>
 <script>window.__plTicker = {{ thesis.ticker|tojson }};</script>
 <script src="{{ url_for('static', filename='js/pro_lens.js') }}"></script>

@@ -8,7 +8,7 @@ import intrinsic_research as ir
 from test_reachability import bars_from, walk
 from test_valuation_zones import build
 
-HEADLINES = ("Market price", "Intrinsic fair value", "Discounted buy price", "20% return entry price",
+HEADLINES = ("Market price", "Blended fair value", "Discounted buy price", "20% return entry price",
              "Load the boat price", "Five-year scenarios · annualized", "Buy target reachability",
              "Future fair value projections", "Reverse valuation", "M.C.F.F. verdict")
 
@@ -40,10 +40,13 @@ def test_card_shows_all_ten_headline_items_and_extras_from_a_real_filed_model():
     d = r["decision"]
     assert d["verdict"] in bd.ZONES and d["entry_20"] < d["price"] and d["load_boat_price"] and d["discounted_buy"]
     assert d["blended"] and "How the blend works" in html
-    summary = html.split('aria-label="Key prices"', 1)[1].split("Market price", 1)[0]
+    summary = html.split('aria-label="Key prices"', 1)[1].split("</section>", 1)[0]
+    assert summary.count('class="tw-target ') == 3
+    assert summary.count("data-market-key") == 1
+    assert html.count("Blended fair value") == 1 and "bdx-ladder" not in html
     for field in ("fair_value", "discounted_buy", "entry_20"):
         assert f"${d[field]:,.2f}" in summary
-    assert d["fair_basis"] in summary and d["fair_basis"] in r["methods_html"]
+    assert d["fair_basis"] in summary and d["fair_basis"] not in r["methods_html"]
     assert d["reach"]["available"] and d["reverse"]["available"] and d["return_basis"] == "projection"
     assert "model" not in (d.get("projection") or {})                  # the year-by-year model is not repeated here
     assert "bdx-strip" in html and "data-bd-projection" in html
