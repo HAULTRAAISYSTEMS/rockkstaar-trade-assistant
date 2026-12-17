@@ -62,7 +62,13 @@
   function depthNow() { const s = root.querySelector('[data-depth]'); return s ? s.value : 'quick'; }
   function showBudget() {
     const el = root.querySelector('[data-budget]'), rr = root.querySelector('[data-research]');
-    if (rr && BUDGET) rr.textContent = '✦ Run AI research (~$' + BUDGET.estimate[depthNow()].toFixed(2) + ')';
+    if (rr && BUDGET) {
+      const estimate = BUDGET.estimate[depthNow()];
+      const max = estimate * (1 + Math.min(BUDGET.max_followups || 0,
+        Math.max(0, Math.floor((BUDGET.cap - BUDGET.spent - estimate + 1e-9) / estimate))));
+      rr.textContent = '✦ Run AI research (est. $' + estimate.toFixed(2) +
+        (max > estimate ? '–$' + max.toFixed(2) : '') + ')';
+    }
     if (!el || !BUDGET) return;
     el.innerHTML = 'AI today <b>$' + BUDGET.spent.toFixed(2) + '</b> of <button type="button" class="wa-link" data-cap>$' + BUDGET.cap.toFixed(2) + '</button>';
     el.querySelector('[data-cap]').addEventListener('click', async () => {
@@ -89,7 +95,7 @@
     if (!open.length) return;
     autoDone = true;
     const base = '/api/wealth/mcff/' + encodeURIComponent(T) + '/autodraft';
-    if (!cacheOnly) open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.innerHTML = '<span class="wa-ai-busy">✦ AI is researching — filings, latest earnings release, 10-K… (about 30 seconds)</span>'; });
+    if (!cacheOnly) open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.innerHTML = '<span class="wa-ai-busy">✦ AI is researching — filings, latest earnings release, 10-K… (includes focused follow-up if needed)</span>'; });
     let d = await WA.api(base, 'POST', {refresh: !!refresh, all: all === true, gates: only || open, depth: depthNow(), cache_only: !!cacheOnly});
     if (d.none) {
       open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n && !n.textContent) n.innerHTML = '<span class="muted">No AI research yet — press ✦ Run AI research above.</span>'; });
@@ -99,22 +105,24 @@
     const t0 = Date.now();
     const job = d.job;
     let misses = 0;
-    while (d.pending && Date.now() - t0 < 240000) {
+    while (d.pending && Date.now() - t0 < 840000) {
       await new Promise(r => setTimeout(r, 3000));
       const secs = Math.round((Date.now() - t0) / 1000);
-      const stage = secs < 60 ? 'reading the filings and latest results' : secs < 120 ? 'writing the grades' : 'finishing — the quick drafts take over if the search is slow';
+      const stage = secs < 60 ? 'reading the filings and latest results' : secs < 120 ? 'writing the grades' : 'checking gaps and collecting focused evidence';
       open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.innerHTML = '<span class="wa-ai-busy">✦ AI is ' + stage + '… ' + secs + 's</span>'; });
       // A dropped connection or a redeploy mid-run must not end the wait.
       try { d = await WA.api(base + '/' + job, 'GET'); misses = 0; }
       catch (e) { if (++misses > 5) d = {ok: false, error: 'Lost contact with the server — reload the page.'}; else d = {pending: true, job}; }
     }
-    if (d.pending) d = {ok: false, error: 'Still running after 4 minutes — reload the page in a minute; the result is kept when it finishes.'};
+    if (d.pending) d = {ok: false, error: 'Still running after 14 minutes — reload shortly; the result is kept when it finishes.'};
     if (d.budget) { BUDGET = d.budget; showBudget(); }
     if (!d.ok) { open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.textContent = d.error ? 'AI draft unavailable: ' + d.error : ''; }); return; }
     if (view !== M || busy) return;
     open.filter(g => !(d.drafts || {})[g]).forEach(g => {
       const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]');
-      if (n) n.innerHTML = researchDetail({research_warning: 'No usable AI grade returned for this gate. Retry research or review the issuer filings.',
+      if (n) n.innerHTML = researchDetail({research_warning: (d.followup?.budget_limited || []).includes(g) ?
+        'No usable grade; focused follow-up skipped due to the estimated daily AI budget.' :
+        'No usable AI grade returned for this gate. Retry research or review the issuer filings.',
         review_documents: M.evaluation.gates.financials.research_context?.review_documents?.[g] || []});
     });
     Object.entries(d.drafts || {}).forEach(([g, x]) => {
@@ -154,7 +162,10 @@
     const criteria = x.criteria || [];
     const docs = x.review_documents || [];
     const n = x.criteria_covered || 0;
-    return (x.research_warning ? '<p class="wa-note"><b>Research status:</b> ' + WA.esc(x.research_warning) + '</p>' : '') + (x.confidence ? '<p>AI evidence confidence: ' + WA.esc(x.confidence) + '</p>' : '') + (criteria.length ? '<p><b>Research coverage: ' + n + '/' + criteria.length +
+    const followup = {complete: 'Automatic focused follow-up completed the available source matches.',
+      incomplete: 'Automatic focused follow-up attempted; some criteria still need evidence.',
+      budget_limited: 'Automatic focused follow-up skipped to stay within the estimated daily AI budget.'};
+    return (followup[x.followup_status] ? '<p><b>Follow-up:</b> ' + WA.esc(followup[x.followup_status]) + '</p>' : '') + (x.research_warning ? '<p class="wa-note"><b>Research status:</b> ' + WA.esc(x.research_warning) + '</p>' : '') + (x.confidence ? '<p>AI evidence confidence: ' + WA.esc(x.confidence) + '</p>' : '') + (criteria.length ? '<p><b>Research coverage: ' + n + '/' + criteria.length +
       ' criteria with matched sources.</b> ' + (x.criteria_score != null ?
       'Criterion total: ' + WA.esc(x.criteria_score) + '/10 (AI interpretation; not verified).' :
       'Incomplete research; displayed score is an unverified draft, not a criterion grade.') + '</p><ul class="wa-check">' +

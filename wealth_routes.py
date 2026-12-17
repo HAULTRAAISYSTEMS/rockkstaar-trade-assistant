@@ -2543,34 +2543,21 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             logger.warning("mcff draft %s %s: %s", t, g, exc)
             return None, _ai_error(exc)
 
-    def _ai_work(t, m, want, depth="quick"):
+    def _ai_work(t, m, want, depth="quick", available=0.0):
         """The slow part (30-60 s with web search). Runs off the request, so
         no gateway or worker timeout can cut it off."""
-        import time as _time
-        notes, sources, why = [], [], None
+        why = None
         spent = 0.0
         if not ai_draft:
-            res = _anthropic_research(t, m, depth, gates=want)
+            import mcff_research
+            def research(gates, focus):
+                return _anthropic_research(t, m, depth, gates=gates, focus=focus)
+            res = mcff_research.complete(research, want, depth, available)
             spent = float(res.get("cost") or 0)
-            if res.get("ok"):
-                out = {g: dict(res["drafts"][g], notes=res.get("notes") or []) for g in want if g in res["drafts"]}
-                # A gate the research did not cover gets a quick draft of its own
-                # rather than being left blank (or graded 0).
-                missing = [g for g in want if g not in out]
-                if out and missing:
-                    with ThreadPoolExecutor(max_workers=3) as pool:
-                        for g, (d, _why) in zip(missing, pool.map(lambda g: _safe_draft(t, g, m), missing)):
-                            if d:
-                                spent += float(d.pop("cost", 0) or 0)
-                                out[g] = dict(d, research_warning="No sourced grade returned for this gate. This is a financial-data-only fallback.")
-                if out:
-                    return {"ok": True, "drafts": out, "notes": res.get("notes") or [],
-                            "sources": res.get("sources") or [], "research": True,
-                            "cost": round(spent, 4), "model": res.get("model"), "depth": depth}
-            why = res.get("error")
-            # Key, billing or permission problems will fail the quick drafts too: stop here.
-            if why and any(w in why for w in ("ANTHROPIC_API_KEY", "credit balance", "rejected", "not allowed")):
-                return {"ok": False, "drafts": {}, "error": why, "cost": spent}
+            # The panel already has financial-data drafts. Do not launch more
+            # paid unsourced calls after the bounded research sequence.
+            drafts = {g: dict(d, notes=res.get("notes") or []) for g, d in (res.get("drafts") or {}).items()}
+            return {**res, "drafts": drafts, "research": True, "depth": depth, "cost": round(spent, 4)}
         def one(g):
             return g, _safe_draft(t, g, m)
         with ThreadPoolExecutor(max_workers=3) as pool:
@@ -2579,7 +2566,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         for g, (d, reason) in results:
             if d:
                 spent += float(d.pop("cost", 0) or 0)
-                out[g] = dict(d, research_warning="Web research did not complete. This is a financial-data-only fallback. " + (why or "")) if not ai_draft else d
+                out[g] = d
             else:
                 why = reason or why
         return {"ok": bool(out), "drafts": out, "error": None if out else (why or "No draft."), "cost": round(spent, 4)}
@@ -2597,6 +2584,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         except (TypeError, ValueError):
             cap = 1.0
         return {"spent": round(spent, 4), "cap": cap, "estimate": mcff_research.ESTIMATE,
+                "max_followups": mcff_research.MAX_FOLLOWUPS,
                 "depths": {k: v["label"] for k, v in mcff_research.DEPTHS.items()}}
 
     @bp.route("/api/wealth/mcff/ai-budget", methods=["GET", "POST"])
@@ -2639,6 +2627,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         a paid run starts only from a button. Drafts never count until confirmed."""
         import time as _time
         import uuid as _uuid
+        import mcff_research
         user_id = uid()
         t = _tk(ticker)
         m = mcff_for(user_id, t, fair=False)
@@ -2662,7 +2651,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         if body.get("cache_only"):
             return jsonify({"ok": False, "none": True, "budget": _ai_budget(user_id)})
         with _JOBS_LOCK:
-            running = wealth_store.ai_job_running(user_id, t, now - 300)
+            running = wealth_store.ai_job_running(user_id, t, now - mcff_research.JOB_TTL)
             if running:
                 return jsonify({"ok": False, "pending": True, "job": running})
             # A run may have finished between the cache check above and here.
@@ -2680,7 +2669,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
 
         def run():
             try:
-                res = _ai_work(t, m, want, depth)
+                res = _ai_work(t, m, want, depth, available=max(0, budget["cap"] - budget["spent"]))
             except Exception as exc:
                 logger.warning("mcff ai job %s: %s", t, exc)
                 res = {"ok": False, "drafts": {}, "error": _ai_error(exc)}
@@ -2837,11 +2826,12 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
     @bp.get("/api/wealth/mcff/<ticker>/autodraft/<job>")
     def mcff_autodraft_status(ticker, job):
         import time as _time
+        import mcff_research
         j = wealth_store.ai_job(str(job)[:40])
         if not j or j["user_id"] != uid() or j["ticker"] != _tk(ticker):
             return jsonify({"ok": False, "error": "That AI run is no longer available — run it again."}), 404
         if j["status"] == "running":
-            if _time.time() - j["started"] > 300:
+            if _time.time() - j["started"] > mcff_research.JOB_TTL:
                 return jsonify({"ok": False, "error": "The AI run stopped (the server restarted) — run it again."})
             return jsonify({"ok": False, "pending": True, "job": job, "seconds": int(_time.time() - j["started"])})
         result = j["result"] or {"ok": False, "error": "No result."}
@@ -2850,7 +2840,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             _, fin = review_inputs(j["ticker"])
             if result.get("evidence_basis") != draft_basis(fin, result.get("depth")):
                 return jsonify({"ok": False, "error": "Evidence changed during research. Review the new filings before starting another draft."})
-        return jsonify(result)
+        return jsonify({**result, "budget": _ai_budget(uid())})
 
     @bp.post("/api/wealth/mcff/<ticker>/draft")
     def mcff_draft(ticker):
@@ -3188,7 +3178,7 @@ def _ai_error(exc) -> str:
     return f"{head} ({name}: {msg[:180]})"
 
 
-def _anthropic_research(ticker: str, m: dict, depth: str = "quick", *, gates=None) -> dict:
+def _anthropic_research(ticker: str, m: dict, depth: str = "quick", *, gates=None, focus=None) -> dict:
     """Web-search research run for all three judged gates (mcff_research).
     depth "quick" = Haiku + 2 searches, "deep" = Sonnet + 3."""
     import os
@@ -3206,10 +3196,10 @@ def _anthropic_research(ticker: str, m: dict, depth: str = "quick", *, gates=Non
         model = (os.environ.get("MCFF_MODEL_DEEP") if depth == "deep" else os.environ.get("MCFF_MODEL")) or spec["model"]
         try:
             return mcff_research.run(client, model, ticker, m, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS,
-                                     searches=spec["searches"], gates=gates)
+                                     searches=spec["searches"], gates=gates, focus=focus)
         except anthropic.NotFoundError:
             return mcff_research.run(client, MODEL, ticker, m, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS,
-                                     searches=spec["searches"], gates=gates)
+                                     searches=spec["searches"], gates=gates, focus=focus)
     except Exception as exc:
         logger.warning("mcff research %s: %s", ticker, exc)
         return {"ok": False, "error": _ai_error(exc)}
