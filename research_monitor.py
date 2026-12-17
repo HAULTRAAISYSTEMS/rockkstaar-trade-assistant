@@ -72,4 +72,5 @@ def publish_recent(conn, ticker, fund, *, today=None):
 def draft_basis(fin, depth):
     """A cached draft cannot silently survive material evidence or rubric changes."""
     from mcff_policy import digest
-    return digest([VERSION, fin.get("basis"), (fin.get("industry_rubric") or {}).get("version"), depth])
+    from mcff_intelligence import VERSION as RESEARCH_VERSION
+    return digest([VERSION, RESEARCH_VERSION, fin.get("basis"), (fin.get("industry_rubric") or {}).get("version"), fin.get("research_context"), depth])

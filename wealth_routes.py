@@ -2548,6 +2548,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         no gateway or worker timeout can cut it off."""
         import time as _time
         notes, sources, why = [], [], None
+        spent = 0.0
         if not ai_draft:
             res = _anthropic_research(t, m, depth)
             spent = float(res.get("cost") or 0)
@@ -2574,7 +2575,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             return g, _safe_draft(t, g, m)
         with ThreadPoolExecutor(max_workers=3) as pool:
             results = list(pool.map(one, want))
-        out, spent = {}, 0.0
+        out = {}
         for g, (d, reason) in results:
             if d:
                 spent += float(d.pop("cost", 0) or 0)
@@ -3228,25 +3229,27 @@ def _anthropic_draft(ticker: str, gate: str, m: dict):
     except ImportError:
         return None, "The anthropic package is not installed on this server."
     fin = m["evaluation"]["gates"]["financials"]
-    facts = [f"{e['label']}: {e['value']} ({'pass' if e['passed'] else 'fail'})" for e in fin.get("evidence") or []][:20]
-    dd = (m.get("drafts") or {}).get(gate) or {}
-    anchor = ""
-    if dd.get("available"):
-        anchor = ("\n\nTHE APP'S DATA DRAFT FOR THIS GATE (scored only from the filings, " + f"{dd['score']}/10):\n" +
-                  "\n".join(f"- {x['text']}" for x in dd.get("signals") or []) +
-                  "\nStart from this. Move the score more than 2 points away only with a stated reason.")
+    import mcff_intelligence as intelligence
+    ctx = fin.get("research_context") or {}
+    facts = []
+    for e in (fin.get("evidence") or [])[:40]:
+        meta = e.get("metadata") or {}
+        facts.append(f"{e.get('label')}: {e.get('value')} | {meta.get('period_kind') or 'unknown'} "
+                     f"ending {meta.get('period_end') or 'unknown'} | {e.get('status') or 'unknown'}")
     prompt = f"""Company: {m.get('company') or ticker} ({ticker}); sector: {m.get('sector') or 'unknown'}.
 Gate to draft: {wealth_mcff.GATE_LABELS[gate]} — {wealth_mcff.GATE_PROMPTS[gate]}
 
-VERIFIED FACTS FROM THE APP (SEC filings via the Fundamentals Engine):
-{chr(10).join(facts) or 'none available'}{anchor}
+FINANCIAL SCORECARD (not all facts are verified; only VERIFIED/DERIVED rows have traceable inputs):
+{chr(10).join(facts) or 'none available'}
+Period comparisons: {_json.dumps(ctx.get('period_comparisons') or [])}
 
-Write JSON only, with keys:
-  "score": a number 0-10 for this gate,
-  "evidence": 3 to 5 short sentences. Mark anything that is not in the verified facts above with "(general knowledge, verify)". Do not invent figures, dates, quotes or sources.
-  "risks": 2 or 3 short sentences.
-  "confidence": "low", "medium" or "high" — low unless the verified facts carry it.
-  "check": 2 or 3 specific things the investor should verify, each naming where (e.g. "the latest 10-K, Item 1A", "the proxy statement's insider ownership table")."""
+This is a fallback WITHOUT web access. Do not claim to have researched or verified CEO ownership,
+competitive advantages or future demand. Financial ratios are context, not proof of any of these.
+Identify these missing independent criteria: {_json.dumps(intelligence.CRITERIA[gate])}.
+Do not invent facts, names, sources, or dates. Label every unsupported statement "(unverified)".
+Give a tentative score only if there is enough context, otherwise omit the gate.
+Write JSON with score (0–10), evidence (specific available context and gaps), risks,
+confidence (low), check (specific questions/documents an investor should inspect)."""
     client = anthropic.Anthropic(api_key=key, timeout=45.0, max_retries=0)
     import mcff_research
     draft_model = os.environ.get("MCFF_MODEL") or mcff_research.DEPTHS["quick"]["model"]
@@ -3268,14 +3271,8 @@ Write JSON only, with keys:
         text = "".join(getattr(b, "text", "") or "" for b in resp.content or [])
         logger.warning("mcff draft %s %s unreadable (stop=%s): %r", ticker, gate, getattr(resp, "stop_reason", None), text[:300])
         return None, "The AI answered in a form the app could not read."
-    try:
-        score = max(0.0, min(10.0, float(out.get("score"))))
-    except (TypeError, ValueError):
-        score = None
-    check = out.get("check") or []
-    import mcff_research as _mr
-    return {"score": score, "evidence": _mr.prose(out.get("evidence"))[:3000],
-            "risks": _mr.prose(out.get("risks"))[:1500],
-            "confidence": out.get("confidence") if out.get("confidence") in wealth_mcff.CONFIDENCE else "low",
-            "check": [str(c)[:300] for c in check][:4] if isinstance(check, list) else [],
+    validated = mcff_research._gate(out, wealth_mcff.CONFIDENCE)
+    if not validated:
+        return None, "No usable draft."
+    return {**intelligence.attach(gate, validated, {}, [], ctx),
             "cost": mcff_research.cost(draft_model, getattr(resp, "usage", None))}, None

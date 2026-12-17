@@ -214,6 +214,12 @@ def extract_signals(submissions: dict, *, cik: str = "",
         "coverage_end": today.isoformat(),
         "coverage_complete": oldest <= floor,
         "annual_reports": reports,
+        # Governance research needs the actual proxy, not a balance-sheet proxy.
+        "governance_reports": [{"form": r["form"], "filed": r["filed"],
+                                "url": _filing_url(cik, r["accn"], r["doc"])}
+                               for r in sorted(rows, key=lambda x: x["filed"], reverse=True)
+                               if r["form"] in ("DEF 14A", "DEF 14A/A", "DEFA14A") and r["doc"]
+                               and _as_date(r["filed"]) and 0 <= (today - _as_date(r["filed"])).days <= 550][:5],
         "summary_documents": [{"form": r["form"], "filed": r["filed"], "accession": r["accn"],
                                "cik": str(cik), "url": _filing_url(cik, r["accn"], r["doc"])}
                               for r in sorted(rows, key=lambda x: x["filed"], reverse=True)
