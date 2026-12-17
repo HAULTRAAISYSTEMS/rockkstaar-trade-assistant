@@ -157,7 +157,7 @@ def normalized(text):
     return " ".join(str(text or "").split()).casefold()
 
 
-def validate_quotes(data, docs, gates):
+def validate_quotes(data, docs, gates, *, computed_peer=False):
     """Only attach citations when an exact quote from the downloaded passage,
     from the selected filing and its known date, exists. Interpretation remains
     unverified. Never count invented quotes or URLs."""
@@ -168,6 +168,9 @@ def validate_quotes(data, docs, gates):
             continue
         for c in gate["criteria"]:
             if not isinstance(c, dict):
+                continue
+            if computed_peer and g == "moat" and c.get("key") == "economics":
+                c.pop("source_quote", None)
                 continue
             quote = c.get("source_quote")
             urls = c.get("source_urls")

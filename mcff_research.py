@@ -192,6 +192,9 @@ APP DATA (financial scorecard, with evidence status; estimated or conflicting in
 PERIOD COMPARISONS (computed by the app; do not call different periods a conflicting filing):
 {json.dumps(ctx.get("period_comparisons") or [])}
 
+INDEPENDENT ANNUAL PEER COMPARISON (use only supplied app-calculated figures for moat economics):
+{json.dumps(ctx.get("peer_financials") or {})}
+
 ISSUER FILING INDEX (links identified by the app; not proof the document was read):
 {json.dumps(ctx.get("documents") or [])}
 
@@ -216,7 +219,7 @@ Rules:
 - Full scores require every criterion; the app calculates the criterion total and labels attribution, not truth.
 - For Future, state how each demand scenario differs over the next 10–20 years and a measurable thesis-breaker.
 - For CEO execution, include ceo_name and ceo_since (year or date) and explicitly state both in the claim. A revenue figure alone is not leadership evidence.
-- For moat economics, search for an actual comparable industry peer's multi-year returns. Compare the same metric (ROIC, ROE, ROA, operating, gross or FCF margin) over at least three years with comparable fiscal periods. Provide separate issuer and peer source URLs and percent values; never infer a peer comparison from issuer-only filings. Include both exact URLs in source_urls.
+- For moat economics, use the independent annual peer comparison supplied by the app. If available, interpret the named sample conservatively. Otherwise leave moat economics unknown. Do not supply AI-reported numerical peer comparisons.
 - For CEO, evaluate tenure, actual ownership (not just ownership targets), allocation outcomes and governance.
 - Cite specific filing or research evidence for each claim, including source date and what would invalidate the thesis.
 - For CEO, distinguish named leadership, ownership disclosures, allocation record and incentives from financial proxies.
@@ -434,10 +437,9 @@ def _web_run(client, model: str, ticker: str, m: dict, labels: dict, prompts: di
                 "Record grades using submit_grades. Include each researched criterion: key, brief claim, "
                 "points 0–2.5 in half-point steps, publication date YYYY-MM-DD, exact source_urls. "
                 "Only cite a URL from the inventory if the notes or excerpts directly support the claim. "
-                "For CEO execution include ceo_name and ceo_since and both in claim. For moat economics include "
-                "peer_comparison with peer_ticker, metric (roic, roe, roa, operating_margin, gross_margin or fcf_margin), "
-                "issuer_value_pct, peer_value_pct, issuer_period_start/end, peer_period_start/end, issuer_url and peer_url; "
-                "use at least three comparable years and put both URLs in source_urls. Otherwise leave the criterion unknown. "
+                "For CEO execution include ceo_name and ceo_since and both in claim. "
+                f"Independent peer data: {json.dumps(ctx.get('peer_financials') or {})}. "
+                "For moat economics interpret only this computed sample if available; otherwise leave unknown. "
                 "Unknown criteria must have null points and empty source_urls. Do not invent facts or dates. "
                 "Keep each claim under 45 words; evidence and risks under 80 words each. "
                 "Leave out gates the notes do not cover — never write a placeholder grade."
@@ -476,6 +478,18 @@ def run(client, model: str, ticker: str, m: dict, labels: dict, prompts: dict,
     import mcff_filing_research as filings
     gates = tuple(g for g in GATES if gates is None or g in gates)
     ctx = (((m.get("evaluation") or {}).get("gates") or {}).get("financials") or {}).get("research_context") or {}
+    if "moat" in gates and ctx.get("criterion_contract") == 3:
+        import mcff_peer_evidence
+        try:
+            computed = mcff_peer_evidence.research(ticker, ctx)
+        except Exception:
+            logger.exception("Independent peer research failed for %s", ticker)
+            computed = {"available": False, "reason": "Independent peer data provider unavailable."}
+        ctx = {**ctx, "peer_financials": computed}
+        ev = m.get("evaluation") or {}
+        old_gates = ev.get("gates") or {}
+        m = {**m, "evaluation": {**ev, "gates": {**old_gates,
+             "financials": {**(old_gates.get("financials") or {}), "research_context": ctx}}}}
     # Issuer-only excerpts cannot answer a peer comparison. Focused follow-up
     # should use its existing web search budget for the missing peer evidence.
     peer_only = gates == ("moat",) and (focus or {}).get("moat") == ["economics"]
@@ -495,14 +509,15 @@ def run(client, model: str, ticker: str, m: dict, labels: dict, prompts: dict,
             "analytical judgments; for Future give scenarios as projections, not facts. Unknown criteria "
             "must have null points and no source URLs. Do not infer moat or leadership from ratios only. "
             "For CEO execution include ceo_name and ceo_since, and both in the claim, backed by the excerpt. "
-            "For moat economics, issuer-only excerpts are insufficient; leave unknown unless there is a true sourced peer comparison. "
+            f"Independent peer data: {json.dumps(ctx.get('peer_financials') or {})}. "
+            "For moat economics interpret the computed sample if available; no quote required for that one criterion. Otherwise leave unknown. "
             "No placeholder grades. Keep claims and summaries concise."
         )
         try:
             data, response = submit(client, model, SYSTEM, request, gates, max_tokens=6500, require=False)
             spent += cost(model, getattr(response, "usage", None))
             if isinstance(data, dict):
-                data = filings.validate_quotes(data, docs, gates)
+                data = filings.validate_quotes(data, docs, gates, computed_peer=bool((ctx.get("peer_financials") or {}).get("available")))
                 direct = parse([type("T", (), {"type": "text", "text": json.dumps(data)})()],
                                ctx=ctx, retrieved=inventory)
                 for g, d in direct.get("drafts", {}).items():

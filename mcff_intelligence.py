@@ -10,7 +10,7 @@ import re
 from mcff_policy import day, number, source_url
 from research_monitor import _sec_url
 
-VERSION = "2.1.4"
+VERSION = "2.1.5"
 CRITERIA = {
     "moat": {
         "pricing": "Pricing power and switching costs",
@@ -115,7 +115,9 @@ def context(fund, today=None):
     cik = (fund.get("reconciliation") or {}).get("cik") or (fund.get("issuer_profile") or {}).get("cik")
     if not cik and docs:
         cik = urlsplit(docs[0]["url"]).path.split("/")[4]
-    return {"version": VERSION, "criterion_contract": 2, "issuer_symbol": fund.get("ticker"),
+    return {"version": VERSION, "criterion_contract": 3, "issuer_symbol": fund.get("ticker"),
+            "industry_kind": (fund.get("industry_rubric") or {}).get("kind"),
+            "annual_statement": fund.get("annual_statement"),
             "issuer_cik": str(cik) if str(cik).isdigit() else None,
             "period_comparisons": metric_context(fund), "documents": docs,
             "review_documents": {g: suggested(g, {"documents": docs}) for g in CRITERIA}}
@@ -147,7 +149,8 @@ def research_score(gate, raw, retrieved, ctx=None):
         return True
     found = {s["url"]: s for s in retrieved if allowed(s)}
     all_found = {s["url"]: s for s in retrieved if source_url(s.get("url"))}
-    current_contract = ctx.get("criterion_contract") == 2
+    current_contract = ctx.get("criterion_contract") in (2, 3)
+    computed_contract = ctx.get("criterion_contract") == 3
     from mcff_claim_requirements import peer_comparison, ceo_identity
     indexed = {d["url"]: d for d in ctx.get("documents") or [] if isinstance(d, dict) and d.get("url")}
     supplied = raw.get("criteria")
@@ -166,7 +169,22 @@ def research_score(gate, raw, retrieved, ctx=None):
         urls = list(dict.fromkeys(u for u in urls if isinstance(u, str) and u in found))[:3] if isinstance(urls, list) else []
         detail = None
         gap = None
-        if current_contract and gate == "moat" and key == "economics":
+        computed = None
+        if computed_contract and gate == "moat" and key == "economics":
+            computed = ctx.get("peer_financials") or {}
+            if computed.get("available"):
+                subject = computed["subject"]
+                sources = [subject, *computed["peers"]]
+                urls = [p["url"] for p in sources]
+                for p in sources:
+                    all_found[p["url"]] = {"url": p["url"], "label": p["label"]}
+                claim = (f"Computed three-year {computed['metric'].replace('_', ' ')}: "
+                         f"{subject['average_pct']}% versus named peer sample median "
+                         f"{computed['sample_median_pct']}% ({computed['spread_pp']:+} percentage points).")
+                r = {**r, "source_date": subject["filed"]}
+            else:
+                gap = computed.get("reason") or "Independent annual peer research is required."
+        elif current_contract and gate == "moat" and key == "economics":
             detail = peer_comparison(r, ctx.get("issuer_symbol"), all_found, found)
             if (detail and detail["issuer_url"] in urls
                     and isinstance(r.get("source_urls"), list) and detail["peer_url"] in r["source_urls"]):
@@ -184,12 +202,15 @@ def research_score(gate, raw, retrieved, ctx=None):
         valid = bool(not gap and claim and len(claim.split()) >= 4 and urls and dated and dated <= date.today()
                      and date_status != "date_mismatch" and points is not None and 0 <= points <= 2.5
                      and (points * 2).is_integer())
+        if computed and computed.get("available"):
+            date_status = "computed_filing_dates"
         if valid:
             for u in urls:
                 selected[u] = all_found[u]
         criteria.append({"key": key, "label": label, "claim": claim, "points": points if valid else None,
                          "sources": [all_found[u] for u in urls] if valid else [],
                          **({"peer_comparison": detail} if valid and detail else {}),
+                         **({"computed_peer": computed} if computed else {}),
                          **({"evidence_gap": gap} if gap else {}),
                          "source_date": dated.isoformat() if dated else None, "date_status": date_status,
                          "status": "source_matched_not_verified" if valid else "insufficient_evidence"})
