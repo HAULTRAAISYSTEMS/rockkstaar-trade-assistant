@@ -63,6 +63,7 @@
         <span>Fundamentals score</span><div class="cr-score"><strong>{% if data.total_possible %}{{ data.normalized_score }}{% else %}—{% endif %}</strong><small>/40</small></div><h3>{{ data.verdict }}</h3><p>{{ data.verdict_reason or 'Read the underlying financial tests before reaching a conclusion.' }}</p>
         <div class="cr-meter"><i style="width:{{ data.score_percent or 0 }}%"></i></div>
         <small>{{ data.total_earned }} of {{ data.total_possible }} available points earned; normalized to 40. The grade also reflects coverage and filing flags.</small>
+        {% if data.industry_rubric %}<small>{{ data.industry_rubric.label }} · {{ data.industry_rubric.available_points }} of {{ data.industry_rubric.possible_points }} applicable points · rubric {{ data.industry_rubric.version }}</small>{% endif %}
         {% if data.coverage_note %}<div class="cr-caution">{{ data.coverage_note }}</div>{% endif %}
       </article>
       <article class="cr-valuation">
@@ -77,7 +78,7 @@
         <span>Next reported earnings date</span>{% if research.earnings %}<strong>{{ research.earnings.date or 'Date unavailable' }}</strong><em>{{ research.earnings.time_label or 'Time TBD' }}</em><small>Dates may be estimates — confirm with investor relations.</small>{% else %}<div class="cr-unavailable"><b>Upcoming date unavailable</b><span>No future date published yet.</span></div>{% endif %}
       </article>
     </div>
-    <div class="cr-deep-link"><div><b>Need every scoring test and formula?</b><span>The Fundamentals Analyzer remains the audit trail for the 40-point filing scorecard.</span></div><a href="{{ url_for('fundamentals_page', ticker=ticker) }}">Open detailed fundamentals →</a></div>
+    <div class="cr-deep-link"><div><b>Need every scoring test and formula?</b><span>The Fundamentals Analyzer remains the audit trail for the industry-specific filing scorecard.</span></div><a href="{{ url_for('fundamentals_page', ticker=ticker) }}">Open detailed fundamentals →</a></div>
     {% else %}<div class="cr-empty">The company workspace could not load a filing scorecard. Current changes and your notes remain available below.</div>{% endif %}
   </section>
 

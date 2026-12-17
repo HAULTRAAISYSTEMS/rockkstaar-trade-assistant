@@ -34,7 +34,12 @@ def fact(context, key, item, source):
     value = number(item.get("value"))
     if value is not None:
         value = number(value * multiplier) if multiplier and multiplier > 0 else None
+    cik = cik_id(item.get("cik") or context.get("cik"))
+    accession = str(item.get("accession") or "").replace("-", "")
+    filing_url = (f"https://www.sec.gov/Archives/edgar/data/{int(cik)}/{accession}/"
+                  if source == "SEC" and cik and len(accession) == 18 and accession.isascii() and accession.isdigit() else None)
     return {
+        "filing_url": filing_url,
         "security": security, "security_type": context.get("security_type"),
         "cik": cik_id(item.get("cik") or context.get("cik")),
         "statement_symbol": context.get("statement_symbol") or security,
@@ -257,14 +262,15 @@ def report(raw, sections):
     for section in sections:
         for row in section["rows"]:
             key, meta = row["key"], row["metadata"]
-            inputs = INPUTS.get(key, ())
+            inputs = tuple(meta.get("inputs") or INPUTS.get(key, ()))
             if key == "cash_covers_debt":
                 amounts = meta["raw_value"]
                 inputs = (("cash_and_st_investments" if raw.get("cash_and_st_investments") else "cash"),
                           ("total_debt" if amounts["basis"].startswith("total") else "short_term_debt"))
             annual = meta.get("source_endpoint") == "annual"
             period = meta.get("period_end")
-            windows = ends if key in HISTORY else [period]
+            windows = (ends[:3] if key == "midcycle_profit" else ends[:2] if key in ("growth_profit", "inventory_growth")
+                       else ends if key in HISTORY else [period])
             refs = [name + "@" + end for name in inputs for end in windows if end] if annual else []
             relevant = [checks.get(ref) or {} for ref in refs]
             current = [checks.get(name + "@" + period) or {} for name in inputs] if annual and period else []
@@ -285,9 +291,19 @@ def report(raw, sections):
                 status = "STALE"
                 blocked.add(key)
             elif (current and all(c.get("eligible") and c.get("scorecard_value") is not None for c in current)
-                  and (key not in HISTORY or all(c.get("selected") and c["status"] in
+                  and (key not in HISTORY and not meta.get("required") or all(c.get("selected") and c["status"] in
                        ("VERIFIED", "STALE") and c.get("scorecard_value") is not None for c in relevant))):
                 status = "DERIVED"
+                if meta.get("required"):
+                    observations = [c["selected"] for c in relevant if c.get("selected")]
+                    fiscal_starts = defaultdict(set)
+                    for observation in observations:
+                        if observation["period_start"]:
+                            fiscal_starts[observation["period_end"]].add(observation["period_start"])
+                    if (len({(r["cik"], r["unit"], r["accounting_basis"], r["adjustment"]) for r in observations}) != 1
+                            or any(len(starts) > 1 for starts in fiscal_starts.values())):
+                        status = "CONFLICTING"
+                        blocked.add(key)
             else:
                 status = "ESTIMATED"
             counts[status] += 1

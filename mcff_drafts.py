@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import statistics
 import mcff_periods as periods
+import industry_rubric
 
 GATES = ("moat", "ceo", "future")
 MIN_SIGNALS = 2
@@ -105,7 +106,9 @@ def _returns_signal(fund, pts, sig, risks):
 
 def moat(fund):
     pts, sig, risks = 0.0, [], []
-    gm = _series(fund, "gross_margin_num") if _btype(fund) not in ("bank", "insurer") else []
+    kind = industry_rubric.classify(fund)
+    excluded = industry_rubric.SKIPS.get(kind, set())
+    gm = _series(fund, "gross_margin_num") if _btype(fund) not in ("bank", "insurer") and "gross_margin" not in excluded else []
     if gm:
         g = gm[-1]
         p = 3 if g >= 0.60 else 2 if g >= 0.40 else 1 if g >= 0.25 else 0
@@ -123,15 +126,15 @@ def moat(fund):
             idx = len(gm) - 1 - gm.index(lo)          # history index of the weakest year
             risks.append(f"Gross margin swung from {_pct(lo)} ({_period(fund, idx)}) to {_pct(max(gm))}. "
                          "Check whether the dip was a one-time charge (write-down, export ban) before reading it as weak pricing power.")
-    om = _series(fund, "operating_margin_num")
+    om = _series(fund, "operating_margin_num") if "operating_margin" not in industry_rubric.SKIPS.get(industry_rubric.classify(fund), set()) else []
     gaap_loss = bool(om) and om[-1] < 0
+    roic, rs = None, []
     if _btype(fund) in ("bank", "insurer", "captive"):
         pts = _returns_signal(fund, pts, sig, risks)
-        roic = rs = None
-    else:
+    elif "roic" not in excluded:
         roic = periods.score_ratio(fund, "roic")
     label = "same figure as the Financials card"
-    if _btype(fund) not in ("bank", "insurer", "captive"):
+    if _btype(fund) not in ("bank", "insurer", "captive") and "roic" not in excluded:
         rs = _series(fund, "roic_num")
     if roic is not None and gaap_loss and roic > 0.08 and rs:
         # A provider ROIC far above zero while the company loses money on a
@@ -139,7 +142,7 @@ def moat(fund):
         risks.append(f"The provider's ROIC ({_pct(roic)}) is an adjusted figure that contradicts the GAAP "
                      f"operating loss; the year-end GAAP ROIC ({_pct(rs[-1])}) is used instead.")
         roic, label = rs[-1], "year-end, GAAP"
-    if roic is None and _btype(fund) not in ("bank", "insurer", "captive"):
+    if roic is None and _btype(fund) not in ("bank", "insurer", "captive") and "roic" not in excluded:
         roic = rs[-1] if rs else None
         label = "year-end"
     if roic is not None:
@@ -165,7 +168,7 @@ def ceo(fund):
     pts, sig, risks = 0.0, [], []
     rows = _rows(fund)
     # A lender's ROIC moves with its loan book, not with management's choices.
-    rs = _series(fund, "roic_num") if _btype(fund) == "standard" or _btype(fund) == "payments" else []
+    rs = _series(fund, "roic_num") if _btype(fund) in ("standard", "payments") and "roic" not in industry_rubric.SKIPS.get(industry_rubric.classify(fund), set()) else []
     if len(rs) >= 2:
         d = rs[-1] - rs[0]
         p = 2 if d >= 0.02 else 1 if d >= -0.02 else 0
@@ -229,7 +232,7 @@ def future(fund):
             sig.append({"text": f"Latest year {_pct(last)}, {_period(fund)} ({'holding or accelerating' if p == 2 else 'slowing' if p == 1 else 'shrinking'})", "pts": p, "max": 2})
             if p < 2:
                 risks.append(f"Growth slowed to {_pct(last)} last year.")
-    om = _series(fund, "operating_margin_num")
+    om = _series(fund, "operating_margin_num") if "operating_margin" not in industry_rubric.SKIPS.get(industry_rubric.classify(fund), set()) else []
     if len(om) >= 2:
         d = om[-1] - om[0]
         p = 2 if d >= 0.02 else 1 if d >= -0.02 else 0
@@ -248,7 +251,7 @@ def future(fund):
 
 
 def drafts(fund) -> dict:
-    if not fund or fund.get("error") or not (fund.get("history") or fund.get("sections")):
+    if not fund or fund.get("error") or industry_rubric.classify(fund) == "unsupported" or not (fund.get("history") or fund.get("sections")):
         return {g: {"gate": g, "available": False, "score": None, "signals": [],
                     "note": "No filed financials to draft from."} for g in GATES}
     return {"moat": moat(fund), "ceo": ceo(fund), "future": future(fund)}

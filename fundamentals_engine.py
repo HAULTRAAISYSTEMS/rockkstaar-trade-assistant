@@ -19,6 +19,7 @@ from typing import Any
 
 from fundamentals_charts import build_charts
 import financial_evidence as evidence
+import industry_rubric as rubric
 from mcff_periods import consecutive, years_between
 
 logger = logging.getLogger(__name__)
@@ -843,6 +844,8 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
                                       "AllowanceForLoanAndLeaseLossesWriteOffsNet"], _timeline),
         deposits=_on_timeline(["Deposits"], _timeline),
     )
+    for _field, _tags in rubric.EXTRA_TAGS.items():
+        result[_field] = _on_timeline(_tags, _timeline)
     if not _has_values(ta) and not _has_values(eq):
         missing.append("balance_sheet")
 
@@ -2273,7 +2276,14 @@ def score_fundamentals(raw: dict) -> dict:
     roic = raw.get("roic")
     import business_type as _bt
     btype = _bt.classify(raw.get("ticker", ""), raw.get("sector"), raw.get("industry"), raw.get("_hints"))
-    bt_skip, bt_flags_off = _bt.SKIP[btype], _bt.FLAGS_OFF[btype]
+    industry = rubric.profile(dict(raw, business_type=btype))
+    kind = industry["kind"]
+    if kind == "capital_markets":
+        btype = "bank"
+    elif kind in ("bank", "insurer"):
+        btype = kind
+    bt_skip = _bt.SKIP[btype] | rubric.SKIPS.get(kind, set())
+    bt_flags_off = _bt.FLAGS_OFF[btype] | rubric.FLAG_OFF.get(kind, set())
     # Banks and insurers run on borrowed money by design: 12% ROE is a strong
     # one for them, where 15% is the bar for an asset-light business.
     roe_bar = 12 if btype in ("bank", "insurer") else 15
@@ -2351,15 +2361,16 @@ def score_fundamentals(raw: dict) -> dict:
         rows = []
         for m in metrics:
             key, meta = m["key"], m["metadata"]
-            meta.update(raw_value=raw_values.get(key), unit=units.get(key, raw.get("currency")))
+            meta.setdefault("raw_value", raw_values.get(key))
+            meta.setdefault("unit", units.get(key, raw.get("currency")))
             if key == "cash_covers_debt":
                 meta["period_end"] = _cover_period
-            if m["key"] in bt_skip:
+            if m["key"] in bt_skip or kind == "unsupported":
                 # Not a measure of this kind of business (business_type.py):
                 # shown, explained, never scored or counted.
                 rows.append({"key": m["key"], "label": m["label"], "value": "Not used",
                              "points": m["points"], "earned": 0, "avail": 0, "passed": None,
-                             "not_used": f"Not used for {_bt.LABELS[btype]}: {_bt.WHY[btype]}.",
+                             "not_used": f"Not used for {industry['label']}: industry-specific rubric.",
                              "edu": EDUCATION.get(m["key"], {}), "working": "",
                              "metadata": m.get("metadata", {})})
                 continue
@@ -2380,7 +2391,7 @@ def score_fundamentals(raw: dict) -> dict:
                 "avail":   avail,
                 "passed":  passed,       # True/False/None(missing)
                 "edu":     EDUCATION.get(m["key"], {}),
-                "working": WORKING.get(m["key"], ""),
+                "working": WORKING.get(m["key"], m.get("working", "")),
                 "metadata": m.get("metadata", {}),  # TTM provenance data
             })
         total_earned   += sec_earned
@@ -2807,6 +2818,10 @@ def score_fundamentals(raw: dict) -> dict:
             })
         add_section("Bank checks" if btype == "bank" else "Insurer checks", fin_rows)
 
+    if industry["required"]:
+        add_section("Industry checks · " + industry["label"],
+                    [rubric.evaluate(key, raw) for key in industry["required"]])
+
     # ── Red flags ─────────────────────────────────────────────────────────────
     red_flags = []
     if ni0 is not None and ni0 > 0 and annual_fcf is not None and annual_fcf < 0:
@@ -2897,13 +2912,20 @@ def score_fundamentals(raw: dict) -> dict:
     # separate statement about the data, not a trigger firing.
     _after_triggers = verdict
     # Coverage last, so a thin scorecard caps whatever the downgrade left.
-    verdict, coverage_note = cap_for_coverage(verdict, total_possible)
+    applicable_points = sum(r["points"] for sec in sections for r in sec["rows"] if not r.get("not_used"))
+    verdict, coverage_note = cap_for_coverage(verdict, total_possible, scale=applicable_points)
     if total_possible <= 0:
         verdict = NO_DATA_VERDICT
-        coverage_note = ("None of the 40 scorecard points could be evaluated "
+        coverage_note = ("None of the applicable scorecard points could be evaluated "
                          "from the data available for this company, so no "
                          "verdict is stated. This is a gap in the filings or "
                          "the data feed, not a judgement about the business.")
+
+    reconciliation = evidence.report(raw, sections)
+    industry = rubric.summary(industry, sections, reconciliation)
+    if not industry["eligible"] and total_possible:
+        verdict, _ = cap_for_coverage(verdict, 0, scale=1)
+        coverage_note = coverage_note or "Industry evidence incomplete or conflicting. Review required."
 
     # Show that the triggers ran, not only that one caught something. A card
     # that stays silent when everything is clean leaves the reader unable to
@@ -3130,11 +3152,13 @@ def score_fundamentals(raw: dict) -> dict:
         "business_type":    btype,
         "metric_units": {k: "percentage_points" for k in ("roe", "roic", "insider_pct")},
         "fiscal_period_ends": ends,
-        "reconciliation": evidence.report(raw, sections),
+        "reconciliation": reconciliation,
+        "industry_rubric": industry,
+        "issuer_profile": raw.get("issuer_profile"),
         "data_source_note": raw.get("data_source_note"),
         "statement_symbol": raw.get("statement_symbol"),
         "business_note":    (f"Graded as {_bt.LABELS[btype]}: {_bt.WHY[btype]}, so checks that "
-                             "don't describe it are not used." if btype != "standard" else None),
+                             "don't describe it are not used." if btype != "standard" else (industry["policy"] if kind != "standard" else None)),
         "sections":         sections,
         "total_earned":     total_earned,
         "total_possible":   total_possible,
@@ -3240,7 +3264,7 @@ def _total_borrowings(raw: dict):
     return lt
 
 
-SCORECARD_VERSION = "2026-12-17.2"   # fiscal joins, units and evidence contract
+SCORECARD_VERSION = "2026-12-17.3"   # shared versioned industry rubric and evidence contract
 
 # The unit buckets in EDGAR are keyed by currency. Everything read only "USD",
 # so a filer that reports in its own currency lost every figure with no USD
@@ -3393,6 +3417,9 @@ def get_fundamentals(ticker: str, force_refresh: bool = False) -> dict:
         from filing_signals import fetch_filing_signals
         if isinstance(raw, dict):
             raw["_filing_signals"] = fetch_filing_signals(ticker, force_refresh=force_refresh)
+            issuer = raw["_filing_signals"].get("issuer_profile") or {}
+            if issuer.get("cik") and evidence.cik_id(issuer["cik"]) == evidence.cik_id(raw.get("cik")):
+                raw["issuer_profile"] = issuer
     except Exception as exc:
         logger.debug("filing signals unavailable for %s: %s", ticker, exc)
 

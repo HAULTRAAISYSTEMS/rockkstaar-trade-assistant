@@ -201,6 +201,9 @@ def extract_signals(submissions: dict, *, cik: str = "",
         "fiscal_year_end": str((submissions or {}).get("fiscalYearEnd") or ""),
     }
     return {
+        "issuer_profile": {"cik": str(cik), "sic": str((submissions or {}).get("sic") or ""),
+                           "sic_description": (submissions or {}).get("sicDescription"),
+                           "source": "SEC submissions"},
         "listing": listing,
         "available": True if saw_items_column else False,
         "reason": "" if saw_items_column else "filing index carried no item codes",
@@ -259,7 +262,10 @@ def fetch_filing_signals(ticker: str, *, today: date | None = None, force_refres
         if resp.status_code != 200:
             return {"available": False,
                     "reason": f"SEC returned {resp.status_code}", "signals": []}
-        result = extract_signals(resp.json(), cik=cik, today=today)
+        payload = resp.json()
+        if payload.get("cik") is not None and str(payload["cik"]).zfill(10) != str(cik).zfill(10):
+            return {"available": False, "reason": "SEC issuer mismatch", "signals": []}
+        result = extract_signals(payload, cik=cik, today=today)
     except Exception as exc:
         return {"available": False,
                 "reason": f"lookup failed ({type(exc).__name__})", "signals": []}

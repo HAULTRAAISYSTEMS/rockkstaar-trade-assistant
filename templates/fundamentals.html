@@ -151,10 +151,15 @@
         <div>
           <div class="verdict-score">{{ data.total_earned }}<span class="verdict-score-total">/{{ data.total_possible }}</span></div>
           <div class="verdict-score-label">pts scored</div>
-          {% if data.total_possible < 40 %}
+          {% if data.industry_rubric %}
           <div class="score-availability">
-            ({{ data.total_possible }} pts available — some data missing)
+            {{ data.industry_rubric.label }} · {{ data.total_possible }} of {{ data.industry_rubric.possible_points }} applicable points available
           </div>
+          {% if data.industry_rubric.missing_required or data.industry_rubric.unverified_required %}
+          <div class="score-availability">Required evidence missing or unverified: {{ (data.industry_rubric.missing_required + data.industry_rubric.unverified_required)|join(', ') }}</div>
+          {% endif %}
+          {% elif data.total_possible < 40 %}
+          <div class="score-availability">({{ data.total_possible }} pts available — some data missing)</div>
           {% endif %}
         </div>
         <div>
@@ -168,7 +173,7 @@
           {% endif %}
           {% if data.coverage_note %}
           <div class="verdict-capped">
-            <span class="verdict-capped-tag">Held back — thin data</span>
+            <span class="verdict-capped-tag">Held back — evidence review</span>
             {{ data.coverage_note }}
           </div>
           {% endif %}
