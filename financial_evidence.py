@@ -22,9 +22,19 @@ def now():
     return datetime.now(timezone.utc).isoformat()
 
 
+# A company that moved its legal home became a new SEC registrant but is the same business: older years sit
+# under the predecessor's filer number. Only reorganizations confirmed from the SEC's own successor-issuer
+# filings belong here, so older figures are not rejected as "a different issuer".
+SUCCESSOR_CIKS = {
+    # Marvell Technology Group Ltd (Bermuda) -> Marvell Technology, Inc. (Delaware); 8-K12B filed 2021-04-20.
+    "0001058057": "0001835632",
+}
+
+
 def cik_id(value):
     code = str(value or "")
-    return code.zfill(10) if code.isdigit() and len(code) <= 10 and int(code) else None
+    cik = code.zfill(10) if code.isdigit() and len(code) <= 10 and int(code) else None
+    return SUCCESSOR_CIKS.get(cik, cik)
 
 
 def fact(context, key, item, source):
@@ -266,6 +276,7 @@ def report(raw, sections):
 
     counts = defaultdict(int)
     blocked = set()
+    why = {}
     for section in sections:
         for row in section["rows"]:
             key, meta = row["key"], row["metadata"]
@@ -294,9 +305,18 @@ def report(raw, sections):
             elif conflicts.intersection(refs) or len(starts) > 1 or len(bases) > 1:
                 status = "CONFLICTING"
                 blocked.add(key)
+                parts = [f"{ref.split('@')[0].replace('_', ' ')} for {ref.split('@')[1]}: "
+                         f"{(checks.get(ref) or {}).get('reason') or 'sources disagree'}"
+                         for ref in sorted(conflicts.intersection(refs))[:2]]
+                if len(starts) > 1:
+                    parts.append("the same year is reported over different periods")
+                if len(bases) > 1:
+                    parts.append("mixed filers, units or accounting bases in one year")
+                why[key] = "; ".join(parts)
             elif any(c.get("status") == "STALE" for c in current):
                 status = "STALE"
                 blocked.add(key)
+                why[key] = "a filing figure it needs is out of date"
             elif (current and all(c.get("eligible") and c.get("scorecard_value") is not None for c in current)
                   and (key not in HISTORY and not meta.get("required") or all(c.get("selected") and c["status"] in
                        ("VERIFIED", "DERIVED", "STALE") and c.get("scorecard_value") is not None for c in relevant))):
@@ -311,6 +331,7 @@ def report(raw, sections):
                             or any(len(starts) > 1 for starts in fiscal_starts.values())):
                         status = "CONFLICTING"
                         blocked.add(key)
+                        why[key] = "the years it needs come from different filers, units or period lengths"
             else:
                 status = "ESTIMATED"
             counts[status] += 1
@@ -326,4 +347,4 @@ def report(raw, sections):
             "statement_symbol": raw.get("statement_symbol") or raw.get("ticker"),
             "currency": raw.get("currency"), "latest_filed_at": max(filed, default=None),
             "metrics": checks, "counts": dict(counts), "conflicts": sorted(conflicts),
-            "blocked_rows": sorted(blocked), "tolerance": TOLERANCE}
+            "blocked_rows": sorted(blocked), "blocked_reasons": why, "tolerance": TOLERANCE}

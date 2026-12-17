@@ -265,3 +265,32 @@ def test_foreign_issuer_mismatch_and_basic_eps_are_not_substitutes():
         {"concept": "EarningsPerShareBasic", "value": 10}]}}
     assert fh.parse_annual_reports([report]) == {}
     assert fh.parse_annual_reports([dict(report, form="10-Q")]) == {}
+
+
+def test_predecessor_filer_number_counts_as_the_same_company():
+    """Marvell moved from Bermuda to Delaware in 2021: older years sit under the old filer number."""
+    old, new = "1058057", "1835632"
+    assert ev.cik_id(old) == ev.cik_id(new) == "0001835632"
+    assert ev.cik_id("42") == "0000000042"                         # everyone else is untouched
+    ctx = dict(CONTEXT, cik=new)
+    past = ev.fact(ctx, "revenue", dict(ITEM, cik=old), "FMP")
+    now = ev.fact(ctx, "revenue", dict(ITEM, cik=new), "SEC")
+    check = ev.reconcile([past, now], today=AS_OF)
+    assert check["status"] == "VERIFIED" and not any(c.get("excluded") for c in check["comparisons"])
+
+
+def test_a_different_company_is_still_rejected():
+    ctx = dict(CONTEXT, cik="1835632")
+    other = ev.fact(ctx, "revenue", dict(ITEM, cik="1058058"), "FMP")
+    check = ev.reconcile([other, ev.fact(ctx, "revenue", dict(ITEM, cik="1835632"), "SEC")], today=AS_OF)
+    assert check["comparisons"][0]["excluded"]
+
+
+def test_blocked_rows_say_why_on_the_card():
+    import report_card as rc
+    rubric = {"version": 1, "eligible": False, "score_percent": 80, "coverage": .9, "missing_required": [],
+              "unverified_required": [], "kind": "operating", "blocked_rows": ["retained_earnings_growth"],
+              "blocked_reasons": {"retained_earnings_growth": "retained earnings for 2020-02-01: different issuer, listing or currency"}}
+    out = rc.grade([{"key": "retained_earnings_growth", "label": "Retained earnings growing"}], rubric)
+    assert out["letter"] == "—" and out["provisional_letter"] is None
+    assert "Retained earnings growing (retained earnings for 2020-02-01: different issuer" in out["text"]
