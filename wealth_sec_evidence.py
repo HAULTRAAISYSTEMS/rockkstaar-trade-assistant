@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import datetime, timezone
 import os
 import requests
+from mcff_policy import number, day
+from wealth_financial_contract import valid_unit, REPORT_FORMS
 
 # SEC registrant CIK mappings; validate against live EDGAR responses before showing facts.
 # Alphabet share classes intentionally share one registrant; do not infer ETF identities.
@@ -15,7 +17,7 @@ SEC_CIK = {
     "V": "0001403161",
 }
 SEC_BASE = "https://data.sec.gov"
-FORMS = {"10-K", "10-Q", "8-K", "20-F", "6-K"}
+FORMS = REPORT_FORMS | {"8-K"}
 FACT_TAGS = {
     "revenue": ("RevenueFromContractWithCustomerExcludingAssessedTax", "Revenues", "SalesRevenueNet"),
     "net_income": ("NetIncomeLoss",),
@@ -34,6 +36,12 @@ FACT_TAGS = {
     "pretax_income": ("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",),
     "stockholders_equity": ("StockholdersEquity",),
     "diluted_eps": ("EarningsPerShareDiluted",),
+    "current_assets": ("AssetsCurrent",), "current_liabilities": ("LiabilitiesCurrent",),
+    "goodwill": ("Goodwill",), "intangible_assets": ("IntangibleAssetsNetExcludingGoodwill",),
+    "retained_earnings": ("RetainedEarningsAccumulatedDeficit",),
+    "cash_and_st_investments": ("CashCashEquivalentsAndShortTermInvestments",),
+    "short_term_debt": ("DebtCurrent",),
+    "financing_cash_flow": ("NetCashProvidedByUsedInFinancingActivities",),
 }
 
 
@@ -64,32 +72,73 @@ def normalize_filings(payload, limit=20):
     return results
 
 
-def normalize_facts(payload):
-    facts = (payload or {}).get("facts", {}).get("us-gaap", {})
+IFRS_TAGS = {
+    "revenue": ("Revenue", "RevenueFromContractsWithCustomers"),
+    "net_income": ("ProfitLoss",),
+    "assets": ("Assets",), "liabilities": ("Liabilities",),
+    "operating_cash_flow": ("CashFlowsFromUsedInOperatingActivities",),
+    "capital_expenditures": ("PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+                             "PurchaseOfPropertyPlantAndEquipment"),
+    "gross_profit": ("GrossProfit",), "operating_income": ("ProfitLossFromOperatingActivities",),
+    "cash": ("CashAndCashEquivalents",), "stockholders_equity": ("Equity",),
+    "diluted_eps": ("DilutedEarningsLossPerShare",),
+    "current_assets": ("CurrentAssets",), "current_liabilities": ("CurrentLiabilities",),
+    "goodwill": ("Goodwill",), "intangible_assets": ("IntangibleAssetsOtherThanGoodwill",),
+    "retained_earnings": ("RetainedEarnings",), "financing_cash_flow": ("CashFlowsFromUsedInFinancingActivities",),
+}
+
+
+def issuer_cik(symbol):
+    """Reuse the existing SEC directory without another network request."""
+    from fundamentals_engine import _edgar_tickers_cache
+    candidates = {str(row.get("cik_str")) for row in _edgar_tickers_cache.values()
+                  if row.get("ticker") == symbol and symbol}
+    if not candidates:
+        return SEC_CIK.get(symbol)
+    if len(candidates) == 1:
+        cik = candidates.pop()
+        if cik.isdigit() and len(cik) <= 10 and int(cik):
+            return cik.zfill(10) if SEC_CIK.get(symbol, cik.zfill(10)) == cik.zfill(10) else None
+    return None
+
+
+def normalize_facts(payload, *, currency=None, today=None, annual_ends=None):
+    namespaces = (payload or {}).get("facts") or {}
     result = {}
-    for metric, tags in FACT_TAGS.items():
-        candidates = []
-        for tag in tags:
-            for unit, entries in (facts.get(tag, {}).get("units") or {}).items():
-                if unit != ("USD/shares" if metric == "diluted_eps" else "USD"):
-                    continue
-                for row in entries:
-                    if row.get("form") not in {"10-K", "10-Q"} or not row.get("filed") or not row.get("end"):
+    cutoff = today or datetime.now(timezone.utc).date()
+    for ns, tags_by_metric, basis in (("us-gaap", FACT_TAGS, "US-GAAP"), ("ifrs-full", IFRS_TAGS, "IFRS")):
+        facts = namespaces.get(ns) or {}
+        for metric, tags in tags_by_metric.items():
+            for priority, tag in enumerate(tags):
+                for unit, entries in (facts.get(tag, {}).get("units") or {}).items():
+                    if not valid_unit(metric, unit) or (currency and unit.split("/")[0] != currency):
                         continue
-                    if not isinstance(row.get("val"), (int, float)):
-                        continue
-                    candidates.append({"value": row["val"], "period_end": row["end"], "start": row.get("start"),
-                                       "filed": row["filed"], "form": row["form"],
-                                       "accession": row.get("accn"), "tag": tag, "unit": unit})
-        if candidates:
-            # Keep source facts and period metadata; do not mix quarterly and annual figures.
-            candidates.sort(key=lambda x: (x["filed"], x["period_end"]), reverse=True)
-            result[metric] = candidates[:10]
+                    for row in entries:
+                        if annual_ends is not None and row.get("end") not in annual_ends:
+                            continue
+                        filed, end = day(row.get("filed")), day(row.get("end"))
+                        if (row.get("form") not in REPORT_FORMS or not filed or not end
+                                or not end <= filed <= cutoff or not row.get("accn")
+                                or not isinstance(row.get("val"), (float, int)) or number(row["val"]) is None):
+                            continue
+                        result.setdefault(metric, []).append({
+                            "value": row["val"], "period_end": row["end"], "start": row.get("start"),
+                            "filed": row["filed"], "form": row["form"], "accounting_basis": basis,
+                            "accession": row["accn"], "tag": tag, "tag_priority": priority, "unit": unit})
+    for key, rows in list(result.items()):
+        units = {r["unit"] for r in rows}
+        if len(units) > 1:
+            # A convenience translation does not establish reporting currency.
+            del result[key]
+            continue
+        rows.sort(key=lambda x: (x["period_end"], x["filed"], x["accession"]), reverse=True)
+        if annual_ends is None:
+            result[key] = rows[:60]
     return result
 
 
 def fetch_sec_evidence(ticker, *, get=None):
-    cik = SEC_CIK.get(str(ticker or "").upper())
+    cik = issuer_cik(str(ticker or "").upper())
     if not cik:
         return {"status": "unsupported", "filings": [], "facts": {}, "warnings": ["No verified CIK mapping"]}
     get = get or requests.get

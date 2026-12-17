@@ -22,17 +22,10 @@ Pure: takes the Fundamentals Engine scorecard.
 from __future__ import annotations
 
 import statistics
+import mcff_periods as periods
 
 GATES = ("moat", "ceo", "future")
 MIN_SIGNALS = 2
-
-
-def _f(v):
-    try:
-        x = float(v)
-    except (TypeError, ValueError):
-        return None
-    return None if x != x else x
 
 
 def _rows(fund):
@@ -40,11 +33,7 @@ def _rows(fund):
 
 
 def _series(fund, key):
-    """Oldest → newest values of one history column."""
-    hist = (fund or {}).get("history") or []
-    vals = [(_f(h.get("year_offset")) or 0, _f(h.get(key))) for h in hist]
-    vals = [v for _, v in sorted((o, v) for o, v in vals if v is not None)]
-    return list(reversed(vals))   # history is newest-first by year_offset 0,1,2…
+    return periods.consecutive(fund, key)[::-1]
 
 
 _MON = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
@@ -52,21 +41,16 @@ _MON = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
 def _period(fund, i=0):
     """Plain label for a history row: 'FY to Jan 2026' or 'last 12 mo'."""
-    hist = (fund or {}).get("history") or []
+    hist = periods.annual_rows(fund)
     if i >= len(hist):
         return ""
     h = hist[i]
     if h.get("margins_are_ttm"):
         return "last 12 mo"
     end = str(h.get("period_end") or "")
-    if len(end) >= 7 and end[5:7].isdigit():
+    if len(end) >= 7 and end[5:7].isdigit() and 1 <= int(end[5:7]) <= 12:
         return f"FY to {_MON[int(end[5:7]) - 1]} {end[:4]}"
     return ""
-
-
-def _oldest_period(fund):
-    hist = (fund or {}).get("history") or []
-    return _period(fund, len(hist) - 1) if hist else ""
 
 
 def _pct(x):
@@ -100,11 +84,7 @@ def _btype(fund):
 
 
 def _roe(fund):
-    """ROE as a fraction (the scorecard reports percent)."""
-    roe = _f((fund or {}).get("roe"))
-    if roe is not None and abs(roe) > 1.5:
-        roe = roe / 100
-    return roe
+    return periods.score_ratio(fund, "roe")
 
 
 def _returns_signal(fund, pts, sig, risks):
@@ -149,9 +129,7 @@ def moat(fund):
         pts = _returns_signal(fund, pts, sig, risks)
         roic = rs = None
     else:
-        roic = _f((fund or {}).get("roic"))
-    if roic is not None and abs(roic) > 1.5:      # the scorecard reports ROIC in percent
-        roic = roic / 100
+        roic = periods.score_ratio(fund, "roic")
     label = "same figure as the Financials card"
     if _btype(fund) not in ("bank", "insurer", "captive"):
         rs = _series(fund, "roic_num")
@@ -195,14 +173,14 @@ def ceo(fund):
         if rs[-1] < 0 and p == 2:
             p, word = 1, "improving but still negative"
         pts += p
-        sig.append({"text": f"Year-end ROIC {_pct(rs[0])} ({_oldest_period(fund)}) → {_pct(rs[-1])} ({_period(fund)}), {word}", "pts": p, "max": 2})
+        sig.append({"text": f"Year-end ROIC {_pct(rs[0])} ({_period(fund, len(rs) - 1)}) → {_pct(rs[-1])} ({_period(fund)}), {word}", "pts": p, "max": 2})
         if p == 0:
             risks.append("Returns on capital are falling — check where new money is going.")
     dil = rows.get("share_dilution") or {}
     if dil.get("passed") is not None:
         # Weighted 3: stock pay that grows the share count every year is the
         # clearest capital-allocation signal a filing shows.
-        p = 3 if dil["passed"] else 0
+        p = 3 if dil["passed"] is True else 1 if dil["passed"] == "partial" else 0
         pts += p
         sig.append({"text": f"Share count: {dil.get('value') or ('not diluting' if dil['passed'] else 'diluting')}", "pts": p, "max": 3})
         if not dil["passed"]:
@@ -222,12 +200,11 @@ def ceo(fund):
     for key, label in (("debt_to_equity", "Debt-to-equity"), ("cash_covers_debt", "Cash vs debt")):
         r = rows.get(key) or {}
         if r.get("passed") is not None:
-            p = 1 if r["passed"] else 0
+            p = 1 if r["passed"] is True else 0
             pts += p
             sig.append({"text": f"{label}: {r.get('value')}", "pts": p, "max": 1})
-    ins = _f((fund or {}).get("insider_pct"))
+    ins = periods.score_ratio(fund, "insider_pct")
     if ins is not None:
-        ins = ins / 100 if ins > 1 else ins
         p = 1 if ins >= 0.05 else 0
         pts += p
         sig.append({"text": f"Insiders own {_pct(ins)}", "pts": p, "max": 1})
@@ -257,7 +234,7 @@ def future(fund):
         d = om[-1] - om[0]
         p = 2 if d >= 0.02 else 1 if d >= -0.02 else 0
         pts += p
-        sig.append({"text": f"Operating margin {_pct(om[0])} ({_oldest_period(fund)}) → {_pct(om[-1])} ({_period(fund)})", "pts": p, "max": 2})
+        sig.append({"text": f"Operating margin {_pct(om[0])} ({_period(fund, len(om) - 1)}) → {_pct(om[-1])} ({_period(fund)})", "pts": p, "max": 2})
     eps = rows.get("eps_growth") or {}
     if eps.get("passed") is not None:
         p = 2 if eps["passed"] is True else 0

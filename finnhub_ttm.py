@@ -64,7 +64,6 @@ _CAPEX_CONCEPTS = [
     "PurchaseOfPropertyPlantAndEquipment",
     "AcquisitionOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
     "CapitalExpenditures",
-    "CapitalExpendituresIncurredButNotYetPaid",
 ]
 _REVENUE_CONCEPTS = [
     "Revenues",
@@ -347,6 +346,8 @@ def fetch_finnhub_financials(ticker: str, force_refresh: bool = False) -> list |
     except Exception:
         pass
 
+    retrieved = datetime.now().isoformat()
+    reports = [dict(r, retrieved_at=retrieved) for r in reports if isinstance(r, dict)]
     _try_save_financials_cache(ticker, reports)
     return reports
 
@@ -444,7 +445,7 @@ def compute_ttm(quarterly_reports: list) -> dict:
     try:
         ends = [datetime.fromisoformat(str(q["endDate"])[:10]) for q in trailing]
         starts = [datetime.fromisoformat(str(q["startDate"])[:10]) for q in trailing]
-        contiguous = all(abs((starts[i] - ends[i + 1]).days) <= 7 for i in range(3))
+        contiguous = all((starts[i] - ends[i + 1]).days == 1 for i in range(3))
         span = (ends[0] - starts[-1]).days
         if not contiguous or not 350 <= span <= 380:
             result["incomplete_reason"] = "quarterly reports do not cover one consecutive year"
@@ -454,6 +455,13 @@ def compute_ttm(quarterly_reports: list) -> dict:
         return result
 
     rev_sum = ni_sum = ocf_sum = cap_sum = 0.0
+    cash_units = {row.get("unit") for q in trailing for row in (q.get("report") or {}).get("cf", [])
+                  if row.get("concept") in _OCF_CONCEPTS + _CAPEX_CONCEPTS}
+    if cash_units and cash_units not in ({"USD"}, {None}):
+        result["incomplete_reason"] = "inconsistent or non-USD cash flow units"
+        return result
+    result["period_start"] = trailing[-1].get("startDate")
+    result["retrieved_at"] = trailing[0].get("retrieved_at")
     rev_n = ni_n = ocf_n = cap_n = 0
 
     for q in trailing:
@@ -650,6 +658,9 @@ def build_fundamentals_data(
         "computed_fcf":         computed_ttm.get("ttm_fcf"),
         # Metadata
         "period_end":           computed_ttm.get("period_end"),
+        "period_start":         computed_ttm.get("period_start"),
+        "retrieved_at":         (metric_ttm or {}).get("fetched_at"),
+        "quarterly_retrieved_at": computed_ttm.get("retrieved_at"),
         "quarters_used":        computed_ttm.get("quarters_used", 0),
         "sources": {
             "margins":      "finnhub_metric" if metric_ttm else None,

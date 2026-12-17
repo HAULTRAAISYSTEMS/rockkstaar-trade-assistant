@@ -18,6 +18,8 @@ import requests as _req_module
 from typing import Any
 
 from fundamentals_charts import build_charts
+import financial_evidence as evidence
+from mcff_periods import consecutive, years_between
 
 logger = logging.getLogger(__name__)
 
@@ -319,6 +321,10 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
         logger.warning("EDGAR facts fetch error for %s: %s", ticker, exc)
         return None
 
+    if facts.get("cik") is not None and evidence.cik_id(facts["cik"]) != evidence.cik_id(cik):
+        logger.warning("EDGAR issuer mismatch for %s", ticker)
+        return None
+    result.update(cik=cik, retrieved_at=evidence.now(), source="SEC")
     all_facts = facts.get("facts", {})
     us_gaap   = all_facts.get("us-gaap", {})
     ifrs_data = all_facts.get("ifrs-full", {})
@@ -485,7 +491,8 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
                 annual = [
                     v for v in usd_vals
                     if v.get("form") in ("10-K", "20-F", "40-F", "10-K/A", "20-F/A", "40-F/A")
-                    and "end" in v and "val" in v
+                    and "end" in v and evidence.number(v.get("val")) is not None
+                    and (not v.get("filed") or v["end"] <= v["filed"] <= date.today().isoformat())
                     and _is_annual_period(v)
                 ]
                 if not annual:
@@ -643,9 +650,7 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
                    # IFRS equivalents
                    "ProfitLoss",
                    "ProfitLossAttributableToOwnersOfParent"], merge=True)
-    eps_d = _annual_dated(["EarningsPerShareDiluted", "EarningsPerShareBasic",
-                   "DilutedEarningsLossPerShare",        # IFRS
-                   "BasicEarningsLossPerShare"])
+    eps_d = _annual_dated(["EarningsPerShareDiluted", "DilutedEarningsLossPerShare"])
 
     # Align the income statement on one set of fiscal year ends before the
     # scoring engine pairs them by index.
@@ -850,15 +855,13 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
     # quality test and the capex-to-revenue test all read N/A while operating
     # cash flow sat right there on the same card.
     # Intangibles are not property, plant and equipment, so that concept is
-    # gone rather than standing in for capex. The not-yet-paid accrual moves
-    # last: it is a small non-cash disclosure, and preferring it over the real
-    # figure made free cash flow look far larger than it was.
+    # gone rather than standing in for capex. Unpaid accruals are not cash flows.
     # merge=True: filers rename this line. Arista tagged it
     # PaymentsToAcquirePropertyPlantAndEquipment for older years and
     # PaymentsToAcquireProductiveAssets ("property, equipment and intangible
     # assets") for recent ones. Stopping at the first concept found returned
     # only the old years, so the newest year had no capex and the three
-    # FCF rows read N/A. The accrual stays a last resort outside the merge.
+    # FCF rows read N/A.
     capex_concepts = ["PaymentsToAcquirePropertyPlantAndEquipment",
                    "PaymentsToAcquireProductiveAssets",
                    # IFRS equivalents
@@ -866,8 +869,6 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
                    "PurchaseOfPropertyPlantAndEquipment",
                    "AcquisitionOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities"]
     cap = _on_timeline(capex_concepts, _timeline, merge=True)
-    if not any(c is not None for c in cap):
-        cap = _on_timeline(["CapitalExpendituresIncurredButNotYetPaid"], _timeline)
     fin = _on_timeline(["NetCashProvidedByUsedInFinancingActivities",
                    "CashFlowsFromUsedInFinancingActivities"], _timeline, merge=True)   # IFRS
 
@@ -1103,6 +1104,7 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
         logger.warning("EDGAR returned insufficient data for %s", ticker)
         return None
 
+    result["_observations"] = evidence.sec_observations(result, facts)
     return result
 
 
@@ -1211,15 +1213,18 @@ def fetch_fundamentals_fmp(ticker: str) -> dict | None:
                 break
         if stmt_sym != ticker:
             result["statement_symbol"] = stmt_sym
+        income = evidence.statement_index(inc, stmt_sym)
+        inc = list(income.values())
         if inc:
             # Period dates, reporting currency and share counts. Without dates
             # the report card threw every year away; without the currency, won
             # were read as dollars.
-            result["fiscal_period_ends"] = [str(r.get("date") or "")[:10] or None for r in inc]
+            result["fiscal_period_ends"] = list(income)
             _cur = next((r.get("reportedCurrency") for r in inc if r.get("reportedCurrency")), None)
             if _cur:
                 result["currency"] = str(_cur).upper()
                 result["currency_symbol"] = currency_symbol(result["currency"])
+            inc = [r if r.get("reportedCurrency") == _cur else {} for r in inc]
             result["diluted_shares"] = [r.get("weightedAverageShsOutDil") or r.get("weightedAverageShsOut")
                                         for r in inc]
             for row in inc:
@@ -1227,14 +1232,18 @@ def fetch_fundamentals_fmp(ticker: str) -> dict | None:
                 result["gross_profit"].append(row.get("grossProfit"))
                 result["operating_income"].append(row.get("operatingIncome"))
                 result["net_income"].append(row.get("netIncome"))
-                result["diluted_eps"].append(row.get("epsdiluted") or row.get("eps"))
+                result["diluted_eps"].append(row.get("epsdiluted", row.get("epsDiluted")))
         else:
             missing.append("income_statement")
 
         # ── Balance sheet ────────────────────────────────────────────────────
         bs = _fmp_get("balance-sheet-statement", {"limit": 5, "period": "annual"}, ticker=stmt_sym)
+        statements = {"income": inc}
+        indexed = evidence.statement_index(bs, stmt_sym, result.get("currency"))
+        statements["balance"] = [indexed.get(end, {}) for end in income]
+        result["balance_period_ends"] = list(income)
         if bs and isinstance(bs, list):
-            for row in bs:
+            for row in statements["balance"]:
                 result["total_assets"].append(row.get("totalAssets"))
                 result["total_liabilities"].append(row.get("totalLiabilities"))
                 result["total_equity"].append(row.get("totalStockholdersEquity"))
@@ -1257,8 +1266,10 @@ def fetch_fundamentals_fmp(ticker: str) -> dict | None:
 
         # ── Cash flow ────────────────────────────────────────────────────────
         cf = _fmp_get("cash-flow-statement", {"limit": 5, "period": "annual"}, ticker=stmt_sym)
+        indexed = evidence.statement_index(cf, stmt_sym, result.get("currency"))
+        statements["cash"] = [indexed.get(end, {}) for end in income]
         if cf and isinstance(cf, list):
-            for row in cf:
+            for row in statements["cash"]:
                 ocf = row.get("operatingCashFlow")
                 cap = row.get("capitalExpenditure")
                 fcf = row.get("freeCashFlow")
@@ -1294,7 +1305,8 @@ def fetch_fundamentals_fmp(ticker: str) -> dict | None:
         logger.warning("FMP fetch error for %s: %s", ticker, exc)
         return None
 
-    result["source"] = "FMP"
+    result.update(source="FMP", retrieved_at=evidence.now())
+    result["_observations"] = evidence.vendor_observations(result, "FMP", statements)
     return result
 
 # ─── Education blurbs ────────────────────────────────────────────────────────
@@ -1460,6 +1472,10 @@ def fetch_fundamentals_raw(ticker: str) -> dict:
     logger.warning("EDGAR has %s for %s, trying FMP/yfinance",
                    "too little" if edgar_result is not None else "nothing", ticker)
     fallback = _fetch_fundamentals_fallback(ticker)
+    if isinstance(edgar_result, dict) and isinstance(fallback, dict):
+        preferred, other = ((edgar_result, fallback) if _years(fallback) <= _years(edgar_result)
+                            else (fallback, edgar_result))
+        preferred["_observations"] = preferred.get("_observations", []) + other.get("_observations", [])
     if edgar_result is not None and _years(fallback) <= _years(edgar_result):
         return edgar_result
     if isinstance(fallback, dict) and _years(fallback):
@@ -1629,6 +1645,7 @@ def _fetch_fundamentals_fallback(ticker: str) -> dict:
                         break
                 except Exception:
                     continue
+            inc = evidence.align_frame(inc)
             if inc is not None and not inc.empty:
                 def _norm(text):
                     return str(text).lower().replace(" ", "").replace("_", "")
@@ -1682,26 +1699,9 @@ def _fetch_fundamentals_fallback(ticker: str) -> dict:
                     result["operating_income"].append(_safe_val(oi_row, i))
                     result["net_income"].append(_safe_val(ni_row, i))
 
-                # EPS from earnings history
-                try:
-                    eh = t.earnings_history
-                    if eh is not None and not eh.empty and "epsActual" in eh.columns:
-                        eps_vals = eh.sort_index(ascending=False)["epsActual"].tolist()
-                        # Aggregate quarterly to annual (sum of 4 quarters)
-                        annual_eps = []
-                        for qi in range(0, min(20, len(eps_vals)), 4):
-                            chunk = [v for v in eps_vals[qi:qi+4] if v is not None]
-                            if chunk:
-                                annual_eps.append(sum(chunk))
-                        result["diluted_eps"] = annual_eps[:5]
-                except Exception:
-                    # Fallback: grab from financials if possible
-                    try:
-                        eps_row = _row("Diluted EPS", "Basic EPS")
-                        if eps_row is not None:
-                            result["diluted_eps"] = [_safe_val(eps_row, i) for i in range(n_years)]
-                    except Exception:
-                        missing.append("eps")
+                # Never substitute forward EPS or a partial rolling quarter sum.
+                eps_row = _row("Diluted EPS")
+                result["diluted_eps"] = [_safe_val(eps_row, i) for i in range(n_years)]
             else:
                 missing.append("income_statement")
         except Exception as e:
@@ -1716,6 +1716,9 @@ def _fetch_fundamentals_fallback(ticker: str) -> dict:
                     bs = t.quarterly_balance_sheet
                 except Exception:
                     bs = None
+            ends = result.get("fiscal_period_ends", [])
+            bs = evidence.align_frame(bs, ends)
+            result["balance_period_ends"] = ends
             if bs is not None and not bs.empty:
                 def _brow(*labels):
                     return _first_row(bs, *labels)
@@ -1760,6 +1763,7 @@ def _fetch_fundamentals_fallback(ticker: str) -> dict:
                         break
                 except Exception:
                     continue
+            cf = evidence.align_frame(cf, result.get("fiscal_period_ends", []))
             if cf is not None and not cf.empty:
                 def _crow(*labels):
                     return _first_row(cf, *labels)
@@ -1795,89 +1799,7 @@ def _fetch_fundamentals_fallback(ticker: str) -> dict:
             logger.debug("fundamentals cash flow error %s: %s", ticker, e)
             missing.append("cash_flow")
 
-        # ── t.info fallback: populate financial lists from info if DataFrames empty ──
-        # t.info reliably returns single-year financial data even when the
-        # statement endpoints are rate-limited by Yahoo Finance on cloud hosts.
-        try:
-            info_fb = _info_cache  # reuse already-fetched info — do NOT call t.info again
-
-            if not result["revenue"]:
-                rev = info_fb.get("totalRevenue")
-                if rev:
-                    result["revenue"] = [float(rev)]
-                    missing[:] = [m for m in missing if m != "income_statement"]
-
-            if not result["gross_profit"]:
-                gp = info_fb.get("grossProfits")
-                if gp:
-                    result["gross_profit"] = [float(gp)]
-
-            if not result["operating_income"]:
-                oi = info_fb.get("operatingIncomeRatio") and result["revenue"] and \
-                     info_fb.get("operatingIncomeRatio") * result["revenue"][0]
-                if not oi:
-                    oi = info_fb.get("ebitda")  # close enough for scoring
-                if oi:
-                    result["operating_income"] = [float(oi)]
-
-            if not result["net_income"]:
-                ni = info_fb.get("netIncomeToCommon") or info_fb.get("netIncome")
-                if ni:
-                    result["net_income"] = [float(ni)]
-
-            if not result["total_assets"]:
-                ta = info_fb.get("totalAssets")
-                if ta:
-                    result["total_assets"] = [float(ta)]
-                    missing[:] = [m for m in missing if m != "balance_sheet"]
-
-            if not result["total_debt"]:
-                td = info_fb.get("totalDebt")
-                if td:
-                    result["total_debt"] = [float(td)]
-
-            if not result["total_equity"]:
-                eq = info_fb.get("bookValue") and info_fb.get("sharesOutstanding") and \
-                     info_fb.get("bookValue") * info_fb.get("sharesOutstanding")
-                if not eq:
-                    eq = info_fb.get("totalStockholderEquity")
-                if eq:
-                    result["total_equity"] = [float(eq)]
-
-            if not result["current_assets"]:
-                ca = info_fb.get("totalCurrentAssets")
-                if ca:
-                    result["current_assets"] = [float(ca)]
-
-            if not result["current_liabilities"]:
-                cl = info_fb.get("totalCurrentLiabilities")
-                if cl:
-                    result["current_liabilities"] = [float(cl)]
-
-            if not result["cash"]:
-                cash = info_fb.get("totalCash") or info_fb.get("cashAndShortTermInvestments")
-                if cash:
-                    result["cash"] = [float(cash)]
-
-            if not result["free_cash_flow"]:
-                fcf = info_fb.get("freeCashflow")
-                if fcf:
-                    result["free_cash_flow"] = [float(fcf)]
-                    missing[:] = [m for m in missing if m != "cash_flow"]
-
-            if not result["operating_cash_flow"]:
-                ocf = info_fb.get("operatingCashflow")
-                if ocf:
-                    result["operating_cash_flow"] = [float(ocf)]
-
-            if not result["diluted_eps"]:
-                eps = info_fb.get("trailingEps") or info_fb.get("forwardEps")
-                if eps:
-                    result["diluted_eps"] = [float(eps)]
-
-        except Exception as e:
-            logger.debug("fundamentals info fallback error %s: %s", ticker, e)
-
+        # Undated quote fields, forward EPS and EBITDA are not FY statements.
         # ── ROIC (manual calc) ────────────────────────────────────────────────
         try:
             oi0  = result["operating_income"][0] if result["operating_income"] else None
@@ -1898,7 +1820,10 @@ def _fetch_fundamentals_fallback(ticker: str) -> dict:
         logger.warning("fundamentals_engine fetch error for %s: %s", ticker, e)
         result["error"] = str(e)
 
-    # Clean up missing list based on what the info fallback may have filled
+    result.update(source="Yahoo", retrieved_at=evidence.now())
+    empty = [{} for _ in result.get("fiscal_period_ends", [])]
+    result["_observations"] = evidence.vendor_observations(
+        result, "Yahoo", {group: empty for group in ("income", "balance", "cash")})
     if result["revenue"]:
         missing[:] = [m for m in missing if m != "income_statement"]
     if result["total_assets"]:
@@ -2125,7 +2050,7 @@ def score_fundamentals(raw: dict) -> dict:
         liquid0 = cash0
     near_term_debt = None
     _cover_period = None
-    _balance_ends = raw.get("balance_period_ends") or []
+    _balance_ends = raw.get("balance_period_ends") or raw.get("fiscal_period_ends") or []
     # The scan was unbounded, so a filer that stopped tagging its current
     # maturities kept scoring full marks off whichever old year still had
     # them - TSMC passed this row on a 2021 balance sheet in 2026, four years
@@ -2135,6 +2060,9 @@ def score_fundamentals(raw: dict) -> dict:
     _MAX_COVER_LAG = 2
     for _i in range(min(_MAX_COVER_LAG,
                         max(len(_std_list), len(_liquid_list), len(_cash_list)))):
+        if _i and _balance_ends and years_between({"period_end": v(_balance_ends)},
+                                                 {"period_end": v(_balance_ends, _i)}) != 1:
+            break
         _debt_i = v(_std_list, _i)
         _liq_i = v(_liquid_list, _i)
         if _liq_i is None:
@@ -2153,6 +2081,7 @@ def score_fundamentals(raw: dict) -> dict:
         # No current-portion disclosure available; fall back to the old, stricter
         # comparison rather than silently passing everything.
         near_term_debt = total_debt
+        _cover_period = v(_balance_ends)
         cash_cover_basis = "total debt (current portion unavailable)"
     cash_covers_debt = (liquid0 >= near_term_debt
                         if liquid0 is not None and near_term_debt is not None else None)
@@ -2165,15 +2094,18 @@ def score_fundamentals(raw: dict) -> dict:
         re_growing = all(valid_re[i][1] > valid_re[i+1][1] for i in range(len(valid_re)-1))
 
     # Goodwill ratio
-    gw0 = v(raw.get("goodwill", [])) or 0
-    ia0 = v(raw.get("intangible_assets", [])) or 0
+    gw0 = v(raw.get("goodwill", []))
+    ia0 = v(raw.get("intangible_assets", []))
     ta0 = v(raw.get("total_assets", []))
-    gw_ratio = ((gw0 + ia0) / ta0 if ta0 and ta0 != 0 else None)
+    gw_ratio = ((gw0 + ia0) / ta0 if ta0 and ta0 > 0 and gw0 is not None and ia0 is not None else None)
     gw_ok = (gw_ratio < 0.30 if gw_ratio is not None else None)
 
     # Revenue growth 3+ consecutive years
     rev_vals = [v(raw.get("revenue", []), i) for i in range(min(4, len(raw.get("revenue", []))))]
-    valid_rev = [(i, x) for i, x in enumerate(rev_vals) if x is not None]
+    ends = raw.get("fiscal_period_ends") or []
+    annual = {"history": [{"year_offset": i, "period_end": v(ends, i), "revenue": value}
+                           for i, value in enumerate(rev_vals)]}
+    valid_rev = list(enumerate(consecutive(annual, "revenue")))
     # The label and the rubric both say "3+ consecutive years", but this checked
     # only two year-over-year increases. KLA passed on a two-year run while FY24
     # revenue had fallen 6.5%, which breaks the streak the label claims.
@@ -2291,12 +2223,12 @@ def score_fundamentals(raw: dict) -> dict:
     # divide one by the other: a dollar FCF over a New Taiwan dollar revenue
     # is an FCF margin off by a factor of thirty, and it reads as plausible.
     # A filer that does not report in dollars keeps its annual figure.
-    _reports_in_usd = (raw.get("currency") or "USD") == "USD"
-    fcf0 = v(raw.get("free_cash_flow", []))
+    _reports_in_usd = raw.get("currency", None if raw.get("source") else "USD") == "USD"
+    annual_fcf = fcf0 = v(raw.get("free_cash_flow", []))
     fcf_source = "annual"
     if _reports_in_usd and ttm.get("fcf_ttm_usd") is not None:
         fcf0 = ttm["fcf_ttm_usd"]
-        fcf_source = ttm.get("sources", {}).get("fcf", "finnhub_metric")
+        fcf_source = ttm.get("sources", {}).get("fcf") or "finnhub_metric"
 
     ni0  = v(raw.get("net_income", []))
     ocf0 = v(raw.get("operating_cash_flow", []))
@@ -2319,7 +2251,7 @@ def score_fundamentals(raw: dict) -> dict:
         # whose earnings are barely backed by cash at all.
         return (1 / 3) if ratio >= 0.75 else False
 
-    fcf_ge_ni    = _earnings_quality(fcf0, ni0)
+    fcf_ge_ni = _earnings_quality(annual_fcf, ni0)
 
     ocf_vals = [v(raw.get("operating_cash_flow", []), i) for i in range(min(4, len(raw.get("operating_cash_flow", []))))]
     ocf_growing = _trending_up(ocf_vals) if len([x for x in ocf_vals if x is not None]) >= 2 else None
@@ -2347,8 +2279,10 @@ def score_fundamentals(raw: dict) -> dict:
     roe_bar = 12 if btype in ("bank", "insurer") else 15
     roe_ok  = (roe  > roe_bar if roe  is not None else None)
     roic_ok = (roic > 10 if roic is not None else None)
-    roe_source  = "finnhub_metric" if ttm.get("roe_ttm") is not None else "annual"
-    roic_source = "finnhub_metric" if ttm.get("roi_ttm") is not None else "annual"
+    roe_source = ("finnhub_metric" if ttm.get("roe_ttm") is not None else
+                  "provider_ttm" if raw.get("source") in ("FMP", "Yahoo") else "annual")
+    roic_source = ("finnhub_metric" if ttm.get("roi_ttm") is not None else
+                   "provider_ttm" if raw.get("source") == "FMP" else "annual")
 
     # ── Moat evidence: durable returns on capital ────────────────────────────
     # This row used to be unscorable by design, which quietly removed its
@@ -2392,6 +2326,23 @@ def score_fundamentals(raw: dict) -> dict:
     total_metrics_count  = 0
     scored_metrics_count = 0
 
+    raw_values = {
+        "current_ratio": cr0, "debt_to_equity": de_ratio,
+        "cash_covers_debt": {"liquid": liquid0, "debt": near_term_debt, "basis": cash_cover_basis},
+        "retained_earnings_growth": re_vals, "goodwill_ratio": gw_ratio, "revenue_growth": rev_vals,
+        "gross_margin": v(gm_series), "operating_margin": v(om_series), "net_margin": v(nm_series),
+        "eps_growth": ttm_eps_growth if eps_source != "annual" else eps_vals, "fcf_positive": fcf0,
+        "fcf_vs_net_income": {"fcf": annual_fcf, "net_income": ni0},
+        "ocf_trend": ocf_vals, "capex_ratio": capex_ratio, "debt_financing": fin_cf0,
+        "roe": roe, "roic": roic, "moat": roic_years, "share_dilution": share_change,
+        "book_value_growth": raw.get("total_equity"), "roa": ni0 / ta0 * 100 if ni0 is not None and ta0 else None,
+    }
+    units = dict.fromkeys(("current_ratio", "debt_to_equity", "goodwill_ratio", "gross_margin",
+                           "operating_margin", "net_margin", "capex_ratio", "share_dilution"), "ratio")
+    units.update(dict.fromkeys(("roe", "roic", "roa", "moat"), "percentage_points"))
+    units["eps_growth"] = ("percentage_points" if eps_source != "annual"
+                           else (raw["currency"] + "/shares" if raw.get("currency") else None))
+
     def add_section(name: str, metrics: list[dict]) -> None:
         nonlocal total_earned, total_possible, total_metrics_count, scored_metrics_count
         sec_earned = 0
@@ -2399,6 +2350,10 @@ def score_fundamentals(raw: dict) -> dict:
         sec_partial = 0
         rows = []
         for m in metrics:
+            key, meta = m["key"], m["metadata"]
+            meta.update(raw_value=raw_values.get(key), unit=units.get(key, raw.get("currency")))
+            if key == "cash_covers_debt":
+                meta["period_end"] = _cover_period
             if m["key"] in bt_skip:
                 # Not a measure of this kind of business (business_type.py):
                 # shown, explained, never scored or counted.
@@ -2467,15 +2422,19 @@ def score_fundamentals(raw: dict) -> dict:
         div = raw.get("_ttm_validation", {}).get(key, {})
         return {
             "period_label":          period,
+            "period_end":            v(ends) if source == "annual" else (
+                ttm.get("period_end") if source == "finnhub_financials" else ttm.get("metric_period_end")),
+            "period_kind":           "FY" if source == "annual" else (
+                "quarter" if period.startswith("Quarterly") else "TTM"),
             "source_endpoint":       source,
-            "computed_or_reported": "reported" if source.startswith("finnhub") else "computed",
+            "computed_or_reported": "reported" if source in ("finnhub_metric", "provider_ttm") else "computed",
             "gated":                 gated,
             "divergence_warning":    div.get("divergence_warning", False) if div else False,
             "divergence_pct":        div.get("divergence_pct") if div else None,
         }
 
     _ttm_period = (
-        f"TTM (ends {ttm.get('period_end')})" if ttm.get("period_end")
+        f"TTM (ends {ttm.get('metric_period_end')})" if ttm.get("metric_period_end")
         else "TTM"
     )
 
@@ -2567,7 +2526,7 @@ def score_fundamentals(raw: dict) -> dict:
             (_usd_series(raw.get("revenue", [])) +
              (f"  ({rev_streak} consecutive year{'' if rev_streak == 1 else 's'} of growth)"
               if rev_streak else "  (most recent year declined)"))
-            if _usd_series(raw.get("revenue", [])) else ""),
+            if len(valid_rev) >= 2 else ""),
         "gross_margin": _pct_series(gm_series),
         "operating_margin": _pct_series(om_series),
         "net_margin": _pct_series(nm_series),
@@ -2578,13 +2537,14 @@ def score_fundamentals(raw: dict) -> dict:
             if len([e for e in eps_vals[:5] if e is not None]) >= 2 else ""),
         "fcf_positive": (
             f"{_usd(fcf0)} free cash flow on {_usd(rev0)} revenue = {fcf0/rev0*100:.1f}% FCF margin"
-            if fcf0 is not None and rev0 else ""),
+            if fcf_source == "annual" and fcf0 is not None and rev0 else
+            f"{_usd(fcf0)} trailing free cash flow" if fcf0 is not None else ""),
         "fcf_vs_net_income": (
-            f"{_usd(fcf0)} FCF / {_usd(ni0)} net income = {fcf0/ni0:.2f}x"
-            if fcf0 is not None and ni0 and ni0 > 0
-            else (f"{_usd(fcf0)} FCF on {_usd(ni0)} net income "
+            f"{_usd(annual_fcf)} FCF / {_usd(ni0)} net income = {annual_fcf/ni0:.2f}x"
+            if annual_fcf is not None and ni0 and ni0 > 0
+            else (f"{_usd(annual_fcf)} FCF on {_usd(ni0)} net income "
                   f"(coverage ratio not meaningful on a loss)"
-                  if fcf0 is not None and ni0 else "")),
+                  if annual_fcf is not None and ni0 else "")),
         "ocf_trend": _usd_series(raw.get("operating_cash_flow", [])),
         "capex_ratio": (
             f"{_usd(abs(capex0))} capex / {_usd(rev0)} revenue = {abs(capex0)/rev0*100:.1f}%"
@@ -2604,6 +2564,8 @@ def score_fundamentals(raw: dict) -> dict:
         # year-end division shown beside it. Pairing the two was worse than
         # showing nothing: the arithmetic on screen did not produce the result.
         "roe": (
+            f"Year-end net income / equity = {roe:.1f}%"
+            if raw.get("source") == "SEC" and roe_source == "annual" and roe is not None else
             f"TTM return on equity {raw.get('roe'):.1f}% (provider). Year-end basis: "
             f"{_usd(ni0)} net income / {_usd(total_equity)} equity = {ni0/total_equity*100:.1f}%"
             if raw.get("roe") is not None and ni0 is not None and total_equity
@@ -2611,7 +2573,9 @@ def score_fundamentals(raw: dict) -> dict:
                   if raw.get("roe") is not None else
                   (f"{_usd(ni0)} net income / {_usd(total_equity)} equity = {ni0/total_equity*100:.1f}%"
                    if ni0 is not None and total_equity else ""))),
-        "roic": (f"TTM return on invested capital = {raw.get('roic'):.1f}% (provider)"
+        "roic": (f"Year-end return on invested capital = {roic:.1f}%"
+                 if raw.get("source") in ("SEC", "Yahoo") and roic_source == "annual" and roic is not None else
+                 f"TTM return on invested capital = {raw.get('roic'):.1f}% (provider)"
                  if raw.get("roic") is not None else ""),
         "moat": (
             ("ROIC by year: " + " -> ".join(f"{x:.1f}%" for x in reversed(roic_years))
@@ -2745,10 +2709,9 @@ def score_fundamentals(raw: dict) -> dict:
             "label": "FCF ≥ Net Income (earnings quality)",
             "condition": fcf_ge_ni,
             "points": 3,
-            "display_value": (f"{_fmt(fcf0)} FCF vs {_fmt(ni0)} NI"
-                              if fcf0 is not None and ni0 is not None else "N/A"),
-            "metadata": _meta("fcf_vs_net_income", fcf_source,
-                               _ttm_period if fcf_source != "annual" else "Annual"),
+            "display_value": (f"{_fmt(annual_fcf)} FCF vs {_fmt(ni0)} NI"
+                              if annual_fcf is not None and ni0 is not None else "N/A"),
+            "metadata": _meta("fcf_vs_net_income"),
         },
         {
             "key": "ocf_trend",
@@ -2785,7 +2748,7 @@ def score_fundamentals(raw: dict) -> dict:
             "points": 3,
             "display_value": f"{roe:.1f}%" if roe is not None else "N/A",
             "metadata": _meta("roe_ttm", roe_source,
-                               _ttm_period if roe_source == "finnhub_metric" else "Annual"),
+                               _ttm_period if roe_source != "annual" else "Annual"),
         },
         {
             "key": "roic",
@@ -2794,7 +2757,7 @@ def score_fundamentals(raw: dict) -> dict:
             "points": 3,
             "display_value": f"{roic:.1f}%" if roic is not None else "N/A",
             "metadata": _meta("roi_ttm", roic_source,
-                               _ttm_period if roic_source == "finnhub_metric" else "Annual"),
+                               _ttm_period if roic_source != "annual" else "Annual"),
         },
         {
             "key": "moat",
@@ -2846,7 +2809,7 @@ def score_fundamentals(raw: dict) -> dict:
 
     # ── Red flags ─────────────────────────────────────────────────────────────
     red_flags = []
-    if ni0 is not None and ni0 > 0 and fcf0 is not None and fcf0 < 0:
+    if ni0 is not None and ni0 > 0 and annual_fcf is not None and annual_fcf < 0:
         red_flags.append({
             "key": "income_positive_fcf_negative",
             "label": RED_FLAG_DEFS["income_positive_fcf_negative"],
@@ -3058,8 +3021,7 @@ def score_fundamentals(raw: dict) -> dict:
                            (("gross", gm_source), ("operating", om_source),
                             ("net", nm_source))
                            if source != "annual"]
-    _ttm_period_label = ("TTM through " + ttm["period_end"]
-                         if ttm.get("period_end") else "trailing twelve months")
+    _ttm_period_label = _ttm_period
 
     def _history_table(raw_data: dict) -> list[dict]:
         """Build a year-by-year summary table (up to 5 years)."""
@@ -3087,7 +3049,7 @@ def score_fundamentals(raw: dict) -> dict:
             _rc  = (raw_data.get("roic_series") or [None] * (i + 1))
             rc   = (_rc[i] / 100.0) if i < len(_rc) and _rc[i] is not None else None
             rows.append({
-                "year_offset": i,
+                "year_offset": i, "ratio_unit": "ratio", "period_type": "FY",
                 "label": f"Year -{i}" if i > 0 else "Latest",
                 "revenue":  _fmt(rev),
                 "revenue_num": rev,   # raw values so the UI can chart and compute
@@ -3166,6 +3128,9 @@ def score_fundamentals(raw: dict) -> dict:
         "sector":           raw.get("sector"),
         "industry":         raw.get("industry"),
         "business_type":    btype,
+        "metric_units": {k: "percentage_points" for k in ("roe", "roic", "insider_pct")},
+        "fiscal_period_ends": ends,
+        "reconciliation": evidence.report(raw, sections),
         "data_source_note": raw.get("data_source_note"),
         "statement_symbol": raw.get("statement_symbol"),
         "business_note":    (f"Graded as {_bt.LABELS[btype]}: {_bt.WHY[btype]}, so checks that "
@@ -3275,7 +3240,7 @@ def _total_borrowings(raw: dict):
     return lt
 
 
-SCORECARD_VERSION = "2026-12-13.1"   # resolved filing events (late filing, listing notice) are history, not red flags
+SCORECARD_VERSION = "2026-12-17.2"   # fiscal joins, units and evidence contract
 
 # The unit buckets in EDGAR are keyed by currency. Everything read only "USD",
 # so a filer that reports in its own currency lost every figure with no USD
@@ -3501,9 +3466,8 @@ def get_fundamentals(ticker: str, force_refresh: bool = False) -> dict:
         })
 
     # ── Step 2b: cross-check the annual series against Finnhub ───────────────
-    # EDGAR stays the source of record. Finnhub fills years EDGAR has no fact
-    # for, and any material disagreement is recorded rather than silently
-    # resolved in favour of whichever source was consulted first.
+    # Keep provider observations separate until the evidence report can
+    # compare like periods, issuers, units and accounting bases.
     try:
         from finnhub_annual import cross_check
         from finnhub_ttm import fetch_finnhub_annual

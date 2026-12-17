@@ -4,10 +4,10 @@ from wealth_financial_contract import normalize_financial_contract
 
 def _compatible(metrics, keys, *, duration=False):
     rows = [metrics.get(key) or {} for key in keys]
-    if any(row.get("status") != "reported" or row.get("value") is None for row in rows):
+    if any(row.get("status") not in ("reported", "calculated") or row.get("value") is None for row in rows):
         return None
     periods = {(row.get("period_start") if duration else None, row.get("period_end"),
-                row.get("form")) for row in rows}
+                row.get("form"), row.get("unit"), row.get("accounting_basis"), row.get("cik")) for row in rows}
     if len(periods) != 1:
         return None
     if duration and any(not row.get("period_start") for row in rows):
@@ -44,7 +44,7 @@ def derive_metrics(contract):
                 result.update(status="calculated", value=round(value, 4),
                               period_end=rows[0]["period_end"],
                               period_start=rows[0]["period_start"],
-                              unit="USD" if key == "free_cash_flow" else "%" if key.endswith("_pct") else "ratio",
+                              unit=rows[0].get("unit") if key == "free_cash_flow" else "%" if key.endswith("_pct") else "ratio",
                               warning=None)
         derived[key] = result
     # Explicitly named partial debt; never represent it as total debt.
@@ -53,7 +53,7 @@ def derive_metrics(contract):
     derived["identified_debt_components"] = {
         "status": "calculated" if debt_rows else "unavailable",
         "value": round(sum(row["value"] for row in debt_rows), 4) if debt_rows else None,
-        "unit": "USD", "inputs": list(debt_keys),
+        "unit": debt_rows[0].get("unit") if debt_rows else None, "inputs": list(debt_keys),
         "period_end": debt_rows[0]["period_end"] if debt_rows else None,
         "formula": "Noncurrent long-term debt + current long-term debt + short-term borrowings",
         "warning": "Not total debt: other financing liabilities may be excluded" if debt_rows else "Missing or mismatched debt components",
@@ -66,7 +66,8 @@ def derive_metrics(contract):
             "formula": "Operating income * (1 - effective tax rate) / (equity + identified debt - cash) * 100",
             "warning": "ROIC proxy requires complete period-aligned SEC inputs; not a full invested-capital reconciliation",
             "period_end": None}
-    if income and balance and income[0]["period_end"] == balance[0]["period_end"]:
+    if income and balance and all(income[0].get(k) == balance[0].get(k)
+                                  for k in ("period_end", "unit", "accounting_basis", "cik", "form")):
         operating, taxes, pretax = (row["value"] for row in income)
         equity, cash, *debts = (row["value"] for row in balance)
         capital = equity + sum(debts) - cash

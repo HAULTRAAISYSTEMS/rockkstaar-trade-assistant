@@ -9,20 +9,23 @@ which supplies the period dates directly rather than making us infer them from
 XBRL durations.
 
 The two are reconciled rather than one replacing the other. Where they agree,
-nothing changes. Where EDGAR has no value, Finnhub fills the gap and the source
-is recorded. Where they disagree materially, the discrepancy is reported so it
+nothing changes. A missing filing remains missing on the live path. The legacy
+array helper retains its original gap-filling API. Where they disagree materially, the discrepancy is reported so it
 reaches the page instead of being silently resolved in favour of whichever
 source happened to be consulted first.
 """
 from __future__ import annotations
 
 import logging
+from datetime import date
+import financial_evidence as evidence
+from wealth_sec_periods import ANNUAL, kind
 
 logger = logging.getLogger(__name__)
 
 # Disagreements below this are rounding, restatement noise, or presentation
 # differences. Above it, something is wrong and a human should see it.
-DISCREPANCY_TOLERANCE = 0.02
+DISCREPANCY_TOLERANCE = evidence.TOLERANCE
 
 # XBRL concept names as they appear in Finnhub's `report.ic` block, in priority
 # order. These mirror the concept lists the EDGAR path already searches.
@@ -30,15 +33,62 @@ CONCEPTS: dict[str, list[str]] = {
     "revenue": [
         "RevenueFromContractWithCustomerExcludingAssessedTax",
         "RevenueFromContractWithCustomerIncludingAssessedTax",
-        "Revenues", "SalesRevenueNet", "SalesRevenueGoodsNet",
+        "Revenues", "SalesRevenueNet", "SalesRevenueGoodsNet", "Revenue", "RevenueFromContractsWithCustomers",
     ],
     "gross_profit":     ["GrossProfit", "GrossProfitLoss"],
-    "operating_income": ["OperatingIncomeLoss", "OperatingProfit"],
+    "operating_income": ["OperatingIncomeLoss", "OperatingProfit", "ProfitLossFromOperatingActivities"],
     "net_income":       ["NetIncomeLoss", "NetIncome",
                          "NetIncomeLossAvailableToCommonStockholdersBasic", "ProfitLoss",
                          "ProfitLossAttributableToOwnersOfParent"],
-    "diluted_eps":      ["EarningsPerShareDiluted", "EarningsPerShareBasic"],
+    "diluted_eps":      ["EarningsPerShareDiluted", "DilutedEarningsLossPerShare"],
 }
+
+
+def _tag(row):
+    return str(row.get("concept") or "").split(":")[-1].removeprefix("us-gaap_").removeprefix("ifrs-full_")
+
+
+def _reports(reports):
+    ranked = {}
+    for r in reports or []:
+        if not isinstance(r, dict) or str(r.get("form")).split("/")[0] not in ANNUAL:
+            continue
+        end, start = str(r.get("endDate") or "")[:10], str(r.get("startDate") or "")[:10]
+        filed = str(r.get("filedDate") or r.get("filed") or "")[:10]
+        if not evidence.day(end) or (filed and (not evidence.day(filed) or not end <= filed <= date.today().isoformat())):
+            continue
+        if start and kind("revenue", {"start": start, "period_end": end}) != "FY":
+            continue
+        rank = (filed, str(r.get("accessNumber") or ""))
+        if end not in ranked or rank > ranked[end][0]:
+            ranked[end] = (rank, r)
+    return {end: r for end, (_, r) in ranked.items()}
+
+
+def _observations(raw, reports):
+    retrieved = evidence.now()
+    for end, r in _reports(reports).items():
+        if end not in raw["fiscal_period_ends"]:
+            continue
+        context = {"ticker": r.get("symbol") or raw.get("ticker"), "cik": r.get("cik"),
+                   "retrieved_at": retrieved}
+        income = (r.get("report") or {}).get("ic") or []
+        items = {_tag(row): row for row in income if isinstance(row, dict)}
+        for field, tags in CONCEPTS.items():
+            match = next((items[tag] for tag in tags if tag in items), None)
+            if not match or evidence.number(match.get("value")) is None:
+                continue
+            concept = match["concept"]
+            basis = ("US-GAAP" if concept.startswith(("us-gaap_", "us-gaap:")) else
+                     "IFRS" if concept.startswith(("ifrs-full_", "ifrs-full:")) else r.get("accountingBasis"))
+            yield evidence.fact(context, field, {
+                "value": match["value"], "tag": _tag(match), "unit": match.get("unit"),
+                "form": r.get("form"), "accession": r.get("accessNumber"), "accounting_basis": basis,
+                "start": str(r.get("startDate") or "")[:10] or None, "period_end": end,
+                "filed": str(r.get("filedDate") or r.get("filed") or "")[:10] or None,
+                "adjustment": match.get("adjustment", "reported"),
+                "share_basis": match.get("shareBasis"), "split_basis": match.get("splitBasis"),
+            }, "Finnhub")
 
 
 def _concept_value(rows, names) -> float | None:
@@ -47,7 +97,7 @@ def _concept_value(rows, names) -> float | None:
     for row in rows or []:
         if not isinstance(row, dict):
             continue
-        concept, value = row.get("concept"), row.get("value")
+        concept, value = _tag(row), evidence.number(row.get("value"))
         if concept and isinstance(value, (int, float)) and concept not in by_concept:
             by_concept[str(concept)] = float(value)
     for name in names:
@@ -63,12 +113,7 @@ def parse_annual_reports(reports) -> dict[str, dict]:
     lines up with the fiscal year ends the EDGAR path now produces.
     """
     out: dict[str, dict] = {}
-    for report in reports or []:
-        if not isinstance(report, dict):
-            continue
-        end = str(report.get("endDate") or "")[:10]
-        if not end:
-            continue
+    for end, report in _reports(reports).items():
         income = (report.get("report") or {}).get("ic") or []
         values = {field: _concept_value(income, names) for field, names in CONCEPTS.items()}
         if any(v is not None for v in values.values()):
@@ -97,7 +142,7 @@ def reconcile(field: str, timeline: list, edgar: list, finnhub: dict) -> tuple[l
             notes.append({"field": field, "period": end, "kind": "filled",
                           "edgar": None, "finnhub": theirs})
             continue
-        if ours == 0 or theirs == 0:
+        if ours == theirs:
             continue
         drift = abs(ours - theirs) / max(abs(ours), abs(theirs))
         if drift > DISCREPANCY_TOLERANCE:
@@ -118,6 +163,12 @@ def cross_check(raw: dict, reports) -> dict:
             return raw
         timeline = list(raw.get("fiscal_period_ends") or [])
         if not timeline:
+            return raw
+        if raw.get("source") in ("SEC", "FMP", "Yahoo"):
+            # The live path never splices vendor data into filing arrays. Compare
+            # dates, issuer, currency and accounting treatment before using it.
+            observations = list(_observations(raw, reports))
+            raw["_observations"] = raw.get("_observations", []) + observations
             return raw
         notes: list[dict] = []
         for field in CONCEPTS:
