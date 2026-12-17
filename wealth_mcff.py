@@ -60,6 +60,8 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
     base.update(disclosures=material[-12:],
                 earned_points=_f(fund.get("total_earned")), available_points=_f(fund.get("total_possible")),
                 possible_points=_f(rubric.get("possible_points")))
+    import mcff_intelligence
+    base["research_context"] = mcff_intelligence.context(fund, today=today)
     base.update(evidence_mode=mode, reconciliation=report, retrieved_at=fetched_at, unscored=[],
                 industry_rubric=rubric or None)
     raw_flags = fund.get("red_flags") or []
@@ -135,7 +137,13 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
         blocked = list(blocked) + ["cached scorecard requires the new industry rubric; refresh filings"]
     if rubric and not rubric.get("eligible"):
         gaps = rubric.get("missing_required", []) + rubric.get("unverified_required", [])
-        blocked = list(blocked) + ["industry rubric incomplete: " + (", ".join(gaps) or "coverage or security type")]
+        if rubric.get("blocked_rows"):
+            gaps = list(dict.fromkeys([*gaps, *rubric["blocked_rows"]]))
+        if rubric.get("kind") == "unsupported":
+            gaps = [*gaps, "unsupported security"]
+        if (rubric.get("coverage") or 0) < .6:
+            gaps = [*gaps, "less than 60% applicable evidence coverage"]
+        blocked = list(blocked) + ["industry rubric incomplete: " + (", ".join(gaps) or "required evidence unavailable")]
     if blocked:
         confidence = "low"
         if not flags:

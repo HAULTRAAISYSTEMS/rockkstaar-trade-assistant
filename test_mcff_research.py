@@ -26,7 +26,8 @@ def test_parse_grades_cites_and_drops_bad_gates():
     assert r["drafts"]["moat"]["score"] == 9.0                       # half-point steps
     assert r["drafts"]["ceo"]["confidence"] == "low"                 # unknown confidence → low
     assert r["sources"] == [{"label": "Q4 FY26 results", "url": "https://investor.nvidia.com/q4"}]
-    assert r["drafts"]["moat"]["sources"] == r["sources"]
+    assert r["drafts"]["moat"]["sources"] == []  # search inventory is not a gate citation
+    assert r["drafts"]["moat"]["confidence"] == "low" and r["drafts"]["moat"]["criteria_covered"] == 0
     assert "last 12 months" in r["notes"][0]
 
 
@@ -126,7 +127,8 @@ def test_prose_answer_is_turned_into_grades_by_a_tool_call():
     assert r["ok"] and set(r["drafts"]) == {"moat", "ceo", "future"} and r["drafts"]["moat"]["score"] == 9.0
     assert c.calls[1]["tool_choice"] == {"type": "tool", "name": "submit_grades"}
     assert "NVIDIA has a wide moat" in c.calls[1]["messages"][0]["content"]
-    assert r["drafts"]["moat"]["sources"] == [{"label": "10-K", "url": "https://sec.gov/x"}]
+    assert r["drafts"]["moat"]["sources"] == []  # prose conversion cannot invent criterion citations
+    assert r["sources"] == [{"label": "10-K", "url": "https://sec.gov/x"}]
 
 
 def test_empty_answer_says_what_happened():

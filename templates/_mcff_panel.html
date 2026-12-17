@@ -113,7 +113,15 @@
     if (!d.ok) { open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.textContent = d.error ? 'AI draft unavailable: ' + d.error : ''; }); return; }
     if (view !== M || busy) return;
     Object.entries(d.drafts || {}).forEach(([g, x]) => {
-      if (open.includes(g) && !(cacheOnly && M.research?.[g]?.score != null)) applyAI(g, x);
+      if (!open.includes(g)) return;
+      if (cacheOnly && M.research?.[g]?.score != null) {
+        // Inspect the matching cached analysis without overwriting saved edits.
+        const saved = M.research[g];
+        if (plain(saved.evidence) === plain(x.evidence) && +saved.score === +x.score) {
+          const note = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]');
+          if (note) note.innerHTML = researchDetail(x);
+        }
+      } else applyAI(g, x);
     });
     if (!d.cached) loadBudget();
     // Notes are about the company, not one gate: show them once, above the cards.
@@ -129,6 +137,40 @@
     const gates = root.querySelector('.wa-gates');
     if (gates) gates.insertAdjacentHTML('beforebegin', html);
   }
+  function sourceLink(s) {
+    try {
+      const u = new URL(s.url);
+      if (['http:', 'https:'].includes(u.protocol) && !u.username && !u.password)
+        return '<a href="' + WA.esc(u.href) + '" target="_blank" rel="noopener noreferrer">' + WA.esc(s.label || s.url) + '</a>';
+    } catch (_) {}
+    return WA.esc(s.label || '');
+  }
+  function researchDetail(x) {
+    const criteria = x.criteria || [];
+    const docs = x.review_documents || [];
+    const n = x.criteria_covered || 0;
+    return (criteria.length ? '<p><b>Research coverage: ' + n + '/' + criteria.length +
+      ' criteria with matched sources.</b> ' + (x.criteria_score != null ?
+      'Criterion total: ' + WA.esc(x.criteria_score) + '/10 (AI interpretation; not verified).' :
+      'Incomplete research; displayed score is an unverified draft, not a criterion grade.') + '</p><ul class="wa-check">' +
+      criteria.map(c => '<li><b>' + WA.esc(c.label) + '</b> — ' +
+        (c.points != null ? WA.esc(c.points + '/2.5 · source matched, claim not verified') : 'Evidence needed') +
+        (c.claim ? '<p>' + WA.esc(c.claim) + '</p>' : '') +
+        (c.source_date ? '<span>' + (c.date_status === 'matches_issuer_filing_date' ? 'Matched SEC filing date: ' : c.date_status === 'date_mismatch' ? 'Filing date mismatch: ' : 'AI-reported source date: ') + WA.esc(c.source_date) + '</span> ' : '') +
+        (c.sources || []).map(sourceLink).join(' · ') + '</li>').join('') + '</ul>' : '') +
+      (docs.length ? '<details><summary>Issuer filing links to review (not claim verification)</summary><ul>' +
+        docs.map(s => '<li>' + sourceLink(s) + '</li>').join('') + '</ul></details>' : '') +
+      ((x.check || []).length ? '<b>Verify before confirming:</b><ul class="wa-check">' + x.check.map(c => '<li>' + WA.esc(c) + '</li>').join('') + '</ul>' : '');
+  }
+  function periodChecks(f) {
+    const rows = f.research_context?.period_comparisons || [];
+    const rel = {different_periods: 'Different measurement periods; compare separately', period_unresolved: 'Period not established; review required',
+      consistent_display: 'Same fiscal-year displayed values agree', same_period_difference_review: 'Same fiscal year, differing displayed values; check basis and inputs'};
+    return rows.length ? '<details class="wa-note" open><summary>Fiscal year vs latest scorecard margins</summary><ul>' +
+      rows.map(r => '<li>' + WA.esc(r.metric.replaceAll('_', ' ') + ': FY ' + r.annual_pct + '% (' + (r.annual_end || 'unknown') +
+       ') vs ' + r.scorecard_pct + '% (' + (r.scorecard_kind || 'unknown') + ' ' + (r.scorecard_end || 'unknown') +
+       ', ' + r.scorecard_status + '). ' + (rel[r.relation] || 'Review required')) + '</li>').join('') + '</ul></details>' : '';
+  }
   function applyAI(g, x) {
     const sec = root.querySelector('.wa-gate[data-g="' + g + '"]');
     if (!sec || sec.dataset.touched) return;
@@ -136,6 +178,8 @@
     sec.querySelector('[name=verified_on]').value = '';
     sec.classList.add('is-draft'); sec.dataset.unconfirmed = '1';
     drafted[g] = true;
+    // Numeric proxy signals describe the old data-draft score, not the AI score.
+    sec.querySelector('.wa-sig')?.remove();
     sec.querySelector('[name=evidence]').value = plain(x.evidence);
     sec.querySelector('[name=risks]').value = plain(x.risks);
     const srcBox = sec.querySelector('[name=sources]');
@@ -143,15 +187,15 @@
     if (x.confidence) sec.querySelector('[name=confidence]').value = x.confidence;
     if (x.score != null) { sec.querySelector('[name=score]').value = x.score; sec.querySelector('[data-score-out]').textContent = (+x.score).toFixed(1); }
     const tag = sec.querySelector('.wa-origin');
-    const badge = (x.sources || []).length
-      ? '<span class="wa-origin ai" title="AI research: filings plus the company\'s latest release and 10-K (web search). Not counted until you confirm.">AI research · not counted</span>'
+    const badge = (x.criteria_covered || 0) > 0
+      ? '<span class="wa-origin ai" title="Source URLs matched search results. Claims still require review.">Source-matched AI · not counted</span>'
       : '<span class="wa-origin ai" title="Written by AI from the filings and the data draft. Not counted until you confirm.">AI draft · not counted</span>';
     if (tag) tag.outerHTML = badge; else sec.querySelector('h2').insertAdjacentHTML('beforeend', badge);
     sec.querySelector('[data-confirm]').hidden = true;
     sec.querySelector('[data-review]').textContent = 'Save this AI draft before confirming it.';
     sec.querySelector('[data-verdict]').textContent = 'draft · not counted';
     const note = sec.querySelector('[data-draft-note]');
-    if (note) note.innerHTML = (x.check || []).length ? '<b>Verify before confirming:</b><ul class="wa-check">' + x.check.map(c => '<li>' + WA.esc(c) + '</li>').join('') + '</ul>' : '';
+    if (note) note.innerHTML = researchDetail(x);
   }
   const fmtPct = v => v == null ? '' : (v * 100).toFixed(1);
   function judged(g, n) {
@@ -177,7 +221,7 @@
       '<label>Date you checked the sources<input type="date" name="verified_on" value="' + WA.esc(r.verified_on || '') + '"></label>' +
       '</div><p class="wa-note" data-review>' + WA.esc(ev.counted ? '' : saved.score != null ? ev.review_issue : 'Save a score, its supporting evidence, a document link and the date you checked it.') + '</p>' +
       '<button type="button" class="wa-btn is-gold" data-confirm="' + g + '"' + (ev.counted || saved.score == null ? ' hidden' : '') + '>' + action + '</button> ' +
-      (AI ? '<button type="button" class="wa-btn" data-draft="' + g + '" style="margin-top:8px">✦ Redraft with AI</button><div class="wa-note" data-draft-note></div>' : '') + '</section>';
+      (AI ? '<button type="button" class="wa-btn" data-draft="' + g + '" style="margin-top:8px">✦ Redraft with AI</button>' : '') + '<div class="wa-note" data-draft-note>' + researchDetail({review_documents: M.evaluation.gates.financials.research_context?.review_documents?.[g] || []}) + '</div>' + '</section>';
   }
   const valuationLink = {{ url_for('wealth.valuation_page', ticker=ticker, _anchor='intrinsic-value')|tojson }};
   function intrinsicEvidence(gate) {
@@ -223,7 +267,7 @@
       '<div class="wa-gate-score"><b>' + (f.score != null ? f.score.toFixed(1) : '—') + '</b><span class="' + (f.passed === true ? 'up' : f.passed === false ? 'dn' : 'muted') + '">' + (f.passed === true ? 'passes' : f.passed === false ? 'fails' : 'review needed') + ' · needs ' + f.threshold + '</span></div>' +
       (f.earned_points != null && f.available_points != null ? '<p class="wa-note">Score arithmetic: ' + WA.esc(f.earned_points + ' earned / ' + f.available_points + ' available') + (f.possible_points != null ? ' · ' + WA.esc(f.possible_points) + ' possible' : '') + '</p>' : '') +
       (rubric ? '<p class="wa-note">' + WA.esc(rubric.label + ' · rubric ' + rubric.version + ' · ' + rubric.available_points + '/' + rubric.possible_points + ' applicable points') + (rubric.eligible ? '' : ' · evidence review required') + '</p>' : '') +
-      (f.note ? '<p class="wa-note">' + WA.esc(f.note) + '</p>' : '') +
+      (f.note ? '<p class="wa-note">' + WA.esc(f.note) + '</p>' : '') + periodChecks(f) +
       '<p class="wa-note" style="margin-top:0">' + WA.esc((f.verdict || '') + (f.coverage ? ' · ' + f.coverage : '') + (f.verified_on ? ' · data from ' + f.verified_on : '') + (f.confidence ? ' · confidence ' + f.confidence : '')) + '</p>' +
       '<ul class="wa-ev">' + (f.evidence || []).map(e => '<li style="flex-wrap:wrap"><span>' + WA.esc(e.label) + '</span><b class="' + (e.passed === true ? 'up' : e.passed === false ? 'dn' : 'muted') + '">' + WA.esc(e.value) + (e.passed === 'partial' ? ' · partial' : '') + '</b>' + evidenceDetails(e, f.reconciliation) + '</li>').join('') + '</ul>' +
       ((f.unscored || []).length ? '<details class="wa-note"><summary>Unscored metrics (' + f.unscored.length + ')</summary>' + f.unscored.map(e => '<p>' + WA.esc(e.label) + '</p>' + evidenceDetails(e, f.reconciliation)).join('') + '</details>' : '') +
