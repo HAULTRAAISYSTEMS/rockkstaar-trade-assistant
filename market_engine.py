@@ -1798,11 +1798,12 @@ def live_ticker_quote(sym: str) -> dict | None:
 # falls back to Yahoo per-symbol charts at a slower, capped pace.
 _LQ_TTL_S = 3            # batched Alpaca refresh
 _LQ_YAHOO_TTL_S = 10     # per-symbol Yahoo fallback
-_LQ_YAHOO_MAX = 12       # most-recently-wanted symbols the fallback covers
+_LQ_YAHOO_MAX = 12       # maximum fallback requests per batch
 _LQ_WANT_S = 60          # a symbol stays wanted this long after a request
 _LQ_MAX_AGE_S = 90       # older quotes are not served as live
 _LQ_CACHE: dict = {}     # sym -> {"at": float, "quote": dict}
 _LQ_WANTED: dict = {}    # sym -> last requested (time.time())
+_LQ_YAHOO_ATTEMPTED: dict = {}  # sym -> last fallback attempt, including failures
 # Request threads add symbols while the refresher reads them. Iterating the
 # dict while another thread inserts raised "dictionary changed size during
 # iteration" inside the background thread, which died silently every cycle —
@@ -2011,16 +2012,17 @@ def _lq_share_read(now: float) -> None:
             continue
 
 
-def _refresh_live_quotes() -> None:
+def _refresh_live_quotes() -> bool:
     import time as _time
     now = _time.time()
     with _LQ_LOCK:
         for s in [s for s, t in _LQ_WANTED.items() if now - t > _LQ_WANT_S]:
             _LQ_WANTED.pop(s, None)
+            _LQ_YAHOO_ATTEMPTED.pop(s, None)
         snapshot = dict(_LQ_WANTED)
     wanted = sorted(snapshot, key=lambda s: -snapshot[s])
     if not wanted:
-        return
+        return False
     quotes = {}
     # 1. Schwab: real-time, every exchange, pre/post included. Needs the
     #    owner's Schwab connection with Market Data access.
@@ -2079,30 +2081,37 @@ def _refresh_live_quotes() -> None:
     # Before and after the bell Alpaca's free feed is thin, so more symbols
     # fall through to Yahoo; cover a full watchlist screen then.
     yahoo_max = _LQ_YAHOO_MAX * 4 if pulse_session() in ("pre", "post", "overnight") else _LQ_YAHOO_MAX
-    missing = [s for s in wanted if s not in quotes][:yahoo_max]
+    missing = [s for s in wanted if s not in quotes]
     if missing:
-        # Fallback: Yahoo per symbol, at its own slower cadence.
-        # A name set aside above already has a price; Yahoo only adds its
-        # extended print, which does not change while nothing trades, so ask
-        # for it at most every few minutes.
+        # Apply per-symbol cadence before the batch cap. Oldest attempts go
+        # first, even when another screen continually requests its symbols.
+        # Keep unsuccessful attempts too, so an unavailable ticker cannot
+        # monopolize every Yahoo batch.
         stale = [s for s in missing
-                 if ((now - (_LIVE_CACHE.get(s) or {}).get("at", 0) >= 300) if s in plain
-                     else (now - (_LQ_CACHE.get(s) or {}).get("at", 0) >= _LQ_YAHOO_TTL_S))]
+                 if now - max(_LQ_YAHOO_ATTEMPTED.get(s, 0),
+                              (_LIVE_CACHE.get(s) or {}).get("at", 0))
+                 >= (300 if s in plain else _LQ_YAHOO_TTL_S)]
+        stale.sort(key=lambda s: _LQ_YAHOO_ATTEMPTED.get(s, 0))
+        batch = stale[:yahoo_max]
+        for s in batch:
+            _LQ_YAHOO_ATTEMPTED[s] = now
         try:
             from concurrent.futures import ThreadPoolExecutor
-            with ThreadPoolExecutor(max_workers=6) as ex:
-                list(ex.map(_fetch_live_quote, stale))   # fills _LIVE_CACHE
+            if batch:
+                with ThreadPoolExecutor(max_workers=6) as ex:
+                    list(ex.map(_fetch_live_quote, batch))
         except Exception as exc:
             logger.debug("live quotes (yahoo) failed: %s", exc)
-        for s in stale + [s for s in missing if s in plain and s not in stale]:
+        # A successful per-symbol cache can serve names outside this batch;
+        # do not re-date it as live after the underlying quote expires.
+        for s in missing:
             entry = _LIVE_CACHE.get(s) or {}
-            lq = entry.get("quote") if now - entry.get("at", 0) <= 360 else None
-            if lq:
+            lq = entry.get("quote") if _time.time() - entry.get("at", 0) <= _LQ_MAX_AGE_S else None
+            if lq and (pulse_session() != "regular" or _lq_is_fresh(lq, "regular", _time.time())):
                 base = lq.get("prev_close")
                 quotes[s] = {"price": lq["price"], "epoch": lq["epoch"], "prev_close": base,
                              "change_pct": round((lq["price"] / float(base) - 1) * 100, 2) if base else None,
                              "ext": lq.get("ext"), "source": "Yahoo",
-                             # AH / PRE tags in the watchlist need the bell's close.
                              "day_close": lq.get("day_close")}
     for s, q in plain.items():
         y = quotes.get(s)
@@ -2123,13 +2132,16 @@ def _refresh_live_quotes() -> None:
                 # after-hours print we already have (that hid the 24H move).
                 held["at"] = stamp
                 continue
-        _LQ_CACHE[s] = {"at": stamp, "quote": q}
+        quote_at = (_LIVE_CACHE.get(s) or {}).get("at", stamp) if q.get("source") == "Yahoo" else stamp
+        _LQ_CACHE[s] = {"at": quote_at, "quote": q}
     _lq_share_write()
     counts: dict = {}
     for q in quotes.values():
         counts[q.get("source") or "?"] = counts.get(q.get("source") or "?", 0) + 1
     _LQ_STATE["sources"] = counts
     _LQ_STATE["wanted"] = len(wanted)
+    _LQ_STATE["unanswered"] = len(set(wanted) - set(quotes))
+    return bool(quotes)
 
 
 def live_quotes(symbols) -> dict:
@@ -2160,9 +2172,11 @@ def live_quotes(symbols) -> dict:
 
         def _work():
             try:
-                _refresh_live_quotes()
-                _LQ_STATE["last_ok"] = _time.time()
-                _LQ_STATE["last_error"] = ""
+                if _refresh_live_quotes():
+                    _LQ_STATE["last_ok"] = _time.time()
+                    _LQ_STATE["last_error"] = ""
+                else:
+                    _LQ_STATE["last_error"] = "No quotes returned by configured providers"
             except Exception as exc:
                 # Never die silently again: record it for /api/live/status.
                 _LQ_STATE["last_error"] = f"{type(exc).__name__}: {exc}"[:200]
@@ -2194,6 +2208,7 @@ def live_quotes_status() -> dict:
         "last_error": _LQ_STATE.get("last_error") or "",
         "refreshing": bool(_LQ_STATE.get("refreshing")),
         "symbols_wanted": _LQ_STATE.get("wanted", 0),
+        "symbols_unanswered": _LQ_STATE.get("unanswered", 0),
         "quotes_by_source": _LQ_STATE.get("sources") or {},
         "alpaca_feed": _LQ_STATE.get("feed"),
         "schwab_market_data": schwab_md,

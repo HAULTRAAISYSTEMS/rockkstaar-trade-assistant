@@ -244,12 +244,14 @@ def report(raw, sections):
         check["scorecard_value"] = value
         if best:
             expected = abs(best["value"]) if metric == "capital_expenditures" else best["value"]
-            if check["eligible"] and value is not None:
+            # Stale historical facts can support a trend, but still must
+            # match the historical scorecard input and the issuer.
+            if check["status"] in ("VERIFIED", "DERIVED", "STALE") and value is not None:
                 if (best["security"] != raw.get("ticker") or best["reporting_currency"] != raw.get("currency")
                         or (raw.get("cik") and best["cik"] != cik_id(raw["cik"]))
                         or best["statement_symbol"] != (raw.get("statement_symbol") or raw.get("ticker"))):
                     check.update(status="CONFLICTING", eligible=False, reason="different issuer, listing or currency")
-                elif abs(expected - value) > TOLERANCE * max(abs(expected), abs(value)):
+                elif abs(expected - (abs(value) if metric == "capital_expenditures" else value)) > TOLERANCE * max(abs(expected), abs(value)):
                     check.update(status="CONFLICTING", eligible=False, reason="scorecard differs from filing")
             if check["eligible"] and best["filed_at"]:
                 filed.append(best["filed_at"])
@@ -292,7 +294,7 @@ def report(raw, sections):
                 blocked.add(key)
             elif (current and all(c.get("eligible") and c.get("scorecard_value") is not None for c in current)
                   and (key not in HISTORY and not meta.get("required") or all(c.get("selected") and c["status"] in
-                       ("VERIFIED", "STALE") and c.get("scorecard_value") is not None for c in relevant))):
+                       ("VERIFIED", "DERIVED", "STALE") and c.get("scorecard_value") is not None for c in relevant))):
                 status = "DERIVED"
                 if meta.get("required"):
                     observations = [c["selected"] for c in relevant if c.get("selected")]
