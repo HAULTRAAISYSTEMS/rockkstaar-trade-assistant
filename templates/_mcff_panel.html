@@ -2,6 +2,11 @@
    Moved here from /wealth/research/<T> so the gates sit beside the numbers they score. #}
 {% import "_wealth_macros.html" as wa with context %}
 {% include "_dollar_assets.html" %}
+<style>
+  #tab-mcff .wa-note, #tab-mcff .wa-check li, #tab-mcff .wa-check li p,
+  #tab-mcff [data-draft-note] p { color: #b8c8da; }
+  #tab-mcff .wa-check a { color: #9ce9f3; text-decoration: underline; }
+</style>
 <div id="tab-mcff" class="tab-pane wa fa-mcff" {% if request.args.get('tab') != 'mcff' %}style="display:none"{% endif %}>
   {% if ticker %}
   {% with ipo_ticker=ticker %}{% include "_ipo_intelligence.html" %}{% endwith %}
@@ -172,6 +177,8 @@
       criteria.map(c => '<li><b>' + WA.esc(c.label) + '</b> — ' +
         (c.points != null ? WA.esc(c.points + '/2.5 · source matched, claim not verified') : 'Evidence needed') +
         (c.claim ? '<p>' + WA.esc(c.claim) + '</p>' : '') +
+        (c.evidence_gap ? '<p class="wa-note">' + WA.esc(c.evidence_gap) + '</p>' : '') +
+        (c.peer_comparison ? '<p><b>Peer comparison (AI-reported):</b> ' + WA.esc(c.peer_comparison.metric + ': issuer ' + c.peer_comparison.issuer_value_pct + '% vs ' + c.peer_comparison.peer_ticker + ' ' + c.peer_comparison.peer_value_pct + '%; issuer ' + c.peer_comparison.issuer_period_start + ' to ' + c.peer_comparison.issuer_period_end + '; peer ' + c.peer_comparison.peer_period_start + ' to ' + c.peer_comparison.peer_period_end) + '</p>' : '') +
         (c.source_quote ? '<p><b>Filing excerpt:</b> ' + WA.esc(c.source_quote) + '</p>' : '') +
         (c.source_date ? '<span>' + (c.date_status === 'matches_issuer_filing_date' ? 'Matched SEC filing date: ' : c.date_status === 'date_mismatch' ? 'Filing date mismatch: ' : 'AI-reported source date: ') + WA.esc(c.source_date) + '</span> ' : '') +
         (c.sources || []).map(sourceLink).join(' · ') + '</li>').join('') + '</ul>' : '') +
@@ -186,7 +193,8 @@
     return rows.length ? '<details class="wa-note" open><summary>Fiscal year vs latest scorecard margins</summary><ul>' +
       rows.map(r => '<li>' + WA.esc(r.metric.replaceAll('_', ' ') + ': FY ' + r.annual_pct + '% (' + (r.annual_end || 'unknown') +
        ') vs ' + r.scorecard_pct + '% (' + (r.scorecard_kind || 'unknown') + ' ' + (r.scorecard_end || 'unknown') +
-       ', ' + r.scorecard_status + '). ' + (rel[r.relation] || 'Review required')) + '</li>').join('') + '</ul></details>' : '';
+       ', ' + r.scorecard_status + '). ' + (rel[r.relation] || 'Review required')) +
+       (r.vendor_ttm && !r.vendor_ttm.used_in_scorecard ? '<p>Supplemental vendor TTM: ' + WA.esc(r.vendor_ttm.value + ' · period ' + (r.vendor_ttm.period_end || 'unknown') + ' · not used in score') + '</p>' : '') + '</li>').join('') + '</ul></details>' : '';
   }
   function applyAI(g, x) {
     const sec = root.querySelector('.wa-gate[data-g="' + g + '"]');
