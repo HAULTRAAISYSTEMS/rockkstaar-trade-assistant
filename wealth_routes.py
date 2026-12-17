@@ -2897,7 +2897,8 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         for c in cands:
             c["intel"] = intel.get(c["ticker"])
         out = wealth_nextdollar.rank(amount, cands, total_value=s["total_value"], holdings=holdings, sectors=sectors,
-                                     max_position_pct=(p or {}).get("max_position_pct"), hurdle_pct=_num(d.get("hurdle_pct")))
+                                     max_position_pct=(p or {}).get("max_position_pct"), hurdle_pct=_num(d.get("hurdle_pct")),
+                                     cash_available=s.get("cash"), max_sector_pct=40)
         out["cash_available"] = s["cash"]
         out["over_cash"] = amount > (s["cash"] or 0) + 0.005
         out["scenarios"] = {c["ticker"]: c["scenarios"] for c in cands}

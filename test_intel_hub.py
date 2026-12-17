@@ -251,8 +251,12 @@ def test_reassessment_recorded_even_when_unchanged_and_explained():
 
 # ── Next Dollar uses the evidence ──────────────────────────────────────────
 def _cand(t, status="BUY ZONE", intel=None):
+    from test_valuation_policy import certify
+    from valuation_policy import authorize
+    point = certify({"value": 150, "price": 100}, 120)
+    policy = authorize(point["entry_policy"], "Qualifies", high=120)
     return {"ticker": t, "price": 100.0, "sector": "Tech", "intel": intel,
-            "evaluation": {"status": status, "reasons": [], "valuation": {"zone_text": "In zone."}},
+            "evaluation": {"status": status, "reasons": [], "valuation": {"zone_text": "In zone.", "entry_policy": policy}},
             "scenarios": [{"case": "base", "annual_return_pct": 12.0, "years": 5, "growth": 0.1, "exit_pe": 20},
                           {"case": "conservative", "annual_return_pct": 6.0}]}
 

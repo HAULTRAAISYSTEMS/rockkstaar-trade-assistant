@@ -33,13 +33,14 @@ def evaluate(conn, user, ticker, d, point, *, notify=True):
             prev = json.loads(prev_raw) if prev_raw else None
         except (TypeError, ValueError):
             prev = None
-        now = {"verdict": d["verdict"], "label": d.get("verdict_label"), "buy_below": d.get("buy_below"),
-               "evidence": evidence, "at": datetime.now(timezone.utc).isoformat()}
-        changed = bool(prev and prev.get("evidence") != evidence and prev.get("verdict") != d["verdict"])
-        if changed and notify:
-            _notify(conn, user, ticker, prev, now, point)
         import valuation_alerts as va
         st = va.state(d)
+        verdict = st["zone"]
+        now = {"verdict": verdict, "label": d.get("verdict_label") if verdict == d["verdict"] else "Research only", "buy_below": d.get("buy_below"),
+               "evidence": evidence, "at": datetime.now(timezone.utc).isoformat()}
+        changed = bool(prev and prev.get("evidence") != evidence and prev.get("verdict") != verdict)
+        if changed and notify:
+            _notify(conn, user, ticker, prev, now, point)
         sent = dict((prev or {}).get("sent") or {})
         fired = []
         if prev and notify and (d.get("confidence") or {}).get("level") != "low":
@@ -51,7 +52,7 @@ def evaluate(conn, user, ticker, d, point, *, notify=True):
                     sent[ev["kind"]] = now["at"]
                     fired.append(ev)
         now.update({"entry_hit": st["entry_hit"], "compromised": st["compromised"], "fair": st["fair"], "sent": sent})
-        if (not prev or prev.get("evidence") != evidence or prev.get("verdict") != d["verdict"]
+        if (not prev or prev.get("evidence") != evidence or prev.get("verdict") != verdict
                 or prev.get("entry_hit") != st["entry_hit"] or prev.get("compromised") != st["compromised"]):
             set_user_setting(user, KEY + ticker, json.dumps(now))
         return {"changed": changed, "previous": prev, "current": now, "events": fired}
@@ -127,7 +128,7 @@ def sweep(conn, ticker):
                 h = buy_decision.hurdle(get_user_setting(user, buy_decision.HURDLE_SETTING, None))
             except ValueError:
                 h = buy_decision.HURDLE_DEFAULT
-            d = buy_decision.decide(point={**point, "decision_current": point.get("financial_current")},
+            d = buy_decision.decide(point=point,
                                     full=full, hurdle_rate=h)
             if (d.get("confidence") or {}).get("level") == "low":
                 continue    # Low-confidence directions are shown on the page, not sent as alerts

@@ -660,9 +660,11 @@ def model_confidence(data, values, *, pending=False, version=iv.VERSION, termina
 
 
 def entry_ready(point, *, quality=None):
-    return bool(point and point.get("decision_current") and
-                (point.get("confidence") or {}).get("level") in ("medium", "high") and
-                (quality or point.get("quality")) == "Qualifies")
+    from valuation_policy import authorize
+    p = point or {}
+    zone = p.get("investor_zone") or {}
+    return authorize(p.get("entry_policy"), quality or p.get("quality"),
+                     low=zone.get("low"), high=zone.get("high"))["buy_allowed"]
 
 
 def result(data, quote, *, assumptions=None, zones=None, costs=None, baseline=None, release_pending=False):
@@ -999,7 +1001,16 @@ def unify(conn, user, ticker, point, *, full=None):
                 buy_decision.HURDLE_DEFAULT
         except ValueError:
             h = buy_decision.HURDLE_DEFAULT
+        point["zone_settings"] = zone_settings(user) if user else iv.zones()
+        personal = {}
+        if conn is not None and user:
+            row = conn.execute("SELECT data_json FROM wa_research WHERE user_id = ? AND ticker = ?",
+                               (user, ticker)).fetchone()
+            if row:
+                personal = json.loads(row[0] or "{}")
+        point["investor_zone"] = {"low": personal.get("buy_low"), "high": personal.get("buy_high")}
         d = buy_decision.decide(point=point, full=full, hurdle_rate=h)
+        point["entry_policy"] = d.get("entry_policy")
     except Exception as exc:
         logger.debug("unified valuation %s: %s", ticker, exc)
         return point
@@ -1018,9 +1029,11 @@ def unify(conn, user, ticker, point, *, full=None):
                       "margin_of_safety": c.get("margin_of_safety")})
     point["decision"] = {k: d.get(k) for k in (
         "verdict", "verdict_label", "live", "fair_value", "cents_fair", "central", "conservative", "optimistic", "cents_central",
-        "expected", "blended", "fair_basis", "spread", "hurdle")}
+        "expected", "expected_10y", "scenario_returns", "return_basis", "blended", "fair_basis", "spread", "hurdle",
+        "buy_allowed", "entry_policy")}
     for key in ("buy_below", "discounted_buy", "entry_20"):
         point["decision"][key] = d.get(key) if d.get("live") else None
+    point["decision"]["authorized_ceiling"] = (point.get("entry_policy") or {}).get("entry_ceiling") if d.get("live") else None
     point["decision"]["methods"] = [{"label": m["label"], "value": m["value"], "weight": m.get("weight")} for m in d.get("methods") or []]
     return point
 

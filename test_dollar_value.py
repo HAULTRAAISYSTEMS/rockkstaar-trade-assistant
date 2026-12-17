@@ -150,16 +150,20 @@ def test_buy_price_card_template_has_reading_guide():
 
 
 def _institutional_point(**overrides):
-    return {"value": 100, "price": 75, "bear": 60, "bull": 125, "current": True,
+    from test_valuation_policy import certify
+    from valuation_policy import authorize
+    p = certify({"value": 100, "price": 75, "bear": 60, "bull": 125, "current": True,
             "decision_current": True, "confidence": {"level": "medium"}, "actionable": True,
-            "quality": "Qualifies", "quality_score": 36, **overrides}
+            "quality": "Qualifies", "quality_score": 36, **overrides}, 95)
+    p["entry_policy"] = authorize(p["entry_policy"], p["quality"], high=95)
+    return p
 
 
 def test_institutional_dollar_math_and_exact_ladder():
     view = dv.describe(_institutional_point())
     assert view["measures"] == pytest.approx({"cents_paid": 75, "value_received": 4 / 3,
                                              "margin_of_safety": .25, "upside": 1 / 3})
-    assert [row["price"] for row in view["ladder"]] == [100, 90, 80, 75, 70, 60, 50, 40]
+    assert [row["price"] for row in view["ladder"]] == [95, 90, 80, 75, 70, 60, 50, 40]
     assert view["scenarios"][0]["margin_of_safety"] == pytest.approx(-.25)
     assert view["scenarios"][2]["cents_paid"] == pytest.approx(60)
     assert dv.target(95.99, 2500) == 71.99

@@ -22,6 +22,8 @@ def test_current_intrinsic_model_respects_personal_ceiling(env, monkeypatch):
                         "as_of": date.today().isoformat(),
                         "ranges": [{"label": "Accumulation zone", "to": 1550.0}], "value": 1800.0,
                         "decision_current": True, "confidence": {"level": "medium"}}}
+    from test_valuation_policy import certify
+    modeled["KLAC"] = certify(modeled["KLAC"], 1550.0)
     monkeypatch.setattr(intrinsic_research, "portfolio_view", lambda tickers, user, quotes=None: modeled)
     a = client(app, 1)
     confirmed_research(a, buy_high=1500)

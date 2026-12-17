@@ -126,10 +126,9 @@ def hurdle_target(point, full, hurdle):
     import buy_decision
     if not point or not point.get("financial_current") or point.get("quality") != "Qualifies":
         return None
-    d = buy_decision.decide(point={**point, "decision_current": True}, full=full, hurdle_rate=hurdle)
-    if (d.get("confidence") or {}).get("level") not in ("medium", "high") or not d.get("buy_below"):
-        return None
-    return round(d["buy_below"], 2)
+    d = buy_decision.decide(point=point, full=full, hurdle_rate=hurdle)
+    from valuation_policy import alert_target
+    return alert_target(d.get("entry_policy"))
 
 
 def _update_hurdle_target(conn, alert, point):
@@ -147,7 +146,7 @@ def _update_hurdle_target(conn, alert, point):
     if price is None or not evidence:
         return None
     prior, old = alert["valuation_target"], alert["valuation_evidence"] or ""
-    if evidence == old:
+    if evidence == old and price == prior:
         return prior
     if prior != price and evidence.split(":")[-1] != old.split(":")[-1]:
         t = alert["ticker"]
@@ -174,6 +173,8 @@ def _update_valuation_target(conn, alert, point):
         return None
     discount = alert["discount_bps"]
     price = target(point["value"], discount)
+    from valuation_policy import alert_target
+    price = alert_target(point.get("entry_policy"), price) if price else None
     if price is None:
         return None
     prior = alert["valuation_target"]
@@ -181,7 +182,7 @@ def _update_valuation_target(conn, alert, point):
     old_evidence = alert["valuation_evidence"] or ""
     if not evidence:
         return None
-    if evidence == old_evidence:
+    if evidence == old_evidence and price == prior:
         return prior
     if prior != price and evidence.split(":")[-1] != old_evidence.split(":")[-1]:
         ticker = alert["ticker"]
@@ -241,6 +242,11 @@ def check_once(conn=None, quotes: dict | None = None, now: datetime | None = Non
                 if target is None or not market_quote["current"] or not -60 <= print_age <= VALUATION_PRINT_MAX_SECONDS:
                     continue
                 r.update(target_price=target, direction="below")
+            if is_hurdle(r) or r.get("hurdle") is not None or r["discount_bps"] is not None:
+                policy = ((points.get(r["user_id"]) or {}).get(r["ticker"]) or {}).get("entry_policy") or {}
+                floor = policy.get("investor_low")
+                if floor is not None and (price is None or price < floor):
+                    continue
             if not crossed(r["direction"], float(r["target_price"]), price):
                 continue
             # Claim it first so a second worker or a retry never sends twice.

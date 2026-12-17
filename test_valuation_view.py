@@ -3,8 +3,12 @@ import valuation_view as vv
 
 
 def test_intrinsic_maps_to_badge_with_levels():
-    m = {"class": "Undervalued", "value": 200.0, "price": 150.0, "margin_of_safety": .25, "as_of": "2026-10-31",
+    m = {"class": "Undervalued", "value": 200.0, "price": 150.0, "margin_of_safety": .25,
          "ranges": [{"label": "Strong accumulation zone", "to": 140.0}, {"label": "Accumulation zone", "to": 170.0}]}
+    from test_valuation_policy import certify
+    from valuation_policy import authorize
+    m = certify(m, 170)
+    m["entry_policy"] = authorize(m["entry_policy"], "Qualifies", high=170)
     a = vv.from_intrinsic("MRVL", m)
     assert a["badge"] == "accumulate" and a["accum_top"] == 170.0 and a["load_top"] == 140.0
     z = vv.as_badge_zone(a, {"zone": "pricey", "signal": {"key": "load"}, "accum_top": 1, "load_top": 1})
@@ -38,7 +42,7 @@ def test_zones_api_uses_the_one_answer(monkeypatch):
         s["user_id"] = 1
         s["authenticated"] = True
     d = c.get("/api/thesis/zones?tickers=AAA,BBB,CCC").get_json()
-    assert d["zones"]["AAA"]["zone"] == "load" and d["zones"]["AAA"]["source"] == vv.SOURCE_INTRINSIC
+    assert d["zones"]["AAA"]["zone"] == "research" and d["zones"]["AAA"]["source"] == vv.SOURCE_INTRINSIC
     assert d["zones"]["BBB"]["zone"] == "pricey" and d["zones"]["BBB"]["source"] == "App value zone"
     assert d["pending"] == ["CCC"]
 

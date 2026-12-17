@@ -145,7 +145,7 @@ def _route_checks(legacy, client, ctx, saved, patch):
             patch.object(legacy, "set_user_setting", side_effect=lambda u, k, v: saved.__setitem__(k, v)), \
             patch.object(legacy, "get_user_setting", side_effect=lambda u, k, d=None: saved.get(k, d)):
         r = client.get("/api/thesis/decision/ACME").get_json()
-        assert r["ok"] and "5+ year buy signal" in r["html"] and "data-market-key" in r["html"] and "tw-rail" in r["html"] and r["decision"]["hurdle"] == .10
+        assert r["ok"] and "Research only" in r["html"] and "data-market-key" in r["html"] and "tw-rail" in r["html"] and r["decision"]["hurdle"] == .10
         r = client.post("/api/thesis/decision/ACME", json={"hurdle": 14}).get_json()
         assert r["decision"]["hurdle"] == .14 and saved[bd.HURDLE_SETTING] == "0.14"
         bad = client.post("/api/thesis/decision/ACME", json={"hurdle": 40})
@@ -233,7 +233,7 @@ def test_single_method_without_a_dcf_is_low_and_ladder_hides_research_buy_price(
     assert all(a["kind"] == "now" for a in d["ladder"]["above"])          # no buy-below on research cards
     live = bd.decide(point=point(value=oe * 1.05, price=oe * .6), full=full_for(oe))
     kinds = [a["kind"] for a in live["ladder"]["above"]]
-    assert live["live"] and kinds == ["now", "hurdle"]
+    assert not live["live"] and kinds == ["now"]
     labels = [m["label"] for m in live["ladder"]["below"]]
     assert sorted(labels) == ["DCF", "Owner earnings"]
     assert all(0 <= m["pos"] <= 100 for m in live["ladder"]["below"])
@@ -307,13 +307,13 @@ def test_portfolio_mix_groups_money_by_verdict():
     fulls = {t: full_for(oe) for t in ("CHEAP", "DEAR", "BAD", "LOW")}
     mix = bd.portfolio_mix({"CHEAP": 1000, "DEAR": 3000, "BAD": 500, "LOW": 400, "NEW": 100}, pts, fulls)
     g = {x["key"]: x for x in mix["groups"]}
-    assert mix["total"] == 5000 and g["accumulate"]["value"] == 1000 and g["overvalued"]["value"] == 3000
-    assert g["quality"]["value"] == 500 and g["unrated"]["value"] == 500
+    assert mix["total"] == 5000 and g["accumulate"]["value"] == 0 and g["overvalued"]["value"] == 0
+    assert g["quality"]["value"] == 500 and g["unrated"]["value"] == 4500
     assert sum(x["share"] for x in mix["groups"]) == pytest.approx(1)
-    assert mix["rated_share"] == pytest.approx(4000 / 5000)
+    assert mix["rated_share"] == 0
     cheap = bd.decide(point=pts["CHEAP"], full=fulls["CHEAP"])["expected"]
     dear = bd.decide(point=pts["DEAR"], full=fulls["DEAR"])["expected"]
-    assert mix["expected"] == pytest.approx((1000 * cheap + 3000 * dear) / 4000)
+    assert mix["expected"] is None and cheap is not None and dear is not None
     assert bd.portfolio_mix({}, {}, {})["expected"] is None
 
 
@@ -327,7 +327,7 @@ def test_peer_table_ranks_saved_models_and_lists_the_rest():
     order = [r["ticker"] for r in t["rows"]]
     assert order[0] == "LOW" and order.index("AAA") < order.index("SUBJ") < order.index("BBB")
     assert t["unvalued"] == ["NEW"] and t["count"] == 4
-    assert t["cheaper_live"] == ["AAA"]            # LOW is cheaper but not trustworthy
+    assert t["cheaper_live"] == []            # LOW is cheaper but not trustworthy
     assert next(r for r in t["rows"] if r["ticker"] == "SUBJ")["subject"]
 
 

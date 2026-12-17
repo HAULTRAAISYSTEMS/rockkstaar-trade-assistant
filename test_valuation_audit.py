@@ -85,6 +85,8 @@ def test_unverified_intrinsic_cannot_authorize_research_or_portfolio_entries(cha
              "confidence": {"level": "medium"}, "quality": "Qualifies"}
     evaluation = {"status": "BUY ZONE", "valuation": {"buy_high": 70},
                   "gates": {g: {"passed": True} for g in ("moat", "ceo", "financials", "future")}}
+    from test_valuation_policy import certify
+    point = certify(point, 80)
     assert view.decision_zone(point, evaluation)["status"] == "BUY ZONE"
     altered = view.decision_zone({**point, **changed}, evaluation)
     assert altered["status"] == "HOLD"

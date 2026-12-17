@@ -49,14 +49,20 @@ def from_intrinsic(t: str, m: dict) -> dict | None:
         classification = "Valuation research only"
     if not classification:
         return None
+    contract = m.get("entry_policy") or {}
+    # Attractive price class is descriptive, not permission to add.
+    if BADGE.get(classification) in ("load", "accumulate") and contract.get("buy_allowed") is not True:
+        classification, research_only = "Valuation research only", True
     ranges = m.get("ranges") or []
     return {"ticker": t, "class": classification, "badge": "research" if research_only else BADGE.get(classification),
             "value": m.get("value"),
             "price": m.get("price"), "margin_of_safety": m.get("margin_of_safety"),
-            "accum_top": _range_top(ranges, "Gradual accumulation") or _range_top(ranges, "Accumulation zone"),
-            "load_top": _range_top(ranges, "Aggressive accumulation") or _range_top(ranges, "Strong accumulation zone"),
+            "accum_top": contract.get("entry_ceiling") if contract.get("buy_allowed") else None,
+            "load_top": min(contract["entry_ceiling"], (_range_top(ranges, "Aggressive accumulation") or _range_top(ranges, "Strong accumulation zone") or contract["entry_ceiling"]))
+                        if contract.get("buy_allowed") and contract.get("entry_ceiling") else None,
             "as_of": m.get("as_of"), "price_as_of": m.get("price_as_of"), "source": SOURCE_INTRINSIC,
-            "actionable": m.get("actionable") is True, "confidence": m.get("confidence"),
+            "actionable": contract.get("buy_allowed") is True, "confidence": m.get("confidence"),
+            "entry_policy": contract,
             "model_version": m.get("model_version"), "model_id": m.get("model_id")}
 
 
@@ -109,6 +115,7 @@ def as_badge_zone(a: dict, previous: dict | None = None) -> dict:
               "zone_label": f"{a['class']} ({a['source']})", "source": a["source"],
               "accum_top": a.get("accum_top"), "load_top": a.get("load_top"),
               "actionable": a.get("actionable") is True, "confidence": a.get("confidence"),
+              "entry_policy": a.get("entry_policy"),
               "model_version": a.get("model_version"), "as_of": a.get("price_as_of"),
               "signal": None})
     return z
@@ -123,49 +130,55 @@ def research_zone(zone):
 
 
 def decision_zone(point, evaluation):
-    """Intersect the investor's limits with a current, qualifying model."""
+    """Apply the authoritative modeled ceiling to the just-reviewed M.C.F.F. gates."""
     from datetime import datetime, timezone
     import intrinsic_research as research
     import intrinsic_value as iv
-    from mcff_policy import fetched_day, number
+    import valuation_policy as vp
+    from mcff_policy import fetched_day
 
+    p = point or {}
     qual = research.qualification({k: v.get("passed") for k, v in (evaluation.get("gates") or {}).items()})
     decision = dict(evaluation.get("valuation") or {})
-    high = number(decision.get("investor_high", decision.get("buy_high")))
-    low = number(decision.get("buy_low"))
+    raw_high = decision.get("investor_high", decision.get("buy_high"))
+    raw_low = decision.get("buy_low")
     blocked = evaluation["status"] in ("DO NOT BUY", "INSUFFICIENT EVIDENCE")
+    contract = dict(p.get("entry_policy") or {})
     today = datetime.now(timezone.utc).date()
-    ready = (not blocked and research.entry_ready(point, quality=qual)
-             and point.get("decision_current") is True and (number(point.get("value")) or 0) > 0
-             and iv.recent(fetched_day(point.get("price_as_of")), today, research.ACTION_QUOTE_MAX_AGE)
-             and iv.recent(fetched_day(point.get("as_of")), today, research.ACTION_FILING_MAX_AGE))
-    zone = from_intrinsic("", point) if ready else None
-    model = number((zone or {}).get("accum_top"))
-    price = number((zone or {}).get("price"))
-    ceiling = None
-    inside = None
+    # Never accept a cached/altered contract with a different price or stale dates.
+    if (contract.get("price") != vp.positive(p.get("price")) or not vp.positive(p.get("value"))
+            or not p.get("class")
+            or contract.get("model_id") != p.get("model_id")
+            or contract.get("model_version") != p.get("model_version")
+            or contract.get("price_as_of") != p.get("price_as_of")
+            or contract.get("financial_as_of") != p.get("as_of")
+            or contract.get("financial_revision") != p.get("financial_revision")
+            or
+            p.get("decision_current") is not True or
+            not iv.recent(fetched_day(p.get("price_as_of")), today, research.ACTION_QUOTE_MAX_AGE) or
+            not iv.recent(fetched_day(p.get("as_of")), today, research.ACTION_FILING_MAX_AGE) or
+            (p.get("confidence") or {}).get("level") not in ("medium", "high")):
+        contract.update(quote_ready=False, price_eligible=False)
+        contract["model_reason_codes"] = [*(contract.get("model_reason_codes") or []), "CURRENT_VALUATION_UNVERIFIED"]
+    auth = vp.authorize(contract, qual, low=raw_low, high=raw_high)
+    model, ceiling, price = auth.get("model_ceiling"), auth.get("entry_ceiling"), auth.get("price")
+    ready = auth.get("model_ready") is True and auth.get("quote_ready") is True
+    label = iv.zone_class(p.get("class"))
+    inside = auth["buy_allowed"] and not blocked and label in iv.ACCUMULATION_CLASSES
     text = "Research only · verified intrinsic entry unavailable"
-    if zone and price and price > 0 and model and model > 0:
-        text = "Intrinsic value model: " + zone["class"]
-        if not high or high <= 0 or (decision.get("buy_low") is not None and
-                                     (low is None or not 0 < low <= high)):
-            text += ". Set a valid personal buy zone before adding."
-        else:
-            ceiling = min(high, model)
-            inside = zone["badge"] in ("load", "accumulate") and price <= ceiling
-            if low and price < low:
-                inside = False
-                text += f". Below your ${low:,.2f} floor. Review the thesis before buying."
-            elif low and low > ceiling:
-                inside = False
-                text += ". Your zone and the model do not overlap."
-            else:
-                text += f". Your maximum ${high:,.2f} · model maximum ${model:,.2f}."
-                if price > ceiling:
-                    text += f" Above ${ceiling:,.2f}. Hold and do not chase."
-    decision.update(in_zone=inside, zone_text=text, investor_high=high, model_high=model, buy_high=ceiling,
-                    zone_source="intrinsic" if zone else None, value_zone=zone["badge"] if zone else None)
-    if zone:
+    if ready and model:
+        text = "Intrinsic value model: " + (label or "Verified projection")
+        if ceiling:
+            text += f". Your maximum ${auth['investor_high']:,.2f} · model maximum ${model:,.2f}."
+            if price and price > ceiling:
+                text += f" Above ${ceiling:,.2f}. Hold and do not chase."
+        if auth["reason_codes"]:
+            text += " Review: " + ", ".join(code.replace("_", " ").lower() for code in auth["reason_codes"]) + "."
+    decision.update(in_zone=inside if ready else None, zone_text=text, investor_high=vp.positive(raw_high),
+                    model_high=model if ready else None, buy_high=ceiling if ready else None,
+                    zone_source="intrinsic" if ready else None, value_zone=BADGE.get(label) if ready else None,
+                    entry_policy={**auth,"buy_allowed":inside})
+    if price and ready:
         decision["price"] = price
     if blocked:
         return {**evaluation, "valuation": decision}

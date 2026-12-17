@@ -17,9 +17,10 @@ TODAY = date.today().isoformat()
 
 
 def point(price=250, top=270):
-    return {"price": price, "price_as_of": TODAY, "as_of": TODAY, "class": "Undervalued",
+    from test_valuation_policy import certify
+    return certify({"price": price, "price_as_of": TODAY, "as_of": TODAY, "class": "Undervalued",
             "value": 300, "ranges": [{"label": "Accumulation zone", "to": top}],
-            "confidence": {"level": "medium"}, "decision_current": True}
+            "confidence": {"level": "medium"}, "decision_current": True}, top)
 
 
 def decision(p, low=200, high=220):

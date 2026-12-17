@@ -9,22 +9,29 @@ GOOD = {"status": "BUY ZONE", "gates": {"moat": {"score": 8}, "financials": {"sc
 STATE = {"holdings": {"AAA": 10_000}, "cash": 50_000, "total_value": 100_000, "sectors": {"Tech": 10_000}}
 
 
-def _cand(t, value, price, level="medium", cls="Strong buy", discount=0.09):
-    return {"ticker": t, "sector": "Tech", "sector_verified": True, "valuation_verified": True, "price": price,
+def _cand(t, value, price, level="medium", cls="Strong buy", discount=0.09, expected=.25):
+    from test_valuation_policy import certify
+    from valuation_policy import authorize
+    c = {"ticker": t, "sector": "Tech", "sector_verified": True, "valuation_verified": True, "price": price,
             "evaluation": GOOD, "intrinsic": {"value": value, "price": price, "current": True, "class": cls,
                                               "margin_of_safety": 1 - price / value, "confidence": {"level": level},
                                               "assumptions": {"base": {"discount": discount}}}}
+    p = certify(c["intrinsic"], value*.90, expected=expected)
+    p["entry_policy"] = authorize(p["entry_policy"], "Qualifies", high=value*.90)
+    c["intrinsic"] = p
+    c["evaluation"] = {**GOOD, "valuation": {**GOOD["valuation"], "entry_policy": p["entry_policy"]}}
+    return c
 
 
 def test_expected_return_by_hand_and_objective_is_only_a_hurdle():
     er = wc.expected_return({"value": 100.0, "price": 75.0, "assumptions": {"base": {"discount": .09}}})
     assert er["annual"] == pytest.approx(1.09 * (100 / 75) ** 0.1 - 1)          # ≈ 12.2%
-    out = wc.balanced_rank(1_000, [_cand("BBB", 100, 75)], STATE, cash_is_existing=True, return_objective=.20)
+    out = wc.balanced_rank(1_000, [_cand("BBB", 100, 75, expected=er["annual"])], STATE, cash_is_existing=True, return_objective=.20)
     row = out["rows"][0]
     assert row["meets_objective"] is False and row["expected_return"] == pytest.approx(er["annual"])
     assert row["components"]["return"] == pytest.approx(er["annual"] / .20 * 100, abs=.1)
     # Changing the objective never changes the valuation inputs or the margin of safety.
-    low = wc.balanced_rank(1_000, [_cand("BBB", 100, 75)], STATE, cash_is_existing=True, return_objective=.10)["rows"][0]
+    low = wc.balanced_rank(1_000, [_cand("BBB", 100, 75, expected=er["annual"])], STATE, cash_is_existing=True, return_objective=.10)["rows"][0]
     assert low["meets_objective"] is True and low["margin_of_safety"] == row["margin_of_safety"] == pytest.approx(.25)
     assert "never used as a discount rate" in out["objective_note"]
 
