@@ -751,7 +751,10 @@ def grade(checks: list[dict], rubric=None) -> dict:
                                 ("unverified_required", "Unverified"),
                                 ("blocked_rows", "Conflicting or stale")):
                 if rubric.get(key):
-                    reasons.append(prefix + ": " + ", ".join(labels.get(k, k) for k in rubric[key]))
+                    why = rubric.get("blocked_reasons") or {}
+                    names = ", ".join(labels.get(k, k) + (f" ({why[k]})" if key == "blocked_rows" and why.get(k) else "")
+                                      for k in rubric[key])
+                    reasons.append(prefix + ": " + names)
             if rubric.get("kind") == "unsupported":
                 reasons.append("Not an operating company")
             coverage = _num(rubric.get("coverage"))

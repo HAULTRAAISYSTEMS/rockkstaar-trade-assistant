@@ -214,5 +214,6 @@ def summary(profile, sections, reconciliation):
             "coverage":scored/possible if possible else 0,
             "score_percent":round(earned/scored*100,1) if scored else None,
             "missing_required":missing,"unverified_required":unverified,"blocked_rows":blocked,
+            "blocked_reasons":{k:v for k,v in (reconciliation.get("blocked_reasons") or {}).items() if k in blocked},
             "eligible":profile["kind"] != "unsupported" and bool(scored) and scored/possible >= .6
                        and not (missing or unverified or blocked)}
