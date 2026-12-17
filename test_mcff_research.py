@@ -212,3 +212,15 @@ def test_failed_synthesis_reports_failure_and_retains_retrieved_inventory():
             NS(content=[NS(type="text", text="cut off")], stop_reason="max_tokens"))
     r = mr.run(c, "m", "EX", M, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS)
     assert not r["ok"] and "structured grading" in r["error"] and r["sources"]
+
+
+def test_reasoning_budget_is_explicit_for_search_and_tool_grading():
+    assert mr.reasoning_options("claude-haiku-5-5") == {"thinking": {"type": "disabled"}, "output_config": {"effort": "low"}}
+    assert mr.reasoning_options("claude-sonnet-5-5")["thinking"]["type"] == "between_tools"
+    assert mr.reasoning_options("claude-sonnet-4-6") == {}
+    c = Seq(NS(content=content(), stop_reason="end_turn"))
+    mr.run(c, "claude-haiku-5-5", "NVDA", M, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS)
+    assert c.calls[0]["thinking"]["type"] == "disabled"
+    c = Seq(NS(content=[NS(type="tool_use", input={"moat":{"score":7}})]))
+    mr.submit(c, "claude-sonnet-5-5", "s", "grade", ["moat"])
+    assert c.calls[0]["thinking"]["type"] == "between_tools"

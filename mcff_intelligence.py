@@ -10,7 +10,7 @@ import re
 from mcff_policy import day, number, source_url
 from research_monitor import _sec_url
 
-VERSION = "2.1.1"
+VERSION = "2.1.2"
 CRITERIA = {
     "moat": {
         "pricing": "Pricing power and switching costs",
@@ -117,7 +117,7 @@ def context(fund, today=None):
 def suggested(gate, ctx):
     d = (ctx or {}).get("documents") or []
     forms = {"ceo": {"DEF 14A", "DEFA14A", "8-K"}, "moat": ANNUAL, "future": ANNUAL | {"10-Q", "6-K"}}[gate]
-    return sorted(d, key=lambda x: (x.get("form") in forms, x.get("filed") or ""), reverse=True)[:4]
+    return sorted(d, key=lambda x: (2 if gate == "ceo" and x.get("form") == "DEF 14A" else int(x.get("form") in forms), x.get("filed") or ""), reverse=True)[:4]
 
 
 def research_score(gate, raw, retrieved, ctx=None):
