@@ -14,17 +14,21 @@ row: it ranks first when nothing is eligible.
 """
 from __future__ import annotations
 
+from valuation_policy import VERSION as ENTRY_POLICY_VERSION
+
 
 def _f(v):
     try:
         x = float(v)
     except (TypeError, ValueError):
         return None
-    return None if x != x else x
+    import math
+    return x if math.isfinite(x) else None
 
 
 def rank(amount: float, candidates: list[dict], *, total_value: float, holdings: dict,
-         sectors: dict, max_position_pct: float | None = None, hurdle_pct: float | None = None) -> dict:
+         sectors: dict, max_position_pct: float | None = None, hurdle_pct: float | None = None,
+         cash_available: float | None = None, max_sector_pct: float | None = None) -> dict:
     """`candidates`: [{ticker, price, sector, evaluation, scenarios}]
     `holdings`: {ticker: market_value}; `sectors`: {sector: market_value}.
     Total value includes cash, which is where `amount` comes from, so buying
@@ -37,7 +41,12 @@ def rank(amount: float, candidates: list[dict], *, total_value: float, holdings:
         tk = c["ticker"]
         ev = c.get("evaluation") or {}
         sc = {s["case"]: s for s in c.get("scenarios") or []}
-        base, cons, opt = (sc.get(k, {}).get("annual_return_pct") for k in ("base", "conservative", "optimistic"))
+        policy = (ev.get("valuation") or {}).get("entry_policy") or {}
+        modeled = policy.get("scenario_returns") or {}
+        def pct(v):
+            n = _f(v)
+            return 100 * n if n is not None else None
+        base, cons, opt = (pct(policy.get("expected_return")), pct(modeled.get("bear")), pct(modeled.get("bull")))
         price = _f(c.get("price"))
         held = _f(holdings.get(tk)) or 0.0
         after = held + amount
@@ -47,12 +56,18 @@ def rank(amount: float, candidates: list[dict], *, total_value: float, holdings:
         s_after = ((_f(sectors.get(sec)) or 0.0) + amount) / tv * 100 if tv > 0 else None
         why, blocks = [], []
         status = ev.get("status") or "DO NOT BUY"
-        if status != "BUY ZONE":
-            blocks.append(status + ": " + " ".join(ev.get("reasons") or []))
+        if status != "BUY ZONE" or policy.get("buy_allowed") is not True or policy.get("version") != ENTRY_POLICY_VERSION or policy.get("price") != price:
+            blocks.append(status + ": canonical valuation or M.C.F.F. not qualified")
+        if tv <= 0 or not price or price <= 0 or amount <= 0:
+            blocks.append("Portfolio total, price or amount unavailable")
+        if cash_available is not None and amount > cash_available + .005:
+            blocks.append("Insufficient available cash")
+        if max_sector_pct is not None and (sec == "Unclassified" or s_after is None or s_after > max_sector_pct):
+            blocks.append("Sector concentration exceeds limit or is unverified")
         if max_position_pct and w_after is not None and w_after > max_position_pct:
             blocks.append(f"Would be {w_after:.1f}% of the portfolio, over your {max_position_pct:g}% limit.")
         if base is None:
-            blocks.append("No base-case return: fill in growth and exit P/E.")
+            blocks.append("No verified projected base-case return.")
         elif hurdle is not None and base < hurdle:
             blocks.append(f"Base case {base:.1f}%/yr is under your {hurdle:g}% hurdle.")
         # Intelligence Hub evidence: thesis status, latest verified earnings, red flags.
@@ -77,14 +92,13 @@ def rank(amount: float, candidates: list[dict], *, total_value: float, holdings:
         if status == "BUY ZONE":
             why.append(ev.get("valuation", {}).get("zone_text") or "Inside the buy zone.")
         if base is not None:
-            why.append(f"Base case {base:+.1f}%/yr over {sc['base'].get('years')} years "
-                       f"({(sc['base'].get('growth') or 0) * 100:+.1f}% growth, exit P/E {sc['base'].get('exit_pe')}).")
+            why.append(f"Shared filed-model base case {base:+.1f}%/yr over 5 years.")
         if cons is not None:
             why.append(f"Conservative case {cons:+.1f}%/yr.")
         if s_after is not None:
             why.append(f"{sec} would be {s_after:.1f}% of the portfolio after this.")
         rows.append({"ticker": tk, "price": price, "status": status, "eligible": not blocks,
-                     "base_pct": base, "conservative_pct": cons, "optimistic_pct": opt,
+                     "base_pct": base, "conservative_pct": cons, "optimistic_pct": opt, "entry_policy": policy,
                      "shares": (amount / price) if price else None,
                      "weight_before_pct": w_before, "weight_after_pct": w_after,
                      "sector": sec, "sector_after_pct": s_after,

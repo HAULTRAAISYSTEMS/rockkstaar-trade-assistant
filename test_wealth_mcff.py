@@ -117,8 +117,15 @@ def test_clean_research_rejects_invalid_score_and_strips():
 
 
 def cand(t, status, base, cons=None, sector="Technology", price=100.0):
+    from test_valuation_policy import certify
+    from valuation_policy import authorize
+    point = certify({"value": price * 1.5, "price": price}, price * 1.2,
+                    expected=base / 100, hurdle=.04)
+    policy = authorize(point["entry_policy"], "Qualifies", high=price * 1.2)
+    policy["scenario_returns"] = {"base": base / 100, "bear": cons / 100 if cons is not None else None}
     return {"ticker": t, "price": price, "sector": sector,
-            "evaluation": {"status": status, "reasons": ["r"], "valuation": {"zone_text": "zone"}},
+            "evaluation": {"status": status, "reasons": ["r"],
+                           "valuation": {"zone_text": "zone", "entry_policy": policy}},
             "scenarios": [{"case": "base", "annual_return_pct": base, "years": 5, "growth": 0.1, "exit_pe": 20},
                           {"case": "conservative", "annual_return_pct": cons}, {"case": "optimistic", "annual_return_pct": None}]}
 

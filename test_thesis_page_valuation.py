@@ -13,10 +13,21 @@ HEADLINES = ("Market price", "Blended fair value", "Discounted buy price", "20% 
              "Future fair value projections", "Reverse valuation", "M.C.F.F. verdict")
 
 
-def _ctx(ticker, mult, **kw):
+def _ctx(ticker, mult, *, verified=True, **kw):
+    from datetime import date
+    import intrinsic_value as iv
+
     p, full, _ = build(ticker, mult, **kw)
+    if verified:
+        # The real filed inputs stay unchanged; simulate a current, saved
+        # snapshot and a deliberately nonbinding personal ceiling.
+        today = date.today().isoformat()
+        full["id"] = 77
+        p.update(model_id=77, model_version=iv.VERSION, as_of=today,
+                 price_as_of=today, financial_current=True,
+                 investor_zone={"high": 1e5})
     return {"point": p, "full": full, "methods": {"rows": []}, "price": p["price"],
-            "live": {"as_of": "2026-12-12T19:59Z"}, "bars": bars_from(walk(1800, start=40.0)),
+            "live": {"as_of": p["price_as_of"]}, "bars": bars_from(walk(1800, start=40.0)),
             "data": {"eps_forward_basis": None}}
 
 
@@ -38,7 +49,8 @@ def test_card_shows_all_ten_headline_items_and_extras_from_a_real_filed_model():
     for item in HEADLINES:
         assert item in html, item
     d = r["decision"]
-    assert d["verdict"] in bd.ZONES and d["entry_20"] < d["price"] and d["load_boat_price"] and d["discounted_buy"]
+    assert d["live"] and d["verdict"] == "withheld" and not d["buy_allowed"]
+    assert d["entry_20"] < d["price"] and d["load_boat_price"] and d["discounted_buy"]
     assert d["blended"] and "How the blend works" in html
     summary = html.split('aria-label="Key prices"', 1)[1].split("</section>", 1)[0]
     assert summary.count('class="tw-target ') == 3
@@ -65,6 +77,14 @@ def test_card_reports_insufficient_data_without_price_history_and_never_invents_
     ctx["bars"] = None
     html = _html(ctx)["html"]
     assert "Insufficient data" in html and "24-month chance" not in html
+
+
+def test_unverified_filed_estimate_keeps_research_but_never_enables_entry():
+    r = _html(_ctx("NVDA", 0.4, verified=False))
+    html, d = r["html"], r["decision"]
+    assert "Research only" in html and "20% discount scenario" in html
+    assert "Discounted buy price" not in html and "data-bd-alert=" not in html
+    assert "Buy target reachability" not in html and not d["buy_allowed"]
 
 
 def test_compromised_thesis_banner_names_the_failed_gate():

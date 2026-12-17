@@ -3,7 +3,7 @@
 {% macro rng(m) %}{% if m %}{{ '%.0f'|format(m.low * 100) }}{% if (m.high * 100)|round|int != (m.low * 100)|round|int %}–{{ '%.0f'|format(m.high * 100) }}{% endif %}%{% else %}n/a{% endif %}{% endmacro %}
 {% macro pct(v) %}{% if v is not defined or v is none %}—{% else %}{{ '%.1f'|format(v * 100) }}%{% endif %}{% endmacro %}
 {% set lvl = (d.confidence or {}).level or 'low' %}
-{% set act = d.actionable and lvl in ('medium', 'high') %}
+{% set act = d.live and lvl in ('medium', 'high') %}
 
 {% set disclosure = d.audit.cash_disclosure if d.audit else none %}
 {% set approximate_cash = disclosure and disclosure.rounded %}
@@ -29,7 +29,7 @@
   <div data-pane="overview" class="tw-overview">
     <div class="tw-hero">
       <section class="tw-verdict"{% if d.building %} data-bd-building{% endif %}>
-        <div class="tw-eyebrow"><i></i>{{ '5+ year buy signal' if act else 'Research only' }}</div>
+        <div class="tw-eyebrow"><i></i>{{ '5+ year buy signal' if d.buy_allowed else ('Verified valuation · hold' if act else 'Research only') }}</div>
       {% if d.building %}
       {% if ticker == 'TSM' %}
       <h2>Checking ADR earnings</h2>
@@ -43,6 +43,9 @@
       {% if d.thesis_compromised %}
         <p role="alert">M.C.F.F. failed{% if bad %} on {{ bad|join(', ') }}{% endif %}. Review the evidence before using entry prices.</p>
       {% else %}<p>{{ d.verdict_text }}</p>{% endif %}
+      {% if d.entry_policy and d.entry_policy.reason_codes and not d.buy_allowed %}
+      <p class="bdx-note">Entry review: {{ d.entry_policy.reason_codes|join(', ')|replace('_',' ')|lower }}.</p>
+      {% endif %}
       {% endif %}
       {% if fair and disclosure %}
       <p class="bdx-note">Reported cash of ${{ '%.3f'|format(disclosure.combined/1e9) }}B includes {{ 'about ' if approximate_cash else '' }}${{ '%g'|format(disclosure.restricted/1e6) }}M in restricted funds.

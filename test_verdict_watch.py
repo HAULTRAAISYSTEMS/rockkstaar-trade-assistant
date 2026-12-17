@@ -28,7 +28,7 @@ def test_change_is_reported_only_when_the_evidence_changed(db, monkeypatch):
     conn = db.get_db()
     p1 = {"evidence": "m1", "financial_revision": "f1", "as_of": "2026-09-30"}
     d_wait = {"verdict": "wait", "verdict_label": "Wait for a lower price", "buy_below": 82.28}
-    d_acc = {"verdict": "accumulate", "verdict_label": "Accumulate slowly", "buy_below": 96.0}
+    d_acc = {"verdict": "accumulate", "verdict_label": "Accumulate slowly", "buy_below": 96.0, "entry_policy": {"buy_allowed": True}}
     assert vw.evaluate(conn, 1, "KLAC", d_wait, p1)["changed"] is False          # first sighting: baseline only
     assert vw.evaluate(conn, 1, "KLAC", d_acc, p1)["changed"] is False           # price-only move: no filing-change message
     assert len(sent) == 1 and sent[0][1]["key"].startswith("valuation:KLAC:zone:")   # but entering a zone is its own alert
@@ -80,7 +80,7 @@ def test_entering_a_better_zone_and_the_entry_price_alert_once_each(db, monkeypa
     p = {"evidence": "m1", "financial_revision": "f1"}
     base = {"verdict": "watch", "verdict_label": "Watchlist", "price": 110.0, "entry_20": 90.0, "central": 130.0, "confidence": {"level": "high"}}
     assert vw.evaluate(conn, 1, "KLAC", base, p)["events"] == []                      # baseline
-    now = {**base, "verdict": "accumulate", "verdict_label": "Accumulation", "price": 88.0}
+    now = {**base, "verdict": "accumulate", "verdict_label": "Accumulation", "price": 88.0, "entry_policy": {"buy_allowed": True}}
     out = vw.evaluate(conn, 1, "KLAC", now, p)
     assert {e["kind"] for e in out["events"]} == {"zone", "entry"} and len(sent) == 2
     again = vw.evaluate(conn, 1, "KLAC", now, p)                                      # same state: nothing more
@@ -92,7 +92,7 @@ def test_attractive_to_overvalued_and_compromised_thesis_alert(db, monkeypatch):
     sent = _alerts_env(db, monkeypatch)
     conn = db.get_db()
     p = {"evidence": "m1", "financial_revision": "f1"}
-    good = {"verdict": "accumulate", "verdict_label": "Accumulation", "price": 80.0, "entry_20": 70.0, "central": 130.0, "confidence": {"level": "high"}}
+    good = {"entry_policy": {"buy_allowed": True}, "verdict": "accumulate", "verdict_label": "Accumulation", "price": 80.0, "entry_20": 70.0, "central": 130.0, "confidence": {"level": "high"}}
     vw.evaluate(conn, 1, "NVDA", good, p)
     out = vw.evaluate(conn, 1, "NVDA", {**good, "verdict": "overvalued", "verdict_label": "Overvalued", "price": 160.0}, p)
     assert [e["title"] for e in out["events"]] == ["Attractive to Overvalued: avoid chasing"] or out["events"][0]["kind"] == "zone"
@@ -130,7 +130,12 @@ def test_alert_state_reads_a_real_decision():
     p, full, base = z.build("NVDA", 0.8)
     d = bd.decide(point=p, full=full)
     st = va.state(d)
-    assert st["zone"] == d["verdict"] and st["fair"] == pytest.approx(d["fair_value"]) and st["fair"] > 0
+    assert st["zone"] == "withheld" and st["fair"] == pytest.approx(d["fair_value"]) and st["fair"] > 0
     assert st["entry_hit"] is False and st["compromised"] is False
     cheap = bd.decide(point={**p, "price": d["entry_20"] * 0.9}, full=full)
-    assert va.state(cheap)["entry_hit"] is True
+    assert va.state(cheap)["entry_hit"] is False
+    from test_valuation_policy import real_model
+    p, full = real_model()
+    d = bd.decide(point=p, full=full)
+    p["price"] = d["entry_20"] * .9
+    assert va.state(bd.decide(point=p, full=full))["entry_hit"] is True

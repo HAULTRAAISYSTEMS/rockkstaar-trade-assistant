@@ -21,6 +21,7 @@ import logging
 from statistics import median
 
 import valuation_blend as blend
+import valuation_policy as vp
 
 logger = logging.getLogger(__name__)
 
@@ -260,7 +261,7 @@ def plain_reasons(reasons):
 
 def ladder(d):
     """Positions (0-100) for the price ladder, with label rows so nothing overlaps."""
-    act = d.get("actionable") and (d.get("confidence") or {}).get("level") in ("medium", "high")
+    act = d.get("live") and (d.get("confidence") or {}).get("level") in ("medium", "high")
     price = _n(d.get("price"))
     methods = [m for m in d.get("methods") or [] if _n(m.get("value"))]
     if not price or not methods:
@@ -421,7 +422,7 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
         if model.get("components"):
             out.update(fair_value=model["fair"][0], margin_of_safety_target=mos)
         out.update(verdict="nodata", missing=missing if estimates else missing + (oe.get("missing") or []))
-        return _finish(out)
+        return _finish(out, point=point, full=full)
 
     vals = sorted(e["value"] for e in estimates)
     central, conservative, optimistic = median(vals), vals[0], vals[-1]
@@ -544,6 +545,19 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
             out["confidence"]["level"] = "medium"
             out["notes"].append("Confidence is capped at Moderate: under five years of filings.")
     h_eff = h + (YOUNG_PREMIUM if out["young"] else 0)
+    out["effective_hurdle"] = h_eff
+    # Stress scenarios use their own primary filed cash-flow projections. The
+    # base incorporates the same blend and lower return lens used for entry.
+    out["scenario_returns"] = {"base": expected}
+    if proj and proj.get("available"):
+        import future_projection as fp
+        assumptions = point.get("assumptions") or full.get("assumptions") or {}
+        for case in ("bear", "bull"):
+            try:
+                sc = fp.build(inputs, assumptions[case], price=price, margin_of_safety=mos)
+                out["scenario_returns"][case] = fp.expected_returns(sc, price)[5]["expected"] if sc.get("available") else None
+            except (KeyError, ValueError, TypeError, ArithmeticError):
+                out["scenario_returns"][case] = None
     mos_now = out["mos"]
     out["belief"] = believe(price, inputs, base, g) if point.get("method") == "fcff" else None
     out["shareholder"] = shareholder_yield(price, inputs)
@@ -582,18 +596,38 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
     else:
         verdict = "overvalued"
     out["verdict"] = verdict
-    return _finish(out)
+    return _finish(out, point=point, full=full)
 
 
-def _finish(out):
+def _finish(out, *, point=None, full=None):
+    p = point or {}
+    zone = p.get("investor_zone") or {}
+    contract = vp.model_contract(p, full, out)
+    auth = vp.authorize(contract, out.get("quality"), low=zone.get("low"), high=zone.get("high"))
+    out["entry_policy"] = auth
+    # A raw historical calculation is still useful as research, but actual
+    # app points must not advertise a purchase when the common contract fails.
+    if out["verdict"] in ("load", "strong", "accumulate", "starter") and not auth["buy_allowed"] and (
+            p.get("model_id") is not None or p.get("model_version") is not None or "investor_zone" in p):
+        out["research_verdict"] = out["verdict"]
+        out["verdict"] = "withheld"
+        out["notes"].append("Entry withheld: " + ", ".join(auth["reason_codes"]))
     label, text = VERDICTS[out["verdict"]]
     if out["verdict"] == "withheld" and out.get("quality") == "Insufficient evidence":
         label, text = "Research incomplete", "All four M.C.F.F. checks need supporting evidence before entry prices are available."
     if out["verdict"] == "nodata" and out.get("target_math"):
         label, text = "Waiting for a market price", "The filing model is available. A current quote is needed to assess the stock."
     out["verdict_label"], out["verdict_text"] = label, text
-    out["actionable"] = out["verdict"] in ZONES
-    out["live"] = out["actionable"] and (out.get("confidence") or {}).get("level") in ("medium", "high")
+    out["actionable"] = auth["buy_allowed"]
+    ceiling, floor = auth.get("entry_ceiling"), auth.get("investor_low")
+    out["live"] = bool(auth["model_ready"] and auth["quote_ready"] and out.get("quality") == "Qualifies"
+                       and ceiling and (floor is None or floor <= ceiling))
+    out["buy_allowed"] = auth["buy_allowed"]
+    if p.get("model_id") is not None or "investor_zone" in p:
+        # The app's alert and Buy below fields must use the binding price cap.
+        # Keep the uncapped research hurdle in the policy for audit.
+        out["research_hurdle_price"] = out.get("buy_below")
+        out["buy_below"] = vp.alert_target(auth) if out["live"] else None
     out["ladder"] = ladder(out)
     out["notes"] = [n for n in out.get("notes") or [] if n]
     return out
@@ -614,7 +648,7 @@ def rank(points, fulls, *, hurdle_rate=HURDLE_DEFAULT):
         d = decide(point=points.get(ticker), full=fulls.get(ticker), hurdle_rate=hurdle_rate)
         d["ticker"] = ticker
         rows.append(d)
-    rows.sort(key=lambda d: (0 if d.get("live") else 1, ORDER[d["verdict"]],
+    rows.sort(key=lambda d: (0 if d.get("buy_allowed") else 1 if d.get("live") else 2, ORDER[d["verdict"]],
                              -(d.get("expected") if d.get("expected") is not None and d["actionable"] else -9),
                              d["ticker"]))
     counts = {k: sum(1 for d in rows if d["verdict"] == k) for k in ORDER}
@@ -656,7 +690,7 @@ def own_case(*, point, full, hurdle_rate, overrides):
     value = model["scenarios"]["base"]["value"]
     if not value or value <= 0:
         raise ValueError("These settings give no positive value.")
-    mine_point = {**point, "value": value, "model_value": value, "assumptions": {**baseline, "base": base}}
+    mine_point = {**point, "hypothetical": True, "value": value, "model_value": value, "assumptions": {**baseline, "base": base}}
     mine_full = {**full, "assumptions": {**baseline, "base": base},
                  "terminal_share": model["scenarios"]["base"].get("terminal_share")}
     mine = decide(point=mine_point, full=mine_full, hurdle_rate=hurdle_rate)

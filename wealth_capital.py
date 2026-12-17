@@ -3,6 +3,8 @@
 No trade execution, no ledger writes. Unknown evidence never becomes zero.
 """
 from __future__ import annotations
+
+from valuation_policy import VERSION as ENTRY_POLICY_VERSION
 import math
 
 WEIGHTS = {"quality": 20, "valuation": 20, "financials": 15, "growth": 10, "confidence": 10,
@@ -20,6 +22,12 @@ def expected_return(intrinsic, years=CONVERGENCE_YEARS):
         (1 + r) × (value / price) ^ (1 / years) − 1
     r is the model's cost of capital; the investor's return goal is never used here."""
     i = intrinsic or {}
+    policy = i.get("entry_policy") or {}
+    if policy.get("version"):
+        annual = number(policy.get("expected_return"))
+        if policy.get("model_ready") and policy.get("quote_ready") and annual is not None:
+            return {"annual": annual, "years": 5, "discount": None, "basis": "verified projection"}
+        return None
     value, price = number(i.get("value")), number(i.get("price"))
     r = number(((i.get("assumptions") or {}).get("base") or {}).get("discount"))
     if not value or not price or value <= 0 or price <= 0 or r is None:
@@ -80,6 +88,8 @@ def balanced_rank(amount, candidates, state, *, position_limit=25, sector_limit=
         pos_after = 100 * (current + amount) / denom if denom else None
         # The caller supplies a complete sector-value mapping where possible.
         sector_value = number((state.get("sectors") or {}).get(sec))
+        if sector_value is None and state.get("sectors") is not None and c.get("sector_verified") and not state.get("unknown_sectors"):
+            sector_value = 0.0
         sector_after = 100 * (sector_value + amount) / denom if sector_value is not None and denom else None
         components = {}
         for label, gate in (("quality", "moat"), ("financials", "financials"), ("growth", "future")):
@@ -87,6 +97,7 @@ def balanced_rank(amount, candidates, state, *, position_limit=25, sector_limit=
             components[label] = min(100, max(0, score * 10)) if score is not None else None
         intrinsic = c.get("intrinsic") or {}
         level = (intrinsic.get("confidence") or {}).get("level")
+        policy = valuation.get("entry_policy") or intrinsic.get("entry_policy") or {}
         trusted = intrinsic.get("current") and level in ("medium", "high")
         mos = number(intrinsic.get("margin_of_safety")) if trusted else None
         # Valuation: margin of safety against a trusted intrinsic value (30%+ = full
@@ -97,7 +108,7 @@ def balanced_rank(amount, candidates, state, *, position_limit=25, sector_limit=
             components["valuation"] = (100 if valuation.get("in_zone") is True
                                         else 0 if valuation.get("in_zone") is False else None)
         components["confidence"] = CONFIDENCE_SCORE.get(level) if intrinsic else None
-        er = expected_return(intrinsic) if trusted else None
+        er = expected_return({**intrinsic, "entry_policy": policy}) if trusted else None
         hurdle = number(return_objective) or DEFAULT_RETURN_OBJECTIVE
         components["return"] = (round(min(100, max(0, er["annual"] / hurdle * 100)), 1) if er else None)
         components["diversification"] = (max(0, 100 - max(0, pos_after - 10) * 4)
@@ -106,8 +117,10 @@ def balanced_rank(amount, candidates, state, *, position_limit=25, sector_limit=
         score = (round(sum(WEIGHTS[k] * v for k, v in components.items() if v is not None) / available, 1)
                  if available else None)
         blocks = []
-        if ev.get("status") != "BUY ZONE":
-            blocks.append("M.C.F.F. gates or valuation do not qualify: " + str(ev.get("status") or "unverified"))
+        if ev.get("status") != "BUY ZONE" or policy.get("buy_allowed") is not True or policy.get("version") != ENTRY_POLICY_VERSION or policy.get("price") != number(c.get("price")):
+            blocks.append("M.C.F.F. gates or canonical valuation do not qualify: " + str(ev.get("status") or "unverified"))
+        if policy.get("version") and (er is None or er["annual"] < hurdle):
+            blocks.append("Verified projected return is below the portfolio return objective or unavailable")
         if pos_after is None:
             blocks.append("Portfolio total is unknown")
         elif pos_after > position_limit:
@@ -138,13 +151,14 @@ def balanced_rank(amount, candidates, state, *, position_limit=25, sector_limit=
         sector_room = (max(0.0, ((sector_limit / 100.0) * total - sector_value) / (1 if cash_is_existing else (1 - sector_limit / 100.0))) if sector_value is not None and (sector_limit < 100 or cash_is_existing) else None)
         caps = [x for x in (position_room, sector_room, cash - reserve if cash_is_existing else None) if x is not None]
         max_amount = min(caps) if caps else None
-        deploy_share = ZONE_DEPLOY.get(zone_name, 0.0) if trusted else 0.0
+        deploy_share = ZONE_DEPLOY.get(zone_name, 0.0) if trusted and policy.get("buy_allowed") is True else 0.0
         zone_allocation = (round(max(0.0, max_amount) * deploy_share, 2) if max_amount is not None and not blocks else None)
         rows.append({"ticker": c["ticker"], "company": c.get("company"), "sector": sec,
                      "zone_name": zone_name if trusted else None, "margin_of_safety": mos,
                      "confidence": level, "expected_return": er["annual"] if er else None,
-                     "expected_return_basis": (f"converges to value over {er['years']} years, then earns the "
-                                               f"model's {er['discount']:.1%} cost of capital") if er else None,
+                     "expected_return_basis": ("5-year conservative projection (payouts and exit value)" if er and er.get("basis")
+                                               else f"Research only: convergence over {er['years']} years at the model discount rate" if er else None),
+                     "entry_policy": policy,
                      "meets_objective": (er["annual"] >= hurdle) if er else None, "return_objective": hurdle,
                      "zone_deploy_share": round(deploy_share, 4), "zone_allocation": zone_allocation,
                      "price": c.get("price"), "status": ev.get("status"), "eligible": not blocks,

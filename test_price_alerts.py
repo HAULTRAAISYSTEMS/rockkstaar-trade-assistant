@@ -84,7 +84,16 @@ def test_valuation_level_follows_new_evidence_and_respects_confidence(client, db
     state = {"value": 100, "price": 90, "bear": 80, "bull": 120, "as_of": "2026-09-30",
              "current": True, "decision_current": True, "financial_current": True, "confidence": {"level": "medium"},
              "evidence": "model-a", "financial_revision": "filing-a"}
-    monkeypatch.setattr(ir, "cached", lambda *a, **kw: {"TSLA": dict(state)})
+    from test_valuation_policy import certify
+    from valuation_policy import authorize
+
+    def snapshot(*args, **kwargs):
+        p = certify({**state, "model_value": state["value"]}, 95)
+        p["investor_zone"] = {"high": 95}
+        p["entry_policy"] = authorize(p["entry_policy"], "Qualifies", high=95)
+        return {"TSLA": p}
+
+    monkeypatch.setattr(ir, "cached", snapshot)
     monkeypatch.setattr(ir, "saved_quality", lambda *a, **kw: {"TSLA": ("Qualifies", 36)})
     changes, fired = [], []
     monkeypatch.setattr(notify_inbox, "add", lambda *a, **kw: changes.append(a))
@@ -94,7 +103,7 @@ def test_valuation_level_follows_new_evidence_and_respects_confidence(client, db
     assert client.post(url, json={"discount_bps": 2000, "expected_price": 81}).status_code == 409
     assert client.post(url, json={"discount_bps": 2000, "expected_price": 80}).status_code == 201
     assert client.post(url, json={"discount_bps": 2000, "expected_price": 80}).status_code == 409
-    now = datetime(2026, 12, 8, 21, tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc)
     quote = {"TSLA": {"price": 91, "as_of": now.isoformat()}}
     assert not pae.check_once(quotes=quote, now=now)["fired"]
     assert not changes
@@ -108,14 +117,16 @@ def test_valuation_level_follows_new_evidence_and_respects_confidence(client, db
     assert client.post(url, json={"discount_bps": 4000, "expected_price": 66}).status_code == 409
     assert db.get_price_alerts(1)[0]["target_price"] == 84 and not changes
     state.update(confidence={"level": "medium"}, current=False, decision_current=False)
-    # The financial change is recorded even when the live feed has no fresh print.
+    # The stricter policy pauses target updates until the model and quote are current.
     assert not pae.check_once(quotes={}, now=now)["fired"]
-    assert "$84.00 to $88.00" in changes[0][2]
-    quote["TSLA"]["as_of"] = "2026-12-07T21:00:00Z"
+    assert not changes
+    state.update(current=True, decision_current=True)
+    quote["TSLA"]["as_of"] = "2000-01-01T21:00:00Z"
     assert not pae.check_once(quotes=quote, now=now)["fired"]
     quote["TSLA"]["as_of"] = now.isoformat()
     assert pae.check_once(quotes=quote, now=now)["fired"]
     assert fired == [(88, 80)] and len(changes) == 1
+    assert "$84.00 to $88.00" in changes[0][2]
     assert not pae.check_once(quotes=quote, now=now)["fired"]
 
 
@@ -124,6 +135,11 @@ def test_distinct_discount_levels_can_share_a_rounded_alert_price(client, monkey
 
     point = {"value": 1.01, "price": 1.30, "current": True, "decision_current": True,
              "confidence": {"level": "medium"}, "evidence": "model", "financial_revision": "filings"}
+    from test_valuation_policy import certify
+    from valuation_policy import authorize
+    point = certify({**point, "model_value": point["value"]}, .9)
+    point["investor_zone"] = {"high": .9}
+    point["entry_policy"] = authorize(point["entry_policy"], "Qualifies", high=.9)
     monkeypatch.setattr(ir, "cached", lambda *a, **kw: {"FIX": dict(point)})
     monkeypatch.setattr(ir, "saved_quality", lambda *a, **kw: {"FIX": ("Qualifies", 36)})
     url = "/api/wealth/intrinsic/FIX/dollar-value"
@@ -143,10 +159,11 @@ def test_hurdle_alert_follows_the_buy_decision_and_fires_once(client, db, monkey
     import price_alert_engine as pae
     import test_buy_decision as tb
 
-    oe = bd.owner_earnings_value(tb.INPUTS, .09, .10)["value"]
-    full = tb.full_for(oe)
-    state = {**tb.point(value=oe * 1.05, price=oe * 1.2), "as_of": "2026-09-30", "current": True,
-             "financial_current": True, "evidence": "model-a", "financial_revision": "filing-a"}
+    from test_valuation_policy import real_model
+    import wealth_store
+    state, full = real_model(investor_zone={"high": 100})
+    state.update(price=state["value"] * 1.2, evidence="model-a", financial_revision="filing-a")
+    wealth_store.save_research(1, "ACME", {"buy_high": 100}, previous={})
     monkeypatch.setattr(ir, "cached", lambda *a, **kw: {"ACME": dict(state)})
     monkeypatch.setattr(ir, "saved_quality", lambda *a, **kw: {"ACME": ("Qualifies", 36)})
     monkeypatch.setattr(ir, "latest", lambda conn, t: full)
@@ -167,14 +184,19 @@ def test_hurdle_alert_follows_the_buy_decision_and_fires_once(client, db, monkey
     row = db.get_price_alerts(1)[0]
     assert row["direction"] == "below" and row["source"] == "hurdle" and row["target_price"] == expected
 
-    now = datetime(2026, 12, 8, 21, tzinfo=timezone.utc)
+    now = datetime.now(timezone.utc)
     quote = {"ACME": {"price": expected + 0.5, "as_of": now.isoformat()}}
     assert not pae.check_once(quotes=quote, now=now)["fired"]
     state.update(confidence={"level": "low", "reasons": ["x"]})               # low confidence pauses it
     quote["ACME"]["price"] = expected - 1
     assert not pae.check_once(quotes=quote, now=now)["fired"]
-    state.update(confidence={"level": "medium", "reasons": []}, value=oe * 1.1,
-                 evidence="model-b", financial_revision="filing-b")           # new filing moves the target
+    state.update(confidence={"level": "medium", "reasons": []},
+                 evidence="model-b", financial_revision="filing-b")
+    # A stricter saved ceiling must be followed even if the valuation formula is unchanged.
+    from valuation_policy import alert_target
+    old = wealth_store.get_research(1, "ACME")
+    wealth_store.save_research(1, "ACME", {"buy_high": expected * .8}, previous=old)
+    state["investor_zone"] = {"high": expected * .8}
     new_target = pae.hurdle_target(state, full, .10)
     quote["ACME"]["price"] = new_target - 0.01
     assert pae.check_once(quotes=quote, now=now)["fired"]

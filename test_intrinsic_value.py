@@ -344,11 +344,18 @@ def test_premium_valuation_adds_capital_guard_without_changing_original_controls
     original = {"ticker": "FIX", "sector": "Technology", "sector_verified": True, "valuation_verified": True,
                 "evaluation": {"status": "BUY ZONE", "valuation": {"in_zone": True},
                                "gates": {g: {"score": 9} for g in ("moat", "ceo", "future", "financials")}}}
+    from test_valuation_policy import certify
+    from valuation_policy import authorize
+    point = certify({"value": 100, "price": 60, "current": True, "class": "Deeply undervalued", "margin_of_safety": .4}, 80)
+    policy = authorize(point["entry_policy"], "Qualifies", high=80)
+    point["entry_policy"] = policy
+    original["price"], original["intrinsic"] = 60, point
+    original["evaluation"]["valuation"]["entry_policy"] = policy
     portfolio = {"total_value": 100_000, "cash": 2_500, "holdings": {"FIX": 1_000}, "sectors": {"Technology": 5_000}}
     assert wealth_capital.balanced_rank(1_000, [original], portfolio, cash_is_existing=True)["rows"][0]["eligible"]
     premium = {**original, "intrinsic": {"class": "Overvalued", "current": True}}
     row = wealth_capital.balanced_rank(1_000, [premium], portfolio, cash_is_existing=True)["rows"][0]
-    assert not row["eligible"] and "intrinsic valuation" in row["blocks"][0]
+    assert not row["eligible"] and any("intrinsic valuation" in b for b in row["blocks"])
     accumulation = {**original, "intrinsic": {"class": "Deeply undervalued", "current": True}}
     assert not wealth_capital.balanced_rank(3_000, [accumulation], portfolio, cash_is_existing=True)["rows"][0]["eligible"]
 

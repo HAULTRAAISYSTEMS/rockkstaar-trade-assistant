@@ -19,7 +19,12 @@ LABELS = {k: v[0] for k, v in bd.VERDICTS.items()}
 def state(d):
     """The part of a decision the alerts compare."""
     fair = d.get("fair_value") if d.get("fair_value") is not None else d.get("central")
-    return {"zone": d.get("verdict"), "entry_hit": bool(d.get("entry_20") and d.get("price") and d["price"] <= d["entry_20"]),
+    policy = d.get("entry_policy") or {}
+    eligible = policy.get("buy_allowed") is True
+    zone = d.get("verdict")
+    if zone in ATTRACTIVE and not eligible:
+        zone = "withheld"
+    return {"zone": zone, "entry_hit": bool(eligible and d.get("entry_20") and d.get("price") and d["price"] <= d["entry_20"]),
             "compromised": bool(d.get("thesis_compromised") or d.get("verdict") == "quality"),
             "fair": fair}
 

@@ -285,7 +285,9 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
             if not isinstance(body, dict):
                 return jsonify(ok=False, error="Choose a discount level."), 400
             discount = body.get("discount_bps")
-            price = dollar_value.target(point.get("value"), discount)
+            from valuation_policy import alert_target
+            target = dollar_value.target(point.get("value"), discount)
+            price = alert_target(point.get("entry_policy"), target) if target else None
             revision = dollar_value.target_revision(point)
             if not view["can_alert"] or not revision:
                 return jsonify(ok=False, error="Alerts require verified valuation evidence and all four M.C.F.F. gates."), 409

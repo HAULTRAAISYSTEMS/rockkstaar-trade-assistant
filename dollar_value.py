@@ -187,8 +187,19 @@ def describe(point, *, hypothetical=False):
                      and not point.get("estimate_source"))
     comparison = measures(price, base) if supported else {}
     quality = point.get("quality")
-    actionable = (supported and bool(comparison) and point.get("actionable") is True
-                  and quality == "Qualifies" and not hypothetical)
+    from valuation_policy import alert_target
+    policy = point.get("entry_policy") or {}
+    matching = (policy.get("price") == price and policy.get("price_as_of") == point.get("price_as_of")
+                and policy.get("model_id") == point.get("model_id"))
+    actionable = (supported and matching and bool(comparison) and policy.get("buy_allowed") is True
+                  and point.get("actionable") is True and quality == "Qualifies" and not hypothetical)
+    can_alert = bool(supported and matching and quality == "Qualifies" and not hypothetical and alert_target(policy))
+    ladder = []
+    for bps in LEVELS:
+        raw_target = target(base, bps)
+        actual = alert_target(policy, raw_target) if can_alert and raw_target else raw_target if hypothetical and supported else None
+        if actual:
+            ladder.append({"discount_bps": bps, "price": actual, "capped": actual != raw_target})
     if base is None:
         unavailable = "A positive per-share valuation is unavailable."
     elif price is None:
@@ -235,8 +246,10 @@ def describe(point, *, hypothetical=False):
             for name, value in (("Bear", positive(point.get("bear"))),
                                 ("Base", base), ("Bull", positive(point.get("bull"))))
         ],
-        "can_alert": actionable,
-        "ladder": [{"discount_bps": bps, "price": target(base, bps)} for bps in LEVELS] if actionable or (hypothetical and supported) else [],
+        "can_alert": can_alert,
+        "buy_allowed": actionable,
+        "entry_policy": policy,
+        "ladder": ladder,
     }
 
 
@@ -248,7 +261,7 @@ def rank(points, weights, limit=None):
         score = number(point.get("quality_score"))
         weight = number(weights.get(ticker))
         margin = view["measures"].get("margin_of_safety")
-        if (not view["can_alert"] or score is None or weight is None or margin is None
+        if (not view.get("buy_allowed") or score is None or weight is None or margin is None
                 or margin <= 0 or (limit and weight >= limit)):
             continue
         rows.append({"ticker": ticker, "score": score, "weight": weight,
