@@ -49,7 +49,9 @@ def from_intrinsic(t: str, m: dict) -> dict | None:
         classification = "Valuation research only"
     if not classification:
         return None
-    contract = m.get("entry_policy") or {}
+    from valuation_policy import verified_entry
+    contract = dict(m.get("entry_policy") or {})
+    contract["buy_allowed"] = verified_entry(contract, m.get("price"))
     # Attractive price class is descriptive, not permission to add.
     if BADGE.get(classification) in ("load", "accumulate") and contract.get("buy_allowed") is not True:
         classification, research_only = "Valuation research only", True
@@ -129,7 +131,7 @@ def research_zone(zone):
     return {**zone, "source": SOURCE_ZONE, "actionable": False, "signal": None}
 
 
-def decision_zone(point, evaluation):
+def decision_zone(point, evaluation, *, today=None):
     """Apply the authoritative modeled ceiling to the just-reviewed M.C.F.F. gates."""
     from datetime import datetime, timezone
     import intrinsic_research as research
@@ -144,7 +146,7 @@ def decision_zone(point, evaluation):
     raw_low = decision.get("buy_low")
     blocked = evaluation["status"] in ("DO NOT BUY", "INSUFFICIENT EVIDENCE")
     contract = dict(p.get("entry_policy") or {})
-    today = datetime.now(timezone.utc).date()
+    today = today or datetime.now(timezone.utc).date()
     # Never accept a cached/altered contract with a different price or stale dates.
     if (contract.get("price") != vp.positive(p.get("price")) or not vp.positive(p.get("value"))
             or not p.get("class")
@@ -160,7 +162,7 @@ def decision_zone(point, evaluation):
             (p.get("confidence") or {}).get("level") not in ("medium", "high")):
         contract.update(quote_ready=False, price_eligible=False)
         contract["model_reason_codes"] = [*(contract.get("model_reason_codes") or []), "CURRENT_VALUATION_UNVERIFIED"]
-    auth = vp.authorize(contract, qual, low=raw_low, high=raw_high)
+    auth = vp.authorize(contract, qual, low=raw_low, high=raw_high, today=today)
     model, ceiling, price = auth.get("model_ceiling"), auth.get("entry_ceiling"), auth.get("price")
     ready = auth.get("model_ready") is True and auth.get("quote_ready") is True
     label = iv.zone_class(p.get("class"))

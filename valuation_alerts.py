@@ -20,7 +20,8 @@ def state(d):
     """The part of a decision the alerts compare."""
     fair = d.get("fair_value") if d.get("fair_value") is not None else d.get("central")
     policy = d.get("entry_policy") or {}
-    eligible = policy.get("buy_allowed") is True
+    from valuation_policy import verified_entry
+    eligible = verified_entry(policy, d.get("price"))
     zone = d.get("verdict")
     if zone in ATTRACTIVE and not eligible:
         zone = "withheld"
