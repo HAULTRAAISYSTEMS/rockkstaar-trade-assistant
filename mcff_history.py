@@ -17,6 +17,7 @@ Quality only. Nothing here reads price targets, fair value or cost basis.
 from __future__ import annotations
 
 from datetime import date, datetime, timezone
+import mcff_periods as periods
 
 import wealth_mcff as mc
 from mcff_policy import JUDGED, REVIEW_DAYS
@@ -137,6 +138,8 @@ def series(history: list | None) -> dict:
 
 # ── reassessment ───────────────────────────────────────────────────────────
 def latest_filing(fund: dict | None) -> str | None:
+    if (fund or {}).get("reconciliation"):
+        return fund["reconciliation"].get("latest_filed_at")
     ends = [r.get("period_end") for r in ((fund or {}).get("history") or []) if r.get("period_end")]
     ends += list((fund or {}).get("fiscal_period_ends") or [])
     days = [d for d in (_day(e) for e in ends) if d]
@@ -174,19 +177,21 @@ def reassessment(research: dict | None, fund: dict | None, *, today: date | None
 
 # ── thesis checks ──────────────────────────────────────────────────────────
 def metrics(fund: dict | None) -> dict:
-    hist = (fund or {}).get("history") or []          # newest first
+    hist = periods.annual_rows(fund)
     cur = hist[0] if hist else {}
-    prev = hist[1] if len(hist) > 1 else {}
+    prev = hist[1] if len(hist) > 1 and periods.years_between(cur, hist[1]) == 1 else {}
+    # Only old, untyped snapshots used both conventions.
+    ratio = _f if cur.get("ratio_unit") == "ratio" else _ratio
     rev, rev0 = _f(cur.get("revenue_num")), _f(prev.get("revenue_num"))
     fcf = _f(cur.get("fcf_num"))
     sbc = _f(cur.get("sbc_num"))
     out = {
-        "revenue_growth": (rev / rev0 - 1) if rev and rev0 and rev0 > 0 else None,
-        "gross_margin": _ratio(cur.get("gross_margin_num")),
-        "operating_margin": _ratio(cur.get("operating_margin_num")),
-        "net_margin": _ratio(cur.get("net_margin_num")),
+        "revenue_growth": (rev / rev0 - 1) if rev is not None and rev0 and rev0 > 0 else None,
+        "gross_margin": ratio(cur.get("gross_margin_num")),
+        "operating_margin": ratio(cur.get("operating_margin_num")),
+        "net_margin": ratio(cur.get("net_margin_num")),
         "fcf_margin": (fcf / rev) if fcf is not None and rev else None,
-        "roic": _ratio(cur.get("roic_num")) if cur.get("roic_num") is not None else _ratio((fund or {}).get("roic")),
+        "roic": ratio(cur.get("roic_num")) if cur.get("roic_num") is not None else periods.score_ratio(fund, "roic"),
         "sbc_revenue": (sbc / rev) if sbc is not None and rev else None,
     }
     return {"values": out, "period_end": cur.get("period_end")}

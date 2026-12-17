@@ -13,9 +13,9 @@ INC = [{"date": d, "reportedCurrency": "KRW", "revenue": r, "grossProfit": r * 0
         "weightedAverageShsOutDil": 690e6}
        for d, r, n in (("2025-12-31", 97e12, 43e12), ("2024-12-31", 66e12, 20e12),
                        ("2023-12-31", 33e12, -9e12), ("2022-12-31", 45e12, 2.4e12))]
-BS = [{"totalAssets": 160e12, "totalLiabilities": 60e12, "totalStockholdersEquity": 100e12,
-       "totalDebt": 20e12, "cashAndCashEquivalents": 20e12}] * 4
-CF = [{"operatingCashFlow": 60e12, "capitalExpenditure": -25e12, "freeCashFlow": 35e12}] * 4
+BS = [{"date": r["date"], "reportedCurrency": "KRW", "totalAssets": 160e12, "totalLiabilities": 60e12, "totalStockholdersEquity": 100e12,
+       "totalDebt": 20e12, "cashAndCashEquivalents": 20e12} for r in INC]
+CF = [{"date": r["date"], "reportedCurrency": "KRW", "operatingCashFlow": 60e12, "capitalExpenditure": -25e12, "freeCashFlow": 35e12} for r in INC]
 
 
 def _fake(endpoint, params=None, ticker=""):

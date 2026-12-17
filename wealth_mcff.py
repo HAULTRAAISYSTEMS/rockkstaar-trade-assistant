@@ -16,7 +16,10 @@ evaluation and a current model agree with the investor's price limits.
 """
 from __future__ import annotations
 
+import os
+
 import mcff_policy as policy
+import mcff_periods as periods
 
 GATES = ("moat", "ceo", "financials", "future")
 GATE_LABELS = {"moat": "Moat", "ceo": "CEO", "financials": "Financials", "future": "Future"}
@@ -33,11 +36,25 @@ _f = policy.number
 
 # ── Financials: verified ─────────────────────────────────────────────────
 
+def _stable_facts(obj):
+    """A retrieval is not a change in the financial facts being reviewed."""
+    if isinstance(obj, dict):
+        return {k: _stable_facts(v) for k, v in obj.items() if k != "retrieved_at"}
+    if isinstance(obj, list):
+        return [_stable_facts(v) for v in obj]
+    return obj
+
+
 def financials_gate(fund: dict | None, *, fetched_at: str | None = None, threshold: float | None = None) -> dict:
     """Preserve existing Fundamentals score; fail closed when provenance is insufficient."""
     threshold = threshold if threshold is not None else DEFAULT_PASS["financials"]
     base = {"gate": "financials", "origin": "verified", "threshold": threshold}
     fund = fund or {}
+    mode = os.getenv("MCFF_EVIDENCE_MODE", "shadow").lower()
+    if mode not in ("legacy", "shadow", "strict"):
+        mode = "shadow"
+    report = fund.get("reconciliation") if mode != "legacy" else None
+    base.update(evidence_mode=mode, reconciliation=report, retrieved_at=fetched_at, unscored=[])
     raw_flags = fund.get("red_flags") or []
     # Only a live filed disclosure (restatement, bankruptcy, delisting notice, late
     # filing) or earnings not backed by cash fails the gate outright. Balance-sheet
@@ -60,7 +77,8 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
     flags = [_text(f) for f in hard]
     warnings = [_text(f) for f in raw_flags if f not in hard]
     base.update(blocking_flags=flags, verified_on=policy.fetched_day(fetched_at),
-                latest_filing=later.isoformat() if later else None)
+                latest_period_end=later.isoformat() if later else None,
+                latest_filing=report.get("latest_filed_at") if report else (later.isoformat() if later else None))
     if fund.get("error") or fund.get("score_percent") is None:
         return {**base, "score": None, "passed": False if flags else None, "confidence": None,
                 "evidence": [], "risks": flags, "sources": [],
@@ -77,10 +95,16 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
     evidence = []
     for sec in fund.get("sections") or []:
         for row in sec.get("rows") or []:
+            item = {"section": sec.get("name"), "label": row.get("label"), "value": row.get("value"),
+                    "passed": row.get("passed")}
+            if mode != "legacy":
+                item.update({k: row.get(k) for k in ("key", "earned", "avail", "points", "metadata", "working")})
+                item["status"] = ("N/A" if row.get("not_used") else "MISSING" if row.get("passed") is None
+                                  else (row.get("metadata") or {}).get("evidence_status", "ESTIMATED"))
             if row.get("passed") is not True and row.get("passed") is not False and row.get("passed") != "partial":
+                base["unscored"].append(dict(item, reason=row.get("not_used")))
                 continue
-            evidence.append({"section": sec.get("name"), "label": row.get("label"), "value": row.get("value"),
-                             "passed": row["passed"]})
+            evidence.append(item)
     if not evidence:
         return {**base, "score": None, "passed": False if flags else None, "confidence": "low",
                 "evidence": [], "risks": flags, "sources": [],
@@ -90,8 +114,24 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
     # Low coverage may describe a partial company filing; it cannot pass the investment gate.
     passed = False if flags else (score >= threshold if coverage >= 0.6 else None)
     # Re-fetching identical facts must not expire an approval. New facts must.
-    base["basis"] = policy.digest([fund.get("ticker"), fund.get("scorecard_version"),
-                                   base["latest_filing"], pct, scored, total, evidence, flags, warnings])
+    blocked = (report or {}).get("blocked_rows") or []
+    if report and (report.get("security") != fund.get("ticker") or report.get("version") != 2):
+        blocked = ["invalid security or evidence version"]
+    if mode == "strict" and (not report or len(evidence) != scored or
+            any(e.get("status") not in ("VERIFIED", "DERIVED") for e in evidence)):
+        blocked = blocked or ["incomplete provenance"]
+    if report and any(e.get("status") == "ESTIMATED" for e in evidence) and confidence == "high":
+        confidence = "medium"
+    if blocked:
+        confidence = "low"
+        if not flags:
+            passed = None
+        warnings.append("Financial evidence needs review (" + ", ".join(blocked) + ").")
+    basis = [fund.get("ticker"), fund.get("scorecard_version"), base["latest_filing"],
+             pct, scored, total, evidence, flags, warnings]
+    if report:
+        basis.extend([base["latest_period_end"], report])
+    base["basis"] = policy.digest(_stable_facts(basis))
     ends = fund.get("fiscal_period_ends") or []
     sources = [{"label": "Fundamentals Engine (SEC filing data where available)" +
                 (f" · fiscal period ended {ends[0]}" if ends else ""),
@@ -107,6 +147,7 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
                 fund.get("business_note"),
                 ("Financial evidence coverage is below 60%; gate cannot pass." if coverage < 0.6
                  else "A live filed red flag fails this gate regardless of score." if flags else
+                 warnings[-1] if blocked else
                  "Warnings lower the score but do not fail the gate on their own." if warnings else None)) if x) or None}
 
 CATCH_UP_FLAGS = {"late_filing", "delisting_notice", "auditor_changed"}
@@ -146,14 +187,14 @@ GATE_FAIL_FLAGS = {"restated_financials", "bankruptcy_filing", "delisting_notice
 def history_growth(fund: dict | None) -> dict:
     """Compound annual growth of revenue, net income and free cash flow over
     the years the filings cover (newest row first in the history table)."""
-    rows = (fund or {}).get("history") or []
+    rows = periods.annual_rows(fund)
     out = {}
     for key, name in (("revenue_num", "revenue"), ("net_income_num", "net_income"), ("fcf_num", "fcf")):
-        vals = [(r.get("year_offset"), _f(r.get(key))) for r in rows if _f(r.get(key)) is not None]
-        if len(vals) < 2:
+        vals = [(r, _f(r.get(key))) for r in rows if _f(r.get(key)) is not None]
+        if len(vals) < 2 or vals[0][0] is not rows[0]:
             continue
         (y0, new), (y1, old) = vals[0], vals[-1]
-        years = (y1 or 0) - (y0 or 0)
+        years = periods.years_between(y0, y1) or 0
         if years <= 0 or old is None or new is None or old <= 0 or new <= 0:
             out[name] = {"cagr": None, "years": years, "note": "not meaningful (a loss year or no base)"}
             continue
@@ -171,10 +212,9 @@ CASE_PE = {"conservative": 0.85, "base": 1.0, "optimistic": 1.1}
 
 def latest_growth(fund: dict | None) -> dict:
     """Last year's growth of revenue and net income (newest two filed years)."""
-    rows = sorted((fund or {}).get("history") or [], key=lambda r: _f(r.get("year_offset")) or 0)
     out = {}
     for key, name in (("revenue_num", "revenue"), ("net_income_num", "net_income")):
-        vals = [_f(r.get(key)) for r in rows if _f(r.get(key)) is not None]
+        vals = periods.consecutive(fund, key)
         if len(vals) >= 2 and vals[1] and vals[1] > 0 and vals[0] > 0:
             out[name] = vals[0] / vals[1] - 1
     return out

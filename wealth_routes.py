@@ -96,9 +96,9 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
     def sec_evidence_api(ticker):
         if not current_user():
             abort(401)
-        from wealth_sec_evidence import SEC_CIK, fetch_sec_evidence
+        from wealth_sec_evidence import issuer_cik, fetch_sec_evidence
         symbol = ticker.upper()
-        if symbol not in SEC_CIK:
+        if not issuer_cik(symbol):
             return jsonify({"ok": False, "error": "No verified SEC issuer mapping"}), 404
         return jsonify({"ok": True, **fetch_sec_evidence(symbol)})
 

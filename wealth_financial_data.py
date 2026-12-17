@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 from threading import Lock
 import time
-from wealth_sec_evidence import SEC_CIK, fetch_sec_evidence
+from wealth_sec_evidence import issuer_cik, fetch_sec_evidence
 from wealth_sec_dashboard import build_dashboard
 from wealth_sec_explanations import compare_periods, explain_changes
 
@@ -13,7 +13,7 @@ _TTL_SECONDS = 300
 
 def financial_snapshot(ticker, *, fetcher=None, now=None):
     symbol = str(ticker or "").strip().upper()
-    if symbol not in SEC_CIK:
+    if not issuer_cik(symbol):
         return {"ok": False, "ticker": symbol, "status": "unsupported",
                 "error": "No verified SEC issuer mapping; figures withheld",
                 "scoring_eligible": False}
