@@ -23,6 +23,7 @@ from __future__ import annotations
 from statistics import median
 
 import industry_models
+import industry_rubric
 import business_type
 import valuation_evidence as evidence
 
@@ -73,7 +74,10 @@ def _years(fund):
 
 
 def is_etf(ticker, fund, etf_snapshot=None):
-    return bool(etf_snapshot) or business_type.valuation_method(ticker, fund) == "unsupported"
+    d = fund or {}
+    text = " ".join(str(d.get(k) or "") for k in ("sector", "industry", "asset_type", "security_type")).lower()
+    return (bool(etf_snapshot) or bool(d.get("is_etf")) or "etf" in text.split()
+            or "exchange traded fund" in text or "exchange-traded fund" in text)
 
 
 def profile(ticker, fund, etf_snapshot=None):
@@ -83,6 +87,11 @@ def profile(ticker, fund, etf_snapshot=None):
         return {"kind": "etf", "kind_label": "ETF", "maturity": None, "profitable": None, "structure": "fund",
                 "why": "An exchange-traded fund: its value is the value of what it holds.",
                 "facts": []}
+    if industry_rubric.classify(d, ticker) == "unsupported":
+        return {"kind": "unsupported", "kind_label": "Non-operating security", "maturity": None,
+                "profitable": None, "structure": "unsupported", "method": "unsupported",
+                "why": "Operating-company valuation is not supported for this security.", "facts": [],
+                "industry_rubric": industry_rubric.profile(dict(d, ticker=ticker))}
     kind, why = industry_models.classify(ticker, d)
     method = business_type.valuation_method(ticker, d)
     captive = (d.get("business_type") or business_type.classify(ticker, d.get("sector"), d.get("industry"))) == "captive"
@@ -125,7 +134,8 @@ def profile(ticker, fund, etf_snapshot=None):
              f"net income {_money(ni)}" if ni is not None else "",
              f"free cash flow {_money(fcf)}" if fcf is not None else ""]
     label = "Financial services" if kind == "financial" else industry_models.KINDS[kind][0]
-    return {"kind": kind, "kind_label": label, "maturity": maturity, "method": method, "captive": captive,
+    return {"industry_rubric": d.get("industry_rubric") or industry_rubric.profile(dict(d, ticker=ticker)),
+            "kind": kind, "kind_label": label, "maturity": maturity, "method": method, "captive": captive,
             "profitable": profitable, "structure": structure, "why": why, "growth": growth,
             "facts": [f for f in facts if f]}
 
@@ -134,6 +144,8 @@ def roles(p, *, segments=0):
     """{method: (role, reason)} for this profile."""
     k, unprofitable = p["kind"], p.get("profitable") is False
     r = {}
+    if k == "unsupported":
+        return {key: ("na", p["why"]) for key, _ in METHODS}
     if k == "etf":
         for key, _ in METHODS:
             r[key] = ("na", "A fund has no operating cash flows of its own; it is valued through its holdings.")

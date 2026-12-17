@@ -27,7 +27,7 @@ def financial_snapshot(ticker, *, fetcher=None, now=None):
                 return dict(cached[1], cache_status="hit")
     evidence = provider(symbol)
     result = {"ok": True, "ticker": symbol, "cik": evidence.get("cik"),
-              "status": evidence.get("status"),
+              "status": evidence.get("status"), "issuer_profile": evidence.get("issuer_profile"),
               "dashboard": build_dashboard(evidence),
               "analysis": explain_changes(compare_periods(evidence.get("facts"))),
               "scoring_eligible": False,

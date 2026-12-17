@@ -122,13 +122,17 @@ def test_foreign_currency_does_not_print_a_dollar_market_cap():
     assert any(x["key"] == "mega_cap" for x in usd)
 
 
-def test_skhy_shaped_card_grades_and_labels_currency():
+def test_skhy_shaped_card_withholds_unverified_grade_and_labels_currency():
     import report_card as rc
     d = fe.score_fundamentals(_fallback())
     d["ticker"] = "SKHY"
     c = rc.build(d)
     chk = {x["key"]: x for x in c["checks"]}
-    assert c["grade"]["available"]
-    assert chk["margins"]["points"] == 0 and "cycle" in chk["margins"]["text"]   # loss-to-record is a cycle
-    assert "KRW" in chk["debt"]["text"] and "$" not in chk["debt"]["text"]
+    assert not c["grade"]["available"]
+    rubric = c["industry_rubric"]
+    assert rubric["kind"] == "semis" and not rubric["eligible"]
+    assert chk["midcycle_profit"]["metadata"]["raw_value"] == 2
+    assert chk["midcycle_profit"]["metadata"]["evidence_status"] == "ESTIMATED"
+    assert chk["cash_margin"]["metadata"]["raw_value"] == pytest.approx(60 / 97)
+    assert "midcycle_profit" in rubric["unverified_required"]
     assert "KRW" in (c["source_note"] or "")

@@ -36,6 +36,13 @@ FACT_TAGS = {
     "pretax_income": ("IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest", "IncomeLossFromContinuingOperationsBeforeIncomeTaxesMinorityInterestAndIncomeLossFromEquityMethodInvestments",),
     "stockholders_equity": ("StockholdersEquity",),
     "diluted_eps": ("EarningsPerShareDiluted",),
+    "inventory": ("InventoryNet",),
+    "research_expense": ("ResearchAndDevelopmentExpense", "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost"),
+    "insurance_premiums": ("PremiumsEarnedNet", "PremiumsEarnedNetPropertyAndCasualty"),
+    "insurance_claims": ("PolicyholderBenefitsAndClaimsIncurredNet", "LossesAndLossAdjustmentExpense"),
+    "stock_comp": ("ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"),
+    "noninterest_expense": ("NoninterestExpense",),
+    "credit_provision": ("ProvisionForLoanLeaseAndOtherLosses", "ProvisionForLoanAndLeaseLosses", "ProvisionForCreditLossesNet"),
     "current_assets": ("AssetsCurrent",), "current_liabilities": ("LiabilitiesCurrent",),
     "goodwill": ("Goodwill",), "intangible_assets": ("IntangibleAssetsNetExcludingGoodwill",),
     "retained_earnings": ("RetainedEarningsAccumulatedDeficit",),
@@ -82,6 +89,8 @@ IFRS_TAGS = {
     "gross_profit": ("GrossProfit",), "operating_income": ("ProfitLossFromOperatingActivities",),
     "cash": ("CashAndCashEquivalents",), "stockholders_equity": ("Equity",),
     "diluted_eps": ("DilutedEarningsLossPerShare",),
+    "inventory": ("Inventories",), "interest_expense": ("InterestExpenseBorrowings",),
+    "stock_comp": ("ShareBasedPaymentExpense",),
     "current_assets": ("CurrentAssets",), "current_liabilities": ("CurrentLiabilities",),
     "goodwill": ("Goodwill",), "intangible_assets": ("IntangibleAssetsOtherThanGoodwill",),
     "retained_earnings": ("RetainedEarnings",), "financing_cash_flow": ("CashFlowsFromUsedInFinancingActivities",),
@@ -154,6 +163,9 @@ def fetch_sec_evidence(ticker, *, get=None):
             if int(data.get("cik", -1)) != int(cik):
                 raise ValueError("SEC CIK mismatch")
             output[kind] = normalize_filings(data) if kind == "filings" else normalize_facts(data)
+            if kind == "filings":
+                output["issuer_profile"] = {"cik": cik, "sic": data.get("sic"),
+                                            "sic_description": data.get("sicDescription")}
         except (requests.RequestException, ValueError, TypeError, KeyError) as exc:
             output["warnings"].append(f"{kind}: {type(exc).__name__}")
     output["status"] = "available" if output["filings"] and output["facts"] else "partial" if output["filings"] or output["facts"] else "unavailable"

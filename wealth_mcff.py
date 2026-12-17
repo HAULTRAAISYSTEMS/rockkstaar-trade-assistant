@@ -54,7 +54,9 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
     if mode not in ("legacy", "shadow", "strict"):
         mode = "shadow"
     report = fund.get("reconciliation") if mode != "legacy" else None
-    base.update(evidence_mode=mode, reconciliation=report, retrieved_at=fetched_at, unscored=[])
+    rubric = fund.get("industry_rubric") or {}
+    base.update(evidence_mode=mode, reconciliation=report, retrieved_at=fetched_at, unscored=[],
+                industry_rubric=rubric or None)
     raw_flags = fund.get("red_flags") or []
     # Only a live filed disclosure (restatement, bankruptcy, delisting notice, late
     # filing) or earnings not backed by cash fails the gate outright. Balance-sheet
@@ -122,6 +124,11 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
         blocked = blocked or ["incomplete provenance"]
     if report and any(e.get("status") == "ESTIMATED" for e in evidence) and confidence == "high":
         confidence = "medium"
+    if fund.get("scorecard_version") and not rubric:
+        blocked = list(blocked) + ["cached scorecard requires the new industry rubric; refresh filings"]
+    if rubric and not rubric.get("eligible"):
+        gaps = rubric.get("missing_required", []) + rubric.get("unverified_required", [])
+        blocked = list(blocked) + ["industry rubric incomplete: " + (", ".join(gaps) or "coverage or security type")]
     if blocked:
         confidence = "low"
         if not flags:
@@ -129,6 +136,8 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
         warnings.append("Financial evidence needs review (" + ", ".join(blocked) + ").")
     basis = [fund.get("ticker"), fund.get("scorecard_version"), base["latest_filing"],
              pct, scored, total, evidence, flags, warnings]
+    if rubric:
+        basis.append(rubric)
     if report:
         basis.extend([base["latest_period_end"], report])
     base["basis"] = policy.digest(_stable_facts(basis))

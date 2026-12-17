@@ -26,6 +26,8 @@ from __future__ import annotations
 
 import logging
 import math
+import industry_rubric
+from mcff_periods import years_between
 from datetime import datetime
 
 logger = logging.getLogger(__name__)
@@ -113,7 +115,7 @@ def _history_as_long(data: dict) -> list[dict]:
             continue
         rev = _num(h.get("revenue_num"))
         gm = _num(h.get("gross_margin_num"))
-        gm = gm / 100 if gm is not None and abs(gm) > 1.5 else gm
+        gm = gm / 100 if h.get("ratio_unit") != "ratio" and gm is not None and abs(gm) > 1.5 else gm
         cfo, capex = _num(h.get("cfo_num")), _num(h.get("capex_num"))
         fcf = _num(h.get("fcf_num"))
         if (cfo is None or capex is None) and fcf is not None:
@@ -541,6 +543,20 @@ def _financial_checks(data: dict, ys: dict, hist: list[dict], btype: str, metric
 def quality(data: dict, ys: dict, debt_hint: dict | None = None, metric: dict | None = None) -> list[dict]:
     hist = sorted([h for h in (data.get("history") or []) if isinstance(h, dict) and h.get("period_end")],
                   key=lambda h: h["period_end"])
+    rubric = data.get("industry_rubric")
+    if rubric:
+        checks = []
+        for sec in data.get("sections") or []:
+            for row in sec.get("rows") or []:
+                earned, avail = row.get("earned"), row.get("avail")
+                scored = earned is not None and bool(avail) and not row.get("not_used")
+                c = _check(row["key"], row["label"], (2 if row.get("passed") is True else 1 if row.get("passed") == "partial" else 0) if scored else None,
+                           row["value"], row.get("working") or row.get("not_used") or "",
+                           (row.get("metadata") or {}).get("period_label") or "")
+                c.update(not_used=row.get("not_used"), earned=earned, max_points=row["points"],
+                         available_points=avail, metadata=row.get("metadata"), shared_rubric=True)
+                checks.append(c)
+        return checks
     btype = data.get("business_type")
     if btype in FINANCIAL:
         return _financial_checks(data, ys, hist, btype, metric) + [c for c in _quality_standard(data, ys, hist, debt_hint)
@@ -723,7 +739,19 @@ def _quality_standard(data: dict, ys: dict, hist: list[dict], debt_hint: dict | 
     return checks
 
 
-def grade(checks: list[dict]) -> dict:
+def grade(checks: list[dict], rubric=None) -> dict:
+    if rubric:
+        used = sum(1 for c in checks if c.get("available"))
+        of = sum(1 for c in checks if not c.get("not_used"))
+        score = rubric.get("score_percent")
+        if not rubric.get("eligible") or score is None:
+            return {"available":False,"letter":"—","text":"Industry evidence incomplete; no grade.",
+                    "used":used,"of":of,"rubric_version":rubric["version"]}
+        fraction = score / 100
+        letter = next(l for cut,l in GRADE_BANDS if fraction >= cut - 1e-9)
+        return {"available":True,"letter":letter,"score":fraction,"score_fmt":f"{score:.0f}",
+                "used":used,"of":of,"tier":"great" if letter in "AB" else "okay" if letter == "C" else "weak",
+                "text":"Financial quality from the shared industry rubric","rubric_version":rubric["version"]}
     used = [c for c in checks if c["available"]]
     checks = [c for c in checks if not c.get("not_used")]       # "not used" checks aren't missing data
     if len(used) < MIN_CHECKS:
@@ -1061,6 +1089,8 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
         if btype in FINANCIAL:
             growth["fcf_ps"] = {"available": False, "reason": "Not used for " + ("banks" if btype == "bank" else "insurers")
                                 + ": their cash flow swings with loans, deposits and claims, not with how well they earn."}
+        elif (data.get("industry_rubric") or {}).get("kind") == "reit":
+            growth["fcf_ps"] = {"available": False, "reason": "Use reported FFO for REIT earnings quality."}
         q = (data or {}).get("quarterly") or {}
         dots = {"revenue": quarter_dots(q.get("revenue")), "net_income": quarter_dots(q.get("net_income"))}
         if growth["eps"].get("available"):
@@ -1069,8 +1099,12 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
                 tn = tn.replace("EPS grew", "net income grew")
             growth["eps"]["note"] = " ".join(x for x in (growth["eps"].get("note"), tn) if x) or None
         checks = quality(data or {}, ys, _debt_hint(data or {}, peers, metric), metric)
-        g = grade(checks)
+        shared = (data or {}).get("industry_rubric")
+        g = grade(checks, shared)
         flags = red_flags(ys, (data or {}).get("business_type"), (data or {}).get("capital"), (data or {}).get("currency"))
+        if shared:
+            flags = [{"key": f["key"], "title": f.get("label") or f["key"], "text": f.get("label") or "",
+                      "learn": "Shared Fundamentals Engine warning."} for f in (data.get("red_flags") or [])]
         jump = new_shares_since_annual(data or {}, ys)
         if jump:
             flags.append({"key": "new_shares", "title": "New shares since the annual report", "text": jump["text"],
@@ -1091,6 +1125,7 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
                                    "insurer": "Graded as an insurer: return on equity, net margin and book value replace "
                                               "return on capital, gross margin, cash conversion and debt."}
                                   .get(btype)),
+                "industry_rubric": shared,
                 "partial": ("Showing the last five years only — the 20-year SEC history didn't load this time. "
                             "Press Refresh data to try again.") if short and not (data or {}).get("data_source_note") else None,
                 "shares": _with_market_cap(shares_block(_with_market_shares(data or {}, metric), ys), data, zone), "growth": growth, "dots": dots, "checks": checks, "grade": g, "flags": flags,

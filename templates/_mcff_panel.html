@@ -191,20 +191,21 @@
       + ' ↗</a>' + WA.esc(coverage) + '</p>';
   }
   function fin() {
-    const f = M.evaluation.gates.financials;
-    return '<section class="wa-card wa-gate"><span class="n">3/4</span><h2>Financials<span class="wa-origin verified">Verified · SEC filings</span></h2>' +
-      '<div class="wa-gate-score"><b>' + (f.score != null ? f.score.toFixed(1) : '—') + '</b><span class="' + (f.passed === true ? 'up' : f.passed === false ? 'dn' : 'muted') + '">' + (f.passed === true ? 'passes' : f.passed === false ? 'fails' : 'no data') + ' · needs ' + f.threshold + '</span></div>' +
+    const f = M.evaluation.gates.financials, rubric = f.industry_rubric;
+    return '<section class="wa-card wa-gate"><span class="n">3/4</span><h2>Financials<span class="wa-origin verified">Evidence · financial filings</span></h2>' +
+      '<div class="wa-gate-score"><b>' + (f.score != null ? f.score.toFixed(1) : '—') + '</b><span class="' + (f.passed === true ? 'up' : f.passed === false ? 'dn' : 'muted') + '">' + (f.passed === true ? 'passes' : f.passed === false ? 'fails' : 'review needed') + ' · needs ' + f.threshold + '</span></div>' +
+      (rubric ? '<p class="wa-note">' + WA.esc(rubric.label + ' · rubric ' + rubric.version + ' · ' + rubric.available_points + '/' + rubric.possible_points + ' applicable points') + (rubric.eligible ? '' : ' · evidence review required') + '</p>' : '') +
       (f.note ? '<p class="wa-note">' + WA.esc(f.note) + '</p>' : '') +
       '<p class="wa-note" style="margin-top:0">' + WA.esc((f.verdict || '') + (f.coverage ? ' · ' + f.coverage : '') + (f.verified_on ? ' · data from ' + f.verified_on : '') + (f.confidence ? ' · confidence ' + f.confidence : '')) + '</p>' +
       '<ul class="wa-ev">' + (f.evidence || []).map(e => '<li><span>' + WA.esc(e.label) + '</span><b class="' + (e.passed === true ? 'up' : e.passed === false ? 'dn' : 'muted') + '">' + WA.esc(e.value) + (e.passed === 'partial' ? ' · partial' : '') + '</b></li>').join('') + '</ul>' +
       (function () {
         var warn = f.warnings || [], hard = (f.risks || []).filter(function (r) { return warn.indexOf(r) < 0; });
         return (hard.length ? '<p class="wa-note dn">Red flags (fail the gate): ' + hard.map(WA.esc).join('; ') + '</p>' : '') +
-          (warn.length ? '<p class="wa-note">Warnings (lower the score, do not fail the gate): ' + warn.map(WA.esc).join('; ') + '</p>' : '') +
+          (warn.length ? '<p class="wa-note">Warnings and evidence gaps: ' + warn.map(WA.esc).join('; ') + '</p>' : '') +
           ((f.resolved_events || []).length ? '<p class="wa-note">Resolved since: ' + f.resolved_events.map(WA.esc).join('; ') + '</p>' : '');
       })() +
       '<p class="wa-note">' + (f.sources || []).map(s => s.url ? '<a href="' + WA.esc(s.url) + '">' + WA.esc(s.label) + '</a>' : WA.esc(s.label)).join(' · ') + '</p>' +
-      intrinsicEvidence('financials') + '<p class="wa-note">Score = the Fundamentals Engine scorecard percentage ÷ 10. Any red flag fails the gate.</p></section>';
+      intrinsicEvidence('financials') + '<p class="wa-note">Score = the Fundamentals Engine scorecard percentage ÷ 10. Hard filing flags fail the gate; missing required industry evidence withholds a pass.</p></section>';
   }
   // ── M.C.F.F. 2.0: alerts, reassessment, score history, thesis checks ──
   const GL = {moat: 'Moat', ceo: 'CEO', financials: 'Financials', future: 'Future'};

@@ -78,7 +78,13 @@ def test_score_is_explainable_and_sized_against_the_company():
     assert rn.score({"headline": "XYZQ Files Shelf Registration"}, now=NOW)["dilution"] == "potential"
 
 
-def test_ingest_dedupes_updates_and_flags_recycled_and_commentary(conn):
+def test_ingest_dedupes_updates_and_flags_recycled_and_commentary(conn, monkeypatch):
+    class FeedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return (NOW + timedelta(days=2)).astimezone(tz)
+
+    monkeypatch.setattr(rn, "datetime", FeedClock)
     ctx = lambda syms: {"XYZQ": {"price": 3.00, "volume": 100_000, "gain_pct": 0.5}}
     s, new = rn.ingest(msg(1, "XYZQ Awarded $12 Million U.S. Army Contract"), now=NOW, conn=conn, context=ctx)
     assert new and s["prices"]["XYZQ"]["price"] == 3.00 and s["prices"]["XYZQ"]["at_publication"]

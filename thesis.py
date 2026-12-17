@@ -1329,6 +1329,8 @@ def build_thesis(data: dict, ticker: str, basis: str = "auto", bars: dict | None
             "change_pct": valuation.get("change_pct"),
             "score": data.get("normalized_score"),
             "coverage": data.get("total_possible"),
+            "industry_rubric": data.get("industry_rubric"),
+            "coverage_note": data.get("coverage_note"),
             "evaluated": data.get("scored_metrics"),
             "metric_count": data.get("total_metrics"),
             "verdict": data.get("verdict") or "",

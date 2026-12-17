@@ -63,7 +63,13 @@ SYSTEM = ("You are a careful equity research analyst writing for an individual i
 
 def prompt(ticker: str, m: dict, labels: dict, prompts: dict, searches: int = MAX_SEARCHES) -> str:
     fin = ((m.get("evaluation") or {}).get("gates") or {}).get("financials") or {}
-    facts = [f"- {e['label']}: {e['value']}" for e in fin.get("evidence") or []][:22]
+    facts = []
+    for e in (fin.get("evidence") or [])[:40]:
+        meta = e.get("metadata") or {}
+        facts.append(f"- {e.get('key') or e.get('label')}: {e.get('value')} | "
+                     f"period {meta.get('period_end') or 'unknown'} | "
+                     f"basis {meta.get('accounting_basis') or 'unknown'} | "
+                     f"status {e.get('status') or 'unknown'} | refs {meta.get('input_refs') or []}")
     drafts = []
     for g in GATES:
         d = (m.get("drafts") or {}).get(g) or {}
@@ -72,9 +78,10 @@ def prompt(ticker: str, m: dict, labels: dict, prompts: dict, searches: int = MA
                           "\n".join(f"  - {x['text']}" for x in d.get("signals") or []))
     import business_type as _bt
     btype = fin.get("business_type") or "standard"
-    kind = (f"\nBusiness type: {_bt.LABELS[btype]} — {_bt.WHY[btype]}. Judge it as one: use return on "
-            "equity (and for banks, return on assets and credit quality) rather than ROIC, gross margin "
-            "or debt-to-equity.\n" if btype != "standard" else "")
+    rubric = fin.get("industry_rubric") or {}
+    kind = (f"\nIndustry rubric: {rubric.get('label') or btype}; version {rubric.get('version') or 'legacy'}. "
+            f"Required metrics: {rubric.get('required') or []}. Missing: {rubric.get('missing_required') or []}. "
+            f"Unverified: {rubric.get('unverified_required') or []}.\n")
     return f"""Company: {m.get('company') or ticker} ({ticker}). Sector: {m.get('sector') or 'unknown'}.{kind}
 
 APP DATA (SEC filings via the Fundamentals Engine; some rows are last-12-months, some fiscal-year):
@@ -93,7 +100,11 @@ Then grade three gates:
 - future: {prompts['future']}
 
 Rules:
-- Start from the data drafts; move a score more than 2 points only with a stated reason.
+- Historical ratios are context only. Independently justify the moat, CEO and future drafts.
+- Cite specific filing or research evidence for each claim, including source date and what would invalidate the thesis.
+- For CEO, distinguish named leadership, ownership disclosures, allocation record and incentives from financial proxies.
+- For Future, discuss base, upside and downside demand scenarios and concrete disruption risks.
+- Missing or conflicting metrics cannot support a positive conclusion. Never promote a draft to confirmed.
 - Explain one-time items (write-downs, export charges, litigation) instead of treating them as trends.
 - If two app figures disagree only because one is last-12-months and one is fiscal-year, say so in "notes".
 - Every sentence that is not from the app data or a source you found ends with "(unverified)".

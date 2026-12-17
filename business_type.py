@@ -98,12 +98,14 @@ def valuation_method(ticker, fund):
     industry = str(d.get("industry") or "").lower()
     sector = str(d.get("sector") or "").lower()
     text = f"{industry} {sector} {d.get('asset_type') or ''}".lower()
-    if d.get("is_etf") or "etf" in text.split() or "exchange traded fund" in text or "exchange-traded fund" in text:
+    import industry_rubric
+    kind = industry_rubric.classify(d, ticker)
+    if kind == "unsupported" or d.get("is_etf") or "etf" in text.split() or "exchange traded fund" in text or "exchange-traded fund" in text:
         return "unsupported"
-    if "reit" in text or "real estate investment trust" in text:
+    if kind == "reit" or "reit" in text or "real estate investment trust" in text:
         return "ddm"
     business = d.get("business_type") or classify(ticker, sector, industry)
-    if business in ("bank", "insurer", "captive"):
+    if kind in ("bank", "insurer", "capital_markets", "captive") or business in ("bank", "insurer", "captive"):
         return "residual_income"
     if business != "payments" and any(word in industry for word in (
             "capital markets", "brokerage", "asset management", "credit services",

@@ -38,15 +38,19 @@ METRIC_LABELS = {
     "pretax_income": "Pretax income",
     "stockholders_equity": "Stockholders equity",
     "diluted_eps": "Diluted EPS",
+    "inventory": "Inventory", "research_expense": "Research and development",
+    "insurance_premiums": "Earned premiums", "insurance_claims": "Insurance claims",
+    "stock_comp": "Stock-based compensation", "noninterest_expense": "Noninterest expense",
+    "credit_provision": "Provision for credit losses",
     "current_assets": "Current assets", "current_liabilities": "Current liabilities",
     "goodwill": "Goodwill", "intangible_assets": "Intangibles excluding goodwill",
     "retained_earnings": "Retained earnings", "financing_cash_flow": "Financing cash flow",
     "cash_and_st_investments": "Cash and short-term investments",
     "short_term_debt": "Debt due within one year",
 }
-BALANCE_METRICS = {"current_assets", "current_liabilities", "goodwill", "intangible_assets",
+BALANCE_METRICS = {"inventory", "current_assets", "current_liabilities", "goodwill", "intangible_assets",
                    "retained_earnings", "cash_and_st_investments", "short_term_debt", "assets", "liabilities", "cash", "long_term_debt", "long_term_debt_current", "short_term_borrowings", "stockholders_equity"}
-FLOW_METRICS = {"financing_cash_flow", "revenue", "net_income", "operating_cash_flow", "capital_expenditures", "gross_profit", "operating_income", "diluted_eps", "interest_expense", "income_tax_expense", "pretax_income"}
+FLOW_METRICS = {"research_expense", "insurance_premiums", "insurance_claims", "stock_comp", "noninterest_expense", "credit_provision", "financing_cash_flow", "revenue", "net_income", "operating_cash_flow", "capital_expenditures", "gross_profit", "operating_income", "diluted_eps", "interest_expense", "income_tax_expense", "pretax_income"}
 
 
 def _freshness(filed, today=None):
@@ -111,7 +115,9 @@ def normalize_financial_contract(snapshot, *, today=None):
                         if has_fact and key in FLOW_METRICS and not latest.get("start")
                         else item.get("warning") if has_fact else "No verified SEC fact"),
         }
-    return {"ok": True, "schema_version": "1.0", "evidence_version": 2, "ticker": snapshot.get("ticker"),
+    import industry_rubric
+    profile = industry_rubric.profile(snapshot)
+    return {"ok": True, "industry_rubric": profile, "schema_version": "1.0", "evidence_version": 2, "ticker": snapshot.get("ticker"),
             "cik": snapshot.get("cik"), "status": snapshot.get("status"),
             "source": snapshot.get("source"), "retrieved_at": snapshot.get("retrieved_at"),
             "cache_status": snapshot.get("cache_status"), "metrics": metrics,

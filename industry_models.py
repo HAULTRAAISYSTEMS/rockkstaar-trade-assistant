@@ -28,6 +28,7 @@ from datetime import date
 from statistics import median
 
 import business_type
+import industry_rubric
 import historical_multiples as hm
 
 COST_OF_EQUITY = 0.10
@@ -89,28 +90,30 @@ def classify(ticker: str, data: dict) -> tuple[str, str]:
     """(kind, why). Filing evidence and the existing business-type grading first."""
     d = data or {}
     bt = d.get("business_type") or business_type.classify(ticker, d.get("sector"), d.get("industry"))
-    if bt in ("bank", "insurer"):
-        return bt, f"Graded as {business_type.LABELS[bt]}: {business_type.WHY[bt]}."
+    shared = industry_rubric.classify(d, ticker)
+    if shared in ("bank", "insurer", "capital_markets"):
+        bt = "bank" if shared == "capital_markets" else shared
+        return bt, f"Graded as {industry_rubric.LABELS[shared]}: {business_type.WHY[bt]}."
     text = f"{d.get('sector') or ''} {d.get('industry') or ''}".lower()
     years = _years(d)
     latest = years[0] if years else {}
     rev = _num(latest.get("revenue"))
     ni, cfo = _num(latest.get("net_income")), _num(latest.get("cfo"))
-    if "reit" in text or "real estate investment trust" in text:
+    if shared == "reit":
         return "reit", "Listed as a real estate investment trust."
-    if "utilit" in text:
+    if shared == "utility":
         return "utility", "Listed as a utility."
-    if "semiconductor" in text:
+    if shared == "semis":
         return "semis", "Listed as a semiconductor company — earnings follow the chip cycle."
     if rev is not None and rev < 100e6 and (ni is None or ni <= 0) and (cfo is None or cfo <= 0):
         return "early_stage", "Under $100M in sales with no profit or operating cash flow yet."
-    if any(w in text for w in SOFTWARE_WORDS):
+    if shared == "software":
         gm = _gross_margin(latest)
         if gm is None or gm >= 0.6:
             return "saas", "Listed as software" + (f" with a {_pct(gm, 0)} gross margin." if gm else ".")
     if ticker.upper() == "TSLA":
         return "cyclical", "Automotive demand is cyclical. Compare through-cycle earnings with automotive and energy segment assumptions."
-    if any(w in text for w in CYCLICAL_WORDS):
+    if shared == "cyclical" or any(w in text for w in CYCLICAL_WORDS):
         return "cyclical", "Its industry's earnings rise and fall with the economic cycle."
     if not years:
         return "standard", "No filed history to choose a specialised model."
