@@ -1,7 +1,7 @@
 """Data health: is each outside data source answering, and how fresh is it?
 
 The app calls a dozen providers from many modules. Instead of editing every
-call site, this wraps the two HTTP clients they use (requests and httpx) once
+call site, this wraps the HTTP clients they use (requests, httpx and urllib) once
 at start-up and records, per provider, the last success, the last failure and
 its reason, rate limits and counts. Nothing about the request or response
 body is kept — only the host, status and time.
@@ -17,11 +17,15 @@ import threading
 import time
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
+from provider_guard import guard, blocked_error
 
 logger = logging.getLogger(__name__)
 
 # host suffix → (provider key, label, what it feeds)
 PROVIDERS = [
+    ("finnhub.io", "finnhub", "Finnhub", "Quotes, financials, news"),
+    ("polygon.io", "polygon", "Polygon", "Market data, news"),
+    ("nasdaq.com", "nasdaq", "Nasdaq", "Market calendars"),
     ("schwabapi.com", "schwab", "Charles Schwab", "Accounts, positions, live quotes"),
     ("financialmodelingprep.com", "fmp", "Financial Modeling Prep", "Fundamentals, news"),
     ("sec.gov", "sec", "SEC EDGAR", "Filings and company facts"),
@@ -99,11 +103,17 @@ def install() -> None:
         orig = requests.Session.send
 
         def send(self, request, **kw):
+            block = guard.blocked(request.url, request.method)
+            if block:
+                raise blocked_error(requests.exceptions.RequestException, block)
             try:
                 resp = orig(self, request, **kw)
             except Exception as exc:
-                _observe(request.url, exc=exc)
+                if not getattr(exc, "provider_cooldown", False):
+                    guard.observe(request.url, request.method, exc=exc)
+                    _observe(request.url, exc=exc)
                 raise
+            guard.observe(request.url, request.method, resp.status_code, resp.headers)
             _observe(request.url, resp.status_code)
             return resp
         requests.Session.send = send
@@ -115,16 +125,55 @@ def install() -> None:
             orig_h = cls.send
 
             def hsend(self, request, *a, _orig=orig_h, **kw):
+                block = guard.blocked(request.url, request.method)
+                if block:
+                    raise blocked_error(httpx.RequestError, block)
                 try:
                     resp = _orig(self, request, *a, **kw)
                 except Exception as exc:
-                    _observe(request.url, exc=exc)
+                    if not getattr(exc, "provider_cooldown", False):
+                        guard.observe(request.url, request.method, exc=exc)
+                        _observe(request.url, exc=exc)
                     raise
+                guard.observe(request.url, request.method, resp.status_code, resp.headers)
                 _observe(request.url, resp.status_code)
                 return resp
             cls.send = hsend
     except Exception as exc:  # pragma: no cover
         logger.debug("data_health: httpx hook skipped: %s", exc)
+
+
+    try:
+        import urllib.request
+        import urllib.error
+        orig_u = urllib.request.urlopen
+
+        def urlopen(url, data=None, *args, **kwargs):
+            target = url.full_url if isinstance(url, urllib.request.Request) else url
+            method = url.get_method() if isinstance(url, urllib.request.Request) else ("POST" if data is not None else "GET")
+            if data is not None:
+                method = "POST"  # never block a potential write
+            block = guard.blocked(target, method)
+            if block:
+                raise blocked_error(urllib.error.URLError, block)
+            try:
+                resp = orig_u(url, data, *args, **kwargs)
+            except urllib.error.HTTPError as exc:
+                guard.observe(target, method, exc.code, exc.headers)
+                _observe(target, exc.code)
+                raise
+            except Exception as exc:
+                guard.observe(target, method, exc=exc)
+                _observe(target, exc=exc)
+                raise
+            status = getattr(resp, "status", None)
+            if status is not None:
+                guard.observe(target, method, status, getattr(resp, "headers", None))
+                _observe(target, status)
+            return resp
+        urllib.request.urlopen = urlopen
+    except Exception as exc:  # pragma: no cover
+        logger.debug("data_health: urllib hook skipped: %s", type(exc).__name__)
 
 
 # ── storage ────────────────────────────────────────────────────────────────
@@ -221,7 +270,8 @@ def status(now: float | None = None) -> list[dict]:
                     "last_error": err or "",
                     "ok_count": (db.get("ok_count") or 0) + (mine.get("ok_count") or 0),
                     "fail_count": (db.get("fail_count") or 0) + (mine.get("fail_count") or 0),
-                    "rate_limited": (db.get("rate_limited") or 0) + (mine.get("rate_limited") or 0)})
+                    "rate_limited": (db.get("rate_limited") or 0) + (mine.get("rate_limited") or 0),
+                    **guard.summary(key)})
     return out
 
 

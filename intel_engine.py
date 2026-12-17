@@ -124,7 +124,8 @@ _FH_RL_SECS  = 1800     # 30-minute cooldown
 
 
 def _fh_is_rate_limited() -> bool:
-    return _time.monotonic() < _fh_rl_until
+    from provider_guard import guard
+    return _time.monotonic() < _fh_rl_until or guard.provider_remaining("finnhub") > 0
 
 
 def _fh_set_rate_limited(secs: int = _FH_RL_SECS) -> None:
@@ -144,8 +145,11 @@ def _fh_urlopen(url: str, timeout: int = 8):
         return urllib.request.urlopen(url, timeout=timeout)
     except urllib.error.HTTPError as exc:
         if exc.code == 429:
-            _fh_set_rate_limited()
-            raise RuntimeError(f"Finnhub 429 — rate limited for {_FH_RL_SECS // 60} min") from exc
+            from provider_guard import guard
+            remaining = guard.provider_remaining("finnhub")
+            if not remaining:  # standalone use without data_health installed
+                _fh_set_rate_limited()
+            raise RuntimeError("Finnhub 429 — provider cooldown active") from exc
         raise
 
 
@@ -1942,7 +1946,8 @@ def _nasdaq_cal(endpoint: str, date_str: str) -> list[dict]:
         # had, and when it stops answering the page renders a confident "0"
         # that reads as "no companies report this week". A feed gone dark
         # should be findable in the logs without raising the log level.
-        logger.warning("intel/nasdaq/%s %s failed: %s", endpoint, date_str, exc)
+        if not getattr(exc, "provider_cooldown", False):
+            logger.warning("intel/nasdaq/%s %s failed: %s", endpoint, date_str, type(exc).__name__)
         return []
 
 
@@ -2940,7 +2945,9 @@ def get_intel_summary() -> dict:
 
     fh_limited = _fh_is_rate_limited()
     if fh_limited:
-        remaining = max(0, int((_fh_rl_until - _time.monotonic()) / 60))
+        from provider_guard import guard
+        remaining = max(0, int(max(_fh_rl_until - _time.monotonic(),
+                                  guard.provider_remaining("finnhub")) / 60))
         errors.append(f"Finnhub rate-limited — using cached data ({remaining} min remaining)")
         logger.warning("get_intel_summary: Finnhub rate-limited, serving cache")
 
