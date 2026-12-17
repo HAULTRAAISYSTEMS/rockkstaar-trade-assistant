@@ -21,6 +21,7 @@ from fundamentals_charts import build_charts
 import financial_evidence as evidence
 import industry_rubric as rubric
 from mcff_periods import consecutive, years_between
+from margin_period_policy import usable_ttm_margin
 
 logger = logging.getLogger(__name__)
 
@@ -2157,22 +2158,21 @@ def score_fundamentals(raw: dict) -> dict:
     annual_nm_series = list(nm_series)
 
     # ── TTM margin injection: replace position-0 with TTM scalars ─────────────
-    # This is the core fix: annual FY snapshots at [0] may lag a TTM recovery.
-    # Injecting the TTM margin as the "most-recent" point makes _trending_up()
-    # correctly compare TTM vs the oldest annual snapshot.
+    # A TTM scalar may supplement FY only when its own end is known and newer.
+    # Undated or stale vendor observations remain supplemental, not graded.
     gm_source = "annual"
     om_source = "annual"
     nm_source = "annual"
 
-    if ttm.get("gross_margin_ttm") is not None:
+    if usable_ttm_margin(ttm.get("gross_margin_ttm"), ttm.get("metric_period_end"), v(ends)):
         gm_series = [ttm["gross_margin_ttm"]] + list(gm_series[1:])
         gm_source = "finnhub_metric"
 
-    if ttm.get("operating_margin_ttm") is not None:
+    if usable_ttm_margin(ttm.get("operating_margin_ttm"), ttm.get("metric_period_end"), v(ends)):
         om_series = [ttm["operating_margin_ttm"]] + list(om_series[1:])
         om_source = "finnhub_metric"
 
-    if ttm.get("net_margin_ttm") is not None:
+    if usable_ttm_margin(ttm.get("net_margin_ttm"), ttm.get("metric_period_end"), v(ends)):
         nm_series = [ttm["net_margin_ttm"]] + list(nm_series[1:])
         nm_source = "finnhub_metric"
 
@@ -3227,7 +3227,9 @@ def score_fundamentals(raw: dict) -> dict:
             "gross_margin": _pct_fmt(ttm.get("gross_margin_ttm")),
             "operating_margin": _pct_fmt(ttm.get("operating_margin_ttm")),
             "net_margin": _pct_fmt(ttm.get("net_margin_ttm")),
-            "available": bool(_ttm_margin_sources),
+            "available": any(ttm.get(k + "_margin_ttm") is not None for k in ("gross", "operating", "net")),
+            "period_end": ttm.get("metric_period_end"),
+            "used_in_scorecard": _ttm_margin_sources,
             "source": "Finnhub metrics",
         },
         "ttm_quarters_used":   (raw.get("_ttm_metrics") or {}).get("quarters_used", 0),
@@ -3265,7 +3267,7 @@ def _total_borrowings(raw: dict):
     return lt
 
 
-SCORECARD_VERSION = "2026-12-17.4"   # shared versioned industry rubric and evidence contract
+SCORECARD_VERSION = "2026-12-17.5"   # shared versioned industry rubric and evidence contract
 
 # The unit buckets in EDGAR are keyed by currency. Everything read only "USD",
 # so a filer that reports in its own currency lost every figure with no USD

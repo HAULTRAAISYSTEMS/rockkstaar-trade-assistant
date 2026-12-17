@@ -215,7 +215,9 @@ Rules:
 - A criterion's URL must directly support its claim. Separate verifiable facts and analytical judgments.
 - Full scores require every criterion; the app calculates the criterion total and labels attribution, not truth.
 - For Future, state how each demand scenario differs over the next 10–20 years and a measurable thesis-breaker.
-- For CEO, explicitly name who is in charge and evaluate tenure, ownership/incentives, allocation outcomes and governance.
+- For CEO execution, include ceo_name and ceo_since (year or date) and explicitly state both in the claim. A revenue figure alone is not leadership evidence.
+- For moat economics, search for an actual comparable industry peer's multi-year returns. Compare the same metric (ROIC, ROE, ROA, operating, gross or FCF margin) over at least three years with comparable fiscal periods. Provide separate issuer and peer source URLs and percent values; never infer a peer comparison from issuer-only filings. Include both exact URLs in source_urls.
+- For CEO, evaluate tenure, actual ownership (not just ownership targets), allocation outcomes and governance.
 - Cite specific filing or research evidence for each claim, including source date and what would invalidate the thesis.
 - For CEO, distinguish named leadership, ownership disclosures, allocation record and incentives from financial proxies.
 - For Future, discuss base, upside and downside demand scenarios and concrete disruption risks.
@@ -332,6 +334,11 @@ GATE_SCHEMA = {"type": "object", "properties": {
     "criteria": {"type": "array", "items": {"type": "object", "properties": {
         "key": {"type": "string"}, "points": {"type": ["number", "null"]}, "claim": {"type": "string"},
         "source_date": {"type": ["string", "null"]}, "source_quote": {"type": "string"},
+        "ceo_name": {"type": "string"}, "ceo_since": {"type": "string"},
+        "peer_comparison": {"type": "object", "properties": {
+            **{k: {"type": "string"} for k in ("peer_ticker", "metric", "issuer_period_start",
+                "issuer_period_end", "peer_period_start", "peer_period_end", "issuer_url", "peer_url")},
+            **{k: {"type": "number"} for k in ("issuer_value_pct", "peer_value_pct")}}},
         "source_urls": {"type": "array", "items": {"type": "string"}}},
         "required": ["key", "points", "claim", "source_date", "source_urls"]}}},
     "required": ["score", "evidence", "risks", "confidence"]}
@@ -427,6 +434,10 @@ def _web_run(client, model: str, ticker: str, m: dict, labels: dict, prompts: di
                 "Record grades using submit_grades. Include each researched criterion: key, brief claim, "
                 "points 0–2.5 in half-point steps, publication date YYYY-MM-DD, exact source_urls. "
                 "Only cite a URL from the inventory if the notes or excerpts directly support the claim. "
+                "For CEO execution include ceo_name and ceo_since and both in claim. For moat economics include "
+                "peer_comparison with peer_ticker, metric (roic, roe, roa, operating_margin, gross_margin or fcf_margin), "
+                "issuer_value_pct, peer_value_pct, issuer_period_start/end, peer_period_start/end, issuer_url and peer_url; "
+                "use at least three comparable years and put both URLs in source_urls. Otherwise leave the criterion unknown. "
                 "Unknown criteria must have null points and empty source_urls. Do not invent facts or dates. "
                 "Keep each claim under 45 words; evidence and risks under 80 words each. "
                 "Leave out gates the notes do not cover — never write a placeholder grade."
@@ -465,7 +476,10 @@ def run(client, model: str, ticker: str, m: dict, labels: dict, prompts: dict,
     import mcff_filing_research as filings
     gates = tuple(g for g in GATES if gates is None or g in gates)
     ctx = (((m.get("evaluation") or {}).get("gates") or {}).get("financials") or {}).get("research_context") or {}
-    docs = filings.collect(ctx, gates)
+    # Issuer-only excerpts cannot answer a peer comparison. Focused follow-up
+    # should use its existing web search budget for the missing peer evidence.
+    peer_only = gates == ("moat",) and (focus or {}).get("moat") == ["economics"]
+    docs = [] if peer_only else filings.collect(ctx, gates)
     direct = {}
     spent = 0.0
     if docs:
@@ -480,6 +494,8 @@ def run(client, model: str, ticker: str, m: dict, labels: dict, prompts: dict,
             "(8–80 consecutive words copied verbatim from that filing excerpt). Distinguish facts from "
             "analytical judgments; for Future give scenarios as projections, not facts. Unknown criteria "
             "must have null points and no source URLs. Do not infer moat or leadership from ratios only. "
+            "For CEO execution include ceo_name and ceo_since, and both in the claim, backed by the excerpt. "
+            "For moat economics, issuer-only excerpts are insufficient; leave unknown unless there is a true sourced peer comparison. "
             "No placeholder grades. Keep claims and summaries concise."
         )
         try:

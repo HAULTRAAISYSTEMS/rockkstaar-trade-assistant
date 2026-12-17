@@ -10,7 +10,7 @@ import re
 from mcff_policy import day, number, source_url
 from research_monitor import _sec_url
 
-VERSION = "2.1.3"
+VERSION = "2.1.4"
 CRITERIA = {
     "moat": {
         "pricing": "Pricing power and switching costs",
@@ -76,6 +76,7 @@ def metric_context(fund):
     latest = history[0] if history else {}
     rows = {r.get("key"): r for s in fund.get("sections") or [] for r in s.get("rows") or []}
     out = []
+    vendor = fund.get("ttm_margins") or {}
     for key in MARGINS:
         row = rows.get(key) or {}
         meta = row.get("metadata") or {}
@@ -96,7 +97,12 @@ def metric_context(fund):
             relation = "consistent_display"
         else:
             relation = "same_period_difference_review"
+        supplemental = vendor.get(key)
+        vendor_note = ({"value": supplemental, "period_end": vendor.get("period_end"),
+                        "used_in_scorecard": key.removesuffix("_margin") in (vendor.get("used_in_scorecard") or [])}
+                       if isinstance(supplemental, str) and supplemental.endswith("%") else None)
         out.append({"metric": key, "annual_pct": annual_pct, "annual_end": annual_end,
+                    "vendor_ttm": vendor_note,
                     "scorecard_pct": val, "scorecard_end": score_end, "scorecard_kind": kind,
                     "scorecard_status": meta.get("evidence_status") or "unknown",
                     "scorecard_provider": meta.get("provider") or meta.get("source_endpoint"),
@@ -109,7 +115,8 @@ def context(fund, today=None):
     cik = (fund.get("reconciliation") or {}).get("cik") or (fund.get("issuer_profile") or {}).get("cik")
     if not cik and docs:
         cik = urlsplit(docs[0]["url"]).path.split("/")[4]
-    return {"version": VERSION, "issuer_cik": str(cik) if str(cik).isdigit() else None,
+    return {"version": VERSION, "criterion_contract": 2, "issuer_symbol": fund.get("ticker"),
+            "issuer_cik": str(cik) if str(cik).isdigit() else None,
             "period_comparisons": metric_context(fund), "documents": docs,
             "review_documents": {g: suggested(g, {"documents": docs}) for g in CRITERIA}}
 
@@ -139,6 +146,9 @@ def research_score(gate, raw, retrieved, ctx=None):
                 return False
         return True
     found = {s["url"]: s for s in retrieved if allowed(s)}
+    all_found = {s["url"]: s for s in retrieved if source_url(s.get("url"))}
+    current_contract = ctx.get("criterion_contract") == 2
+    from mcff_claim_requirements import peer_comparison, ceo_identity
     indexed = {d["url"]: d for d in ctx.get("documents") or [] if isinstance(d, dict) and d.get("url")}
     supplied = raw.get("criteria")
     supplied = supplied if isinstance(supplied, list) else []
@@ -154,19 +164,33 @@ def research_score(gate, raw, retrieved, ctx=None):
         claim = claim.strip()[:700] if isinstance(claim, str) else ""
         urls = r.get("source_urls")
         urls = list(dict.fromkeys(u for u in urls if isinstance(u, str) and u in found))[:3] if isinstance(urls, list) else []
+        detail = None
+        gap = None
+        if current_contract and gate == "moat" and key == "economics":
+            detail = peer_comparison(r, ctx.get("issuer_symbol"), all_found, found)
+            if (detail and detail["issuer_url"] in urls
+                    and isinstance(r.get("source_urls"), list) and detail["peer_url"] in r["source_urls"]):
+                urls = [detail["issuer_url"], detail["peer_url"]]
+            else:
+                detail = None
+                gap = "Comparable multi-year issuer and peer returns, with two retrieved source URLs, needed."
+        if current_contract and gate == "ceo" and key == "execution" and not ceo_identity(r, claim):
+            gap = "CEO name and dated tenure must appear in the execution evidence."
         points = number(r.get("points"))
         dated = day(r.get("source_date"))
         indexed_date = (indexed.get(urls[0]) or {}).get("filed") if urls else None
         date_status = ("matches_issuer_filing_date" if indexed_date and dated and indexed_date == dated.isoformat()
                        else "date_mismatch" if indexed_date else "model_reported_date")
-        valid = bool(claim and len(claim.split()) >= 4 and urls and dated and dated <= date.today()
+        valid = bool(not gap and claim and len(claim.split()) >= 4 and urls and dated and dated <= date.today()
                      and date_status != "date_mismatch" and points is not None and 0 <= points <= 2.5
                      and (points * 2).is_integer())
         if valid:
             for u in urls:
-                selected[u] = found[u]
+                selected[u] = all_found[u]
         criteria.append({"key": key, "label": label, "claim": claim, "points": points if valid else None,
-                         "sources": [found[u] for u in urls] if valid else [],
+                         "sources": [all_found[u] for u in urls] if valid else [],
+                         **({"peer_comparison": detail} if valid and detail else {}),
+                         **({"evidence_gap": gap} if gap else {}),
                          "source_date": dated.isoformat() if dated else None, "date_status": date_status,
                          "status": "source_matched_not_verified" if valid else "insufficient_evidence"})
     covered = sum(c["points"] is not None for c in criteria)
