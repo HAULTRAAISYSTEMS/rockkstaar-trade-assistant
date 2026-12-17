@@ -90,7 +90,7 @@ def mismatch(a, b):
     return next((k for k in keys if a[k] != b[k]), None)
 
 
-def reconcile(observations, *, today=None, tolerance=TOLERANCE, applicable=True):
+def reconcile(observations, *, today=None, tolerance=TOLERANCE, applicable=True, annual_period=False):
     """Evaluate one requested metric and period. Incompatible rows cannot vote."""
     today = today or date.today()
     result = {"status": "MISSING" if applicable else "N/A", "selected": None,
@@ -103,7 +103,12 @@ def reconcile(observations, *, today=None, tolerance=TOLERANCE, applicable=True)
     best = result["selected"] = rows[0]
     reason = issue(best, today)
     age = (today - day(best["period_end"])).days if day(best["period_end"]) else None
-    interim = best["period_kind"] in ("quarter", "YTD") or str(best.get("form")).split("/")[0] in ("10-Q", "6-K")
+    # A fiscal year-end balance sheet may be repeated in a later 10-Q/6-K.
+    # Its measurement period, not the newer filing cover, determines freshness.
+    period_kind = best["period_kind"]
+    interim = period_kind in ("quarter", "YTD") or (
+        period_kind != "FY" and not annual_period
+        and str(best.get("form")).split("/")[0] in ("10-Q", "6-K"))
     limit = 200 if interim else 465
     if reason:
         result.update(status="ESTIMATED", reason=reason)
@@ -236,7 +241,7 @@ def report(raw, sections):
     for (metric, end), observations in sorted(groups.items()):
         if end not in ends:
             continue
-        check = reconcile(observations)
+        check = reconcile(observations, annual_period=True)
         best = check["selected"]
         series = raw.get(FIELD.get(metric, metric)) or []
         index = ends.index(end)

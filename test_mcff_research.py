@@ -160,3 +160,55 @@ def test_placeholder_grades_are_dropped_not_scored_zero():
     assert set(r["drafts"]) == {"moat"}
     assert c.calls[1]["tools"][0]["input_schema"]["required"] == []
     assert "never write a placeholder" in c.calls[1]["messages"][0]["content"]
+
+
+def test_truncated_research_keeps_late_sources_and_synthesizes_requested_gate():
+    from datetime import date, timedelta
+    day = (date.today() - timedelta(days=10)).isoformat()
+    url = "https://example.org/proxy"
+    inventory = [NS(url=f"https://example.org/result{i}", title=str(i)) for i in range(10)]
+    inventory.append(NS(url=url, title="Proxy"))
+    notes = NS(type="text", text="CEO named in annual proxy; ownership and governance disclosed.",
+               citations=[NS(url=url, title="Proxy", cited_text="Named CEO and ownership disclosure")])
+    search = NS(content=[NS(type="web_search_tool_result", content=inventory), notes], stop_reason="max_tokens")
+    criteria = [{"key": k, "points": 2, "claim": "Named CEO and governance details disclosed.",
+                 "source_date": day, "source_urls": [url]} for k in mr.intelligence.CRITERIA["ceo"]]
+    tool = NS(content=[NS(type="tool_use", input={"ceo": {"score": 8, "evidence": "Proxy notes.",
+        "risks": "Key person.", "confidence": "medium", "criteria": criteria}})])
+    c = Seq(search, tool)
+    r = mr.run(c, "m", "EX", M, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS, gates=["ceo"])
+    assert set(r["drafts"]) == {"ceo"} and r["drafts"]["ceo"]["criteria_covered"] == 4
+    assert len(r["sources"]) == 11
+    assert "not JSON or grades" in c.calls[0]["messages"][0]["content"]
+    assert c.calls[1]["max_tokens"] == 6500
+    synthesis = c.calls[1]["messages"][0]["content"]
+    assert url in synthesis and "Named CEO and ownership disclosure" in synthesis
+    assert set(c.calls[1]["tools"][0]["input_schema"]["properties"]) == {"ceo", "notes"}
+    assert r["drafts"]["ceo"]["sources"][0]["url"] == url
+
+
+def test_citation_only_collection_recovers_partial_grade_without_inventing_sources():
+    from datetime import date
+    url = "https://example.org/annual"
+    search = NS(content=[NS(type="text", text="", citations=[
+        NS(url=url, title="Annual report", cited_text="Company serves long-term hospital demand.")])],
+        stop_reason="max_tokens")
+    criteria = [{"key": next(iter(mr.intelligence.CRITERIA["future"])), "points": 2,
+                 "claim": "Company serves long-term hospital demand.", "source_date": date.today().isoformat(),
+                 "source_urls": ["https://example.org/invented"]}]
+    tool = NS(content=[NS(type="tool_use", input={"future": {"score": 7, "evidence": "Demand.",
+        "risks": "Disruption.", "confidence": "high", "criteria": criteria}})])
+    c = Seq(search, tool)
+    r = mr.run(c, "m", "EX", M, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS, gates=["future"])
+    d = r["drafts"]["future"]
+    assert d["criteria_covered"] == 0 and d["confidence"] == "low" and not d["sources"]
+    assert "token limit" in d["research_warning"]
+    assert r["sources"] == [{"label": "Annual report", "url": url}]
+
+
+def test_failed_synthesis_reports_failure_and_retains_retrieved_inventory():
+    c = Seq(NS(content=[NS(type="web_search_tool_result", content=[NS(url="https://example.org/annual", title="Annual")]),
+                        NS(type="text", text="Incomplete notes")], stop_reason="max_tokens"),
+            NS(content=[NS(type="text", text="cut off")], stop_reason="max_tokens"))
+    r = mr.run(c, "m", "EX", M, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS)
+    assert not r["ok"] and "structured grading" in r["error"] and r["sources"]

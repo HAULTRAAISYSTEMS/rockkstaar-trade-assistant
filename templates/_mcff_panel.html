@@ -112,6 +112,11 @@
     if (d.budget) { BUDGET = d.budget; showBudget(); }
     if (!d.ok) { open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.textContent = d.error ? 'AI draft unavailable: ' + d.error : ''; }); return; }
     if (view !== M || busy) return;
+    open.filter(g => !(d.drafts || {})[g]).forEach(g => {
+      const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]');
+      if (n) n.innerHTML = researchDetail({research_warning: 'No usable AI grade returned for this gate. Retry research or review the issuer filings.',
+        review_documents: M.evaluation.gates.financials.research_context?.review_documents?.[g] || []});
+    });
     Object.entries(d.drafts || {}).forEach(([g, x]) => {
       if (!open.includes(g)) return;
       if (cacheOnly && M.research?.[g]?.score != null) {
@@ -149,7 +154,7 @@
     const criteria = x.criteria || [];
     const docs = x.review_documents || [];
     const n = x.criteria_covered || 0;
-    return (criteria.length ? '<p><b>Research coverage: ' + n + '/' + criteria.length +
+    return (x.research_warning ? '<p class="wa-note"><b>Research status:</b> ' + WA.esc(x.research_warning) + '</p>' : '') + (x.confidence ? '<p>AI evidence confidence: ' + WA.esc(x.confidence) + '</p>' : '') + (criteria.length ? '<p><b>Research coverage: ' + n + '/' + criteria.length +
       ' criteria with matched sources.</b> ' + (x.criteria_score != null ?
       'Criterion total: ' + WA.esc(x.criteria_score) + '/10 (AI interpretation; not verified).' :
       'Incomplete research; displayed score is an unverified draft, not a criterion grade.') + '</p><ul class="wa-check">' +
@@ -158,7 +163,7 @@
         (c.claim ? '<p>' + WA.esc(c.claim) + '</p>' : '') +
         (c.source_date ? '<span>' + (c.date_status === 'matches_issuer_filing_date' ? 'Matched SEC filing date: ' : c.date_status === 'date_mismatch' ? 'Filing date mismatch: ' : 'AI-reported source date: ') + WA.esc(c.source_date) + '</span> ' : '') +
         (c.sources || []).map(sourceLink).join(' · ') + '</li>').join('') + '</ul>' : '') +
-      (docs.length ? '<details><summary>Issuer filing links to review (not claim verification)</summary><ul>' +
+      (docs.length ? '<details' + (n === 0 ? ' open' : '') + '><summary>Issuer filing links to review (not claim verification)</summary><ul>' +
         docs.map(s => '<li>' + sourceLink(s) + '</li>').join('') + '</ul></details>' : '') +
       ((x.check || []).length ? '<b>Verify before confirming:</b><ul class="wa-check">' + x.check.map(c => '<li>' + WA.esc(c) + '</li>').join('') + '</ul>' : '');
   }
@@ -173,7 +178,19 @@
   }
   function applyAI(g, x) {
     const sec = root.querySelector('.wa-gate[data-g="' + g + '"]');
-    if (!sec || sec.dataset.touched) return;
+    if (!sec) return;
+    if (sec.dataset.touched) {
+      const note = sec.querySelector('[data-draft-note]');
+      if (note) {
+        note.innerHTML = '<p><b>New AI research is ready.</b> Your unsaved edits were preserved.</p>' +
+          '<button type="button" class="wa-btn" data-apply-research>Replace edits with AI draft</button>' + researchDetail(x);
+        note.querySelector('[data-apply-research]').addEventListener('click', () => {
+          delete sec.dataset.touched;
+          applyAI(g, x);
+        });
+      }
+      return;
+    }
     dirty = true;
     sec.querySelector('[name=verified_on]').value = '';
     sec.classList.add('is-draft'); sec.dataset.unconfirmed = '1';
@@ -217,7 +234,7 @@
       '<label class="wide" style="grid-column:1/-1">Evidence<textarea name="evidence" placeholder="What supports this score?">' + WA.esc(plain(r.evidence)) + '</textarea></label>' +
       '<label class="wide" style="grid-column:1/-1">Risks<textarea name="risks" style="min-height:60px" placeholder="What would make you wrong?">' + WA.esc(plain(r.risks)) + '</textarea></label>' +
       '<label class="wide" style="grid-column:1/-1">Supporting documents · one per line, “label | https://…”<textarea name="sources" style="min-height:52px" placeholder="10-K Item 1 | https://www.sec.gov/…">' + WA.esc(srcs) + '</textarea></label>' +
-      '<label>Confidence<select name="confidence"><option value="">—</option>' + ['low', 'medium', 'high'].map(c => '<option ' + (r.confidence === c ? 'selected' : '') + '>' + c + '</option>').join('') + '</select></label>' +
+      '<label>Investor confidence<select name="confidence"><option value="">—</option>' + ['low', 'medium', 'high'].map(c => '<option ' + (r.confidence === c ? 'selected' : '') + '>' + c + '</option>').join('') + '</select></label>' +
       '<label>Date you checked the sources<input type="date" name="verified_on" value="' + WA.esc(r.verified_on || '') + '"></label>' +
       '</div><p class="wa-note" data-review>' + WA.esc(ev.counted ? '' : saved.score != null ? ev.review_issue : 'Save a score, its supporting evidence, a document link and the date you checked it.') + '</p>' +
       '<button type="button" class="wa-btn is-gold" data-confirm="' + g + '"' + (ev.counted || saved.score == null ? ' hidden' : '') + '>' + action + '</button> ' +
@@ -420,7 +437,7 @@
     root.querySelectorAll('[data-draft]').forEach(b => b.addEventListener('click', () => {
       b.disabled = true;
       const sec = b.closest('.wa-gate'); delete sec.dataset.touched;
-      autoDraft(false, [b.dataset.draft]).finally(() => { b.disabled = false; });
+      autoDraft(true, [b.dataset.draft]).finally(() => { b.disabled = false; });
     }));
     root.querySelectorAll('[data-confirm]').forEach(b => b.addEventListener('click', () => confirmGate(b)));
     document.getElementById('mf').addEventListener('input', e => {

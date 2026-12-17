@@ -3264,7 +3264,7 @@ def _total_borrowings(raw: dict):
     return lt
 
 
-SCORECARD_VERSION = "2026-12-17.3"   # shared versioned industry rubric and evidence contract
+SCORECARD_VERSION = "2026-12-17.4"   # shared versioned industry rubric and evidence contract
 
 # The unit buckets in EDGAR are keyed by currency. Everything read only "USD",
 # so a filer that reports in its own currency lost every figure with no USD
