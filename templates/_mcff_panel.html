@@ -319,6 +319,14 @@
        'Entry ceiling: ' + (auth.entry_ceiling != null ? WA.money(auth.entry_ceiling) : 'unavailable'),
        'Quote: ' + (auth.quote_ready ? 'current' : 'unverified'), 'Model: ' + (auth.model_ready ? 'ready' : 'unverified')].map(WA.esc).join(' · ') +
       '</p>' + ((auth.reason_codes || []).length ? '<ul class="wa-note">' + auth.reason_codes.map(code => '<li>' + WA.esc(code.replaceAll('_', ' ').toLowerCase()) + '</li>').join('') + '</ul>' : '') + '</details>';
+    const shadow = M.validation_shadow;
+    if (shadow && shadow.research_only) {
+      const describe = status => status === 'BUY ZONE' ? 'Would qualify' : status;
+      h += '<details class="wa-card"><summary>Validation comparison · ' + (shadow.differs ? 'Evidence differs' : 'Agrees') + '</summary>' +
+        '<p class="wa-note">Current policy: ' + WA.esc(describe(shadow.active_status)) + ' · Strict evidence: ' + WA.esc(describe(shadow.strict_status)) +
+        '. Diagnostic only; it cannot change your current decision or confirm a gate.</p>' +
+        ((shadow.strict_warnings || []).length ? '<ul class="wa-note">' + shadow.strict_warnings.map(w => '<li>' + WA.esc(w) + '</li>').join('') + '</ul>' : '') + '</details>';
+    }
     h += v2Card();
     h += '<section class="dvi" id="dollar-value" data-dollar-url="' +
       WA.esc('/api/wealth/intrinsic/' + encodeURIComponent(T) + '/dollar-value') +

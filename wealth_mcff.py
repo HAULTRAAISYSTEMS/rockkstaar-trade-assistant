@@ -45,18 +45,18 @@ def _stable_facts(obj):
     return obj
 
 
-def financials_gate(fund: dict | None, *, fetched_at: str | None = None, threshold: float | None = None) -> dict:
+def financials_gate(fund: dict | None, *, fetched_at: str | None = None, threshold: float | None = None, evidence_mode=None, today=None) -> dict:
     """Preserve existing Fundamentals score; fail closed when provenance is insufficient."""
     threshold = threshold if threshold is not None else DEFAULT_PASS["financials"]
     base = {"gate": "financials", "origin": "verified", "threshold": threshold}
     fund = fund or {}
-    mode = os.getenv("MCFF_EVIDENCE_MODE", "shadow").lower()
+    mode = (evidence_mode or os.getenv("MCFF_EVIDENCE_MODE", "shadow")).lower()
     if mode not in ("legacy", "shadow", "strict"):
         mode = "shadow"
     report = fund.get("reconciliation") if mode != "legacy" else None
     rubric = fund.get("industry_rubric") or {}
     from research_monitor import disclosures
-    material = disclosures(fund, days=400)
+    material = disclosures(fund, days=400, today=today)
     base.update(disclosures=material[-12:],
                 earned_points=_f(fund.get("total_earned")), available_points=_f(fund.get("total_possible")),
                 possible_points=_f(rubric.get("possible_points")))
@@ -337,11 +337,11 @@ def scenarios(price: float | None, pe: float | None, assumptions: dict) -> list[
 
 # ── Evaluation ───────────────────────────────────────────────────────────
 
-def judged_gate(name, entry, threshold=None, *, basis=None, latest=None):
+def judged_gate(name, entry, threshold=None, *, basis=None, latest=None, today=None):
     threshold = threshold if threshold is not None else DEFAULT_PASS[name]
     e = entry if isinstance(entry, dict) else {}
     score = _f(e.get("score"))
-    issue = policy.review_issue(name, e, basis, latest)
+    issue = policy.review_issue(name, e, basis, latest, today=today)
     counted = issue is None
     return {"gate": name, "origin": e.get("origin") or None, "threshold": threshold,
             "score": score, "passed": (score >= threshold) if counted else None,
@@ -351,7 +351,7 @@ def judged_gate(name, entry, threshold=None, *, basis=None, latest=None):
 
 
 def evaluate(research: dict | None, fin_gate: dict, *, price: float | None, value_zone: dict | None,
-             drafts: dict | None = None) -> dict:
+             drafts: dict | None = None, today=None) -> dict:
     research = research or {}
     th = dict(DEFAULT_PASS)
     for key, value in (research.get("thresholds") or {}).items():
@@ -364,16 +364,16 @@ def evaluate(research: dict | None, fin_gate: dict, *, price: float | None, valu
     if financial.get("blocking_flags", financial.get("risks")):
         financial["passed"] = False
     elif (financial.get("passed") is None or score is None or not 0 <= score <= 10
-          or not policy.current(financial.get("verified_on")) or not financial.get("basis")
+          or not policy.current(financial.get("verified_on"), today=today) or not financial.get("basis")
           or not financial.get("evidence")):
         financial["passed"] = None
-        if score is not None and not policy.current(financial.get("verified_on")):
+        if score is not None and not policy.current(financial.get("verified_on"), today=today):
             financial["note"] = "Refresh financial evidence before relying on this score."
     else:
         financial["passed"] = score >= th["financials"]
     basis = financial.get("basis")
     gates = {g: financial if g == "financials" else
-             judged_gate(g, research.get(g), th[g], basis=basis, latest=financial.get("latest_filing"))
+             judged_gate(g, research.get(g), th[g], basis=basis, latest=financial.get("latest_filing"), today=today)
              for g in GATES}
     failed = [GATE_LABELS[g] for g in GATES if gates[g]["passed"] is False]
     incomplete = [GATE_LABELS[g] for g in GATES if gates[g]["passed"] is None]

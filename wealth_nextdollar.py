@@ -14,7 +14,7 @@ row: it ranks first when nothing is eligible.
 """
 from __future__ import annotations
 
-from valuation_policy import VERSION as ENTRY_POLICY_VERSION
+from valuation_policy import verified_entry
 
 
 def _f(v):
@@ -56,7 +56,7 @@ def rank(amount: float, candidates: list[dict], *, total_value: float, holdings:
         s_after = ((_f(sectors.get(sec)) or 0.0) + amount) / tv * 100 if tv > 0 else None
         why, blocks = [], []
         status = ev.get("status") or "DO NOT BUY"
-        if status != "BUY ZONE" or policy.get("buy_allowed") is not True or policy.get("version") != ENTRY_POLICY_VERSION or policy.get("price") != price:
+        if status != "BUY ZONE" or not verified_entry(policy, price):
             blocks.append(status + ": canonical valuation or M.C.F.F. not qualified")
         if tv <= 0 or not price or price <= 0 or amount <= 0:
             blocks.append("Portfolio total, price or amount unavailable")

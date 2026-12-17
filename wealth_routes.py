@@ -1852,7 +1852,9 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             fund, fetched = None, None
         fin = wealth_mcff.financials_gate(fund, fetched_at=fetched)
         event = wealth_store.mcff_events([ticker]).get(ticker)
-        return fund, wealth_mcff.attach_events(fin, event)
+        fin = wealth_mcff.attach_events(fin, event)
+        fin["review_event"] = event
+        return fund, fin
 
     def mcff_for(user_id, ticker, research=None, fair=False, record=False, force=False, use_terminal=False):
         research = research if research is not None else (wealth_store.get_research(user_id, ticker) or {})
@@ -1909,8 +1911,16 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             logger.debug("mcff history %s: %s", ticker, exc)
             hist = []
         v2 = mcff_history.build(hist, ev, research, fund)
+        import mcff_validation
+        validation_shadow = None
+        if mcff_validation.enabled():
+            try:
+                validation_shadow = mcff_validation.shadow(fund, fin.get("retrieved_at"), fin.get("review_event"),
+                                                           research, modeled, ev)
+            except Exception as exc:
+                logger.warning("mcff shadow comparison unavailable %s: %s", ticker, type(exc).__name__)
         return {"ticker": ticker, "company": (fund or {}).get("company_name"), "sector": (fund or {}).get("sector"),
-                "fair_price": fair, "v2": v2,
+                "fair_price": fair, "v2": v2, "validation_shadow": validation_shadow,
                 "price": price, "price_source": q.get("source"), "price_as_of": q.get("as_of"), "pe": pe,
                 "value_zone": zone, "evaluation": ev, "research": research, "intrinsic": modeled,
                 "assumptions": merged, "defaults": defaults,

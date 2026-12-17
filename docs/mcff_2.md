@@ -19,3 +19,82 @@ The four-gate rule is unchanged: **any failed pillar is DO NOT BUY**. Phase 4 ad
 4. The preliminary evaluation may hold or block a purchase. Only the final M.C.F.F. decision can issue BUY ZONE. It requires a current qualifying intrinsic model, a current quote, and a price within both the personal and model limits. Set a personal maximum first. A price below the optional floor requires review. No orders are placed.
 
 Run the decision and API regressions with `python -m pytest test_mcff_safety.py`. The optional browser test in `test_mcff_panel_browser.py` uses Playwright, a local Chromium executable and an isolated Flask test database.
+
+## Phase 6 — Release validation and supervised rollout
+
+**Do not interpret passing tests as validation of investment performance.**
+The new fixtures are synthetic, not historical returns for the named companies.
+No live feeds, paid research, migration, deployment or automatic trade is
+required by this validation code.
+
+### Offline replay
+
+`python mcff_validation.py cohort.json` evaluates an archived end-of-day cohort
+(or a chronologically ordered JSON array of cohorts). Each cohort has:
+
+- `as_of`: ISO date; `universe`: the original membership list as of that date,
+  including delisted/acquired securities and missing snapshots; use stable
+  listing identifiers and independently check membership (ticker reuse needs
+  manual mapping before replay).
+- `outcome_dates`: shared increasing dates, starting on the decision date.
+  `benchmark`: observations with `date` and a dividend/split-adjusted
+  `total_return_index` on those dates, in comparable currency.
+- `cases`: mapping of original securities to archived `snapshot`
+  (`captured_at`, `fetched_at`, `fund` scorecard including reconciliation,
+  `research` as saved then, `point` including versioned valuation contract,
+  optional `event` as known then); independent review label
+  `review_eligible` (true/false/omitted) and `outcome` total-return index
+  observations. Include actual delisting proceeds/total loss, never remove
+  failed companies. Unknown paths must be omitted, not set to zero.
+
+The evaluator refuses future/unknown evidence dates, cross-security snapshots
+and future reviews. It does not reconstruct historic valuations from today’s
+restated company facts or today's investor approvals. Date resolution is
+end-of-day only (not an intraday simulator). An archive and independently
+verified review labels are still required — the program cannot prove external
+data authenticity or that the input universe is complete. The strict policy,
+not a legacy buy signal, determines the replay. Only evaluate archived
+scorecards from the compatible schema/model revision.
+
+Output tracks evaluated and missing counts, status counts, reviewed buy
+denominator and false-favorable rate (disagreement with manual eligibility,
+not a losing trade), and equal-weight entry-date, buy-and-hold total return
+and maximum drawdown versus the specified benchmark. This is a hypothetical
+cohort, not executed fills or time-series portfolio backtest; fees, taxes,
+execution timing and overlapping-cohort aggregation are not simulated.
+An unknown selected outcome or incomplete benchmark withholds returns rather
+than dropping the security. Series mode reports changes only on comparable
+evaluated members and preserves each cohort's denominator. Nothing projects or
+guarantees a 20% return.
+
+### Shadow and release controls
+
+- Set `MCFF_VALIDATION_SHADOW=1` to show the current financial/entry result versus
+  strict evidence requirements on the same loaded snapshot. No writes,
+  calls to outside services or change to current permissions from the shadow
+  result. Default off; set back to 0 to hide it. Existing
+  `MCFF_EVIDENCE_MODE` controls financial evidence behavior separately.
+- Recheck authorization dates at every shared consumption point (portfolio and
+  watchlist valuation badges, Next Dollar, deployment ranking, alerts). An old
+  permission cannot be promoted by a cached result. No change to personal
+  price limits or to explicit review requirements.
+- Before enabling strict evidence mode permanently: collect versioned
+  historical snapshots across the full planned industry universe; independently
+  compare actual figures and classifications against dated 10-K/10-Q/20-F,
+  6-K, proxy and earnings releases. Include IFRS/ADRs, share splits, forks in
+  ticker identity and delistings. Investigate every false favorable decision,
+  missing metric, stale snapshot and material disagreement; compare the current
+  and strict shadow view with the owner. Record coverage and source-specific
+  limitations, not only scores.
+- Run full CI and browser smoke tests (login, Fundamentals, MCFF, valuation,
+  portfolio, Next Dollar, alerts) on staging. Retain owner approval before
+  switching live policy. No schema migration is needed for these changes;
+  existing score history remains intact. Do not backfill old confirmations
+  or fabricated filing/quote dates. Cache refresh/re-review is the safe path.
+- Rollback: disable shadow display; if strict mode has been enabled after
+  approval, revert only the evidence display/policy setting to the previously
+  approved safe policy. Never bypass confirmation, freshness, personal zones,
+  or canonical valuation authorization. If evidence is unavailable, withhold
+  buy decisions. Preserve all historic snapshots. Independent QA, actual
+  archived-data replay, staging smoke tests and deployment sign-off remain
+  required before production certification.

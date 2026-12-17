@@ -4,7 +4,7 @@ No trade execution, no ledger writes. Unknown evidence never becomes zero.
 """
 from __future__ import annotations
 
-from valuation_policy import VERSION as ENTRY_POLICY_VERSION
+from valuation_policy import verified_entry
 import math
 
 WEIGHTS = {"quality": 20, "valuation": 20, "financials": 15, "growth": 10, "confidence": 10,
@@ -117,7 +117,7 @@ def balanced_rank(amount, candidates, state, *, position_limit=25, sector_limit=
         score = (round(sum(WEIGHTS[k] * v for k, v in components.items() if v is not None) / available, 1)
                  if available else None)
         blocks = []
-        if ev.get("status") != "BUY ZONE" or policy.get("buy_allowed") is not True or policy.get("version") != ENTRY_POLICY_VERSION or policy.get("price") != number(c.get("price")):
+        if ev.get("status") != "BUY ZONE" or not verified_entry(policy, number(c.get("price"))):
             blocks.append("M.C.F.F. gates or canonical valuation do not qualify: " + str(ev.get("status") or "unverified"))
         if policy.get("version") and (er is None or er["annual"] < hurdle):
             blocks.append("Verified projected return is below the portfolio return objective or unavailable")
@@ -151,7 +151,7 @@ def balanced_rank(amount, candidates, state, *, position_limit=25, sector_limit=
         sector_room = (max(0.0, ((sector_limit / 100.0) * total - sector_value) / (1 if cash_is_existing else (1 - sector_limit / 100.0))) if sector_value is not None and (sector_limit < 100 or cash_is_existing) else None)
         caps = [x for x in (position_room, sector_room, cash - reserve if cash_is_existing else None) if x is not None]
         max_amount = min(caps) if caps else None
-        deploy_share = ZONE_DEPLOY.get(zone_name, 0.0) if trusted and policy.get("buy_allowed") is True else 0.0
+        deploy_share = ZONE_DEPLOY.get(zone_name, 0.0) if trusted and verified_entry(policy, number(c.get("price"))) else 0.0
         zone_allocation = (round(max(0.0, max_amount) * deploy_share, 2) if max_amount is not None and not blocks else None)
         rows.append({"ticker": c["ticker"], "company": c.get("company"), "sector": sec,
                      "zone_name": zone_name if trusted else None, "margin_of_safety": mos,

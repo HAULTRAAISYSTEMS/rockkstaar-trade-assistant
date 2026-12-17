@@ -94,12 +94,20 @@ def model_contract(point, full, decision, *, today=None):
             "financial_revision": p.get("financial_revision"), "return_basis": d.get("return_basis")}
 
 
-def authorize(contract, quality, *, low=None, high=None):
+def authorize(contract, quality, *, low=None, high=None, today=None):
     """Apply current quality and personal buy range without altering fair value."""
     c = dict(contract or {})
     reasons = list(c.get("model_reason_codes") or [])
     if c.get("version") != VERSION:
         reasons.append("CANONICAL_VALUATION_MISSING")
+    from mcff_policy import fetched_day
+    today = today or datetime.now(timezone.utc).date()
+    if not iv.recent(fetched_day(c.get("price_as_of")), today, QUOTE_AGE):
+        reasons.append("QUOTE_NOT_CURRENT")
+        c["quote_ready"] = False
+    if not iv.recent(fetched_day(c.get("financial_as_of")), today, FILING_AGE):
+        reasons.append("FILING_OR_SHARE_BASIS_UNVERIFIED")
+        c["model_ready"] = False
     lo, hi, price, model = positive(low), positive(high), positive(c.get("price")), positive(c.get("model_ceiling"))
     valid_zone = hi is not None and (low is None or lo is not None and lo <= hi)
     ceiling = min(hi, model) if valid_zone and model else None
@@ -120,12 +128,26 @@ def authorize(contract, quality, *, low=None, high=None):
             "entry_ceiling": ceiling, "buy_allowed": allowed,
             "reason_codes": list(dict.fromkeys(reasons))}
 
+def verified_entry(contract, price, *, today=None):
+    """Validate an existing permission again at consumption; never promote a withheld one."""
+    c = contract or {}
+    if c.get("buy_allowed") is not True or positive(price) is None or positive(price) != c.get("price"):
+        return False
+    auth = authorize(c, c.get("quality"), low=c.get("investor_low"),
+                     high=c.get("investor_high"), today=today)
+    return auth["buy_allowed"] and auth["entry_ceiling"] == c.get("entry_ceiling")
+
+
 def alert_target(contract, desired=None):
     """A price alert may follow a verified personal ceiling, never exceed it."""
     c = contract or {}
     cap = positive(c.get("entry_ceiling"))
     floor = positive(c.get("investor_low"))
-    if not (c.get("version") == VERSION and c.get("model_ready") and c.get("quote_ready")
+    from mcff_policy import fetched_day
+    today = datetime.now(timezone.utc).date()
+    if not (iv.recent(fetched_day(c.get("price_as_of")), today, QUOTE_AGE)
+            and iv.recent(fetched_day(c.get("financial_as_of")), today, FILING_AGE)
+            and c.get("version") == VERSION and c.get("model_ready") is True and c.get("quote_ready") is True
             and c.get("quality") == "Qualifies" and cap):
         return None
     if desired is not None:
