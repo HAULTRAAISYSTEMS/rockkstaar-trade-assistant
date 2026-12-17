@@ -75,44 +75,68 @@ class ProviderGuardTest(unittest.TestCase):
 
 
 class IntegrationTest(unittest.TestCase):
-    def test_urllib_failure_blocks_httpx_other_ticker_and_records_once(self):
+    def test_urllib_failure_blocks_other_clients_and_records_once(self):
         import data_health
-        import httpx
+        try:
+            import httpx
+        except ImportError:
+            httpx = None
+        try:
+            import requests
+        except ImportError:
+            requests = None
+        self.assertTrue(httpx is not None or requests is not None)
         calls = []
+        hits = []
         def fake_open(url, *args, **kw):
             calls.append(url)
             raise HTTPError(url, 429, "rate limit", {"Retry-After": "90"}, None)
-        # Restore global hooks after exercising actual install, including
-        # requests if present, so other test modules cannot inherit state.
+
+        def fake_requests_send(session, req, **kw):
+            hits.append(req)
+            resp = requests.Response()
+            resp.status_code = 200
+            return resp
+
+        # Restore global hooks after exercising install, including optional
+        # transports when available, so other tests cannot inherit state.
         from contextlib import ExitStack
         with ExitStack() as stack:
             stack.enter_context(patch.object(data_health, "guard", ProviderGuard()))
             stack.enter_context(patch.object(data_health, "_installed", False))
             observe = stack.enter_context(patch.object(data_health, "_observe"))
             stack.enter_context(patch.object(urllib.request, "urlopen", fake_open))
-            stack.enter_context(patch.object(httpx.Client, "send", httpx.Client.send))
-            try:
-                import requests
-                stack.enter_context(patch.object(requests.Session, "send", requests.Session.send))
-            except ImportError:
-                pass
+            if httpx is not None:
+                stack.enter_context(patch.object(httpx.Client, "send", httpx.Client.send))
+            if requests is not None:
+                stack.enter_context(patch.object(requests.Session, "send", fake_requests_send))
             data_health.install()
             with self.assertRaises(HTTPError):
                 urllib.request.urlopen(FH)
             with self.assertRaises(URLError) as caught:
                 urllib.request.urlopen(FH.replace("MRVL", "NVDA"))
             self.assertTrue(caught.exception.provider_cooldown)
-            hits = []
-            def transport(req):
-                hits.append(req)
-                return httpx.Response(200)
-            with httpx.Client(transport=httpx.MockTransport(transport)) as client:
-                with self.assertRaises(httpx.RequestError):
-                    client.get(FH)
-                self.assertEqual(client.get(POLY).status_code, 200)
+            clients = 0
+            if httpx is not None:
+                def transport(req):
+                    hits.append(req)
+                    return httpx.Response(200)
+                with httpx.Client(transport=httpx.MockTransport(transport)) as client:
+                    with self.assertRaises(httpx.RequestError):
+                        client.get(FH)
+                    self.assertEqual(client.get(POLY).status_code, 200)
+                clients += 1
+            if requests is not None:
+                with requests.Session() as client:
+                    first = requests.Request("GET", FH).prepare()
+                    other = requests.Request("GET", POLY).prepare()
+                    with self.assertRaises(requests.exceptions.RequestException):
+                        client.send(first)
+                    self.assertEqual(client.send(other).status_code, 200)
+                clients += 1
             self.assertEqual(len(calls), 1)
-            self.assertEqual(len(hits), 1)
-            self.assertEqual(observe.call_count, 2)
+            self.assertEqual(len(hits), clients)
+            self.assertEqual(observe.call_count, 1 + clients)
 
 
 if __name__ == "__main__":
