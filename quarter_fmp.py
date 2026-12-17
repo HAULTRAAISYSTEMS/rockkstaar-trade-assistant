@@ -57,7 +57,15 @@ def _get_detail(endpoint, params=None, ticker=""):
         try:
             resp = fe._req_module.get(url, params=p, timeout=15)
         except Exception as exc:
-            reasons.append(f"network error ({type(exc).__name__})")
+            code = getattr(exc, "provider_status", None)
+            if code in (402, 403):
+                reasons.append("your FMP plan does not include this data (cooldown)")
+            elif code == 401:
+                return None, "FMP rejected the API key (cooldown)"
+            elif code == 429:
+                reasons.append("FMP rate limited (cooldown)")
+            else:
+                reasons.append(f"network error ({type(exc).__name__})")
             continue
         if resp.status_code in (402, 403):
             reasons.append("your FMP plan does not include this data")

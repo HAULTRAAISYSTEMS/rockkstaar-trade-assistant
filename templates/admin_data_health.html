@@ -37,11 +37,14 @@
         <dt>Last failure</dt><dd>{{ p.fail_ago or '—' }}</dd>
         <dt>Calls ok / failed</dt><dd>{{ p.ok_count }} / {{ p.fail_count }}</dd>
         {% if p.rate_limited %}<dt>Rate-limited</dt><dd style="color:#f4c45a">{{ p.rate_limited }}×</dd>{% endif %}
+        {% if p.active_cooldowns %}<dt>Worker cooldown</dt><dd style="color:#f4c45a">{{ p.cooldown_seconds }}s · {{ p.active_cooldowns }} scope(s)</dd>{% endif %}
+        {% if p.suppressed_calls %}<dt>Worker calls skipped</dt><dd>{{ p.suppressed_calls }}</dd>{% endif %}
       </dl>
+      {% if p.active_cooldowns %}<div class="err">Cooldown: {{ p.cooldown_reasons|join(', ') }}</div>{% endif %}
       {% if p.last_error and p.state != 'ok' %}<div class="err">Last error: {{ p.last_error }}</div>{% endif %}
     </article>
     {% endfor %}
   </div>
-  <p class="dh-note">Counts start from the last deploy. "Failing lately" means the newest call failed but a success came within six hours; "stale" means no success in six hours. An FMP free plan answers 429 once its 250 daily calls are used.</p>
+  <p class="dh-note">Cooldowns and skipped calls are local to the serving worker; skipped calls are not counted as upstream failures. "Failing lately" means the newest call failed but a success came within six hours; "stale" means no success in six hours. An FMP free plan answers 429 once its 250 daily calls are used.</p>
 </div>
 {% endblock %}

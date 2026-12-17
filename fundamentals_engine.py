@@ -1161,7 +1161,8 @@ def _fmp_get(endpoint: str, params: dict | None = None, ticker: str = "") -> lis
                 return data
             logger.warning("FMP API %d for %s (base: %s)", resp.status_code, endpoint, base)
         except Exception as exc:
-            logger.warning("FMP request error (%s @ %s): %s", endpoint, base, exc)
+            if not getattr(exc, "provider_cooldown", False):
+                logger.warning("FMP request error (%s @ %s): %s", endpoint, base, type(exc).__name__)
     return None
 
 

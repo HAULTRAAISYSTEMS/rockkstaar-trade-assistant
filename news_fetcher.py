@@ -539,7 +539,8 @@ def _try_finnhub(ticker: str) -> CatalystNews | None:
             articles=rich_articles,
         )
     except Exception as exc:
-        logger.warning("Finnhub fetch failed for %s: %s", ticker, exc)
+        if not getattr(exc, "provider_cooldown", False):
+            logger.warning("Finnhub fetch failed for %s: %s", ticker, getattr(exc, "code", type(exc).__name__))
         return None
 
 
@@ -750,7 +751,8 @@ def _try_polygon(ticker: str) -> CatalystNews | None:
             articles=rich_articles,
         )
     except Exception as exc:
-        logger.warning("Polygon fetch failed for %s: %s", ticker, exc)
+        if not getattr(exc, "provider_cooldown", False):
+            logger.warning("Polygon fetch failed for %s: %s", ticker, getattr(exc, "code", type(exc).__name__))
         return None
 
 
