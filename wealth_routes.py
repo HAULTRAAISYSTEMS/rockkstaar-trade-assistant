@@ -2640,10 +2640,12 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             return jsonify({"ok": True, "drafts": {}})
         now = _time.time()
         depth = body.get("depth") if body.get("depth") in ("quick", "deep") else "quick"
-        # Filings change once a quarter: a run is reused for 7 days unless
+        from research_monitor import draft_basis
+        basis = draft_basis(m["evaluation"]["gates"]["financials"], depth)
+        # A run is reused for 7 days only on the same financial evidence and depth, unless
         # "Run AI research" asks for a fresh one.
         if not body.get("refresh"):
-            cached = _real_drafts(wealth_store.ai_job_latest(user_id, t, now - 7 * 86400))
+            cached = _real_drafts(wealth_store.ai_job_latest(user_id, t, now - 7 * 86400, basis=basis))
             if cached and all(g in cached for g in want):
                 return jsonify({"ok": True, "drafts": {g: cached[g] for g in want}, "cached": True})
         if body.get("cache_only"):
@@ -2654,7 +2656,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                 return jsonify({"ok": False, "pending": True, "job": running})
             # A run may have finished between the cache check above and here.
             if not body.get("refresh"):
-                cached = _real_drafts(wealth_store.ai_job_latest(user_id, t, now - 7 * 86400))
+                cached = _real_drafts(wealth_store.ai_job_latest(user_id, t, now - 7 * 86400, basis=basis))
                 if cached and all(g in cached for g in want):
                     return jsonify({"ok": True, "drafts": {g: cached[g] for g in want}, "cached": True})
             budget = _ai_budget(user_id)
@@ -2672,7 +2674,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                 logger.warning("mcff ai job %s: %s", t, exc)
                 res = {"ok": False, "drafts": {}, "error": _ai_error(exc)}
             try:
-                wealth_store.ai_job_finish(jid, res)
+                wealth_store.ai_job_finish(jid, {**res, "evidence_basis": basis, "depth": depth})
             except Exception as exc:
                 logger.warning("mcff ai job save %s: %s", t, exc)
         threading.Thread(target=run, daemon=True, name=f"mcff-ai-{t}").start()
@@ -2831,7 +2833,13 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             if _time.time() - j["started"] > 300:
                 return jsonify({"ok": False, "error": "The AI run stopped (the server restarted) — run it again."})
             return jsonify({"ok": False, "pending": True, "job": job, "seconds": int(_time.time() - j["started"])})
-        return jsonify(j["result"] or {"ok": False, "error": "No result."})
+        result = j["result"] or {"ok": False, "error": "No result."}
+        if result.get("ok"):
+            from research_monitor import draft_basis
+            _, fin = review_inputs(j["ticker"])
+            if result.get("evidence_basis") != draft_basis(fin, result.get("depth")):
+                return jsonify({"ok": False, "error": "Evidence changed during research. Review the new filings before starting another draft."})
+        return jsonify(result)
 
     @bp.post("/api/wealth/mcff/<ticker>/draft")
     def mcff_draft(ticker):

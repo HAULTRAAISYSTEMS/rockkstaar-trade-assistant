@@ -64,11 +64,14 @@ def snapshot(evaluation: dict, *, source: str, now: datetime | None = None, fund
             "status": evaluation.get("status"), "quality_revision": evaluation.get("quality_revision"),
             "scores": {g: (gates.get(g) or {}).get("score") if (gates.get(g) or {}).get("counted", g == "financials")
                        else None for g in mc.GATES},
-            "passed": {g: (gates.get(g) or {}).get("passed") for g in mc.GATES}}
+            "passed": {g: (gates.get(g) or {}).get("passed") for g in mc.GATES},
+            "thresholds": {g: (gates.get(g) or {}).get("threshold") for g in mc.GATES},
+            "review_issues": {g: (gates.get(g) or {}).get("review_issue") for g in mc.GATES},
+            "rubric_version": ((gates.get("financials") or {}).get("industry_rubric") or {}).get("version")}
     if fund is not None:
         # The filed figures the Financials gate saw, so a later snapshot can say what moved.
         snap["metrics"] = {k: v for k, v in (metrics(fund).get("values") or {}).items() if v is not None}
-        snap["filing"] = latest_filing(fund)
+        snap["filing"] = (gates.get("financials") or {}).get("latest_filing") or latest_filing(fund)
     return snap
 
 
@@ -109,6 +112,12 @@ def explain(prev: dict | None, cur: dict) -> dict:
         if a is not None and b is not None and abs(a - b) >= 0.05:
             changed = True
             why.append(f"{mc.GATE_LABELS[g]} {a:.1f} → {b:.1f}.")
+        if pp.get(g) is not None and cp.get(g) is None:
+            changed = True
+            why.append(f"{mc.GATE_LABELS[g]} requires a fresh review; previous grade retained in history.")
+        elif pp.get(g) is None and cp.get(g) is not None:
+            changed = True
+            why.append(f"{mc.GATE_LABELS[g]} now has a reviewed result.")
         if pp.get(g) is not cp.get(g) and cp.get(g) is not None and pp.get(g) is not None:
             changed = True
             why.append(f"{mc.GATE_LABELS[g]} {'now passes' if cp.get(g) else 'now fails'}.")
@@ -120,8 +129,10 @@ def explain(prev: dict | None, cur: dict) -> dict:
             moves.append(f"{meta['label']} {a * 100:.1f}% → {b * 100:.1f}%")
     if moves:
         why.append("Filed figures: " + "; ".join(moves[:4]) + ".")
+    if cur.get("quality_revision") and prev.get("quality_revision") and cur["quality_revision"] != prev["quality_revision"]:
+        why.append("The evidence or review revision changed.")
     if cur.get("filing") and cur.get("filing") == prev.get("filing"):
-        why.append(f"No newer annual filing than {cur['filing']} yet, so the Financials gate read the same statements.")
+        why.append(f"No newer financial evidence date than {cur['filing']} was recorded.")
     if not changed:
         summary = f"Unchanged at {cur.get('status')}" + (" — the new figures did not move any gate." if moves else ".")
     else:
@@ -162,7 +173,9 @@ def reassessment(research: dict | None, fund: dict | None, *, today: date | None
         elif age < 0:
             why = "verification date is in the future"
         elif filed and filed > seen:
-            why = f"a newer fiscal year ({filed.isoformat()}) was filed after you scored it"
+            why = (f"a newer filing ({filed.isoformat()}) was recorded after you scored it"
+                   if (fund or {}).get("reconciliation") else
+                   f"a newer fiscal year ({filed.isoformat()}) was filed after you scored it")
         elif age is not None and age > REVIEW_DAYS:
             why = f"last verified {age} days ago"
         due_on = (seen.toordinal() + REVIEW_DAYS) if seen and age >= 0 else None

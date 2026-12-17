@@ -3522,6 +3522,15 @@ def get_fundamentals(ticker: str, force_refresh: bool = False) -> dict:
     try:
         from database import save_fundamentals_cache
         save_fundamentals_cache(ticker, result)
+        # Reuse the existing SEC submissions lookup; never fetch or grade AI here.
+        from research_monitor import disclosures, publish_recent
+        if disclosures(result, days=14):
+            from database import get_db
+            conn = get_db()
+            try:
+                publish_recent(conn, ticker, result)
+            finally:
+                conn.close()
     except Exception as e:
         logger.debug("fundamentals cache write error: %s", e)
 
