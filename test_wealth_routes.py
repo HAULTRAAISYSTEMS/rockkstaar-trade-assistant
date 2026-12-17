@@ -13,6 +13,15 @@ SCHWAB = '''"Date","Action","Symbol","Description","Quantity","Price","Fees & Co
 
 @pytest.fixture
 def env(monkeypatch):
+    yield from _make_env(monkeypatch)
+
+
+@pytest.fixture
+def sourced_env(monkeypatch):
+    yield from _make_env(monkeypatch, sourced=True)
+
+
+def _make_env(monkeypatch, sourced=False):
     fd, path = tempfile.mkstemp(suffix=".db")
     os.close(fd)
     import database
@@ -44,7 +53,8 @@ def env(monkeypatch):
                                                     {"year_offset": 3, "revenue_num": 5, "net_income_num": 1.5}]},
                                        date.today().isoformat()),
         zone_lookup=lambda t, px: {"zone": "accumulate", "zone_label": "Accumulate", "accum_top": 1500, "load_top": 1100},
-        ai_draft=lambda t, g, m: ({"score": 7, "evidence": "draft", "risks": "r", "confidence": "low", "check": ["10-K"]}, None))
+        ai_draft=(lambda t, g, m: ({"score": 7, "evidence": "draft", "risks": "r", "confidence": "low", "check": ["10-K"]}, None))
+        if not sourced else None)
     app.register_blueprint(bp)
 
     @app.context_processor
@@ -692,22 +702,44 @@ def test_ai_page_load_reads_cache_only_and_daily_limit_blocks(env):
     assert not r["ok"] and "Daily AI limit" in r["error"] and not r.get("pending")
 
 
-def test_research_gaps_get_their_own_draft(env, monkeypatch):
-    """A research run that covered only some gates: the rest are drafted on
-    their own instead of left blank or graded 0."""
+def test_research_gaps_get_their_own_draft(sourced_env, monkeypatch):
+    """Exercise the actual sourced route: complete gates are not redrafted,
+    focused research fills only gaps and the combined job records its costs."""
     import time
     import wealth_routes
-    app, *_ = env
+    import mcff_intelligence as mi
+    from test_mcff_followup import draft
+    calls = []
+
+    def research(t, m, depth, *, gates, focus):
+        calls.append((tuple(gates), focus))
+        if focus is None:
+            return {"ok": True, "cost": .04, "drafts": {
+                "moat": draft("moat", ["pricing", "advantage"], quote=True),
+                "ceo": draft("ceo", list(mi.CRITERIA["ceo"])),
+            }}
+        g = gates[0]
+        return {"ok": True, "cost": .025, "drafts": {g: draft(g, focus[g])}}
+
+    monkeypatch.setattr(wealth_routes, "_anthropic_research", research)
+    app, *_ = sourced_env
     a = client(app, 1)
     d = a.post("/api/wealth/mcff/KLAC/autodraft", json={"all": True}).get_json()
-    for _ in range(50):
+    for _ in range(100):
         if not d.get("pending"):
             break
         time.sleep(0.05)
         d = a.get(f"/api/wealth/mcff/KLAC/autodraft/{d['job']}").get_json()
     assert d["ok"] and set(d["drafts"]) == {"moat", "ceo", "future"}
-    src = open("wealth_routes.py", encoding="utf-8").read()
-    assert "missing = [g for g in want if g not in out]" in src and "_real_drafts(" in src
+    assert calls[0] == (("moat", "ceo", "future"), None)
+    assert {g for g, _ in calls[1:]} == {("moat",), ("future",)}
+    assert len(calls) == 3
+    assert d["cost"] == pytest.approx(.09)
+    assert d["budget"]["spent"] == pytest.approx(.09)
+    assert all(v["criteria_covered"] == 4 for v in d["drafts"].values())
+    assert d["drafts"]["moat"]["criteria"][0]["source_quote"]
+    cached = a.post("/api/wealth/mcff/KLAC/autodraft", json={"all": True}).get_json()
+    assert cached["cached"] and len(calls) == 3
 
 
 def test_scenario_years_save_on_their_own(env):
