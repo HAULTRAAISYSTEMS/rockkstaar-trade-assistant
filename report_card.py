@@ -745,7 +745,32 @@ def grade(checks: list[dict], rubric=None) -> dict:
         of = sum(1 for c in checks if not c.get("not_used"))
         score = rubric.get("score_percent")
         if not rubric.get("eligible") or score is None:
-            return {"available":False,"letter":"—","text":"Industry evidence incomplete; no grade.",
+            labels = {c["key"]: c["label"] for c in checks if "key" in c and "label" in c}
+            reasons = []
+            for key, prefix in (("missing_required", "Missing"),
+                                ("unverified_required", "Unverified"),
+                                ("blocked_rows", "Conflicting or stale")):
+                if rubric.get(key):
+                    reasons.append(prefix + ": " + ", ".join(labels.get(k, k) for k in rubric[key]))
+            if rubric.get("kind") == "unsupported":
+                reasons.append("Not an operating company")
+            coverage = _num(rubric.get("coverage"))
+            if coverage is not None and coverage < .6:
+                reasons.append(f"Only {coverage:.0%} point coverage (60% required)")
+            note = "Industry evidence incomplete; no verified grade."
+            if reasons:
+                note += " " + "; ".join(reasons) + "."
+            # A descriptive score is useful for study, but it must not be
+            # used for the quality/price quadrant or any investment gate.
+            # Never show a provisional letter for a conflict/stale blocker.
+            provisional = None
+            if (rubric.get("kind") != "unsupported" and not rubric.get("blocked_rows")
+                    and coverage is not None and coverage >= .6 and score is not None
+                    and 0 <= score <= 100):
+                provisional = next(l for cut,l in GRADE_BANDS if score / 100 >= cut - 1e-9)
+                note += f" Research-only score: {score:.0f}/100 ({provisional}, provisional; not a verified grade)."
+            return {"available":False,"letter":"—","text":note, "reasons":reasons,
+                    "provisional_letter":provisional,
                     "used":used,"of":of,"rubric_version":rubric["version"]}
         fraction = score / 100
         letter = next(l for cut,l in GRADE_BANDS if fraction >= cut - 1e-9)
