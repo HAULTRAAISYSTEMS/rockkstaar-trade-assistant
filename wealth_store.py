@@ -357,16 +357,50 @@ def list_research(user_id: int) -> dict:
     return out
 
 
-def save_research(user_id: int, ticker: str, data: dict) -> None:
+def save_research(user_id: int, ticker: str, data: dict, *, previous: dict) -> bool:
+    """Compare and swap so a stale form cannot overwrite a newer confirmation."""
     conn = get_db()
     try:
-        conn.execute(
-            "INSERT INTO wa_research (user_id, ticker, data_json, updated_at) VALUES (?, ?, ?, ?) "
-            "ON CONFLICT(user_id, ticker) DO UPDATE SET data_json = excluded.data_json, updated_at = excluded.updated_at",
-            (user_id, ticker.upper(), json.dumps(data), _now()))
+        payload = json.dumps(data, allow_nan=False)
+        if previous.get("updated_at") is not None:
+            old = {k: v for k, v in previous.items() if k != "updated_at"}
+            cur = conn.execute(
+                "UPDATE wa_research SET data_json = ?, updated_at = ? "
+                "WHERE user_id = ? AND ticker = ? AND updated_at = ? AND data_json = ?",
+                (payload, _now(), user_id, ticker.upper(), previous["updated_at"], json.dumps(old)))
+        else:
+            cur = conn.execute(
+                "INSERT INTO wa_research (user_id, ticker, data_json, updated_at) VALUES (?, ?, ?, ?) "
+                "ON CONFLICT(user_id, ticker) DO NOTHING", (user_id, ticker.upper(), payload, _now()))
         conn.commit()
+        return cur.rowcount == 1
     finally:
         conn.close()
+
+
+def mcff_events(tickers, *, conn=None):
+    """Read verified earnings, including corrections, without running consumers."""
+    import intel_hub
+    import mcff_policy
+    own = conn is None
+    conn = conn or get_db()
+    try:
+        intel_hub.ensure_tables(conn)
+        out = {}
+        for i in range(0, len(tickers), 100):
+            batch = tickers[i:i + 100]
+            marks = ",".join("?" for _ in batch)
+            rows = conn.execute(
+                f"SELECT id,ticker,payload,created_at FROM intel_events WHERE ticker IN ({marks}) "
+                "AND kind = 'earnings.verified' AND user_id IS NULL ORDER BY created_at,id", tuple(batch))
+            for row in rows.fetchall():
+                t = row["ticker"]
+                out[t] = {"date": row["created_at"][:10],
+                          "revision": mcff_policy.digest([out.get(t), row["id"], row["payload"]])}
+        return out
+    finally:
+        if own:
+            conn.close()
 
 
 def delete_research(user_id: int, ticker: str) -> bool:

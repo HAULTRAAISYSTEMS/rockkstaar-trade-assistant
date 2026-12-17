@@ -4,21 +4,26 @@ from datetime import date, datetime, timezone
 import pytest
 
 import mcff_history as mh
+import mcff_policy
 import wealth_mcff as mc
 
-FIN = {"gate": "financials", "score": 8.0, "passed": True, "risks": [], "threshold": 6}
+FIN = {"evidence": [{"passed": True}], "verified_on": date.today().isoformat(), "basis": "test", "gate": "financials", "score": 8.0, "passed": True, "risks": [], "threshold": 6}
 FUND = {"history": [
     {"period_end": "2026-06-30", "revenue_num": 120.0, "fcf_num": 30.0, "sbc_num": 3.0,
      "gross_margin_num": 0.60, "operating_margin_num": 0.38, "net_margin_num": 0.30, "roic_num": 0.35},
     {"period_end": "2025-06-30", "revenue_num": 100.0}]}
 
 
-def gate(score=8, evidence="pricing power", **kw):
-    return {"score": score, "origin": "investor", "evidence": evidence, **kw}
+def gate(score=8, evidence="Sustained pricing power", **kw):
+    return {"score": score, "origin": "investor", "evidence": evidence, "verified_on": date.today().isoformat(),
+            "sources": [{"url": "https://www.sec.gov/Archives/edgar/data/319201/filing.htm"}], **kw}
 
 
 def research(**kw):
-    return {"moat": gate(), "ceo": gate(), "future": gate(), "buy_high": 150, **kw}
+    data = {"moat": gate(), "ceo": gate(), "future": gate(), "buy_high": 150, **kw}
+    for g in mcff_policy.JUDGED:
+        data[g]["approval"] = mcff_policy.revision(g, data[g], FIN["basis"])
+    return data
 
 
 def ev(r, fin=FIN, price=140):
@@ -26,12 +31,12 @@ def ev(r, fin=FIN, price=140):
 
 
 def test_insufficient_evidence_status():
-    assert ev(research())["status"] == "BUY ZONE"
+    assert ev(research())["status"] == "HOLD"
     bare = research(ceo=gate(evidence=" "))
     e = ev(bare)
-    assert e["status"] == mc.INSUFFICIENT and "No evidence or sources behind CEO" in " ".join(e["reasons"])
+    assert e["status"] == mc.INSUFFICIENT and "CEO" in " ".join(e["reasons"])
     sourced = research(ceo=gate(evidence="", sources=[{"label": "10-K", "url": None}]))
-    assert ev(sourced)["status"] == "BUY ZONE"
+    assert ev(sourced)["status"] == mc.INSUFFICIENT
     assert ev({"moat": gate()})["status"] == mc.INSUFFICIENT           # unscored gates
     # Fail-any-pillar still wins: a failed gate is DO NOT BUY even with others unsupported.
     assert ev(research(moat=gate(score=3), ceo=gate(evidence="")))["status"] == "DO NOT BUY"
@@ -106,7 +111,7 @@ def test_build_never_raises():
 
 
 # ── routes ─────────────────────────────────────────────────────────────────
-from test_wealth_routes import client, env  # noqa: E402,F401  (fixture reuse)
+from test_wealth_routes import client, confirmed_research, env  # noqa: E402,F401  (fixture reuse)
 
 
 def test_routes_record_history_keep_checks_and_flag_alerts(env):
@@ -114,20 +119,24 @@ def test_routes_record_history_keep_checks_and_flag_alerts(env):
     a = client(app, 1)
     first = a.get("/api/wealth/mcff/KLAC").get_json()
     assert first["v2"]["available"] and first["v2"]["history"] == []            # nothing judged → no record
-    g = {"score": 8, "evidence": "switching costs", "origin": "investor"}
-    a.post("/api/wealth/mcff/KLAC", json={"moat": g, "ceo": g, "future": g, "buy_high": 1500})
+    confirmed = confirmed_research(a, buy_high=1500)
+    g = confirmed["research"]["moat"]
     c = a.post("/api/wealth/mcff/KLAC/thesis-checks",
                json={"checks": [{"metric": "gross_margin", "op": "min", "value": 99}, {"metric": "x"}]}).get_json()
     assert c["ok"] and len(c["v2"]["checks"]) == 1 and c["v2"]["checks"][0]["metric"] == "gross_margin"
     # Saving the gates again keeps the checks (the form doesn't send them).
     weak = dict(g, score=5)
     saved = a.post("/api/wealth/mcff/KLAC", json={"moat": weak, "ceo": g, "future": g, "buy_high": 1500}).get_json()
+    assert saved["evaluation"]["status"] == mc.INSUFFICIENT
+    saved = a.post("/api/wealth/mcff/KLAC/confirm",
+                   json={"gate": "moat", "draft_id": saved["draft_ids"]["moat"]}).get_json()
     assert saved["research"]["thesis_checks"][0]["value"] == 99
     hist = saved["v2"]["history"]
-    assert [h["status"] for h in hist] == ["HOLD", "DO NOT BUY"] and hist[-1]["source"] == "save"
+    assert [h["status"] for h in hist[-3:]] == ["HOLD", mc.INSUFFICIENT, "DO NOT BUY"]
+    assert hist[-1]["source"] == "confirm moat"
     assert any("Moat now fails" in x["text"] for x in saved["v2"]["alerts"])
     row = a.get("/api/wealth/mcff-status").get_json()["rows"][0]
     assert row["ticker"] == "KLAC" and any(x["kind"] == "gate" for x in row["alerts"])
     # Viewing without a change adds nothing; another user sees nothing.
-    assert len(a.get("/api/wealth/mcff/KLAC").get_json()["v2"]["history"]) == 2
+    assert len(a.get("/api/wealth/mcff/KLAC").get_json()["v2"]["history"]) == len(hist)
     assert client(app, 2).get("/api/wealth/mcff/KLAC").get_json()["v2"]["history"] == []

@@ -32,7 +32,7 @@
   let AI = false;
   const root = document.getElementById('mc');
   const CLS = {'BUY ZONE': 'BUY', 'HOLD': 'HOLD', 'DO NOT BUY': 'DONT', 'INSUFFICIENT EVIDENCE': 'INSUF'};
-  let M = null, drafted = {}, started = false;
+  let M = null, drafted = {}, started = false, dirty = false, busy = false;
   // Lazy: the first look at a company reads its filings, so wait for the tab.
   window.MCFF = {start: function () {
     if (started) return; started = true; load();
@@ -78,6 +78,7 @@
   }
   // cacheOnly (page load): show research already paid for, never start a run.
   async function autoDraft(refresh, all, cacheOnly) {
+    const view = M;
     const only = Array.isArray(all) ? all : null;
     if (!AI || (autoDone && !refresh && !only)) return;
     // Unscored gates, and gates confirmed from a numbers-only draft: those
@@ -110,7 +111,10 @@
     if (d.pending) d = {ok: false, error: 'Still running after 4 minutes — reload the page in a minute; the result is kept when it finishes.'};
     if (d.budget) { BUDGET = d.budget; showBudget(); }
     if (!d.ok) { open.forEach(g => { const n = root.querySelector('.wa-gate[data-g="' + g + '"] [data-draft-note]'); if (n) n.textContent = d.error ? 'AI draft unavailable: ' + d.error : ''; }); return; }
-    Object.entries(d.drafts || {}).forEach(([g, x]) => applyAI(g, x));
+    if (view !== M || busy) return;
+    Object.entries(d.drafts || {}).forEach(([g, x]) => {
+      if (open.includes(g) && !(cacheOnly && M.research?.[g]?.score != null)) applyAI(g, x);
+    });
     if (!d.cached) loadBudget();
     // Notes are about the company, not one gate: show them once, above the cards.
     const notes = d.notes || (Object.values(d.drafts || {})[0] || {}).notes || [];
@@ -127,13 +131,15 @@
   }
   function applyAI(g, x) {
     const sec = root.querySelector('.wa-gate[data-g="' + g + '"]');
-    if (!sec || sec.dataset.confirmed) return;
+    if (!sec || sec.dataset.touched) return;
+    dirty = true;
+    sec.querySelector('[name=verified_on]').value = '';
     sec.classList.add('is-draft'); sec.dataset.unconfirmed = '1';
     drafted[g] = true;
     sec.querySelector('[name=evidence]').value = plain(x.evidence);
     sec.querySelector('[name=risks]').value = plain(x.risks);
     const srcBox = sec.querySelector('[name=sources]');
-    if (srcBox && (x.sources || []).length) srcBox.value = x.sources.map(o => o.label + ' | ' + o.url).join('\n');
+    if (srcBox) srcBox.value = (x.sources || []).map(o => o.label + ' | ' + o.url).join('\n');
     if (x.confidence) sec.querySelector('[name=confidence]').value = x.confidence;
     if (x.score != null) { sec.querySelector('[name=score]').value = x.score; sec.querySelector('[data-score-out]').textContent = (+x.score).toFixed(1); }
     const tag = sec.querySelector('.wa-origin');
@@ -141,24 +147,9 @@
       ? '<span class="wa-origin ai" title="AI research: filings plus the company\'s latest release and 10-K (web search). Not counted until you confirm.">AI research · not counted</span>'
       : '<span class="wa-origin ai" title="Written by AI from the filings and the data draft. Not counted until you confirm.">AI draft · not counted</span>';
     if (tag) tag.outerHTML = badge; else sec.querySelector('h2').insertAdjacentHTML('beforeend', badge);
-    let btn = sec.querySelector('[data-confirm]');
-    if (!btn) {
-      sec.querySelector('[name=score]').insertAdjacentHTML('beforebegin', '<button type="button" class="wa-btn is-gold" data-confirm="' + g + '"></button> ');
-      btn = sec.querySelector('[data-confirm]');
-      btn.addEventListener('click', () => confirmDrafts([g]));
-    }
-    btn.textContent = ((x.sources || []).length ? 'Confirm AI grade · ' : 'Confirm AI draft · ') + (x.score != null ? (+x.score).toFixed(1) : '—');
-    let all = root.querySelector('[data-confirm-all]');
-    const pending = [...root.querySelectorAll('.wa-gate[data-unconfirmed]')].map(e => e.dataset.g);
-    if (!all && pending.length) {
-      const anchor = root.querySelector('[data-research]');
-      if (anchor) {
-        anchor.insertAdjacentHTML('afterend', '<button type="button" class="wa-btn is-gold" data-confirm-all="[]"></button>');
-        all = root.querySelector('[data-confirm-all]');
-        all.addEventListener('click', () => confirmDrafts(JSON.parse(all.dataset.confirmAll)));
-      }
-    }
-    if (all) { all.dataset.confirmAll = JSON.stringify(pending); all.textContent = 'Confirm ' + pending.length + ' AI draft' + (pending.length > 1 ? 's' : ''); }
+    sec.querySelector('[data-confirm]').hidden = true;
+    sec.querySelector('[data-review]').textContent = 'Save this AI draft before confirming it.';
+    sec.querySelector('[data-verdict]').textContent = 'draft · not counted';
     const note = sec.querySelector('[data-draft-note]');
     if (note) note.innerHTML = (x.check || []).length ? '<b>Verify before confirming:</b><ul class="wa-check">' + x.check.map(c => '<li>' + WA.esc(c) + '</li>').join('') + '</ul>' : '';
   }
@@ -166,29 +157,27 @@
   function judged(g, n) {
     const saved = (M.research || {})[g] || {}, ev = M.evaluation.gates[g];
     const D = (M.drafts || {})[g] || {};
-    // No saved score yet: start from the data draft. It shows in the card but
-    // does not count, and nothing of it is saved, until "Confirm" is pressed.
-    const useDraft = saved.score == null && D.available;
-    const r = useDraft ? Object.assign({}, saved, {score: D.score, evidence: D.evidence, risks: D.risk_text, confidence: D.confidence,
-      sources: [{label: 'Fundamentals Engine · SEC filings', url: '/fundamentals?ticker=' + T}]}) : saved;
+    const useDraft = saved.score == null && !saved.evidence && D.available;
+    const r = useDraft ? {score: D.score, evidence: D.evidence, risks: D.risk_text, confidence: D.confidence} : saved;
     const srcs = (r.sources || []).map(s => (s.label && s.url && s.label !== s.url ? s.label + ' | ' : '') + (s.url || s.label)).join('\n');
-    const origin = useDraft ? '<span class="wa-origin draft" title="Scored from the filings. Not counted until you confirm.">Data draft · not counted</span>'
-      : (saved.drafted_by_data && !saved.drafted_by_ai) ? '<span class="wa-origin investor" title="Started from the data draft; confirmed by you">Data draft · confirmed by you</span>'
-      : r.drafted_by_ai ? '<span class="wa-origin ai" title="Started as an AI draft; saved by you">AI draft · reviewed by you</span>' : (ev.counted ? '<span class="wa-origin investor">Your judgment</span>' : '');
-    const sig = useDraft ? '<ul class="wa-sig">' + (D.signals || []).map(x => '<li><span>' + WA.esc(x.text) + '</span><b>+' + x.pts + '</b></li>').join('') + '</ul>' +
-      '<button type="button" class="wa-btn is-gold" data-confirm="' + g + '">Confirm draft · ' + (+D.score).toFixed(1) + '</button> <span class="wa-note">or move the slider, then confirm</span>' : ''
+    const origin = ev.counted ? '<span class="wa-origin investor">Confirmed by you</span>' :
+      '<span class="wa-origin draft">' + (r.drafted_by_ai ? 'AI draft' : useDraft ? 'Data draft' : 'Review required') + ' · not counted</span>';
+    const sig = useDraft ? '<ul class="wa-sig">' + (D.signals || []).map(x => '<li><span>' + WA.esc(x.text) + '</span><b>+' + x.pts + '</b></li>').join('') + '</ul>' : '';
+    const action = (r.drafted_by_ai ? 'Confirm AI draft' : 'Confirm') + ' · ' + M.labels[g];
     const aiOff = (!AI && useDraft) ? '<p class="wa-note">AI drafts are off on this server (no Anthropic API key), so this is the numbers-only draft.</p>' : '';
     return '<section class="wa-card wa-gate' + (useDraft ? ' is-draft' : '') + '" data-g="' + g + '"' + (useDraft ? ' data-unconfirmed="1"' : '') + '><span class="n">' + n + '/4</span><h2>' + M.labels[g] + origin + '</h2>' +
       '<p class="wa-note" style="margin:-4px 0 10px">' + WA.esc(M.prompts[g]) + '</p>' +
-      '<div class="wa-gate-score"><b data-score-out>' + (r.score != null ? (+r.score).toFixed(1) : '—') + '</b><span class="' + (ev.passed === true ? 'up' : ev.passed === false ? 'dn' : 'muted') + '">' + (ev.passed === true ? 'passes' : ev.passed === false ? 'fails' : 'not scored') + ' · needs ' + ev.threshold + '</span></div>' +
+      '<div class="wa-gate-score"><b data-score-out>' + (r.score != null ? (+r.score).toFixed(1) : '—') + '</b><span data-verdict class="' + (ev.passed === true ? 'up' : ev.passed === false ? 'dn' : 'muted') + '">' + (ev.passed === true ? 'passes' : ev.passed === false ? 'fails' : 'not scored') + ' · needs ' + ev.threshold + '</span></div>' +
       sig + aiOff + (g === 'future' ? intrinsicEvidence('future') : '') + '<input type="range" class="wa-range" min="0" max="10" step="0.5" name="score" value="' + (r.score != null ? r.score : 5) + '" aria-label="' + M.labels[g] + ' score">' +
       '<div class="wa-form" style="grid-template-columns:1fr 1fr;margin-top:8px">' +
       '<label class="wide" style="grid-column:1/-1">Evidence<textarea name="evidence" placeholder="What supports this score?">' + WA.esc(plain(r.evidence)) + '</textarea></label>' +
       '<label class="wide" style="grid-column:1/-1">Risks<textarea name="risks" style="min-height:60px" placeholder="What would make you wrong?">' + WA.esc(plain(r.risks)) + '</textarea></label>' +
-      '<label class="wide" style="grid-column:1/-1">Sources · one per line, “label | https://…”<textarea name="sources" style="min-height:52px" placeholder="10-K Item 1 | https://www.sec.gov/…">' + WA.esc(srcs) + '</textarea></label>' +
+      '<label class="wide" style="grid-column:1/-1">Supporting documents · one per line, “label | https://…”<textarea name="sources" style="min-height:52px" placeholder="10-K Item 1 | https://www.sec.gov/…">' + WA.esc(srcs) + '</textarea></label>' +
       '<label>Confidence<select name="confidence"><option value="">—</option>' + ['low', 'medium', 'high'].map(c => '<option ' + (r.confidence === c ? 'selected' : '') + '>' + c + '</option>').join('') + '</select></label>' +
-      '<label>Last verified<input type="date" name="verified_on" value="' + (r.verified_on || '') + '"></label>' +
-      '</div>' + (AI ? '<button type="button" class="wa-btn" data-draft="' + g + '" style="margin-top:8px">✦ Redraft with AI</button><div class="wa-note" data-draft-note></div>' : '') + '</section>';
+      '<label>Date you checked the sources<input type="date" name="verified_on" value="' + WA.esc(r.verified_on || '') + '"></label>' +
+      '</div><p class="wa-note" data-review>' + WA.esc(ev.counted ? '' : saved.score != null ? ev.review_issue : 'Save a score, its supporting evidence, a document link and the date you checked it.') + '</p>' +
+      '<button type="button" class="wa-btn is-gold" data-confirm="' + g + '"' + (ev.counted || saved.score == null ? ' hidden' : '') + '>' + action + '</button> ' +
+      (AI ? '<button type="button" class="wa-btn" data-draft="' + g + '" style="margin-top:8px">✦ Redraft with AI</button><div class="wa-note" data-draft-note></div>' : '') + '</section>';
   }
   const valuationLink = {{ url_for('wealth.valuation_page', ticker=ticker, _anchor='intrinsic-value')|tojson }};
   function intrinsicEvidence(gate) {
@@ -207,7 +196,7 @@
       '<div class="wa-gate-score"><b>' + (f.score != null ? f.score.toFixed(1) : '—') + '</b><span class="' + (f.passed === true ? 'up' : f.passed === false ? 'dn' : 'muted') + '">' + (f.passed === true ? 'passes' : f.passed === false ? 'fails' : 'no data') + ' · needs ' + f.threshold + '</span></div>' +
       (f.note ? '<p class="wa-note">' + WA.esc(f.note) + '</p>' : '') +
       '<p class="wa-note" style="margin-top:0">' + WA.esc((f.verdict || '') + (f.coverage ? ' · ' + f.coverage : '') + (f.verified_on ? ' · data from ' + f.verified_on : '') + (f.confidence ? ' · confidence ' + f.confidence : '')) + '</p>' +
-      '<ul class="wa-ev">' + (f.evidence || []).map(e => '<li><span>' + WA.esc(e.label) + '</span><b class="' + (e.passed ? 'up' : 'dn') + '">' + WA.esc(e.value) + '</b></li>').join('') + '</ul>' +
+      '<ul class="wa-ev">' + (f.evidence || []).map(e => '<li><span>' + WA.esc(e.label) + '</span><b class="' + (e.passed === true ? 'up' : e.passed === false ? 'dn' : 'muted') + '">' + WA.esc(e.value) + (e.passed === 'partial' ? ' · partial' : '') + '</b></li>').join('') + '</ul>' +
       (function () {
         var warn = f.warnings || [], hard = (f.risks || []).filter(function (r) { return warn.indexOf(r) < 0; });
         return (hard.length ? '<p class="wa-note dn">Red flags (fail the gate): ' + hard.map(WA.esc).join('; ') + '</p>' : '') +
@@ -284,20 +273,21 @@
     });
   }
   function render() {
+    dirty = false;
     const ev = M.evaluation, v = ev.valuation, r = M.research || {}, A = M.assumptions;
     let h = '<div class="wa-status-banner ' + CLS[ev.status] + '"><span class="st">' + ev.status + '</span><div class="why"><b>' + WA.esc(M.company || T) + '</b>' +
       (M.price != null ? ' · ' + WA.money(M.price) + ' <span class="muted">(' + WA.esc(M.price_source || '') + (M.price_as_of ? ' · ' + WA.esc(M.price_as_of) : '') + ')</span>' : ' · no price') +
       '<br>' + ev.reasons.map(WA.esc).join(' ') + '<br><span class="muted">' + WA.esc(v.zone_text) + '</span></div>' +
       (AI ? '<div class="wa-ai-run"><select class="wa-input" data-depth title="Quick uses Claude Haiku; Deep uses Claude Sonnet"><option value="quick">Quick · Haiku</option><option value="deep">Deep · Sonnet</option></select>' +
         '<button type="button" class="wa-btn" data-research>✦ Run AI research</button><span class="wa-note" data-budget></span></div>' : '') +
-      (ev.draft_preview ? '<button type="button" class="wa-btn is-gold" data-confirm-all=\'' + JSON.stringify(ev.draft_preview.gates) + '\'>Confirm ' + ev.draft_preview.gates.length + ' draft' + (ev.draft_preview.gates.length > 1 ? 's' : '') + ' → ' + WA.esc(ev.draft_preview.status) + '</button>' : '') + '</div>';
+      '</div>';
     h += v2Card();
     h += '<section class="dvi" id="dollar-value" data-dollar-url="' +
       WA.esc('/api/wealth/intrinsic/' + encodeURIComponent(T) + '/dollar-value') +
       '" data-workbench="' + WA.esc(valuationLink.split('#')[0]) + '"><h3>Dollar Value</h3><p><a href="' +
       WA.esc(valuationLink) + '">Review primary valuation</a></p></section>';
     h += '<form id="mf"><div class="wa-gates">' + judged('moat', 1) + judged('ceo', 2) + fin() + judged('future', 4) + '</div>';
-    h += '<div class="wa-two" style="margin-top:12px"><section class="wa-card"><h2>Buy zone <small>yours overrides the app\'s value zone</small></h2>' +
+    h += '<div class="wa-two" style="margin-top:12px"><section class="wa-card"><h2>Buy zone <small>both your limits and the model must agree</small></h2>' +
       '<div class="wa-form" style="grid-template-columns:1fr 1fr"><label>Buy up to<input name="buy_high" inputmode="decimal" value="' + (r.buy_high || '') + '" placeholder="e.g. 130"></label><label>Floor (re-check below)<input name="buy_low" inputmode="decimal" value="' + (r.buy_low || '') + '" placeholder="optional"></label></div>' +
       '<p class="wa-note">' + (M.value_zone ? 'App value zone now: ' + WA.esc(M.value_zone.zone_label || M.value_zone.zone) + (M.value_zone.accum_top ? ' · Accumulate up to ' + WA.money(M.value_zone.accum_top) + ' · Load up to ' + WA.money(M.value_zone.load_top) : '') : 'No app value zone for this company yet.') + ' The app never calls a price above your zone a buy.</p>' +
       '<div class="wa-form wa-gate" style="grid-template-columns:1fr;margin-top:8px"><label>Thesis<textarea name="thesis" style="min-height:80px" placeholder="Why you own it, in a few sentences">' + WA.esc(r.thesis || '') + '</textarea></label></div></section>';
@@ -309,7 +299,7 @@
       '<button type="button" class="wa-chip wa-chip--ghost" data-scen-reset title="Replace all six numbers with the starting points for this many years">↺ Starting points</button></div>' +
       '<details class="wa-scen-guide" data-scen-guide' + (localStorage.getItem('mcffGuide') === 'open' ? ' open' : '') + '><summary>How to pick your numbers</summary><div data-scen-guide-body>' + scenGuide() + '</div></details>' +
       '<p class="wa-note">Price in N years = EPS now × (1 + growth)<sup>N</sup> × exit P/E. EPS now = price ÷ trailing P/E (' + (M.pe ? (+M.pe).toFixed(1) + '×' : 'not available') + '). Blank fields use the starting points: ' + WA.esc(M.defaults.derived_from) + ' These are assumptions, not forecasts.</p></section></div>';
-    h += '<div style="display:flex;gap:10px;align-items:center;margin-top:12px"><button class="wa-btn is-gold" type="submit">Save research</button><span class="wa-msg" id="mmsg"></span></div></form>';
+    h += '<div style="display:flex;gap:10px;align-items:center;margin-top:12px"><button class="wa-btn is-gold" type="submit">Save research</button><span class="wa-note">Saving keeps edits as drafts. Confirm each gate separately.</span><span class="wa-msg" id="mmsg"></span></div></form>';
     root.innerHTML = h;
     // Keep the quote visible even before an intrinsic model has been saved.
     const slot = root.querySelector('#dollar-value');
@@ -339,12 +329,20 @@
     root.querySelectorAll('.wa-gate input[type=range]').forEach(rg => rg.addEventListener('input', () => { rg.closest('.wa-gate').querySelector('[data-score-out]').textContent = (+rg.value).toFixed(1); rg.dataset.touched = '1'; }));
     root.querySelectorAll('[data-draft]').forEach(b => b.addEventListener('click', () => {
       b.disabled = true;
-      const sec = b.closest('.wa-gate'); delete sec.dataset.confirmed;
+      const sec = b.closest('.wa-gate'); delete sec.dataset.touched;
       autoDraft(false, [b.dataset.draft]).finally(() => { b.disabled = false; });
     }));
-    root.querySelectorAll('[data-confirm]').forEach(b => b.addEventListener('click', () => confirmDrafts([b.dataset.confirm])));
-    const all = root.querySelector('[data-confirm-all]');
-    if (all) all.addEventListener('click', () => confirmDrafts(JSON.parse(all.dataset.confirmAll)));
+    root.querySelectorAll('[data-confirm]').forEach(b => b.addEventListener('click', () => confirmGate(b)));
+    document.getElementById('mf').addEventListener('input', e => {
+      const sec = e.target.closest('.wa-gate[data-g]');
+      dirty = true;
+      if (!sec) return;
+      sec.dataset.touched = '1';
+      sec.querySelector('[data-confirm]').hidden = true;
+      sec.querySelector('.wa-origin').textContent = 'Unsaved edits';
+      sec.querySelector('[data-verdict]').textContent = 'draft · not counted';
+      sec.querySelector('[data-review]').textContent = 'Save changes before confirming this score.';
+    });
     const rr = root.querySelector('[data-research]');
     const dp = root.querySelector('[data-depth]');
     if (dp) dp.addEventListener('change', showBudget);
@@ -442,64 +440,48 @@
       } catch (err) { if (msg) { msg.textContent = 'not saved — ' + err.message; msg.className = 'wa-scen-msg bad'; } }
     }, 700);
   }
-  function confirmDrafts(gates) {
-    gates.forEach(g => {
-      const sec = root.querySelector('.wa-gate[data-g="' + g + '"]');
-      if (!sec) return;
-      delete sec.dataset.unconfirmed; sec.dataset.confirmed = '1';
-      sec.querySelector('[name=score]').dataset.touched = '1';
-      if (!sec.querySelector('[name=verified_on]').value) sec.querySelector('[name=verified_on]').value = new Date().toISOString().slice(0, 10);
-    });
-    document.getElementById('mf').requestSubmit();
-  }
   function gateData(g) {
     const sec = root.querySelector('.wa-gate[data-g="' + g + '"]'), r = (M.research || {})[g] || {};
-    if (sec.dataset.unconfirmed) {
-      // A draft the investor has not confirmed: keep what was saved before (nothing).
-      if (!sec.querySelector('[name=score]').dataset.touched) return Object.assign({}, r, {origin: 'investor', score: r.score ?? null});
-    }
     const rg = sec.querySelector('[name=score]');
-    const touched = rg.dataset.touched || r.score != null;
+    const touched = rg.dataset.touched || r.score != null || sec.dataset.unconfirmed;
     return {score: touched ? +rg.value : null, evidence: sec.querySelector('[name=evidence]').value, risks: sec.querySelector('[name=risks]').value,
       sources: sec.querySelector('[name=sources]').value.split('\n').map(x => x.trim()).filter(Boolean).map(x => { const p = x.split('|'); return p.length > 1 ? {label: p[0].trim(), url: p.slice(1).join('|').trim()} : {label: x, url: x}; }),
       confidence: sec.querySelector('[name=confidence]').value || null, verified_on: sec.querySelector('[name=verified_on]').value || null,
-      origin: 'investor', drafted_by_ai: !!(drafted[g] || r.drafted_by_ai),
-      drafted_by_data: !!(sec.dataset.confirmed || sec.dataset.unconfirmed || r.drafted_by_data)};
+      drafted_by_ai: !!(drafted[g] || r.drafted_by_ai),
+      drafted_by_data: !!((!drafted[g] && sec.dataset.unconfirmed) || r.drafted_by_data)};
   }
-  async function save(e) {
+  async function submitReview(path, body, message, feedback) {
+    if (busy) return;
+    busy = true;
+    const form = document.getElementById('mf');
+    form.inert = true;
+    try {
+      const d = await WA.api('/api/wealth/mcff/' + encodeURIComponent(T) + path, 'POST', body);
+      if (!d.ok) { feedback.textContent = d.error || 'Could not save.'; return; }
+      M = d; drafted = {}; render();
+      const msg = document.getElementById('mmsg');
+      msg.textContent = message;
+      msg.className = 'wa-msg ok';
+    } catch (err) {
+      feedback.textContent = err.message || 'Could not save. Reload and check before retrying.';
+    } finally {
+      form.inert = false;
+      busy = false;
+    }
+  }
+  function confirmGate(button) {
+    const g = button.dataset.confirm, feedback = button.closest('.wa-gate').querySelector('[data-review]');
+    if (dirty) { feedback.textContent = 'Save your changes first, then confirm this gate.'; return; }
+    return submitReview('/confirm', {gate: g, draft_id: M.draft_ids[g]}, M.labels[g] + ' confirmed.', feedback);
+  }
+  function save(e) {
     e.preventDefault();
-    // Save keeps what is on screen. A draft card (AI or numbers) used to be
-    // skipped until its own Confirm was pressed, so Save made it vanish.
-    const kept = [];
-    root.querySelectorAll('.wa-gate[data-unconfirmed]').forEach(sec => {
-      delete sec.dataset.unconfirmed; sec.dataset.confirmed = '1';
-      sec.querySelector('[name=score]').dataset.touched = '1';
-      const v = sec.querySelector('[name=verified_on]');
-      if (v && !v.value) v.value = new Date().toISOString().slice(0, 10);
-      kept.push(sec.dataset.g);
+    const f = e.target, body = {buy_high: f.buy_high.value.trim() || null, buy_low: f.buy_low.value.trim() || null,
+      thesis: f.thesis.value, assumptions: scenRead()};
+    root.querySelectorAll('.wa-gate[data-g]').forEach(sec => {
+      if (sec.dataset.touched || sec.dataset.unconfirmed) body[sec.dataset.g] = gateData(sec.dataset.g);
     });
-    const f = e.target, num = v => v === '' || v == null ? null : +v;
-    const body = {moat: gateData('moat'), ceo: gateData('ceo'), future: gateData('future'), buy_high: num(f.buy_high.value), buy_low: num(f.buy_low.value), thesis: f.thesis.value,
-      assumptions: {years: num(f.years.value), growth: {}, exit_pe: {}}};
-    ['conservative', 'base', 'optimistic'].forEach(c => { const g = f['g_' + c].value; body.assumptions.growth[c] = g === '' ? null : +g / 100; body.assumptions.exit_pe[c] = num(f['pe_' + c].value); });
-    const d = await WA.api('/api/wealth/mcff/' + encodeURIComponent(T), 'POST', body);
-    if (!d.ok) { document.getElementById('mmsg').textContent = d.error || 'Not saved.'; return; }
-    M = d; drafted = {}; render(); const m = document.getElementById('mmsg');
-    m.textContent = kept.length ? 'Saved — ' + kept.map(g => (M.labels || {})[g] || g).join(', ') + ' kept as yours.' : 'Saved.';
-    m.className = 'wa-msg ok';
-  }
-  async function draft(b) {
-    const g = b.dataset.draft, sec = b.closest('.wa-gate'), note = sec.querySelector('[data-draft-note]');
-    b.disabled = true; note.textContent = 'Drafting…';
-    const d = await WA.api('/api/wealth/mcff/' + encodeURIComponent(T) + '/draft', 'POST', {gate: g});
-    b.disabled = false;
-    if (!d.ok) { note.textContent = d.error || 'No draft.'; return; }
-    const x = d.draft;
-    sec.querySelector('[name=evidence]').value = plain(x.evidence); sec.querySelector('[name=risks]').value = plain(x.risks);
-    if (x.score != null) { const rg = sec.querySelector('[name=score]'); rg.value = x.score; rg.dataset.touched = '1'; sec.querySelector('[data-score-out]').textContent = (+x.score).toFixed(1); }
-    if (x.confidence) sec.querySelector('[name=confidence]').value = x.confidence;
-    drafted[g] = true;
-    note.innerHTML = '<span class="wa-origin ai">AI interpretation</span> Not counted until you edit and save it as yours. Verify: ' + (x.check || []).map(WA.esc).join(' · ');
+    return submitReview('', body, 'Saved. Review and confirm each pending score.', document.getElementById('mmsg'));
   }
 })();
 </script>

@@ -900,26 +900,45 @@ def qualification(gates):
 def saved_quality(conn, user, tickers, *, include_scores=False):
     if not tickers:
         return {}
-    from wealth_store import MCFF_HISTORY_KEY
-    rows = conn.execute("SELECT key, value FROM user_settings WHERE user_id = ? AND key LIKE ?",
-                        (user, MCFF_HISTORY_KEY + "%")).fetchall()
-    wanted = set(tickers)
+    import mcff_policy
+    import wealth_mcff
+    from wealth_store import MCFF_HISTORY_KEY, mcff_events
+
+    # Read current evidence in batches. A historical pass on its own is never authority.
+    wanted = sorted(set(tickers))
+    rows = []
+    for i in range(0, len(wanted), 100):
+        batch = wanted[i:i + 100]
+        marks = ",".join("?" for _ in batch)
+        rows.extend(conn.execute(
+            "SELECT r.ticker,r.data_json,h.value,f.data_json AS fund,f.fetched_at "
+            "FROM wa_research r JOIN user_settings h ON h.user_id = r.user_id AND h.key = ? || r.ticker "
+            "LEFT JOIN fundamentals_cache f ON f.ticker = r.ticker "
+            f"WHERE r.user_id = ? AND r.ticker IN ({marks})", (MCFF_HISTORY_KEY, user, *batch)).fetchall())
+    events = mcff_events([r["ticker"] for r in rows], conn=conn) if rows else {}
     out = {}
     for row in rows:
-        ticker = row["key"][len(MCFF_HISTORY_KEY):]
-        if ticker in wanted:
-            try:
-                history = json.loads(row["value"])
-                if history and isinstance(history[-1], dict):
-                    entry = history[-1]
-                    out[ticker] = ("Insufficient evidence" if entry.get("status") == "INSUFFICIENT EVIDENCE"
-                                   else qualification(entry.get("passed") or {}))
-                    if include_scores:
-                        scores = [iv.number((entry.get("scores") or {}).get(g))
-                                  for g in ("moat", "ceo", "financials", "future")]
-                        out[ticker] = (out[ticker], sum(scores) if all(x is not None for x in scores) else None)
-            except (ValueError, TypeError, KeyError):
-                continue
+        t = row["ticker"]
+        try:
+            entry = json.loads(row["value"])[-1]
+            research = json.loads(row["data_json"])
+            fin = wealth_mcff.financials_gate(json.loads(row["fund"] or "{}"), fetched_at=row["fetched_at"])
+            wealth_mcff.attach_events(fin, events.get(t))
+            ev = wealth_mcff.evaluate(research, fin, price=None, value_zone=None)
+            passed = {g: gate["passed"] for g, gate in ev["gates"].items()}
+            status = qualification(passed)
+            if status == "Qualifies" and (
+                    not mcff_policy.current(entry.get("date")) or
+                    entry.get("quality_revision") != ev["quality_revision"] or
+                    entry.get("status") not in ("HOLD", "BUY ZONE") or
+                    qualification(entry.get("passed") or {}) != "Qualifies"):
+                status = "Insufficient evidence"
+            total = None
+            if status == "Qualifies":
+                total = sum(gate["score"] for gate in ev["gates"].values())
+            out[t] = (status, total) if include_scores else status
+        except (ValueError, TypeError, AttributeError, IndexError, KeyError):
+            continue
     return out
 
 

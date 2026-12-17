@@ -19,11 +19,10 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 
 import wealth_mcff as mc
+from mcff_policy import JUDGED, REVIEW_DAYS
 
 KEEP = 60                    # snapshots kept per ticker
-REVIEW_DAYS = 92             # a quarter
 SCORE_DROP = 1.0             # a fall this large is worth an alert
-JUDGED = ("moat", "ceo", "future")
 
 METRICS = {
     "revenue_growth": {"label": "Revenue growth", "unit": "%"},
@@ -61,7 +60,7 @@ def snapshot(evaluation: dict, *, source: str, now: datetime | None = None, fund
     now = now or datetime.now(timezone.utc)
     gates = evaluation.get("gates") or {}
     snap = {"at": now.isoformat(timespec="seconds"), "date": now.date().isoformat(), "source": source,
-            "status": evaluation.get("status"),
+            "status": evaluation.get("status"), "quality_revision": evaluation.get("quality_revision"),
             "scores": {g: (gates.get(g) or {}).get("score") if (gates.get(g) or {}).get("counted", g == "financials")
                        else None for g in mc.GATES},
             "passed": {g: (gates.get(g) or {}).get("passed") for g in mc.GATES}}
@@ -73,7 +72,7 @@ def snapshot(evaluation: dict, *, source: str, now: datetime | None = None, fund
 
 
 def _same(a: dict, b: dict) -> bool:
-    return a.get("status") == b.get("status") and a.get("scores") == b.get("scores")
+    return all(a.get(k) == b.get(k) for k in ("status", "scores", "passed", "quality_revision"))
 
 
 def append(history: list | None, snap: dict, *, force: bool = False) -> tuple[list, bool]:
@@ -157,11 +156,13 @@ def reassessment(research: dict | None, fund: dict | None, *, today: date | None
         why = None
         if seen is None:
             why = "never dated"
+        elif age < 0:
+            why = "verification date is in the future"
         elif filed and filed > seen:
             why = f"a newer fiscal year ({filed.isoformat()}) was filed after you scored it"
         elif age is not None and age > REVIEW_DAYS:
             why = f"last verified {age} days ago"
-        due_on = (seen.toordinal() + REVIEW_DAYS) if seen else None
+        due_on = (seen.toordinal() + REVIEW_DAYS) if seen and age >= 0 else None
         rows.append({"gate": g, "label": mc.GATE_LABELS[g], "verified_on": seen.isoformat() if seen else None,
                      "age_days": age, "due": why is not None, "why": why,
                      "next_review": date.fromordinal(due_on).isoformat() if due_on else None})
@@ -230,15 +231,19 @@ def alerts(history: list | None, evaluation: dict, checks: list[dict], review: d
     prev = next((h for h in reversed(hist) if not _same(h, now)), None)
     if prev:
         for g in mc.GATES:
-            a, b = (prev.get("passed") or {}).get(g), (now.get("passed") or {}).get(g)
+            # The edit immediately preceding confirmation is unscored. Look past
+            # it to the last actual decision on this gate.
+            prior = next((h for h in reversed(hist) if not _same(h, now)
+                          and (h.get("passed") or {}).get(g) is not None), prev)
+            a, b = (prior.get("passed") or {}).get(g), (now.get("passed") or {}).get(g)
             if a is True and b is False:
                 out.append({"level": "high", "kind": "gate", "gate": g,
-                            "text": f"{mc.GATE_LABELS[g]} now fails (passed on {prev['date']})."})
+                            "text": f"{mc.GATE_LABELS[g]} now fails (passed on {prior['date']})."})
                 continue
-            sa, sb = (prev.get("scores") or {}).get(g), (now.get("scores") or {}).get(g)
+            sa, sb = (prior.get("scores") or {}).get(g), (now.get("scores") or {}).get(g)
             if sa is not None and sb is not None and sa - sb >= SCORE_DROP:
                 out.append({"level": "warn", "kind": "score", "gate": g,
-                            "text": f"{mc.GATE_LABELS[g]} fell {sa:.1f} → {sb:.1f} since {prev['date']}."})
+                            "text": f"{mc.GATE_LABELS[g]} fell {sa:.1f} → {sb:.1f} since {prior['date']}."})
         ra, rb = STATUS_RANK.get(prev.get("status"), 9), STATUS_RANK.get(now.get("status"), 9)
         if rb > ra:
             out.append({"level": "high" if now["status"] == "DO NOT BUY" else "warn", "kind": "status",
@@ -257,6 +262,13 @@ def build(history: list | None, evaluation: dict, research: dict | None, fund: d
     """Everything the M.C.F.F. 2.0 card shows. Never raises."""
     try:
         review = reassessment(research, fund, today=today)
+        for row in review["rows"]:
+            issue = ((evaluation.get("gates") or {}).get(row["gate"]) or {}).get("review_issue")
+            if issue and not row["due"]:
+                row.update(due=True, why=issue)
+        due = [r for r in review["rows"] if r["due"]]
+        if due:
+            review.update(due=len(due), line="Reassess " + ", ".join(r["label"] for r in due) + " — " + due[0]["why"])
         checks = run_checks((research or {}).get("thesis_checks"), fund)
         hist = history or []
         changes = [{"date": b.get("date"), "source": b.get("source"), "status": b.get("status"), **explain(a, b)}

@@ -9,22 +9,14 @@ last checked, and says where it came from:
   noted). The score is the scorecard's own percentage on a 10-point scale.
 - Moat, CEO and Future are judgments. The investor scores them. A drafted
   write-up (from the AI) is labeled INTERPRETATION and does not count toward
-  a gate until the investor saves it as their own.
+  a gate until the investor confirms the dated, sourced revision.
 
-Status
-------
-BUY ZONE    every gate passes AND the price is at or below the investor's buy
-            zone top (or, with no zone set, the app's value zone reads Load or
-            Accumulate)
-HOLD        every gate passes but the price is above the buy zone, or the
-            price is unknown: own it, do not add
-DO NOT BUY  any gate fails, or the research is not complete
-
-A lower price alone never produces BUY ZONE: the gates come first.
+Only valuation_view.decision_zone can authorize an entry, after this
+evaluation and a current model agree with the investor's price limits.
 """
 from __future__ import annotations
 
-from datetime import date
+import mcff_policy as policy
 
 GATES = ("moat", "ceo", "financials", "future")
 GATE_LABELS = {"moat": "Moat", "ceo": "CEO", "financials": "Financials", "future": "Future"}
@@ -37,16 +29,7 @@ GATE_PROMPTS = {
 DEFAULT_PASS = {"moat": 7.0, "ceo": 6.0, "financials": 6.0, "future": 7.0}
 CONFIDENCE = ("low", "medium", "high")
 INSUFFICIENT = "INSUFFICIENT EVIDENCE"      # nothing failed, but not enough is known to buy
-GOOD_ZONES = ("load", "accumulate")
-
-
-def _f(v):
-    try:
-        x = float(v)
-    except (TypeError, ValueError):
-        return None
-    return None if x != x else x
-
+_f = policy.number
 
 # ── Financials: verified ─────────────────────────────────────────────────
 
@@ -54,29 +37,7 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
     """Preserve existing Fundamentals score; fail closed when provenance is insufficient."""
     threshold = threshold if threshold is not None else DEFAULT_PASS["financials"]
     base = {"gate": "financials", "origin": "verified", "threshold": threshold}
-    if not fund or fund.get("error") or fund.get("score_percent") is None:
-        return {**base, "score": None, "passed": None, "confidence": None,
-                "evidence": [], "risks": [], "sources": [],
-                "note": (fund or {}).get("verdict_reason") or "No scored Fundamentals Engine evidence."}
-    pct = _f(fund.get("score_percent"))
-    scored = _f(fund.get("scored_metrics"))
-    total = _f(fund.get("total_metrics"))
-    if pct is None or not 0 <= pct <= 100 or scored is None or total is None or total <= 0 or scored <= 0 or scored > total:
-        return {**base, "score": None, "passed": None, "confidence": "low",
-                "evidence": [], "risks": [], "sources": [],
-                "note": "Invalid or incomplete metric coverage; financial gate not scored."}
-    coverage = scored / total
-    evidence = []
-    for sec in fund.get("sections") or []:
-        for row in sec.get("rows") or []:
-            if row.get("passed") is None:
-                continue
-            evidence.append({"section": sec.get("name"), "label": row.get("label"), "value": row.get("value"),
-                             "passed": bool(row.get("passed"))})
-    if not evidence:
-        return {**base, "score": None, "passed": None, "confidence": "low",
-                "evidence": [], "risks": [], "sources": [],
-                "note": "No individually verified financial metrics; score withheld."}
+    fund = fund or {}
     raw_flags = fund.get("red_flags") or []
     # Only a live filed disclosure (restatement, bankruptcy, delisting notice, late
     # filing) or earnings not backed by cash fails the gate outright. Balance-sheet
@@ -98,10 +59,39 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
     hard = [f for f in raw_flags if isinstance(f, str) or f.get("key") in GATE_FAIL_FLAGS]
     flags = [_text(f) for f in hard]
     warnings = [_text(f) for f in raw_flags if f not in hard]
+    base.update(blocking_flags=flags, verified_on=policy.fetched_day(fetched_at),
+                latest_filing=later.isoformat() if later else None)
+    if fund.get("error") or fund.get("score_percent") is None:
+        return {**base, "score": None, "passed": False if flags else None, "confidence": None,
+                "evidence": [], "risks": flags, "sources": [],
+                "note": (fund or {}).get("verdict_reason") or "No scored Fundamentals Engine evidence."}
+    pct = _f(fund.get("score_percent"))
+    scored = _f(fund.get("scored_metrics"))
+    total = _f(fund.get("total_metrics"))
+    if (pct is None or not 0 <= pct <= 100 or scored is None or total is None or
+            not scored.is_integer() or not total.is_integer() or not 0 < scored <= total):
+        return {**base, "score": None, "passed": False if flags else None, "confidence": "low",
+                "evidence": [], "risks": flags, "sources": [],
+                "note": "Invalid or incomplete metric coverage; financial gate not scored."}
+    coverage = scored / total
+    evidence = []
+    for sec in fund.get("sections") or []:
+        for row in sec.get("rows") or []:
+            if row.get("passed") is not True and row.get("passed") is not False and row.get("passed") != "partial":
+                continue
+            evidence.append({"section": sec.get("name"), "label": row.get("label"), "value": row.get("value"),
+                             "passed": row["passed"]})
+    if not evidence:
+        return {**base, "score": None, "passed": False if flags else None, "confidence": "low",
+                "evidence": [], "risks": flags, "sources": [],
+                "note": "No individually verified financial metrics; score withheld."}
     score = round(pct / 10, 1)
     confidence = "high" if coverage >= 0.85 else "medium" if coverage >= 0.6 else "low"
     # Low coverage may describe a partial company filing; it cannot pass the investment gate.
-    passed = (score >= threshold and not flags) if coverage >= 0.6 else None
+    passed = False if flags else (score >= threshold if coverage >= 0.6 else None)
+    # Re-fetching identical facts must not expire an approval. New facts must.
+    base["basis"] = policy.digest([fund.get("ticker"), fund.get("scorecard_version"),
+                                   base["latest_filing"], pct, scored, total, evidence, flags, warnings])
     ends = fund.get("fiscal_period_ends") or []
     sources = [{"label": "Fundamentals Engine (SEC filing data where available)" +
                 (f" · fiscal period ended {ends[0]}" if ends else ""),
@@ -112,7 +102,6 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
             "evidence": evidence, "blocking_flags": flags, "risks": flags + warnings, "warnings": warnings,
             "resolved_events": resolved, "sources": sources[:6],
             "verdict": fund.get("verdict"), "coverage": f"{int(scored)} of {int(total)} metrics scored",
-            "verified_on": (fetched_at or "")[:10] or None,
             "business_type": fund.get("business_type") or "standard",
             "note": " ".join(x for x in (
                 fund.get("business_note"),
@@ -141,14 +130,13 @@ def _caught_up(flag, later):
     the company has filed results for a period ending well after the notice
     (works even on a scorecard cached before filing signals carried 'resolved')."""
     import re as _re
-    from datetime import datetime as _dt, timedelta as _td
     if isinstance(flag, str) or flag.get("key") not in CATCH_UP_FLAGS or not later:
         return False
     m = _re.search(r"Filed (\d{4}-\d{2}-\d{2})", flag.get("label") or "")
     if not m:
         return False
-    filed = _dt.strptime(m.group(1), "%Y-%m-%d").date()
-    return later > filed + _td(days=180)
+    filed = policy.day(m.group(1))
+    return bool(filed and (later - filed).days > 180)
 
 
 GATE_FAIL_FLAGS = {"restated_financials", "bankruptcy_filing", "delisting_notice", "late_filing",
@@ -293,14 +281,15 @@ def scenarios(price: float | None, pe: float | None, assumptions: dict) -> list[
 
 # ── Evaluation ───────────────────────────────────────────────────────────
 
-def judged_gate(name: str, entry: dict | None, threshold: float | None = None) -> dict:
+def judged_gate(name, entry, threshold=None, *, basis=None, latest=None):
     threshold = threshold if threshold is not None else DEFAULT_PASS[name]
-    e = entry or {}
+    e = entry if isinstance(entry, dict) else {}
     score = _f(e.get("score"))
-    counted = e.get("origin") == "investor" and score is not None
+    issue = policy.review_issue(name, e, basis, latest)
+    counted = issue is None
     return {"gate": name, "origin": e.get("origin") or None, "threshold": threshold,
             "score": score, "passed": (score >= threshold) if counted else None,
-            "counted": counted, "evidence": e.get("evidence") or "", "risks": e.get("risks") or "",
+            "counted": counted, "review_issue": issue, "evidence": e.get("evidence") or "", "risks": e.get("risks") or "",
             "sources": e.get("sources") or [], "confidence": e.get("confidence"),
             "verified_on": e.get("verified_on")}
 
@@ -308,111 +297,81 @@ def judged_gate(name: str, entry: dict | None, threshold: float | None = None) -
 def evaluate(research: dict | None, fin_gate: dict, *, price: float | None, value_zone: dict | None,
              drafts: dict | None = None) -> dict:
     research = research or {}
-    if drafts:
-        out = evaluate(research, fin_gate, price=price, value_zone=value_zone)
-        pending = [g for g in ("moat", "ceo", "future")
-                   if not out["gates"][g].get("counted") and (drafts.get(g) or {}).get("available")]
-        if pending:
-            trial = dict(research)
-            for g in pending:
-                # Confirming a draft saves its evidence and the filings as the source.
-                trial[g] = {"score": drafts[g]["score"], "origin": "investor",
-                            "evidence": drafts[g].get("evidence") or "", "sources": [{"label": "SEC filings"}]}
-            would = evaluate(trial, fin_gate, price=price, value_zone=value_zone)
-            out["draft_preview"] = {"gates": pending, "status": would["status"],
-                                    "scores": {g: drafts[g]["score"] for g in pending}}
-            if out["status"] == INSUFFICIENT and not any(out["gates"][g]["passed"] is False for g in GATES):
-                labels = ", ".join(GATE_LABELS[g] for g in pending)
-                out["reasons"].append(f"Data drafts ready for {labels} — confirm them to count "
-                                      f"(with the drafts this reads {would['status']}).")
-        return out
-    th = {**DEFAULT_PASS, **{k: _f(v) for k, v in (research.get("thresholds") or {}).items() if _f(v) is not None}}
-    # Apply the investor-selected financial threshold to the verified score,
-    # while preserving the hard red-flag veto.
+    th = dict(DEFAULT_PASS)
+    for key, value in (research.get("thresholds") or {}).items():
+        n = _f(value)
+        if key in th and n is not None and 0 <= n <= 10:
+            th[key] = n
     financial = dict(fin_gate)
     financial["threshold"] = th["financials"]
-    if financial.get("score") is not None and financial.get("passed") is not None:
-        financial["passed"] = financial["score"] >= th["financials"] and not financial.get("blocking_flags", financial.get("risks"))
-    gates = {"moat": judged_gate("moat", research.get("moat"), th["moat"]),
-             "ceo": judged_gate("ceo", research.get("ceo"), th["ceo"]),
-             "financials": financial,
-             "future": judged_gate("future", research.get("future"), th["future"])}
-    reasons = []
-    incomplete = [GATE_LABELS[g] for g in GATES if gates[g]["passed"] is None]
+    score = _f(financial.get("score"))
+    if financial.get("blocking_flags", financial.get("risks")):
+        financial["passed"] = False
+    elif (financial.get("passed") is None or score is None or not 0 <= score <= 10
+          or not policy.current(financial.get("verified_on")) or not financial.get("basis")
+          or not financial.get("evidence")):
+        financial["passed"] = None
+        if score is not None and not policy.current(financial.get("verified_on")):
+            financial["note"] = "Refresh financial evidence before relying on this score."
+    else:
+        financial["passed"] = score >= th["financials"]
+    basis = financial.get("basis")
+    gates = {g: financial if g == "financials" else
+             judged_gate(g, research.get(g), th[g], basis=basis, latest=financial.get("latest_filing"))
+             for g in GATES}
     failed = [GATE_LABELS[g] for g in GATES if gates[g]["passed"] is False]
-
+    incomplete = [GATE_LABELS[g] for g in GATES if gates[g]["passed"] is None]
     price = _f(price)
-    buy_low, buy_high = _f(research.get("buy_low")), _f(research.get("buy_high"))
-    zone_name = ((value_zone or {}).get("zone") or "").lower() or None
-    if buy_high:
-        in_zone = price is not None and price <= buy_high
-        zone_text = (f"Your buy zone: up to ${buy_high:,.2f}" + (f" (from ${buy_low:,.2f})" if buy_low else ""))
-        zone_source = "investor"
-    elif zone_name:
-        in_zone = zone_name in GOOD_ZONES
-        top = _f((value_zone or {}).get("accum_top"))
-        zone_text = f"{(value_zone or {}).get('source_label') or 'App value zone'}: " \
-                    f"{(value_zone or {}).get('zone_label') or zone_name.title()}" + \
-                    (f" (Accumulate up to ${top:,.2f})" if top else "")
-        zone_source = "value_zone"
-    else:
-        in_zone, zone_text, zone_source = None, "No buy zone set and no value zone available.", None
-    below_floor = bool(buy_low and price is not None and price < buy_low)
-
-    # A judged score with nothing written under it is an opinion, not evidence.
-    unsupported = [GATE_LABELS[g] for g in ("moat", "ceo", "future")
-                   if gates[g]["passed"] is True and not str(gates[g].get("evidence") or "").strip()
-                   and not gates[g].get("sources")]
+    low, high = _f(research.get("buy_low")), _f(research.get("buy_high"))
     if failed:
-        status = "DO NOT BUY"                       # any failed pillar, whatever else is true
-        reasons.append("Fails the " + ", ".join(failed) + " gate" + ("s" if len(failed) > 1 else "") + ".")
-    elif incomplete or unsupported:
-        status = INSUFFICIENT
-        if incomplete:
-            reasons.append("Research incomplete: score " + ", ".join(incomplete) + " before buying.")
-        if unsupported:
-            reasons.append("No evidence or sources behind " + ", ".join(unsupported)
-                           + ". Write down what supports the score.")
-    elif price is None:
-        status = "HOLD"
-        reasons.append("No current price, so the buy zone cannot be checked.")
-    elif in_zone is None:
-        status = "HOLD"
-        reasons.append("All four gates pass, but there is no buy zone to price against. Set one.")
-    elif in_zone:
-        status = "BUY ZONE"
-        reasons.append(f"All four gates pass and ${price:,.2f} is inside the buy zone.")
-        if below_floor:
-            reasons.append(f"The price is below your zone's floor (${buy_low:,.2f}): re-check that the thesis "
-                           f"still holds before buying a fall.")
+        status, reason = "DO NOT BUY", "Fails the " + ", ".join(failed) + " gate."
+    elif incomplete:
+        status, reason = INSUFFICIENT, "Research incomplete: review " + ", ".join(incomplete) + " before buying."
     else:
         status = "HOLD"
-        target = buy_high or _f((value_zone or {}).get("accum_top"))
-        reasons.append(f"All four gates pass, but ${price:,.2f} is above the buy zone"
-                       + (f" (≤ ${target:,.2f})" if target else "") + ". Hold; do not chase.")
-    return {"status": status, "reasons": reasons, "gates": gates, "order": list(GATES),
-            "valuation": {"price": price, "in_zone": in_zone, "zone_text": zone_text, "zone_source": zone_source,
-                          "buy_low": buy_low, "buy_high": buy_high, "value_zone": zone_name}}
+        if not high:
+            reason = "Set your maximum purchase price."
+        elif price and price > high:
+            reason = f"Above your maximum of ${high:,.2f}. Hold and do not chase."
+        elif low and price and price < low:
+            reason = "Below your floor. Review the thesis before buying."
+        else:
+            reason = "A current intrinsic valuation is required."
+    result = {"status": status, "reasons": [reason], "gates": gates, "order": list(GATES),
+              "quality_revision": policy.digest([basis, th, [research.get(g) for g in policy.JUDGED]]),
+              "valuation": {"price": price, "in_zone": None, "zone_text": reason, "zone_source": None,
+                            "buy_low": low, "buy_high": high, "investor_high": high,
+                            "value_zone": (value_zone or {}).get("zone")}}
+    pending = [g for g in policy.JUDGED if (research.get(g) or {}).get("score") is None
+               and ((drafts or {}).get(g) or {}).get("available")]
+    if pending:
+        result["draft_preview"] = {"gates": pending, "scores": {g: drafts[g]["score"] for g in pending}}
+        if status == INSUFFICIENT:
+            result["reasons"].append("Data drafts ready for review. Save and confirm each gate separately.")
+    return result
 
 
 def clean_research(d: dict) -> dict:
-    """What may be stored for one ticker. Scores are clamped to 0–10."""
+    """Normalize untrusted form data. A regular save can only create drafts."""
     out = {}
-    for g in ("moat", "ceo", "future"):
+    for g in policy.JUDGED:
         e = d.get(g) or {}
         score = _f(e.get("score"))
         srcs = []
         for s in (e.get("sources") or [])[:8]:
             if isinstance(s, str):
-                s = {"label": s, "url": s if s.startswith("http") else None}
-            url = str(s.get("url") or "").strip()
-            srcs.append({"label": str(s.get("label") or url)[:160],
-                         "url": url[:400] if url.startswith(("http://", "https://")) else None})
-        out[g] = {"score": None if score is None else max(0.0, min(10.0, score)),
+                s = {"label": s, "url": s}
+            if isinstance(s, dict):
+                url = str(s.get("url") or "").strip()
+                srcs.append({"label": str(s.get("label") or url)[:160], "url": policy.source_url(url)})
+        origin = "ai_draft" if e.get("drafted_by_ai") or e.get("origin") == "ai_draft" else "draft"
+        out[g] = {"score": score if score is not None and 0 <= score <= 10 else None,
                   "evidence": str(e.get("evidence") or "")[:4000], "risks": str(e.get("risks") or "")[:2000],
                   "sources": srcs, "confidence": e.get("confidence") if e.get("confidence") in CONFIDENCE else None,
-                  "origin": "investor" if e.get("origin") != "ai_draft" else "ai_draft",
-                  "verified_on": str(e.get("verified_on") or date.today().isoformat())[:10]}
+                  "origin": origin, "verified_on": e.get("verified_on") if policy.day(e.get("verified_on")) else None}
+        for key in ("drafted_by_ai", "drafted_by_data"):
+            if e.get(key) is True or (key == "drafted_by_ai" and origin == "ai_draft"):
+                out[g][key] = True
     for k in ("buy_low", "buy_high"):
         v = _f(d.get(k))
         out[k] = v if v and v > 0 else None
@@ -424,3 +383,59 @@ def clean_research(d: dict) -> dict:
     import mcff_history
     out["thesis_checks"] = mcff_history.clean_checks(d.get("thesis_checks"))
     return out
+
+
+def save_edits(previous, body):
+    """Patch only submitted fields. Ignore client assertions of approval."""
+    if not isinstance(body, dict):
+        raise ValueError("Expected a research object.")
+    data = {k: v for k, v in previous.items() if k != "updated_at"}
+    for g in policy.JUDGED:
+        if g not in body:
+            continue
+        entry = body[g]
+        if not isinstance(entry, dict) or not isinstance(entry.get("sources", []), list):
+            raise ValueError(f"Invalid {GATE_LABELS[g]} draft.")
+        score = _f(entry.get("score"))
+        if entry.get("score") is not None and (score is None or not 0 <= score <= 10):
+            raise ValueError("Scores must be between 0 and 10.")
+        if entry.get("verified_on") and not policy.day(entry["verified_on"]):
+            raise ValueError("Enter a valid verification date.")
+        if any(not isinstance(entry.get(k, ""), str) for k in ("evidence", "risks")):
+            raise ValueError("Evidence and risks must be text.")
+        old = previous.get(g) or {}
+        candidate = clean_research({g: entry})[g]
+        for key in ("drafted_by_ai", "drafted_by_data"):
+            if old.get(key):
+                candidate[key] = True
+        if policy.revision(g, old, None) != policy.revision(g, candidate, None):
+            data[g] = candidate
+    for k in ("buy_low", "buy_high"):
+        if k in body:
+            value = _f(body[k])
+            if body[k] is not None and (value is None or value <= 0):
+                raise ValueError("Buy limits must be positive, finite prices.")
+            data[k] = value
+    low, high = data.get("buy_low"), data.get("buy_high")
+    if ("buy_low" in body or "buy_high" in body) and low is not None and (high is None or low > high):
+        raise ValueError("Set a maximum buy price at or above your floor.")
+    if "assumptions" in body:
+        a = body["assumptions"]
+        if not isinstance(a, dict) or any(not isinstance(a.get(k, {}), dict) for k in ("growth", "exit_pe")):
+            raise ValueError("Invalid scenario inputs.")
+        for key in ("growth", "exit_pe"):
+            for value in a.get(key, {}).values():
+                if value is not None and (_f(value) is None or abs(_f(value)) > 1e6):
+                    raise ValueError("Scenario inputs must be finite and within range.")
+    for k in ("thesis", "assumptions", "thesis_checks"):
+        if k in body:
+            data[k] = clean_research({k: body[k]})[k]
+    return data
+
+
+def attach_events(fin, event):
+    """A corrected or newly verified release invalidates earlier approvals."""
+    if event and fin.get("basis"):
+        fin["basis"] = policy.digest([fin["basis"], event["revision"]])
+        fin["latest_filing"] = max(fin.get("latest_filing") or "", event["date"])
+    return fin
