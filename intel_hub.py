@@ -48,7 +48,7 @@ MIN_QUARTERS_SCHEMA = 2
 BUILD_PAUSE_S = 1.0   # between background builds, so request threads get the CPU
 BRIEF_MODEL = "claude-haiku-5-5"
 BRIEF_ESTIMATE = 0.02             # dollars, shown before a brief is written
-EVENT_KINDS = ("earnings.verified", "mcff.reassessed", "thesis.changed")
+EVENT_KINDS = ("earnings.verified", "filing.verified", "mcff.reassessed", "thesis.changed")
 SEGMENT_NOTE = ("Segment results are not in the SEC's structured company facts, so they are "
                 "shown only where the company's release states them.")
 
@@ -1284,7 +1284,7 @@ def morning(conn, user_id: int, holdings: list[str], watch: list[str], *, now: d
         if e["kind"] == "earnings.verified":
             items.append({"rank": w + 2, "ticker": t, "kind": "earnings", "text": p.get("title") or f"{t} reported results.",
                           "detail": p.get("body"), "at": e["created_at"], "source": p.get("source")})
-        elif e["kind"] == "mcff.reassessed" and p.get("changed"):
+        elif e["kind"] == "mcff.reassessed" and (p.get("changed") or p.get("review_required")):
             items.append({"rank": w + 1, "ticker": t, "kind": "mcff", "text": p.get("summary") or f"{t} M.C.F.F. changed.",
                           "detail": " ".join(p.get("why") or []), "at": e["created_at"], "source": "M.C.F.F."})
         elif e["kind"] == "thesis.changed":

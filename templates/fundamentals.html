@@ -320,6 +320,25 @@
               </div>
 
               {% if row.working %}<p class="metric-working">{{ row.working }}</p>{% endif %}
+              {% if row.metadata %}
+              {% set m = row.metadata %}
+              <details class="metric-working">
+                <summary>Evidence &amp; calculation · {{ m.evidence_status or 'Unverified' }}</summary>
+                <p>{{ m.provider or m.source_endpoint or 'Source unavailable' }} · {{ m.period_kind or 'Period type unknown' }} · {{ m.period_start or '—' }} to {{ m.period_end or '—' }} · {{ m.accounting_basis or 'Accounting basis unknown' }}</p>
+                <p>Filed: {{ m.filed_at or 'Unknown' }} · Retrieved: {{ m.retrieved_at or 'Unknown' }} · Unit: {{ m.unit or 'Not specified' }}</p>
+                {% if row.not_used %}<p>Not applicable: {{ row.not_used }}</p>{% elif row.passed is none %}<p>Not scored: missing evidence</p>{% else %}<p>{{ row.earned }} earned / {{ row.avail|default(row.points) }} available / {{ row.points }} possible</p>{% endif %}
+                {% if m.raw_value is defined and m.raw_value is not none %}<p>Calculation inputs: {{ m.raw_value }}</p>{% endif %}
+                {% set report = data.reconciliation or {} %}
+                {% for ref in m.input_refs or [] %}
+                  {% set check = (report.metrics or {}).get(ref, {}) %}
+                  {% set obs = check.selected or {} %}
+                  <p>{{ ref }} · {{ check.status }} · {{ check.reason or '' }} · {{ obs.source or '' }} {{ obs.value|default('') }} {{ obs.unit or '' }} · Filed {{ obs.filed_at or 'unknown' }}
+                    {% if obs.filing_url and obs.filing_url.startswith('https://www.sec.gov/Archives/edgar/data/') %}<a href="{{ obs.filing_url }}" target="_blank" rel="noopener noreferrer">Source filing</a>{% endif %}
+                  </p>
+                  {% for c in check.comparisons or [] %}<p>Cross-check: {{ c.observation.source }} {{ c.observation.value }} {{ c.observation.unit }} · {% if c.excluded %}Excluded: {{ c.excluded }}{% elif c.agrees %}Agrees{% else %}Conflict{% endif %}{% if c.drift is defined and c.drift is not none %} · {{ (c.drift * 100)|round(2) }}% drift{% endif %}</p>{% endfor %}
+                {% endfor %}
+              </details>
+              {% endif %}
               {% if row.points > 0 and row.passed is not none %}
               <div class="metric-bar" aria-hidden="true">
                 <i class="mb-{{ 'partial' if row.passed == 'partial' else ('pass' if row.passed else 'fail') }}"

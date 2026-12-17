@@ -161,14 +161,14 @@
     const r = useDraft ? {score: D.score, evidence: D.evidence, risks: D.risk_text, confidence: D.confidence} : saved;
     const srcs = (r.sources || []).map(s => (s.label && s.url && s.label !== s.url ? s.label + ' | ' : '') + (s.url || s.label)).join('\n');
     const origin = ev.counted ? '<span class="wa-origin investor">Confirmed by you</span>' :
-      '<span class="wa-origin draft">' + (r.drafted_by_ai ? 'AI draft' : useDraft ? 'Data draft' : 'Review required') + ' · not counted</span>';
+      '<span class="wa-origin draft">' + (saved.origin === 'investor' ? 'Prior score · review required' : r.drafted_by_ai ? 'AI draft' : useDraft ? 'Data draft' : 'Review required') + ' · not counted</span>';
     const sig = useDraft ? '<ul class="wa-sig">' + (D.signals || []).map(x => '<li><span>' + WA.esc(x.text) + '</span><b>+' + x.pts + '</b></li>').join('') + '</ul>' : '';
     const action = (r.drafted_by_ai ? 'Confirm AI draft' : 'Confirm') + ' · ' + M.labels[g];
     const aiOff = (!AI && useDraft) ? '<p class="wa-note">AI drafts are off on this server (no Anthropic API key), so this is the numbers-only draft.</p>' : '';
     return '<section class="wa-card wa-gate' + (useDraft ? ' is-draft' : '') + '" data-g="' + g + '"' + (useDraft ? ' data-unconfirmed="1"' : '') + '><span class="n">' + n + '/4</span><h2>' + M.labels[g] + origin + '</h2>' +
       '<p class="wa-note" style="margin:-4px 0 10px">' + WA.esc(M.prompts[g]) + '</p>' +
       '<div class="wa-gate-score"><b data-score-out>' + (r.score != null ? (+r.score).toFixed(1) : '—') + '</b><span data-verdict class="' + (ev.passed === true ? 'up' : ev.passed === false ? 'dn' : 'muted') + '">' + (ev.passed === true ? 'passes' : ev.passed === false ? 'fails' : 'not scored') + ' · needs ' + ev.threshold + '</span></div>' +
-      sig + aiOff + (g === 'future' ? intrinsicEvidence('future') : '') + '<input type="range" class="wa-range" min="0" max="10" step="0.5" name="score" value="' + (r.score != null ? r.score : 5) + '" aria-label="' + M.labels[g] + ' score">' +
+      (ev.counted && saved.verified_on ? '<p class="wa-note">Confirmed evidence checked ' + WA.esc(saved.verified_on) + '</p>' : '') + sig + aiOff + (g === 'future' ? intrinsicEvidence('future') : '') + '<input type="range" class="wa-range" min="0" max="10" step="0.5" name="score" value="' + (r.score != null ? r.score : 5) + '" aria-label="' + M.labels[g] + ' score">' +
       '<div class="wa-form" style="grid-template-columns:1fr 1fr;margin-top:8px">' +
       '<label class="wide" style="grid-column:1/-1">Evidence<textarea name="evidence" placeholder="What supports this score?">' + WA.esc(plain(r.evidence)) + '</textarea></label>' +
       '<label class="wide" style="grid-column:1/-1">Risks<textarea name="risks" style="min-height:60px" placeholder="What would make you wrong?">' + WA.esc(plain(r.risks)) + '</textarea></label>' +
@@ -190,14 +190,44 @@
     return '<p class="wa-note"><a href="' + WA.esc(valuationLink) + '">' + WA.esc(gate === 'financials' ? funds : future)
       + ' ↗</a>' + WA.esc(coverage) + '</p>';
   }
+  function secLink(url, label) {
+    try {
+      const u = new URL(url);
+      if (u.protocol === 'https:' && u.hostname === 'www.sec.gov' && u.pathname.startsWith('/Archives/edgar/data/'))
+        return '<a href="' + WA.esc(u.href) + '" target="_blank" rel="noopener noreferrer">' + WA.esc(label) + '</a>';
+    } catch (_) {}
+    return WA.esc(label);
+  }
+  function evidenceDetails(e, report) {
+    const m = e.metadata || {}, details = [];
+    const line = (label, value) => { if (value != null && value !== '') details.push('<li>' + WA.esc(label + ': ' + (typeof value === 'object' ? JSON.stringify(value) : value)) + '</li>'); };
+    line('Evidence', e.status || m.evidence_status || 'Legacy / not independently verified');
+    line('Scoring', e.avail != null && e.earned != null ? e.earned + ' / ' + e.avail + ' available; ' + e.points + ' possible' : 'Not scored or breakdown unavailable');
+    line('Period', [m.period_kind, m.period_start, m.period_end].filter(Boolean).join(' · '));
+    line('Filed', m.filed_at); line('Retrieved', m.retrieved_at); line('Accounting basis', m.accounting_basis);
+    line('Provider', m.provider || m.source_endpoint); line('Unit', m.unit); line('Inputs', m.raw_value); line('Calculation', e.working); line('Reason', e.reason);
+    for (const ref of m.input_refs || []) {
+      const c = ((report || {}).metrics || {})[ref] || {}, o = c.selected || {};
+      line(ref, [c.status, c.reason, o.source, o.value, o.unit, o.period_start, o.period_end, o.filed_at].filter(x => x != null && x !== '').join(' · '));
+      if (o.filing_url) details.push('<li>' + secLink(o.filing_url, 'Open source filing') + '</li>');
+      for (const comparison of c.comparisons || []) {
+        const v = comparison.observation || {};
+        line('Cross-check', [v.source, v.value, v.unit, comparison.excluded ? 'Excluded: ' + comparison.excluded : comparison.agrees ? 'Agrees' : 'Conflict', comparison.drift != null ? (comparison.drift * 100).toFixed(2) + '% drift' : ''].filter(x => x != null && x !== '').join(' · '));
+      }
+    }
+    return '<details class="wa-note" style="flex-basis:100%;width:100%"><summary>Evidence &amp; calculation</summary><ul>' + details.join('') + '</ul></details>';
+  }
   function fin() {
     const f = M.evaluation.gates.financials, rubric = f.industry_rubric;
     return '<section class="wa-card wa-gate"><span class="n">3/4</span><h2>Financials<span class="wa-origin verified">Evidence · financial filings</span></h2>' +
       '<div class="wa-gate-score"><b>' + (f.score != null ? f.score.toFixed(1) : '—') + '</b><span class="' + (f.passed === true ? 'up' : f.passed === false ? 'dn' : 'muted') + '">' + (f.passed === true ? 'passes' : f.passed === false ? 'fails' : 'review needed') + ' · needs ' + f.threshold + '</span></div>' +
+      (f.earned_points != null && f.available_points != null ? '<p class="wa-note">Score arithmetic: ' + WA.esc(f.earned_points + ' earned / ' + f.available_points + ' available') + (f.possible_points != null ? ' · ' + WA.esc(f.possible_points) + ' possible' : '') + '</p>' : '') +
       (rubric ? '<p class="wa-note">' + WA.esc(rubric.label + ' · rubric ' + rubric.version + ' · ' + rubric.available_points + '/' + rubric.possible_points + ' applicable points') + (rubric.eligible ? '' : ' · evidence review required') + '</p>' : '') +
       (f.note ? '<p class="wa-note">' + WA.esc(f.note) + '</p>' : '') +
       '<p class="wa-note" style="margin-top:0">' + WA.esc((f.verdict || '') + (f.coverage ? ' · ' + f.coverage : '') + (f.verified_on ? ' · data from ' + f.verified_on : '') + (f.confidence ? ' · confidence ' + f.confidence : '')) + '</p>' +
-      '<ul class="wa-ev">' + (f.evidence || []).map(e => '<li><span>' + WA.esc(e.label) + '</span><b class="' + (e.passed === true ? 'up' : e.passed === false ? 'dn' : 'muted') + '">' + WA.esc(e.value) + (e.passed === 'partial' ? ' · partial' : '') + '</b></li>').join('') + '</ul>' +
+      '<ul class="wa-ev">' + (f.evidence || []).map(e => '<li style="flex-wrap:wrap"><span>' + WA.esc(e.label) + '</span><b class="' + (e.passed === true ? 'up' : e.passed === false ? 'dn' : 'muted') + '">' + WA.esc(e.value) + (e.passed === 'partial' ? ' · partial' : '') + '</b>' + evidenceDetails(e, f.reconciliation) + '</li>').join('') + '</ul>' +
+      ((f.unscored || []).length ? '<details class="wa-note"><summary>Unscored metrics (' + f.unscored.length + ')</summary>' + f.unscored.map(e => '<p>' + WA.esc(e.label) + '</p>' + evidenceDetails(e, f.reconciliation)).join('') + '</details>' : '') +
+      ((f.disclosures || []).length ? '<details class="wa-note"><summary>Source-backed filing review triggers</summary><ul>' + f.disclosures.map(d => '<li>' + WA.esc(d.filed + ' · ' + d.form + ' · ') + secLink(d.url, d.label) + '</li>').join('') + '</ul><p>A leadership or compensation disclosure is a review trigger, not confirmation of a CEO change.</p></details>' : '') +
       (function () {
         var warn = f.warnings || [], hard = (f.risks || []).filter(function (r) { return warn.indexOf(r) < 0; });
         return (hard.length ? '<p class="wa-note dn">Red flags (fail the gate): ' + hard.map(WA.esc).join('; ') + '</p>' : '') +
@@ -243,12 +273,12 @@
         '<em>' + hist.length + ' change' + (hist.length > 1 ? 's' : '') + ' since ' + WA.esc(hist[0].date) + '</em>' : '<em>History starts with your next save.</em>') + '</div></div>' +
       '<div><h3>Quarterly reassessment</h3>' + ((rv.rows || []).length ? '<ul class="m2-review">' + rv.rows.map(r => '<li class="' + (r.due ? 'due' : '') + '"><b>' + WA.esc(r.label) + '</b><span>' +
         (r.due ? 'Due — ' + WA.esc(r.why) : 'Next review ' + WA.esc(r.next_review || '—')) + '</span></li>').join('') + '</ul>' : '<p class="wa-note">Score Moat, CEO and Future to start the review clock.</p>') +
-      (rv.latest_filing ? '<p class="wa-note">Latest fiscal year filed: ' + WA.esc(rv.latest_filing) + '.</p>' : '') + '</div></div>';
+      (rv.latest_filing ? '<p class="wa-note">Latest financial evidence date: ' + WA.esc(rv.latest_filing) + '.</p>' : '') + '</div></div>';
     const ch = V.changes || [];
     if (ch.length) h += '<div class="m2-why"><h3>Why it moved <small>each reassessment, newest first</small></h3><ul class="m2-review">' +
       ch.map(c => '<li class="' + (c.changed ? 'due' : '') + '"><b>' + WA.esc(c.date || '') + ' · ' + WA.esc(c.source || '') + '</b><span>' + WA.esc(c.summary) +
         ((c.why || []).filter(w => !w.startsWith('Status') && !w.startsWith('Moat, CEO')).length ? ' ' + WA.esc(c.why.filter(w => !w.startsWith('Status') && !w.startsWith('Moat, CEO')).join(' ')) : '') + '</span></li>').join('') +
-      '</ul><p class="wa-note">After each verified earnings release the app re-reads the filings and re-scores Financials. Moat, CEO and Future stay as you scored them until you change them.</p></div>';
+      '</ul><p class="wa-note">New verified earnings or material SEC disclosures trigger a review when received by the app. Moat, CEO and Future stay as you scored them until you change them.</p></div>';
     h += '<div class="m2-checks"><h3>Thesis checks <small>your tripwires, tested against the latest filed year' + ((V.metrics || {}).period_end ? ' (' + WA.esc(V.metrics.period_end) + ')' : '') + '</small></h3>' +
       '<div data-checks>' + (V.checks || []).map(checkRow).join('') + '</div>' +
       '<div class="m2-actions"><button type="button" class="wa-btn" data-check-add>+ Add a check</button><button type="button" class="wa-btn is-gold" data-check-save>Save checks</button><span class="wa-msg" data-check-msg></span></div></div>' +
@@ -282,6 +312,13 @@
       (AI ? '<div class="wa-ai-run"><select class="wa-input" data-depth title="Quick uses Claude Haiku; Deep uses Claude Sonnet"><option value="quick">Quick · Haiku</option><option value="deep">Deep · Sonnet</option></select>' +
         '<button type="button" class="wa-btn" data-research>✦ Run AI research</button><span class="wa-note" data-budget></span></div>' : '') +
       '</div>';
+    const auth = v.entry_policy || {};
+    h += '<details class="wa-card"><summary>Entry decision evidence · ' + (auth.buy_allowed ? 'Eligible' : 'Not eligible') + '</summary><p class="wa-note">' +
+      ['Investor maximum: ' + (auth.investor_high != null ? WA.money(auth.investor_high) : 'not set'),
+       'Model maximum: ' + (auth.model_ceiling != null ? WA.money(auth.model_ceiling) : 'unavailable'),
+       'Entry ceiling: ' + (auth.entry_ceiling != null ? WA.money(auth.entry_ceiling) : 'unavailable'),
+       'Quote: ' + (auth.quote_ready ? 'current' : 'unverified'), 'Model: ' + (auth.model_ready ? 'ready' : 'unverified')].map(WA.esc).join(' · ') +
+      '</p>' + ((auth.reason_codes || []).length ? '<ul class="wa-note">' + auth.reason_codes.map(code => '<li>' + WA.esc(code.replaceAll('_', ' ').toLowerCase()) + '</li>').join('') + '</ul>' : '') + '</details>';
     h += v2Card();
     h += '<section class="dvi" id="dollar-value" data-dollar-url="' +
       WA.esc('/api/wealth/intrinsic/' + encodeURIComponent(T) + '/dollar-value') +

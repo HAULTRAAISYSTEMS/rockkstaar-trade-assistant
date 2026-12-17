@@ -55,6 +55,11 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
         mode = "shadow"
     report = fund.get("reconciliation") if mode != "legacy" else None
     rubric = fund.get("industry_rubric") or {}
+    from research_monitor import disclosures
+    material = disclosures(fund, days=400)
+    base.update(disclosures=material[-12:],
+                earned_points=_f(fund.get("total_earned")), available_points=_f(fund.get("total_possible")),
+                possible_points=_f(rubric.get("possible_points")))
     base.update(evidence_mode=mode, reconciliation=report, retrieved_at=fetched_at, unscored=[],
                 industry_rubric=rubric or None)
     raw_flags = fund.get("red_flags") or []
@@ -81,6 +86,8 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
     base.update(blocking_flags=flags, verified_on=policy.fetched_day(fetched_at),
                 latest_period_end=later.isoformat() if later else None,
                 latest_filing=report.get("latest_filed_at") if report else (later.isoformat() if later else None))
+    if material:
+        base["latest_filing"] = max(base.get("latest_filing") or "", material[-1]["filed"])
     if fund.get("error") or fund.get("score_percent") is None:
         return {**base, "score": None, "passed": False if flags else None, "confidence": None,
                 "evidence": [], "risks": flags, "sources": [],

@@ -120,13 +120,14 @@ def install(bp, *, uid, mcff_for, ledgers_for):
         users = research_users(conn, t)
         if not users:
             return
-        label = p.get("fiscal_label") or "latest quarter"
-        q = hub.quarters(t, conn=conn) or {}
+        is_filing = ev["kind"] == "filing.verified"
+        label = (p.get("label", "SEC disclosure") + " · " + p.get("filed", "")) if is_filing else (p.get("fiscal_label") or "latest quarter")
+        q = ((hub.get_snapshot(conn, t, "quarters", "latest") or {}).get("data") or {}) if is_filing else (hub.quarters(t, conn=conn) or {})
         qs = hub.with_release(q.get("quarters") or [], hub.latest_result(conn, t))
         for u in users:
             try:
                 before = wealth_store.mcff_history(u, t)
-                m = mcff_for(u, t, record=f"earnings {label} ({p.get('source') or 'filing'})", force=True)
+                m = mcff_for(u, t, record=f"{'filing' if is_filing else 'earnings'} {label} ({p.get('source') or 'filing'})", force=True)
                 after = wealth_store.mcff_history(u, t)
                 prev = before[-1] if before else None
                 cur = after[-1] if after else None
@@ -136,7 +137,8 @@ def install(bp, *, uid, mcff_for, ledgers_for):
                 hub.publish(conn, "mcff.reassessed", t, f"{ev['id']}", {
                     "fiscal_label": label, "status": cur.get("status"), "previous": (prev or {}).get("status"),
                     "changed": why["changed"], "summary": f"{t} M.C.F.F. after {label}: {why['summary']}",
-                    "why": why["why"]}, user_id=u)
+                    "why": why["why"], "review_required": bool((m.get("v2") or {}).get("review", {}).get("due")),
+                    "source_url": p.get("url") if is_filing else None}, user_id=u)
                 th = thesis_for(conn, u, t, qs=qs, v2=m.get("v2"), status=cur.get("status"))
                 old = hub.get_snapshot(conn, t, "thesis", "latest", user_id=u)
                 hub.put_snapshot(conn, t, "thesis", "latest", th, sources=[{"name": "M.C.F.F. record"},
@@ -145,7 +147,7 @@ def install(bp, *, uid, mcff_for, ledgers_for):
                 if was != th["status"]:
                     hub.publish(conn, "thesis.changed", t, f"{ev['id']}", {"from": was, "to": th["status"],
                                 "reasons": th["reasons"]}, user_id=u)
-                if why["changed"] or th["status"] in ("Broken", "Weakening"):
+                if why["changed"] or th["status"] in ("Broken", "Weakening") or (m.get("v2") or {}).get("review", {}).get("due"):
                     notify_inbox.add("research", f"{t}: thesis {th['status'].lower()} after {label}",
                                      why["summary"] + (" " + th["reasons"][0] if th["reasons"] else ""),
                                      url=f"/fundamentals?ticker={t}&tab=mcff", ticker=t,
@@ -155,6 +157,7 @@ def install(bp, *, uid, mcff_for, ledgers_for):
                 logger.warning("intel reassess %s user %s: %s", t, u, exc)
 
     hub.register("earnings.verified", reassess_on_earnings, name="mcff_reassess")
+    hub.register("filing.verified", reassess_on_earnings, name="mcff_reassess")
 
     # ── Earnings Center: report dossier ──
     @bp.get("/api/intel/dossier/<ticker>")

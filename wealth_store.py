@@ -391,12 +391,18 @@ def mcff_events(tickers, *, conn=None):
             batch = tickers[i:i + 100]
             marks = ",".join("?" for _ in batch)
             rows = conn.execute(
-                f"SELECT id,ticker,payload,created_at FROM intel_events WHERE ticker IN ({marks}) "
-                "AND kind = 'earnings.verified' AND user_id IS NULL ORDER BY created_at,id", tuple(batch))
+                f"SELECT id,ticker,kind,payload,created_at FROM intel_events WHERE ticker IN ({marks}) "
+                "AND kind IN ('earnings.verified', 'filing.verified') AND user_id IS NULL ORDER BY created_at,id", tuple(batch))
             for row in rows.fetchall():
                 t = row["ticker"]
-                out[t] = {"date": row["created_at"][:10],
-                          "revision": mcff_policy.digest([out.get(t), row["id"], row["payload"]])}
+                prior = out.get(t)
+                actual = row["created_at"][:10]
+                if row["kind"] == "filing.verified":
+                    actual = json.loads(row["payload"]).get("filed")
+                    if not mcff_policy.day(actual):
+                        continue
+                out[t] = {"date": max((prior or {}).get("date", ""), actual),
+                          "revision": mcff_policy.digest([prior, row["id"], row["payload"]])}
         return out
     finally:
         if own:
@@ -647,7 +653,7 @@ def ai_job_running(user_id: int, ticker: str, since: float) -> str | None:
     return dict(r)["id"] if r else None
 
 
-def ai_job_latest(user_id: int, ticker: str, since: float) -> dict | None:
+def ai_job_latest(user_id: int, ticker: str, since: float, *, basis=None) -> dict | None:
     """The newest finished, successful run — the 12-hour cache, shared by workers."""
     import json as _json
     conn = get_db()
@@ -659,7 +665,7 @@ def ai_job_latest(user_id: int, ticker: str, since: float) -> dict | None:
     merged = {}
     for r in reversed(rows):
         res = _json.loads(dict(r)["result"] or "{}")
-        if res.get("ok"):
+        if res.get("ok") and (basis is None or res.get("evidence_basis") == basis):
             merged.update(res.get("drafts") or {})
     return merged or None
 
