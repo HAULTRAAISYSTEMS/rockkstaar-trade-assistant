@@ -15,14 +15,14 @@ TODAY = date.today().isoformat()
 FOUR = {k: {"passed": True, "score": 8} for k in ("moat", "ceo", "financials", "future")}
 
 
-def certify(point, ceiling, *, expected=.25):
+def certify(point, ceiling, *, expected=.25, hurdle=.10):
     """Fixture for downstream boundaries; actual model integration is below."""
     p = {"model_id": 777, "model_version": iv.VERSION, "financial_current": True,
          "method": "fcff", "as_of": TODAY, "price_as_of": TODAY,
          "decision_current": True, "confidence": {"level": "medium"}, **point}
     f = {"id":777, "inputs":{"filed_basis":True,"share_basis_verified":True,"currency":"USD","method":"fcff","missing":[]}}
     d = {"fair_value":p.get("value"),"discounted_buy":ceiling,"buy_below":ceiling,
-         "entry_20":ceiling * .8 if ceiling else None,"expected":expected,"hurdle":.10,
+         "entry_20":ceiling * .8 if ceiling else None,"expected":expected,"hurdle":hurdle,
          "projection":{"available":True},"return_basis":"projection","confidence":p["confidence"],
          "methods":[{"key":"dcf"},{"key":"owner"}],"spread":.1,
          "scenario_returns":{"base":expected,"bear":.08,"bull":.32}}
