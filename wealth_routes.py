@@ -2550,7 +2550,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         notes, sources, why = [], [], None
         spent = 0.0
         if not ai_draft:
-            res = _anthropic_research(t, m, depth)
+            res = _anthropic_research(t, m, depth, gates=want)
             spent = float(res.get("cost") or 0)
             if res.get("ok"):
                 out = {g: dict(res["drafts"][g], notes=res.get("notes") or []) for g in want if g in res["drafts"]}
@@ -2562,7 +2562,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                         for g, (d, _why) in zip(missing, pool.map(lambda g: _safe_draft(t, g, m), missing)):
                             if d:
                                 spent += float(d.pop("cost", 0) or 0)
-                                out[g] = d
+                                out[g] = dict(d, research_warning="No sourced grade returned for this gate. This is a financial-data-only fallback.")
                 if out:
                     return {"ok": True, "drafts": out, "notes": res.get("notes") or [],
                             "sources": res.get("sources") or [], "research": True,
@@ -2579,7 +2579,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         for g, (d, reason) in results:
             if d:
                 spent += float(d.pop("cost", 0) or 0)
-                out[g] = d
+                out[g] = dict(d, research_warning="Web research did not complete. This is a financial-data-only fallback. " + (why or "")) if not ai_draft else d
             else:
                 why = reason or why
         return {"ok": bool(out), "drafts": out, "error": None if out else (why or "No draft."), "cost": round(spent, 4)}
@@ -3188,9 +3188,9 @@ def _ai_error(exc) -> str:
     return f"{head} ({name}: {msg[:180]})"
 
 
-def _anthropic_research(ticker: str, m: dict, depth: str = "quick") -> dict:
+def _anthropic_research(ticker: str, m: dict, depth: str = "quick", *, gates=None) -> dict:
     """Web-search research run for all three judged gates (mcff_research).
-    depth "quick" = Haiku + 2 searches (about 3 cents), "deep" = Sonnet + 3."""
+    depth "quick" = Haiku + 2 searches, "deep" = Sonnet + 3."""
     import os
     key = os.environ.get("ANTHROPIC_API_KEY")
     if not key:
@@ -3206,10 +3206,10 @@ def _anthropic_research(ticker: str, m: dict, depth: str = "quick") -> dict:
         model = (os.environ.get("MCFF_MODEL_DEEP") if depth == "deep" else os.environ.get("MCFF_MODEL")) or spec["model"]
         try:
             return mcff_research.run(client, model, ticker, m, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS,
-                                     searches=spec["searches"])
+                                     searches=spec["searches"], gates=gates)
         except anthropic.NotFoundError:
             return mcff_research.run(client, MODEL, ticker, m, wealth_mcff.GATE_LABELS, wealth_mcff.GATE_PROMPTS,
-                                     searches=spec["searches"])
+                                     searches=spec["searches"], gates=gates)
     except Exception as exc:
         logger.warning("mcff research %s: %s", ticker, exc)
         return {"ok": False, "error": _ai_error(exc)}
