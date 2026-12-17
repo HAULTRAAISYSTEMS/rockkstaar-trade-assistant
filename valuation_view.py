@@ -123,27 +123,50 @@ def research_zone(zone):
 
 
 def decision_zone(point, evaluation):
-    """Project the authoritative decision into the M.C.F.F. and capital tools."""
-    import intrinsic_research
+    """Intersect the investor's limits with a current, qualifying model."""
+    from datetime import datetime, timezone
+    import intrinsic_research as research
+    import intrinsic_value as iv
+    from mcff_policy import fetched_day, number
 
-    qual = intrinsic_research.qualification({
-        k: v.get("passed") for k, v in (evaluation.get("gates") or {}).items()
-    })
+    qual = research.qualification({k: v.get("passed") for k, v in (evaluation.get("gates") or {}).items()})
     decision = dict(evaluation.get("valuation") or {})
-    ready = (intrinsic_research.entry_ready(point, quality=qual) and
-             evaluation["status"] not in ("DO NOT BUY", "INSUFFICIENT EVIDENCE"))
+    high = number(decision.get("investor_high", decision.get("buy_high")))
+    low = number(decision.get("buy_low"))
+    blocked = evaluation["status"] in ("DO NOT BUY", "INSUFFICIENT EVIDENCE")
+    today = datetime.now(timezone.utc).date()
+    ready = (not blocked and research.entry_ready(point, quality=qual)
+             and point.get("decision_current") is True and (number(point.get("value")) or 0) > 0
+             and iv.recent(fetched_day(point.get("price_as_of")), today, research.ACTION_QUOTE_MAX_AGE)
+             and iv.recent(fetched_day(point.get("as_of")), today, research.ACTION_FILING_MAX_AGE))
     zone = from_intrinsic("", point) if ready else None
+    model = number((zone or {}).get("accum_top"))
+    price = number((zone or {}).get("price"))
+    ceiling = None
+    inside = None
+    text = "Research only · verified intrinsic entry unavailable"
+    if zone and price and price > 0 and model and model > 0:
+        text = "Intrinsic value model: " + zone["class"]
+        if not high or high <= 0 or (decision.get("buy_low") is not None and
+                                     (low is None or not 0 < low <= high)):
+            text += ". Set a valid personal buy zone before adding."
+        else:
+            ceiling = min(high, model)
+            inside = zone["badge"] in ("load", "accumulate") and price <= ceiling
+            if low and price < low:
+                inside = False
+                text += f". Below your ${low:,.2f} floor. Review the thesis before buying."
+            elif low and low > ceiling:
+                inside = False
+                text += ". Your zone and the model do not overlap."
+            else:
+                text += f". Your maximum ${high:,.2f} · model maximum ${model:,.2f}."
+                if price > ceiling:
+                    text += f" Above ${ceiling:,.2f}. Hold and do not chase."
+    decision.update(in_zone=inside, zone_text=text, investor_high=high, model_high=model, buy_high=ceiling,
+                    zone_source="intrinsic" if zone else None, value_zone=zone["badge"] if zone else None)
     if zone:
-        inside = zone["badge"] in ("load", "accumulate")
-        decision.update(price=zone["price"], in_zone=inside, zone_text="Intrinsic value model: " + zone["class"],
-                        zone_source="intrinsic", buy_high=zone["accum_top"], value_zone=zone["badge"])
-    else:
-        decision.update(in_zone=None, zone_source=None, buy_high=None, value_zone=None,
-                        zone_text="Research only · verified intrinsic entry unavailable")
-        inside = False
-    status = evaluation["status"]
-    reasons = evaluation.get("reasons") or []
-    if status not in ("DO NOT BUY", "INSUFFICIENT EVIDENCE"):
-        status = "BUY ZONE" if ready and inside else "HOLD"
-        reasons = [decision["zone_text"]]
-    return {**evaluation, "status": status, "valuation": decision, "reasons": reasons}
+        decision["price"] = price
+    if blocked:
+        return {**evaluation, "valuation": decision}
+    return {**evaluation, "status": "BUY ZONE" if inside else "HOLD", "valuation": decision, "reasons": [text]}

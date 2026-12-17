@@ -16,8 +16,8 @@ from test_valuation_filing_regression import filed_data
 
 
 def evaluate(score=82, flags=(), threshold=6):
-    f = mc.financials_gate(dict(FUND, score_percent=score, red_flags=list(flags)))
-    return mc.evaluate(research(thresholds={"financials": threshold}), f, price=100, value_zone=None)
+    f = mc.financials_gate(dict(FUND, score_percent=score, red_flags=list(flags)), fetched_at=date.today().isoformat())
+    return mc.evaluate(research(fin=f, thresholds={"financials": threshold}), f, price=100, value_zone=None)
 
 
 def test_warning_is_not_a_veto_and_custom_threshold_preserves_blockers():

@@ -80,9 +80,11 @@ def test_price_moves_market_weighted_wacc_and_reverse_dcf_but_not_intrinsic():
 ])
 def test_unverified_intrinsic_cannot_authorize_research_or_portfolio_entries(changed):
     point = {"value": 100, "price": 60, "class": "Undervalued",
+             "price_as_of": date.today().isoformat(), "as_of": date.today().isoformat(),
              "ranges": [{"label": "Accumulation zone", "to": 80}], "decision_current": True,
              "confidence": {"level": "medium"}, "quality": "Qualifies"}
-    evaluation = {"status": "BUY ZONE", "gates": {g: {"passed": True} for g in ("moat", "ceo", "financials", "future")}}
+    evaluation = {"status": "BUY ZONE", "valuation": {"buy_high": 70},
+                  "gates": {g: {"passed": True} for g in ("moat", "ceo", "financials", "future")}}
     assert view.decision_zone(point, evaluation)["status"] == "BUY ZONE"
     altered = view.decision_zone({**point, **changed}, evaluation)
     assert altered["status"] == "HOLD"

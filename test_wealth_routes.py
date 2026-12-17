@@ -1,4 +1,5 @@
 """Wealth Architect routes: privacy, portfolio ownership, import, dashboard, lab."""
+from datetime import date
 import os
 import tempfile
 
@@ -41,7 +42,7 @@ def env(monkeypatch):
                                         "valuation": {"pe": 28.0},
                                         "history": [{"year_offset": 0, "revenue_num": 10, "net_income_num": 3},
                                                     {"year_offset": 3, "revenue_num": 5, "net_income_num": 1.5}]},
-                                       "2026-11-18T09:00:00"),
+                                       date.today().isoformat()),
         zone_lookup=lambda t, px: {"zone": "accumulate", "zone_label": "Accumulate", "accum_top": 1500, "load_top": 1100},
         ai_draft=lambda t, g, m: ({"score": 7, "evidence": "draft", "risks": "r", "confidence": "low", "check": ["10-K"]}, None))
     app.register_blueprint(bp)
@@ -224,15 +225,25 @@ def test_scoreboard_api(env):
     assert d["end_value"] == pytest.approx(1800 + 2 * 620)         # cash + aligned closing value
 
 
+def confirmed_research(a, **settings):
+    path = "/api/wealth/mcff/KLAC"
+    entry = {"score": 8, "evidence": "Customers face significant switching costs.",
+             "sources": [{"url": "https://www.sec.gov/Archives/edgar/data/319201/filing.htm"}],
+             "verified_on": date.today().isoformat()}
+    d = a.post(path, json=dict(moat=entry, ceo=entry, future=entry, **settings)).get_json()
+    for g in ("moat", "ceo", "future"):
+        d = a.post(path + "/confirm", json={"gate": g, "draft_id": d["draft_ids"][g]}).get_json()
+        assert d["ok"] and d["evaluation"]["gates"][g]["counted"]
+    return d
+
+
 def test_mcff_save_status_and_privacy(env):
     app, *_ = env
     a, b = client(app, 1), client(app, 2)
     first = a.get("/api/wealth/mcff/KLAC").get_json()
     assert first["ok"] and first["evaluation"]["status"] == "INSUFFICIENT EVIDENCE"
     assert first["evaluation"]["gates"]["financials"]["passed"] is True
-    g = {"score": 8, "evidence": "e", "origin": "investor"}
-    saved = a.post("/api/wealth/mcff/KLAC", json={"moat": g, "ceo": g, "future": g, "buy_high": 1500,
-                                                   "assumptions": {"growth": {"base": 0.12}}}).get_json()
+    saved = confirmed_research(a, buy_high=1500, assumptions={"growth": {"base": 0.12}})
     assert saved["evaluation"]["status"] == "HOLD"  # Manual target alone cannot authorize an entry
     base = [s for s in saved["scenarios"] if s["case"] == "base"][0]
     assert base["growth"] == 0.12 and base["annual_return_pct"] == pytest.approx(12, abs=0.01)

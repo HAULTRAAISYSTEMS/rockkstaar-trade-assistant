@@ -3,6 +3,7 @@ from datetime import date
 
 import pytest
 
+import mcff_policy
 import wealth_mcff as mc
 import wealth_nextdollar as nd
 import wealth_planner as wp
@@ -17,9 +18,13 @@ FUND = {"ticker": "KLAC", "company_name": "KLA Corp", "sector": "Technology", "s
                     {"year_offset": 4, "revenue_num": 6.0, "net_income_num": 2.0, "fcf_num": 2.0}]}
 
 
-def research(score=8, buy_high=None, **kw):
-    g = {"score": score, "origin": "investor", "evidence": "x"}
-    return {"moat": dict(g), "ceo": dict(g), "future": dict(g), "buy_high": buy_high, **kw}
+def research(score=8, buy_high=None, *, fin=None, **kw):
+    basis = (fin or mc.financials_gate(FUND))["basis"]
+    entry = {"score": score, "verified_on": date.today().isoformat(),
+             "evidence": "Customers face costly switching decisions.",
+             "sources": [{"url": "https://www.sec.gov/Archives/edgar/data/319201/filing.htm"}]}
+    return {**{g: mcff_policy.confirm(g, entry, basis) for g in mcff_policy.JUDGED},
+            "buy_high": buy_high, **kw}
 
 
 def test_financials_gate_is_verified_and_scored_from_the_scorecard():
@@ -33,8 +38,9 @@ def test_financials_gate_is_verified_and_scored_from_the_scorecard():
 
 
 def test_buy_zone_needs_all_gates_and_the_price_inside_the_zone():
-    fin = mc.financials_gate(FUND)
-    assert mc.evaluate(research(buy_high=150), fin, price=140, value_zone=None)["status"] == "BUY ZONE"
+    fin = mc.financials_gate(FUND, fetched_at=date.today().isoformat())
+    # A personal limit alone cannot authorize an entry without a current model.
+    assert mc.evaluate(research(buy_high=150), fin, price=140, value_zone=None)["status"] == "HOLD"
     hold = mc.evaluate(research(buy_high=150), fin, price=160, value_zone=None)
     assert hold["status"] == "HOLD" and "do not chase" in hold["reasons"][0]
     fail = mc.evaluate(research(score=5, buy_high=150), fin, price=100, value_zone=None)
@@ -42,32 +48,32 @@ def test_buy_zone_needs_all_gates_and_the_price_inside_the_zone():
 
 
 def test_a_low_price_never_overrides_a_failed_or_missing_gate():
-    fin = mc.financials_gate(FUND)
+    fin = mc.financials_gate(FUND, fetched_at=date.today().isoformat())
     r = research(buy_high=150)
     r["ceo"] = {}
     ev = mc.evaluate(r, fin, price=10, value_zone={"zone": "load"})
     assert ev["status"] == "INSUFFICIENT EVIDENCE" and "Research incomplete" in ev["reasons"][0]
     # A failed pillar still wins over missing research.
-    r["moat"] = {"score": 2, "origin": "investor", "evidence": "x"}
+    r["moat"] = research(score=2)["moat"]
     assert mc.evaluate(r, fin, price=10, value_zone={"zone": "load"})["status"] == "DO NOT BUY"
 
 
 def test_ai_draft_scores_do_not_count():
-    fin = mc.financials_gate(FUND)
+    fin = mc.financials_gate(FUND, fetched_at=date.today().isoformat())
     r = research(buy_high=150)
     r["moat"]["origin"] = "ai_draft"
     ev = mc.evaluate(r, fin, price=140, value_zone=None)
     assert ev["gates"]["moat"]["counted"] is False and ev["status"] == "INSUFFICIENT EVIDENCE"
 
 
-def test_value_zone_is_used_only_without_an_investor_zone():
-    fin = mc.financials_gate(FUND)
-    assert mc.evaluate(research(), fin, price=140, value_zone={"zone": "accumulate", "accum_top": 150})["status"] == "BUY ZONE"
+def test_legacy_zone_is_research_only_and_floor_requires_review():
+    fin = mc.financials_gate(FUND, fetched_at=date.today().isoformat())
+    assert mc.evaluate(research(), fin, price=140, value_zone={"zone": "accumulate", "accum_top": 150})["status"] == "HOLD"
     assert mc.evaluate(research(), fin, price=140, value_zone={"zone": "pricey"})["status"] == "HOLD"
     # The investor's zone wins even when the app's zone is favourable.
     assert mc.evaluate(research(buy_high=120), fin, price=140, value_zone={"zone": "load"})["status"] == "HOLD"
     below = mc.evaluate(research(buy_high=150, buy_low=130), fin, price=120, value_zone=None)
-    assert below["status"] == "BUY ZONE" and "re-check" in below["reasons"][1]
+    assert below["status"] == "HOLD" and "Review" in below["reasons"][0]
 
 
 def test_scenarios_and_defaults():
@@ -102,10 +108,10 @@ def test_starting_points_follow_where_the_company_is():
                                                   "exit_pe": {"conservative": None, "base": None, "optimistic": None}}
 
 
-def test_clean_research_clamps_and_strips():
+def test_clean_research_rejects_invalid_score_and_strips():
     c = mc.clean_research({"moat": {"score": 14, "sources": ["javascript:alert(1)", {"label": "10-K", "url": "https://sec.gov/x"}]},
                            "buy_high": -5, "assumptions": {"years": 99}})
-    assert c["moat"]["score"] == 10 and c["moat"]["sources"][0]["url"] is None
+    assert c["moat"]["score"] is None and c["moat"]["sources"][0]["url"] is None
     assert c["moat"]["sources"][1]["url"] == "https://sec.gov/x" and c["buy_high"] is None
     assert c["assumptions"]["years"] == 20 and c["ceo"]["score"] is None
 
@@ -168,14 +174,14 @@ def test_planner_warns_over_the_limit_and_for_unknown_years():
 
 
 def test_custom_financial_threshold_changes_gate_result():
-    fin = mc.financials_gate(FUND)
+    fin = mc.financials_gate(FUND, fetched_at=date.today().isoformat())
     strict = mc.evaluate(research(buy_high=150, thresholds={"financials": 9}), fin, price=140, value_zone=None)
     assert strict["gates"]["financials"]["threshold"] == 9
     assert strict["gates"]["financials"]["passed"] is False
     assert strict["status"] == "DO NOT BUY"
     permissive = mc.evaluate(research(buy_high=150, thresholds={"financials": 8}), fin, price=140, value_zone=None)
     assert permissive["gates"]["financials"]["passed"] is True
-    assert permissive["status"] == "BUY ZONE"
+    assert permissive["status"] == "HOLD"  # still needs a model
     flagged = mc.financials_gate(dict(FUND, red_flags=["Material risk"]))
     assert mc.evaluate(research(thresholds={"financials": 1}), flagged, price=140, value_zone=None)["gates"]["financials"]["passed"] is False
 

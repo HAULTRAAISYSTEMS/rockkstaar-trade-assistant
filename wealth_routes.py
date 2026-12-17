@@ -24,6 +24,7 @@ import wealth_csv
 import wealth_history
 import wealth_ledger
 import wealth_mcff
+import mcff_policy
 import wealth_nextdollar
 import wealth_performance as performance
 import wealth_planner
@@ -1843,13 +1844,19 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             logger.debug("Stored quote unavailable for %s: %s", ticker, type(exc).__name__)
             return {}
 
-    def mcff_for(user_id, ticker, research=None, fair=False, record=False, force=False, use_terminal=False):
-        research = research if research is not None else (wealth_store.get_research(user_id, ticker) or {})
+    def review_inputs(ticker):
         try:
             fund, fetched = fundamentals_lookup(ticker)
         except Exception as exc:
             logger.debug("mcff fundamentals %s: %s", ticker, exc)
             fund, fetched = None, None
+        fin = wealth_mcff.financials_gate(fund, fetched_at=fetched)
+        event = wealth_store.mcff_events([ticker]).get(ticker)
+        return fund, wealth_mcff.attach_events(fin, event)
+
+    def mcff_for(user_id, ticker, research=None, fair=False, record=False, force=False, use_terminal=False):
+        research = research if research is not None else (wealth_store.get_research(user_id, ticker) or {})
+        fund, fin = review_inputs(ticker)
         q = research_quote(ticker) if use_terminal else (price_lookup([ticker]) or {}).get(ticker) or {}
         price = q.get("price")
         import intrinsic_research
@@ -1861,7 +1868,6 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                 use_terminal and q.get("live") and not modeled.get("value")):
             price = modeled["price"]
             q = {"source": modeled["price_source"], "as_of": modeled["price_as_of"]}
-        fin = wealth_mcff.financials_gate(fund, fetched_at=fetched)
         import mcff_drafts
         drafts = mcff_drafts.drafts(fund)
         ev = wealth_mcff.evaluate(research, fin, price=price, value_zone=zone, drafts=drafts)
@@ -1910,6 +1916,8 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                 "assumptions": merged, "defaults": defaults,
                 "scenarios": wealth_mcff.scenarios(price, pe, merged),
                 "drafts": drafts,
+                "draft_ids": {g: mcff_policy.draft_id(user_id, ticker, g, research.get(g) or {}, fin.get("basis"))
+                              for g in mcff_policy.JUDGED},
                 "prompts": wealth_mcff.GATE_PROMPTS, "labels": wealth_mcff.GATE_LABELS}
 
     # Intelligence Hub: dossier/holdings/morning endpoints and the consumer
@@ -2410,51 +2418,68 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         r = sotp_for(user_id, t)
         return jsonify({"ok": True, "html": render_template("_sotp.html", s=r, ticker=t)})
 
+    def research_conflict():
+        return jsonify(ok=False, error="The evidence or saved research changed. Reload and review it again."), 409
+
     @bp.post("/api/wealth/mcff/<ticker>")
     def mcff_save(ticker):
-        user_id = uid()
-        t = _tk(ticker)
-        data = wealth_mcff.clean_research(request.get_json(silent=True) or {})
+        user_id, t = uid(), _tk(ticker)
         prev = wealth_store.get_research(user_id, t) or {}
-        for g in ("moat", "ceo", "future"):
-            # Keep the record that a write-up started as an AI draft.
-            if (request.get_json(silent=True) or {}).get(g, {}).get("drafted_by_ai") or (prev.get(g) or {}).get("drafted_by_ai"):
-                data[g]["drafted_by_ai"] = True
-            if (request.get_json(silent=True) or {}).get(g, {}).get("drafted_by_data") or (prev.get(g) or {}).get("drafted_by_data"):
-                data[g]["drafted_by_data"] = True
-        if "thesis_checks" not in (request.get_json(silent=True) or {}):
-            data["thesis_checks"] = prev.get("thesis_checks") or []        # saved on their own
-        wealth_store.save_research(user_id, t, data)
-        return jsonify({"ok": True, **mcff_for(user_id, t, data, record="save", use_terminal=True)})
+        try:
+            data = wealth_mcff.save_edits(prev, request.get_json(silent=True))
+        except ValueError as exc:
+            return jsonify(ok=False, error=str(exc)), 400
+        if not wealth_store.save_research(user_id, t, data, previous=prev):
+            return research_conflict()
+        return jsonify(ok=True, **mcff_for(user_id, t, data, record="save", use_terminal=True))
+
+    @bp.post("/api/wealth/mcff/<ticker>/confirm")
+    def mcff_confirm(ticker):
+        """Approve just one saved gate. Never accept replacement fields here."""
+        user_id, t = uid(), _tk(ticker)
+        body = request.get_json(silent=True)
+        if (not isinstance(body, dict) or set(body) != {"gate", "draft_id"}
+                or body["gate"] not in mcff_policy.JUDGED):
+            return jsonify(ok=False, error="Choose one saved gate to confirm."), 400
+        g = body["gate"]
+        prev = wealth_store.get_research(user_id, t) or {}
+        entry = prev.get(g) or {}
+        _, fin = review_inputs(t)
+        basis = fin.get("basis")
+        if not entry or body["draft_id"] != mcff_policy.draft_id(user_id, t, g, entry, basis):
+            return research_conflict()
+        if not mcff_policy.current(fin.get("verified_on")):
+            return jsonify(ok=False, error="Refresh financial evidence before confirming."), 400
+        data = {k: v for k, v in prev.items() if k != "updated_at"}
+        try:
+            data[g] = mcff_policy.confirm(g, entry, basis, fin.get("latest_filing"))
+        except ValueError as exc:
+            return jsonify(ok=False, error=str(exc)), 400
+        if not wealth_store.save_research(user_id, t, data, previous=prev):
+            return research_conflict()
+        return jsonify(ok=True, **mcff_for(user_id, t, data, record="confirm " + g, use_terminal=True))
 
     @bp.post("/api/wealth/mcff/<ticker>/thesis-checks")
     def mcff_save_checks(ticker):
-        """The investor's tripwires, saved without touching the gate write-ups."""
-        import mcff_history
-        user_id = uid()
-        t = _tk(ticker)
-        prev = wealth_store.get_research(user_id, t)
-        if prev is None:
-            prev = wealth_mcff.clean_research({})
-        prev.pop("updated_at", None)
-        prev["thesis_checks"] = mcff_history.clean_checks((request.get_json(silent=True) or {}).get("checks"))
-        wealth_store.save_research(user_id, t, prev)
-        m = mcff_for(user_id, t, prev)
+        user_id, t = uid(), _tk(ticker)
+        prev = wealth_store.get_research(user_id, t) or {}
+        body = request.get_json(silent=True) or {}
+        data = wealth_mcff.save_edits(prev, {"thesis_checks": body.get("checks")})
+        if not wealth_store.save_research(user_id, t, data, previous=prev):
+            return research_conflict()
+        m = mcff_for(user_id, t, data)
         return jsonify({"ok": True, "v2": m["v2"]})
 
     @bp.post("/api/wealth/mcff/<ticker>/assumptions")
     def mcff_save_assumptions(ticker):
-        """Scenario inputs only. Saved on their own so changing the years or a
-        growth rate never touches (or confirms) the gate write-ups."""
-        user_id = uid()
-        t = _tk(ticker)
+        user_id, t = uid(), _tk(ticker)
         prev = wealth_store.get_research(user_id, t) or {}
-        merged = wealth_mcff.clean_research({**prev, "assumptions": request.get_json(silent=True) or {}})
-        # Keep the gates exactly as stored (clean_research would re-stamp them).
-        for k in ("moat", "ceo", "future"):
-            if k in prev:
-                merged[k] = prev[k]
-        wealth_store.save_research(user_id, t, merged)
+        try:
+            merged = wealth_mcff.save_edits(prev, {"assumptions": request.get_json(silent=True) or {}})
+        except ValueError as exc:
+            return jsonify(ok=False, error=str(exc)), 400
+        if not wealth_store.save_research(user_id, t, merged, previous=prev):
+            return research_conflict()
         m = mcff_for(user_id, t, merged, fair=False)
         return jsonify({"ok": True, "assumptions": m["assumptions"], "scenarios": m["scenarios"]})
 
