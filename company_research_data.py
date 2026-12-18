@@ -71,6 +71,25 @@ def _earnings(ticker):
     return sorted(events, key=lambda row: row["date"])
 
 
+def _quote_with_fallback(ticker):
+    """Finnhub's quote, or the app's own live feed (Schwab, Alpaca, Yahoo) when Finnhub gives none.
+
+    The fallback keeps its own source name and print time, so the header never calls it a Finnhub price.
+    """
+    quote = fetch_finnhub_quote(ticker)
+    if quote and quote.get("c"):
+        return quote
+    try:
+        import app as _app
+        live = _app._thesis_live_price(ticker, wait_s=1.5)
+    except Exception:
+        live = None
+    if live and live.get("price"):
+        return {"c": live["price"], "pc": live.get("prev_close"), "t": live.get("epoch"),
+                "_source": str(live.get("source") or "Live feed")}
+    return quote
+
+
 def fetch_company_snapshot(ticker: str, home_symbol="$", force=False) -> dict:
     ticker = ticker.upper().strip()
     key = (ticker, home_symbol)
@@ -82,7 +101,7 @@ def fetch_company_snapshot(ticker: str, home_symbol="$", force=False) -> dict:
     result = {"valuation": {}, "profile": {}, "news": [], "earnings": [], "unavailable": []}
     # Fetch quotes separately: a stalled metrics endpoint must not discard a
     # successful price response or make the quote wait for two HTTP timeouts.
-    jobs = {"quote": lambda: fetch_finnhub_quote(ticker),
+    jobs = {"quote": lambda: _quote_with_fallback(ticker),
             "metrics": lambda: fetch_finnhub_metrics(ticker, force_refresh=force),
             "profile": lambda: _profile(ticker), "news": lambda: _news(ticker),
             "earnings": lambda: _earnings(ticker),

@@ -16,6 +16,12 @@ def bars_from(closes, step=DAY):
             "highs": [c * 1.01 for c in closes], "lows": [c * 0.99 for c in closes]}
 
 
+def bars_ending_at(price, n=1800, **kw):
+    """Daily bars whose last close is `price`, so history and quote share one share basis."""
+    series = walk(n, **kw)
+    return bars_from([c * price / series[-1] for c in series])
+
+
 def walk(n, mu=0.0003, sigma=0.015, seed=7, start=100.0):
     rnd, c, out = random.Random(seed), start, []
     for _ in range(n):
@@ -92,3 +98,19 @@ def test_full_analysis_blocks_and_ordering():
         assert h_far["frequency"]["share"] <= h_near["frequency"]["share"]
     near_by_horizon = [h["model"]["high"] for h in near["horizons"]]
     assert near_by_horizon == sorted(near_by_horizon)                            # longer horizon, higher chance
+
+
+def test_an_unadjusted_ten_for_one_split_is_refused_not_shown_as_a_crash():
+    series = walk(1200, start=2000.0)
+    cut = 900
+    raw = series[:cut] + [v / 10 for v in series[cut:]]               # closes as printed, with no split adjustment
+    out = rc.analyse(bars_from(raw), raw[-1], {"x": {"label": "x", "price": raw[-1] * 0.8}})
+    assert out["available"] is False and "split" in out["reason"] and "withheld" in out["reason"]
+    adjusted = [v * 10 for v in series[:cut]] if False else series      # the adjusted series is fine
+    assert rc.analyse(bars_from(adjusted), adjusted[-1], {"x": {"label": "x", "price": adjusted[-1] * 0.8}})["available"]
+
+
+def test_price_on_a_different_share_basis_than_the_history_is_refused():
+    series = walk(1200, start=200.0)
+    out = rc.analyse(bars_from(series), series[-1] / 10, {"x": {"label": "x", "price": 1.0}})
+    assert out["available"] is False and "share basis" in out["reason"]

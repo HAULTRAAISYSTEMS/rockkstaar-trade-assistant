@@ -149,6 +149,22 @@ class ProviderGuard:
         self.shared = shared
         self.active = {}
         self.suppressed = {}
+        self.strikes = {}
+
+    def _rate_limit_wait(self, provider):
+        """Seconds to stand down after a 429 that names no wait time.
+
+        Finnhub's free plan limits calls per minute, so one burst should cost about a minute, not half an hour
+        (a half-hour block blanked every price, market cap and profile at once). Repeated 429s inside ten
+        minutes double the wait up to the old half hour, so a genuine quota problem still backs off hard.
+        """
+        base = 65 if provider == "finnhub" else 120
+        now = self.clock()
+        with self.lock:
+            count, last = self.strikes.get(provider, (0, -1e9))
+            count = count + 1 if now - last < 600 else 1
+            self.strikes[provider] = (count, now)
+        return min(1800, base * 2 ** (count - 1))
 
     def observe(self, url, method, status=None, headers=None, exc=None):
         scope = _scope(url, method)
@@ -157,7 +173,7 @@ class ProviderGuard:
         provider, key = scope
         if status == 429:
             key = "*"
-            duration = _retry_after(headers, self.wall, 1800 if provider == "finnhub" else 120)
+            duration = _retry_after(headers, self.wall, self._rate_limit_wait(provider))
             reason = "HTTP 429"
         elif provider in ("fmp", "finnhub") and status in (401, 402, 403):
             duration, reason = 600, f"HTTP {status}"

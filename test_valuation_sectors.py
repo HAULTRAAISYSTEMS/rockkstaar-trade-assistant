@@ -142,10 +142,10 @@ def test_fair_value_discounted_price_and_required_return_stay_separate(ticker):
 @pytest.mark.parametrize("ticker", ALL)
 def test_reverse_valuation_and_reachability_run_or_say_why_not(ticker):
     import thesis_view
-    from test_reachability import bars_from, walk
+    from test_reachability import bars_ending_at
     p, full, _ = point_for(case(ticker), 1.0)
     d = bd.decide(point=p, full=full)
-    out = thesis_view.extras(d, full=full, bars=bars_from(walk(1800, start=50.0)), data=full["inputs"], price=d["price"])
+    out = thesis_view.extras(d, full=full, bars=bars_ending_at(d["price"]), data=full["inputs"], price=d["price"])
     assert out["reach"]["available"] and out["reverse"]["available"]
     rv = out["reverse"]
     if rv["growth"]["required"] is None:

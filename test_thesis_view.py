@@ -4,14 +4,13 @@ import buy_decision as bd
 import future_projection as fp
 import thesis_view as tv
 from test_valuation_zones import build
-from test_reachability import bars_from, walk
+from test_reachability import bars_ending_at, bars_from, walk
 
 
 def test_extras_assemble_every_block_from_the_decision():
     p, full, base = build("NVDA", 0.7)
     d = bd.decide(point=p, full=full)
-    closes = walk(1800, start=50.0)
-    out = tv.extras(d, full=full, bars=bars_from(closes), data={"eps_forward_basis": {"eps": 5.2, "as_of": "2026-12-10"}},
+    out = tv.extras(d, full=full, bars=bars_ending_at(d["price"]), data={"eps_forward_basis": {"eps": 5.2, "as_of": "2026-12-10"}},
                     price=d["price"])
     assert out["reach"]["available"] and [t["key"] for t in out["reach"]["targets"]] == ["discounted", "hurdle", "t20", "load"]
     assert out["reverse"]["available"] and out["reverse"]["analyst"]["eps_forward"] == 5.2

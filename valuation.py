@@ -166,7 +166,7 @@ def build_valuation(metric: dict | None, quote: dict | None = None,
         "price": price,
         "change_pct": ((price / prev - 1) * 100) if price and prev else None,
         "quote_as_of": _quote_time(quote.get("t")),
-        "source": "Finnhub",
+        "source": str(quote.get("_source") or "Finnhub"),
         "one_basis": one_basis,
         "notice": notice,
         "off_high_pct": (((price / high) - 1.0) * 100
