@@ -1015,7 +1015,7 @@ def unify(conn, user, ticker, point, *, full=None):
     """One valuation answer everywhere: overlay the buy decision on the point.
 
     The buy decision (buy_decision.decide) combines the DCF with the other
-    independent methods and sets confidence from their agreement. Every page
+    methods and checks their agreement against model risk. Every page
     that reads a point — Dollar Value, value zones, M.C.F.F. entry, capital
     ranking, alerts — then shows the same value, the same cents per $1 and the
     same confidence as the Thesis buy signal. The DCF itself stays available
@@ -1055,11 +1055,11 @@ def unify(conn, user, ticker, point, *, full=None):
     point["confidence"] = {"level": (d.get("confidence") or {}).get("level", "low"),
                            "reasons": list((d.get("confidence") or {}).get("reasons") or [])}
     price = iv.positive(point.get("price"))
-    if price:
-        z = zone_settings(user) if user else iv.zones()
-        c = iv.classify(price, central, z)
-        point.update({"class": c.get("class"), "ranges": c.get("ranges") or [],
-                      "margin_of_safety": c.get("margin_of_safety")})
+    # A blended research estimate must not restore a discount or accumulation
+    # badge that the filing model or the current quote check withheld.
+    point["comparison_ready"] = d["comparison_ready"]
+    c = iv.classify(price, central if d["comparison_ready"] else None, point["zone_settings"])
+    point.update({"class": c["class"], "ranges": c["ranges"], "margin_of_safety": c["margin_of_safety"]})
     point["decision"] = {k: d.get(k) for k in (
         "verdict", "verdict_label", "live", "fair_value", "cents_fair", "central", "conservative", "optimistic", "cents_central",
         "expected", "expected_10y", "scenario_returns", "return_basis", "blended", "fair_basis", "spread", "hurdle",

@@ -69,7 +69,8 @@ def test_unify_overlays_the_buy_decision_on_the_point(monkeypatch):
     ir.unify(None, 1, "ACME", point)
     assert point["model_value"] == pytest.approx(oe * 2.0) and point["value"] == pytest.approx(d["central"])
     assert point["confidence"]["level"] == d["confidence"]["level"] == "low"
-    assert point["decision"]["cents_central"] == pytest.approx(d["cents_central"])
+    assert point["decision"]["cents_central"] is d["cents_central"] is None
+    assert point["class"] is None and point["margin_of_safety"] is None and not point["ranges"]
     # The Dollar Value card now reads the same value and confidence.
     import dollar_value
     view = dollar_value.describe({**point, "quote_current": True})

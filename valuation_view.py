@@ -44,7 +44,8 @@ def from_intrinsic(t: str, m: dict) -> dict | None:
     if classification:
         import intrinsic_value as _iv
         classification = _iv.zone_class(classification)
-    research_only = (m.get("confidence") or {}).get("level") in ("low", "insufficient")
+    research_only = (m.get("comparison_ready") is False or
+                     (m.get("confidence") or {}).get("level") in ("low", "insufficient"))
     if research_only:
         classification = "Valuation research only"
     if not classification:

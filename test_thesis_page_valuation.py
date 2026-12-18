@@ -51,6 +51,7 @@ def test_card_shows_all_ten_headline_items_and_extras_from_a_real_filed_model():
     d = r["decision"]
     assert d["live"] and d["verdict"] == "withheld" and not d["buy_allowed"]
     assert d["entry_20"] < d["price"] and d["load_boat_price"] and d["discounted_buy"]
+    assert d["cents_fair"] == pytest.approx(d["price"] / d["fair_value"] * 100)
     assert d["blended"] and "How the blend works" in html
     summary = html.split('aria-label="Key prices"', 1)[1].split("</section>", 1)[0]
     assert summary.count('class="tw-target ') == 3
@@ -139,3 +140,34 @@ def test_history_section_says_so_when_nothing_is_saved():
         r = _html(_ctx("NVDA", 0.9))
     assert r["decision"]["valuation_history"]["available"] is False
     assert "No valuation has been saved" in r["html"]
+
+
+@pytest.mark.parametrize("overrides", [
+    {"confidence": {"level": "low", "reasons": ["Scenario spread is wide or scenario order needs review"]}},
+    {"decision_current": False},
+    {"price_as_of": "2000-01-01"},
+    {"model_id": 12345},
+])
+def test_unverified_comparisons_cannot_appear_in_overview_or_model_lab(overrides):
+    ctx = _ctx("NVDA", .4)
+    ctx["point"].update(overrides)
+    ctx["live"]["as_of"] = ctx["point"]["price_as_of"]
+    html = _html(ctx)["html"]
+    assert "Dollar comparison withheld" in html
+    assert "data-dollar-fair" not in html and 'data-k="cents_central"' not in html
+    assert "data-bd-alert=" not in html and "Discounted buy price" not in html
+
+
+def test_ownership_review_is_separate_from_current_fair_value_and_price():
+    gates = [{"name": name, "passed": True, "score": 8}
+             for name in ("Moat", "CEO", "Financials", "Future")]
+    approved = _html(_ctx("NVDA", 1.5), gates)
+    assert "Passes your long-term ownership screen" in approved["html"]
+    assert not approved["decision"]["buy_allowed"]
+    gates[0].update(passed=None, score=None)
+    pending = _html(_ctx("NVDA", 1.5, quality="Insufficient evidence"), gates)
+    assert "Long-term ownership is undecided" in pending["html"]
+    assert "saved check is out of date" not in pending["html"]
+    assert pending["decision"]["fair_value"] == approved["decision"]["fair_value"]
+    assert "data-received" in pending["html"] and "data-dollar-fair" in pending["html"]
+    assert "Discounted buy price" not in pending["html"] and "data-bd-alert=" not in pending["html"]

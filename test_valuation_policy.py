@@ -125,3 +125,39 @@ def test_method_disagreement_is_not_remedied_by_a_cheap_quote():
     d=bd.decide(point=p,full=full)
     assert d["spread"] > .35 and not d["buy_allowed"]
     assert "VALUATION_CROSSCHECK_INSUFFICIENT" in d["entry_policy"]["reason_codes"]
+
+
+def test_wide_scenario_warning_survives_agreement_and_blocks_old_permissions():
+    p, full = real_model()
+    original = bd.decide(point=p, full=full)
+    assert original["buy_allowed"]
+    previous = dict(original["entry_policy"], version="4.1.0")
+    assert not vp.verified_entry(previous, p["price"])
+    assert vp.alert_target(previous) is None
+    p.update(bear=p["value"] * .25, bull=p["value"] * 2,
+             confidence={"level": "low", "reasons": ["Scenario spread is wide or scenario order needs review"]})
+    reviewed = bd.decide(point=p, full=full)
+    assert reviewed["fair_value"] == original["fair_value"]
+    assert reviewed["confidence"]["level"] == "low"
+    assert not reviewed["buy_allowed"] and not reviewed["live"]
+    assert vp.alert_target(reviewed["entry_policy"]) is None
+
+
+@pytest.mark.parametrize("stale", [False, True])
+def test_unified_dollar_comparison_uses_the_same_verified_snapshot(stale):
+    import dollar_value as dv
+    p, full = real_model(quality="Insufficient evidence")
+    if stale:
+        p["price_as_of"] = "2000-01-01"
+    ir.unify(None, None, "SYNTH", p, full=full)
+    view = dv.describe(p)
+    assert view["value"] == p["decision"]["fair_value"]
+    assert not view["can_alert"] and not view["buy_allowed"]
+    if stale:
+        assert p["decision"]["cents_fair"] is None and not view["measures"]
+        assert p["margin_of_safety"] is None and p["class"] is None
+        assert vv.from_intrinsic("SYNTH", p)["badge"] == "research"
+    else:
+        assert view["measures"]["cents_paid"] == pytest.approx(p["decision"]["cents_fair"])
+        assert view["measures"]["value_received"] == pytest.approx(p["value"] / p["price"])
+        assert view["measures"]["margin_of_safety"] == pytest.approx(p["margin_of_safety"])

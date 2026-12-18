@@ -54,7 +54,7 @@ def test_agreeing_methods_and_cheap_price_give_buy_zone_with_high_confidence():
     oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
     d = bd.decide(point=point(value=oe * 1.05, price=oe * .6), full=full_for(oe), hurdle_rate=.10)
     assert d["confidence"]["level"] == "high" and d["verdict"] == "accumulate"
-    assert d["cents_central"] == pytest.approx(d["price"] / d["central"] * 100)
+    assert d["cents_central"] is None  # no verified filing or timestamp
     assert d["conservative"] == pytest.approx(oe) and len(d["methods"]) == 2
 
 
@@ -68,11 +68,13 @@ def test_disagreeing_methods_withhold_the_signal():
 def test_disagreeing_methods_still_agree_on_direction_when_price_is_outside_both():
     oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
     dear = bd.decide(point=point(value=oe * 1.6, price=oe * 2.2), full=full_for(oe))
-    assert dear["direction"] == "above" and dear["confidence"]["level"] == "medium"
+    assert dear["direction"] == "above" and dear["confidence"]["level"] == "low"
     assert dear["verdict"] == "overvalued" and any("above every one" in n for n in dear["notes"])
     cheap = bd.decide(point=point(value=oe * 1.6, price=oe * .6), full=full_for(oe))
-    assert cheap["direction"] == "below" and cheap["verdict"] in ("load", "strong", "accumulate")
+    assert cheap["direction"] == "below" and cheap["verdict"] in ("watch", "overvalued")
     edge = bd.decide(point=point(value=oe * 1.6, price=oe * 1.62), full=full_for(oe))   # within 5% of the top
+    assert cheap["central"] == dear["central"] == edge["central"]
+    assert cheap["confidence"] == dear["confidence"] == edge["confidence"]
     assert edge["verdict"] in ("watch", "overvalued") and not edge["live"]
 
 
@@ -204,14 +206,15 @@ def test_shareholder_yield_counts_dividends_buybacks_and_dilution():
     assert bd.shareholder_yield(None, base) is None
 
 
-def test_scenario_spread_alone_no_longer_blocks_when_methods_agree():
+def test_cash_flow_agreement_cannot_erase_scenario_risk():
     oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
     p = point(value=oe * 1.05, price=oe * 1.4, level="low")
     p["confidence"] = {"level": "low", "reasons": ["Scenario spread is wide or scenario order needs review"]}
     p["bear"], p["bull"] = oe * .3, oe * 1.8          # bear under a third of bull, but in order
     d = bd.decide(point=p, full=full_for(oe))
-    assert d["confidence"]["level"] == "high" and d["verdict"] in ("watch", "overvalued")
-    assert any("no longer blocks" in n for n in d["notes"])
+    assert d["confidence"]["level"] == "low" and d["verdict"] in ("watch", "overvalued")
+    assert d["confidence"]["reasons"] == p["confidence"]["reasons"]
+    assert not d["live"] and not d["buy_allowed"]
     # Out of order, or methods disagreeing, keeps it low.
     p2 = dict(p, bear=oe * 1.2)
     assert bd.decide(point=p2, full=full_for(oe))["confidence"]["level"] == "low"
@@ -221,7 +224,7 @@ def test_scenario_spread_alone_no_longer_blocks_when_methods_agree():
     p4 = dict(p, confidence={"level": "low", "reasons": ["Scenario spread is wide", "Debt composition has not been verified"]})
     low = bd.decide(point=p4, full=full_for(oe))
     assert low["confidence"]["level"] == "low"
-    assert [r["kind"] for r in low["confidence"]["plain"]] == ["data"]
+    assert [r["kind"] for r in low["confidence"]["plain"]] == ["business", "data"]
 
 
 def test_single_method_without_a_dcf_is_low_and_ladder_hides_research_buy_price():
@@ -318,16 +321,20 @@ def test_portfolio_mix_groups_money_by_verdict():
 
 
 def test_peer_table_ranks_saved_models_and_lists_the_rest():
-    oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
-    pts = {"AAA": point(value=oe * 1.05, price=oe * .6), "BBB": point(value=oe * 1.05, price=oe * 1.3),
-           "LOW": point(value=oe * 1.05, price=oe * .5, level="low")}
-    fulls = {t: full_for(oe) for t in pts}
-    subj = bd.decide(point=point(value=oe * 1.05, price=oe * .9), full=full_for(oe))
-    t = bd.peer_table("SUBJ", subj, ["AAA", "BBB", "LOW", "NEW", "SUBJ"], pts, fulls)
-    order = [r["ticker"] for r in t["rows"]]
-    assert order[0] == "LOW" and order.index("AAA") < order.index("SUBJ") < order.index("BBB")
-    assert t["unvalued"] == ["NEW"] and t["count"] == 4
-    assert t["cheaper_live"] == []            # LOW is cheaper but not trustworthy
+    from test_valuation_policy import real_model
+    p, full = real_model(quality="Insufficient evidence")
+    pts = {k: dict(p, price=p["value"] * mult) for k, mult in
+           (("AAA", .6), ("BBB", 1.3), ("LOW", .5), ("STALE", .4))}
+    pts["LOW"]["confidence"] = {"level": "low", "reasons": ["Beta unavailable"]}
+    pts["STALE"]["price_as_of"] = "2000-01-01"
+    fulls = {t: full for t in pts}
+    subj = bd.decide(point=dict(p, price=p["value"] * .9), full=full)
+    assert subj["cents_central"] == pytest.approx(subj["price"] / subj["central"] * 100)
+    t = bd.peer_table("SUBJ", subj, [*pts, "NEW", "SUBJ"], pts, fulls)
+    assert [r["ticker"] for r in t["rows"]] == ["AAA", "SUBJ", "BBB"]
+    assert t["unvalued"] == ["NEW"] and t["count"] == 3
+    assert t["withheld"] == ["LOW", "STALE"]
+    assert t["cheaper_live"] == []  # Comparisons do not confer M.C.F.F. approval.
     assert next(r for r in t["rows"] if r["ticker"] == "SUBJ")["subject"]
 
 
@@ -465,7 +472,7 @@ def test_low_confidence_gives_a_direction_but_never_load_the_boat_or_accumulate(
     oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
     cheap = bd.decide(point=point(value=oe, price=oe * .5, level="low"), full=full_for(oe))
     assert cheap["verdict"] in ("watch", "overvalued") and not cheap["live"]
-    assert cheap["verdict_label"] in ("Watchlist", "Overvalued: avoid chasing")
+    assert cheap["verdict_label"] == "Valuation uncertain"
     assert any("direction, not a buy signal" in n for n in cheap["notes"])
     assert bd.VERDICTS["load"][0] == "Load the boat" and bd.VERDICTS["overvalued"][0].startswith("Overvalued")
 

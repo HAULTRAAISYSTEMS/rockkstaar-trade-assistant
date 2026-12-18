@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 import intrinsic_value as iv
 
-VERSION = "4.1.0"
+VERSION = "4.2.0"  # Earlier approvals could override low scenario confidence.
 FILING_AGE = 135
 QUOTE_AGE = 3
 

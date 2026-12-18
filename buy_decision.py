@@ -13,7 +13,7 @@ Answers four questions from data the app already holds:
 
 Nothing here is invented: every number traces to the saved model, the filed
 inputs or the method table, and missing inputs are named. Confidence is
-"high" only when the data is verified AND the independent methods agree.
+"high" only when the data is verified AND the methods agree.
 """
 from __future__ import annotations
 
@@ -31,10 +31,9 @@ HURDLE_SETTING = "buy_hurdle_rate"
 YEARS = 5
 GROWTH_CAP = 0.25          # owner-earnings: years 1-5 growth is capped here
 LONG_RUN = 0.03            # owner-earnings: growth after year 10
-HIGH_SPREAD = 0.15         # independent methods within 15% of each other -> can be high
+HIGH_SPREAD = 0.15         # methods within 15% of each other -> can be high
 MEDIUM_SPREAD = 0.35       # beyond 35% the methods disagree -> low
 TERMINAL_MAX_HIGH = 0.75
-SPREAD_REASON = "Scenario spread is wide"
 DIRECTION_MARGIN = 0.05
 YOUNG_YEARS = 5           # under this many fiscal years of filings: young-company outlook
 YOUNG_PREMIUM = 0.05      # extra return asked of a young company before buying    # price this far outside every method's value: direction is clear
@@ -433,41 +432,25 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
                bear=_n(point.get("bear")), bull=_n(point.get("bull")),
                cents_central=price / central * 100, cents_conservative=price / conservative * 100)
 
-    # Confidence: verified data AND agreement between independent methods.
-    # The saved model's "bear below a third of bull" test measures how sensitive
-    # one model is to its own assumptions, and it fires for nearly every growth
-    # company. Agreement between independent methods is the better test, so when
-    # the cases are in order and the methods agree, that reason no longer blocks.
-    bear, bull = _n(point.get("bear")), _n(point.get("bull"))
-    in_order = bool(bear and bull and dcf and bear <= dcf <= bull)
-    # A stress case sharing the main model's inputs cannot establish independent agreement.
-    agree = spread is not None and spread <= MEDIUM_SPREAD and any(
-        m["key"] in ("owner", "ptbv") for m in estimates)
-    if in_order and agree and any(SPREAD_REASON in r for r in reasons):
-        reasons = [r for r in reasons if SPREAD_REASON not in r]
-        out["notes"].append(f"The DCF's bear and bull cases are far apart (${bear:,.2f} to ${bull:,.2f}). "
-                            f"Independent methods agree within {spread:.0%}, so that no longer blocks the signal.")
-    if saved.get("level") in ("low", "insufficient") and not saved.get("reasons"):
-        reasons.append("Saved valuation has no verified confidence basis")
-    if saved.get("level") in ("medium", "high"):
-        level = saved["level"]
-    else:
-        level = "low" if reasons or not saved.get("level") else "medium"
+    # The two cash-flow methods share growth and discount assumptions.
+    # Agreement cannot resolve an unstable forecast or repair missing evidence.
+    level = saved.get("level")
+    if level not in ("medium", "high"):
+        level = "low"
+        if not reasons:
+            reasons.append("Saved valuation has no verified confidence basis")
     if spread is not None and spread > MEDIUM_SPREAD:
-        # The methods disagree on how much the business is worth. When the
-        # price sits clearly outside every method's value, they still agree on
-        # the direction, and that answer is worth giving.
+        # A quote may cross both estimates. That changes direction only.
+        level = "low"
+        reasons.append(f"Valuation methods disagree by {spread:.0%}")
         if price >= optimistic * (1 + DIRECTION_MARGIN):
             out["direction"] = "above"
             out["notes"].append(f"The methods are {spread:.0%} apart on value, but the price is above every one of "
-                                f"them (highest ${optimistic:,.2f}), so they agree it is expensive.")
+                                f"them (highest ${optimistic:,.2f}).")
         elif price <= conservative * (1 - DIRECTION_MARGIN):
             out["direction"] = "below"
             out["notes"].append(f"The methods are {spread:.0%} apart on value, but the price is below every one of "
-                                f"them (lowest ${conservative:,.2f}), so they agree it is cheap.")
-        else:
-            level = "low"
-            reasons.append(f"Independent methods disagree by {spread:.0%}")
+                                f"them (lowest ${conservative:,.2f}).")
     if spread is None and not (dcf and dcf > 0):
         level = "low"
         reasons.append("Only one valuation method fits this company right now")
@@ -490,7 +473,7 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
     elif level == "medium":
         why = []
         if spread is None:
-            why.append("only one independent method has a value")
+            why.append("only one method has a value")
         elif spread > HIGH_SPREAD:
             why.append(f"methods are {spread:.0%} apart (high needs 15% or less)")
         if oe.get("value") is None and point.get("method") == "fcff":
@@ -609,6 +592,12 @@ def _finish(out, *, point=None, full=None):
     contract = vp.model_contract(p, full, out)
     auth = vp.authorize(contract, out.get("quality"), low=zone.get("low"), high=zone.get("high"))
     out["entry_policy"] = auth
+    # Only verified model/quote pairs can support a dollar comparison. Keep
+    # ownership and personal price limits separate, including in peer rankings.
+    out["comparison_ready"] = bool(auth["model_ready"] and auth["quote_ready"]
+                                   and not p.get("estimate_source"))
+    if not out["comparison_ready"]:
+        out.update(cents_fair=None, cents_central=None, cents_conservative=None)
     # A raw historical calculation is still useful as research, but actual
     # app points must not advertise a purchase when the common contract fails.
     if out["verdict"] in ("load", "strong", "accumulate", "starter") and not auth["buy_allowed"] and (
@@ -617,6 +606,8 @@ def _finish(out, *, point=None, full=None):
         out["verdict"] = "withheld"
         out["notes"].append("Entry withheld: " + ", ".join(auth["reason_codes"]))
     label, text = VERDICTS[out["verdict"]]
+    if out["verdict"] in ("watch", "overvalued") and out["confidence"]["level"] == "low":
+        label, text = "Valuation uncertain", "Review the assumptions and filing evidence before relying on this estimate."
     if out["verdict"] == "withheld" and out.get("quality") == "Insufficient evidence":
         label, text = "Research incomplete", "All four M.C.F.F. checks need supporting evidence before entry prices are available."
     if out["verdict"] == "nodata" and out.get("target_math"):
@@ -698,6 +689,11 @@ def own_case(*, point, full, hurdle_rate, overrides):
     mine_full = {**full, "assumptions": {**baseline, "base": base},
                  "terminal_share": model["scenarios"]["base"].get("terminal_share")}
     mine = decide(point=mine_point, full=mine_full, hurdle_rate=hurdle_rate)
+    # Edited assumptions can illustrate a comparison on an otherwise verified
+    # basis, but can never authorize a buy, alert, or portfolio decision.
+    if (mine["entry_policy"]["model_reason_codes"] == ["EDITED_SCENARIO_RESEARCH_ONLY"]
+            and not point.get("estimate_source") and model["confidence"]["level"] in ("medium", "high")):
+        mine["cents_central"] = point["price"] / mine["central"] * 100
     keep = ("verdict", "verdict_label", "central", "fair_value", "fair_basis", "conservative", "optimistic", "cents_central",
             "cents_conservative", "expected", "buy_below", "spread", "live")
     return {"settings": {k: base.get(k) for k in CASE_LIMITS}, "dcf": value,
@@ -758,6 +754,7 @@ def peer_table(subject, subject_decision, peers, points, fulls, *, hurdle_rate=H
                  "cents": sd.get("cents_central"), "expected": sd.get("expected"),
                  "level": (sd.get("confidence") or {}).get("level"), "live": sd.get("live")})
     unvalued = []
+    withheld = []
     for t in peers or []:
         if t == subject:
             continue
@@ -769,6 +766,9 @@ def peer_table(subject, subject_decision, peers, points, fulls, *, hurdle_rate=H
         if d["verdict"] == "nodata":
             unvalued.append(t)
             continue
+        if d.get("cents_central") is None:
+            withheld.append(t)
+            continue
         rows.append({"ticker": t, "subject": False, "verdict_label": d["verdict_label"],
                      "cents": d.get("cents_central"), "expected": d.get("expected"),
                      "level": (d.get("confidence") or {}).get("level"), "live": d.get("live")})
@@ -778,4 +778,4 @@ def peer_table(subject, subject_decision, peers, points, fulls, *, hurdle_rate=H
     valued = [r for r in ranked if r["cents"] is not None]
     cheaper = [r["ticker"] for r in valued if not r["subject"] and sd.get("cents_central") is not None
                and r["cents"] < sd["cents_central"] and r["live"]]
-    return {"rows": ranked, "unvalued": unvalued, "cheaper_live": cheaper, "count": len(valued)}
+    return {"rows": ranked, "unvalued": unvalued, "withheld": withheld, "cheaper_live": cheaper, "count": len(valued)}

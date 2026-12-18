@@ -121,7 +121,7 @@ class TestValuationEvidence(TestCase):
                     power = (profit / model["defaults"]["base"]["discount"] + fp._bridge(data)) / data["shares"]
                     fair = .8 * values["base"] + .2 * power
                     self.assertAlmostEqual(d["fair_value"], fair)
-                    self.assertAlmostEqual(d["cents_fair"], 18000 / fair)
+                    self.assertIsNone(d["cents_fair"])  # research estimate only
 
 
 def test_research_decision_endpoint_withholds_all_entry_fields():
