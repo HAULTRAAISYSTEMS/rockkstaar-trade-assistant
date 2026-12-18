@@ -75,6 +75,7 @@ def _statement(by_end, currency, accession, filed, form):
 def from_companyfacts(namespaces, currency):
     """Use a single report's comparatives, including retrospective split adjustments."""
     groups = {}
+    comparable = defaultdict(lambda: defaultdict(lambda: defaultdict(set)))
     today = date.today().isoformat()
     for ns in ("us-gaap", "ifrs-full"):
         concepts = namespaces.get(ns) or {}
@@ -90,9 +91,40 @@ def from_companyfacts(namespaces, currency):
                 if isinstance(value, (int, float)) and math.isfinite(value):
                     group = groups.setdefault((filed, acc, form), {})
                     group.setdefault(end, defaultdict(set))[tag].add(value)
+                    if tag in FLOWS["revenue"] + FLOWS["operating_income"] + FLOWS["net_income"] + BALANCES["equity"]:
+                        comparable[(filed, acc, form)][(ns, end)][tag].add((f.get("start"), value))
     statements = [_statement(data, currency, acc, filed, form)
                   for (filed, acc, form), data in groups.items()]
-    return max(filter(None, statements), key=lambda s: (s["period_end"], s["filed"], s["accession"]), default=None)
+    statement = max(filter(None, statements), key=lambda s: (s["period_end"], s["filed"], s["accession"]), default=None)
+    if statement:
+        by_period = comparable[(statement["filed"], statement["accession"], statement["form"])]
+        statement["comparable_metrics"] = _comparable_metrics(statement, by_period)
+    return statement
+
+
+def _comparable_metrics(statement, by_period):
+    """Exact co-period, single-namespace facts for independent ratio comparisons."""
+    out = {}
+    for metric, numerator, denominator in (
+        ("operating_margin", FLOWS["operating_income"], FLOWS["revenue"]),
+        ("end_equity_roe", FLOWS["net_income"], BALANCES["equity"]),
+    ):
+        for ns in ("us-gaap", "ifrs-full"):
+            rows = []
+            for year in statement["years"]:
+                end = year["period_end"]
+                facts = by_period.get((ns, end), {})
+                def pick(tags):
+                    return next((next(iter(facts[t])) for t in tags if len(facts.get(t, ())) == 1), None)
+                a, b = pick(numerator), pick(denominator)
+                if not a or not b or b[1] <= 0 or (metric == "operating_margin" and a[0] != b[0]):
+                    break
+                rows.append({"start": a[0], "end": end, "pct": round(100*a[1]/b[1], 6),
+                             "namespace": ns, "numerator": a[1], "denominator": b[1]})
+            if len(rows) == 3:
+                out[metric] = rows
+                break
+    return out
 
 
 _X = "{http://www.xbrl.org/2003/instance}"
