@@ -27,6 +27,7 @@ from __future__ import annotations
 import logging
 import math
 import industry_rubric
+import financial_consistency as consistency
 from mcff_periods import years_between
 from datetime import datetime
 
@@ -118,10 +119,9 @@ def _history_as_long(data: dict) -> list[dict]:
         gm = gm / 100 if h.get("ratio_unit") != "ratio" and gm is not None and abs(gm) > 1.5 else gm
         cfo, capex = _num(h.get("cfo_num")), _num(h.get("capex_num"))
         fcf = _num(h.get("fcf_num"))
-        if (cfo is None or capex is None) and fcf is not None:
-            cfo, capex = fcf, 0.0
+        # Preserve a directly supplied FCF total without inventing CFO or capex.
         out.append({"period_end": h["period_end"], "revenue": rev, "net_income": _num(h.get("net_income_num")),
-                    "cfo": cfo, "capex": capex,
+                    "cfo": cfo, "capex": capex, "fcf": fcf,
                     "diluted_shares": _num(shares[i]) if i < len(shares) else None,
                     "gross_profit": rev * gm if rev is not None and gm is not None else None,
                     "receivables": None, "debt": None})
@@ -131,6 +131,7 @@ def _history_as_long(data: dict) -> list[dict]:
 def yearly_series(data: dict) -> dict:
     """{metric: [(end, value)] oldest→newest} from the 20-year SEC history,
     or the 5-year scorecard when the long history didn't load."""
+    data = consistency.masked(data)
     long_rows = [r for r in (data.get("business_history") or []) if isinstance(r, dict) and r.get("period_end")]
     rows = sorted(long_rows or _history_as_long(data), key=lambda r: r["period_end"])
     out = {"revenue": [], "eps": [], "fcf_ps": [], "net_income": [], "fcf": [], "shares": [],
@@ -139,7 +140,7 @@ def yearly_series(data: dict) -> dict:
         end = r["period_end"]
         rev, ni = _num(r.get("revenue")), _num(r.get("net_income"))
         cfo, capex, sh = _num(r.get("cfo")), _num(r.get("capex")), _num(r.get("diluted_shares"))
-        fcf = cfo - abs(capex) if cfo is not None and capex is not None else None
+        fcf = cfo - abs(capex) if cfo is not None and capex is not None else _num(r.get("fcf")) if not long_rows else None
         out["revenue"].append((end, rev))
         out["net_income"].append((end, ni))
         out["fcf"].append((end, fcf))
@@ -1101,7 +1102,9 @@ def _cash_hint(data: dict, m: dict) -> float | None:
 def build(data: dict, zone: dict | None = None, peers: dict | None = None, metric: dict | None = None,
           methods: list[dict] | None = None) -> dict:
     try:
-        ys = yearly_series(data or {})
+        data = data or {}
+        reconciliation = consistency.audit(data)
+        ys = yearly_series(data)
         growth = {"revenue": streak(ys["revenue"]), "eps": streak(ys["eps"]), "fcf_ps": streak(ys["fcf_ps"])}
         labels = {"revenue": "Revenue", "eps": "Earnings / share", "fcf_ps": "Free cash flow / share"}
         # Per-share needs a share count per year. Companies with several share
@@ -1129,6 +1132,10 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
         checks = quality(data or {}, ys, _debt_hint(data or {}, peers, metric), metric)
         shared = (data or {}).get("industry_rubric")
         g = grade(checks, shared)
+        if reconciliation["blocking"]:
+            g = {**g, "available": False, "letter": "—", "provisional_letter": None,
+                 "text": consistency.note(reconciliation), "reasons": reconciliation["blocking"]}
+
         flags = red_flags(ys, (data or {}).get("business_type"), (data or {}).get("capital"), (data or {}).get("currency"))
         if shared:
             flags = [{"key": f["key"], "title": f.get("label") or f["key"], "text": f.get("label") or "",
@@ -1145,8 +1152,10 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
         short = not any(isinstance(r, dict) and r.get("period_end") for r in ((data or {}).get("business_history") or []))
         cur = (data or {}).get("currency") or "USD"
         return {"available": True, "ticker": (data or {}).get("ticker"), "headline": headline,
-                "source_note": (data or {}).get("data_source_note") or (
-                    f"Figures are in {cur}, the company's reporting currency." if cur != "USD" else None),
+                "financial_consistency": reconciliation,
+                "source_note": " ".join(x for x in (consistency.note(reconciliation),
+                    (data or {}).get("data_source_note"),
+                    f"Figures are in {cur}, the company's reporting currency." if cur != "USD" else None) if x) or None,
                 "business_note": ({"bank": "Graded as a bank: return on equity, net margin, capital cushion, book value, efficiency, "
                                            "credit costs, net interest margin and deposits replace return on capital, gross margin, "
                                            "cash conversion and debt.",

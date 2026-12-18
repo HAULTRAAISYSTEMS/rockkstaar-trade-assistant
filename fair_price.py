@@ -222,7 +222,11 @@ def from_fundamentals(fund: dict | None, ticker: str, price: float | None, *, ba
         import thesis
         if not fund or fund.get("error"):
             return {"available": False, "note": "No fundamentals for this company."}
-        data = dict(fund)
+        import financial_consistency as consistency
+        assessment = consistency.audit(fund)
+        if assessment["blocking"]:
+            return {"available": False, "note": consistency.note(assessment), "financial_consistency": assessment}
+        data = dict(consistency.masked(fund, assessment))
         val = dict(data.get("valuation") or {})
         if price:
             val["price"] = float(price)

@@ -10,7 +10,7 @@ import re
 from mcff_policy import day, number, source_url
 from research_monitor import _sec_url
 
-VERSION = "2.1.6"
+VERSION = "2.1.7"
 CRITERIA = {
     "moat": {
         "pricing": "Pricing power and switching costs",

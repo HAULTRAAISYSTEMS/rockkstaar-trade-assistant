@@ -475,6 +475,10 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
         level = "low"
         reasons.append("The saved value cannot be rebuilt from the current filing inputs")
         out["notes"].append("Check filing inputs · " + ", ".join(inputs.get("missing") or ["projection unavailable"]))
+    if (inputs.get("financial_consistency") or {}).get("blocking"):
+        import financial_consistency as consistency
+        level = "low"
+        reasons.append(consistency.note(inputs["financial_consistency"]))
     if not point.get("decision_current"):
         level = "low"
         reasons.append("The model or the quote is not current enough to act on")

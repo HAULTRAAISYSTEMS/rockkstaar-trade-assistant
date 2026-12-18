@@ -257,6 +257,10 @@ def analyze(fair: dict | None, fund: dict | None, price, *, assumptions: dict | 
 
 
 def _analyze(fair, fund, price, raw, quality, previous, today):
+    import financial_consistency as consistency
+    assessment = consistency.audit(fund)
+    if assessment["blocking"]:
+        return {"available": False, "note": consistency.note(assessment), "financial_consistency": assessment}
     if not fair or not fair.get("available"):
         return {"available": False, "note": (fair or {}).get("note") or "Not enough data to value this company."}
     inputs = fair.get("inputs") or {}

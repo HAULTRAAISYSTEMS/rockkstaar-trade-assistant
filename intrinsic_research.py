@@ -10,6 +10,7 @@ from statistics import median, quantiles
 import business_type
 import intel_hub as hub
 import intrinsic_value as iv
+import financial_consistency as consistency
 import dollar_value
 from valuation_history import split_since_filing
 
@@ -255,6 +256,8 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
                   key=lambda r: r.get("period_end") or "")
     tail = _four(rows)
     latest = rows[-1] if rows else {}
+    assessment = consistency.audit(fund, tail)
+    fund = consistency.masked(fund, assessment)
     historical = _annual(fund)
     industry = str(fund.get("industry") or "").lower()
     sector = str(fund.get("sector") or "").lower()
@@ -264,6 +267,8 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
         method = "unsupported"
 
     missing, notes = [], []
+    if consistency.note(assessment):
+        notes.append(consistency.note(assessment))
     cover = _cover_share_basis(ticker, latest, bars, today)
     filed_basis = bool(tail and all(r.get("source") == "SEC XBRL" and _currency(r) == "USD"
                                    and r.get("url") for r in tail))
@@ -535,6 +540,7 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
                          "quartile 75% weight and the trailing margin 25%.")
     mix = _sales_mix(fund, today) if cycle else None
     return {"method": method, "method_label": METHOD_NAMES[method], "currency": currency,
+            "financial_consistency": assessment,
             "cycle": cycle, "sales_mix": mix, "fcff": owner_fcff, "fcff_before_sbc": fcff_before_sbc,
             "filed_basis": filed_basis, "share_basis_verified": bool(cover and not class_evidence),
             "class_evidence": class_evidence, "payout_basis": payout_basis,
@@ -611,6 +617,9 @@ def model_confidence(data, values, *, pending=False, version=iv.VERSION, termina
     if not iv.positive(values.get("base")):
         return {"level": "insufficient", "reasons": data.get("missing") or [failure or "No positive intrinsic base estimate"]}
     reasons = []
+    check = data.get("financial_consistency") or {}
+    if check.get("blocking"):
+        reasons.append(consistency.note(check))
     if version != iv.VERSION:
         reasons.append("Saved valuation uses an older model version")
     if pending:
@@ -870,7 +879,7 @@ def cached(conn, tickers, quotes=None, *, today=None, zone_settings=None, snapsh
                            "debt", "cash", "shares", "sbc", "tax_rate", "earnings", "equity", "dividends",
                            "guide_growth", "revenue_growths", "equity_growths", "cycle", "bridge_investments",
                            "after_tax_investment_interest", "finance_lease_debt", "minority_claims",
-                           "operating_margin", "normalized_operating_margin", "reported_diluted_shares")}),
+                           "operating_margin", "normalized_operating_margin", "reported_diluted_shares", "financial_consistency")}),
                        "class": z["class"], "margin_of_safety": z["margin_of_safety"],
                        "method": point["method"], "method_label": data["method_label"],
                        "accumulation": iv.zone_class(z["class"]) in iv.ACCUMULATION_CLASSES,
