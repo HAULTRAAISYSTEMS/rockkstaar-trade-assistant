@@ -122,6 +122,27 @@ def touch_frequency(closes, drop, months):
     return hits / starts, starts, max(1, round(starts / h))
 
 
+SPLIT_RATIOS = (3, 4, 5, 6, 8, 10, 15, 20, 25, 50)
+
+
+def split_suspect(rows, price):
+    """A message when the closes look unadjusted for a stock split, else None.
+
+    A split-adjusted series has no one-day collapse to exactly 1/k of the prior close. A raw one does, and it would
+    show up as a fake 90% fall (KLAC split 10-for-1 on 2026-06-12). Likewise a latest close that is nowhere near
+    today's price means the two are on different share bases. Either way the honest answer is no answer.
+    """
+    for (t0, c0, *_), (t1, c1, *_) in zip(rows, rows[1:]):
+        ratio = c1 / c0
+        for k in SPLIT_RATIOS:
+            if abs(ratio - 1 / k) <= 0.03 / k or abs(ratio - k) <= 0.03 * k:
+                return (f"the price history has a one-day move of about {k}x on {_date(t1)} that looks like an unadjusted "
+                        f"stock split")
+    if price and not 0.5 <= price / rows[-1][1] <= 2.0:
+        return "the latest close in the price history is far from today's price (a different share basis?)"
+    return None
+
+
 def analyse(bars, price, targets, *, today=None):
     """Reachability of every target below ``price``.
 
@@ -135,6 +156,9 @@ def analyse(bars, price, targets, *, today=None):
     if len(rows) < MIN_RETURNS_VOL + 1:
         return {"available": False,
                 "reason": "Insufficient data: under a year of daily price history is available."}
+    suspect = split_suspect(rows, price)
+    if suspect:
+        return {"available": False, "reason": "Insufficient data: " + suspect + ". Reachability is withheld rather than shown wrong."}
     closes = [r[1] for r in rows]
     last_ts = rows[-1][0]
     year = [r for r in rows if r[0] >= last_ts - 365 * 86400]

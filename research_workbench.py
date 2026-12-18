@@ -16,6 +16,7 @@ _POOL = ThreadPoolExecutor(max_workers=3, thread_name_prefix='research-lab')
 _SLOTS = BoundedSemaphore(6)
 _LOCK = Lock()
 _JOBS = {}
+_RETRY_TTL = 20   # a section with nothing in it is asked for again soon, not held for its normal life
 _TTL = {'snapshot': 30, 'financials': 3600, 'quarter': 900, 'earnings': 900, 'benchmarks': 30, 'ttm': 900, 'marketcap': 900}
 
 
@@ -83,6 +84,19 @@ def _run(key, force):
         _SLOTS.release()
 
 
+def _has_nothing(part, data):
+    """True when a provider answered but gave no usable data, so the answer must not be kept for its full TTL."""
+    if not isinstance(data, dict):
+        return True
+    if part in ('marketcap', 'earnings') and data.get('available') is False:
+        return True
+    if part == 'ttm' and data.get('computed') is False:
+        return True
+    if part == 'snapshot':
+        return not (data.get('valuation') or {}).get('price') and 'quote' in (data.get('unavailable') or [])
+    return False
+
+
 def section(ticker, part, force=False):
     """Return immediately; never wait for a provider in the HTTP request."""
     key = (symbol(ticker), part)
@@ -98,7 +112,8 @@ def section(ticker, part, force=False):
                     return {'status': 'busy', 'message': 'Research is busy. Retrying shortly.'}
                 del _JOBS[min(idle, key=lambda k: _JOBS[k].get('started', 0))]
             entry = _JOBS[key] = {}
-        stale = now - entry.get('completed', -1e9) >= _TTL[part]
+        ttl = _RETRY_TTL if 'data' in entry and _has_nothing(part, entry.get('data')) else _TTL[part]
+        stale = now - entry.get('completed', -1e9) >= ttl
         cooldown = now - entry.get('started', -1e9) < 15 or now - entry.get('failed', -1e9) < 15
         if (force or stale or 'data' not in entry) and not entry.get('running') and not cooldown:
             if _SLOTS.acquire(blocking=False):

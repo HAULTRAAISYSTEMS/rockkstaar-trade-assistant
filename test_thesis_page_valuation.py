@@ -5,7 +5,7 @@ import pytest
 
 import buy_decision as bd
 import intrinsic_research as ir
-from test_reachability import bars_from, walk
+from test_reachability import bars_ending_at, bars_from, walk
 from test_valuation_zones import build
 
 HEADLINES = ("Market price", "Blended fair value", "Discounted buy price", "20% return entry price",
@@ -27,7 +27,7 @@ def _ctx(ticker, mult, *, verified=True, **kw):
                  price_as_of=today, financial_current=True,
                  investor_zone={"high": 1e5})
     return {"point": p, "full": full, "methods": {"rows": []}, "price": p["price"],
-            "live": {"as_of": p["price_as_of"]}, "bars": bars_from(walk(1800, start=40.0)),
+            "live": {"as_of": p["price_as_of"]}, "bars": bars_ending_at(p["price"]),
             "data": {"eps_forward_basis": None}}
 
 
