@@ -329,6 +329,9 @@
     <summary><b>Valuation history · primary model</b>
       <span>{% if vh and vh.available %}{% if vh.change %}{{ vh.change.label }}{% else %}{{ vh.count }} saved valuation{{ '' if vh.count == 1 else 's' }}{% endif %}{% else %}{{ (vh.reason if vh else None) or 'No history yet' }}{% endif %}</span></summary>
     {% if vh and vh.available %}
+    {% if d.blended and fair %}
+    <p class="bdx-note"><b>Overview today · {{ usd(fair) }}</b> = {% for m in d.methods %}{{ '%.0f'|format(m.weight * 100) }}% × {{ usd(m.value) }} {{ m.label }}{{ ' + ' if not loop.last }}{% endfor %}. The chart tracks the primary model alone. M.C.F.F. controls entry eligibility separately.</p>
+    {% endif %}
     {% set ch = vh.change %}
     {% if ch %}
     <p class="bdx-believe bdx-believe--{{ 'bad' if ch.kind in ('cheaper_but_worse', 'worse') else 'good' if ch.kind in ('better', 'better_and_cheaper') else 'mid' }}"><b>{{ ch.label }}.</b> {{ ch.summary }}</p>
@@ -337,12 +340,16 @@
     <div class="hm-wrap" tabindex="0" role="region" aria-label="Previous against current valuation"><table class="hm-table bdx-table">
       <thead><tr><th scope="col"></th><th scope="col">Previous</th><th scope="col">Current</th></tr></thead>
       <tbody>
+        <tr><th scope="row">Saved · primary model</th>{% for row in (vh.previous, vh.current) %}<td>{{ (row.saved_at or 'Undated')[:10] }} · {{ row.method|upper }} v{{ row.version or '?' }}</td>{% endfor %}</tr>
+        <tr><th scope="row">Saved Overview estimate</th>{% for row in (vh.previous, vh.current) %}<td>{% if row.overview is number %}{{ usd(row.overview) }}{% for m in row.components %}<br>{{ m.label }} {{ '%.0f'|format(m.weight * 100) }}% × {{ usd(m.value) }}{% endfor %}{% else %}Not recorded{% endif %}</td>{% endfor %}</tr>
         <tr><th scope="row">Period</th><td>{{ vh.previous.period_end or '—' }}</td><td>{{ vh.current.period_end or '—' }}</td></tr>
-        <tr><th scope="row">Fair value (bear / base / bull)</th><td>{{ usd(vh.previous.bear) }} / {{ usd(vh.previous.base) }} / {{ usd(vh.previous.bull) }}</td><td>{{ usd(vh.current.bear) }} / {{ usd(vh.current.base) }} / {{ usd(vh.current.bull) }}</td></tr>
+        <tr><th scope="row">Primary model (bear / base / bull)</th><td>{{ usd(vh.previous.bear) }} / {{ usd(vh.previous.base) }} / {{ usd(vh.previous.bull) }}</td><td>{{ usd(vh.current.bear) }} / {{ usd(vh.current.base) }} / {{ usd(vh.current.bull) }}</td></tr>
         <tr><th scope="row">Price when saved</th><td>{{ usd(vh.previous.price) if vh.previous.price else '—' }}</td><td>{{ usd(vh.current.price) if vh.current.price else '—' }}</td></tr>
-        {% for k, lab in (('growth', 'Starting growth'), ('margin', 'Long-run margin'), ('discount', 'Discount rate'), ('terminal_growth', 'Terminal growth')) %}
+        <tr><th scope="row">Securities added to equity</th>{% for row in (vh.previous, vh.current) %}<td>{{ usd(row.bridge_investments) if row.bridge_investments is number else 'Excluded or unavailable' }}</td>{% endfor %}</tr>
+        <tr><th scope="row">Treasury yield · beta</th>{% for row in (vh.previous, vh.current) %}<td>{{ '%.2f%%'|format(row.risk_free*100) if row.risk_free is number else 'No reported yield' }} · {{ '%.2f'|format(row.beta) if row.beta is number else 'No reported beta' }}</td>{% endfor %}</tr>
+        {% for k, lab in (('growth', 'Starting growth'), ('margin', 'Long-run margin'), ('discount', 'Discount rate'), ('terminal', 'Terminal growth')) %}
         {% if vh.previous.assumptions.get(k) is not none or vh.current.assumptions.get(k) is not none %}
-        <tr><th scope="row">{{ lab }}</th><td>{{ pct(vh.previous.assumptions.get(k)) }}</td><td>{{ pct(vh.current.assumptions.get(k)) }}</td></tr>
+        <tr><th scope="row">{{ lab }}</th><td>{{ '%.2f%%'|format(vh.previous.assumptions[k]*100) if vh.previous.assumptions.get(k) is number else '—' }}</td><td>{{ '%.2f%%'|format(vh.current.assumptions[k]*100) if vh.current.assumptions.get(k) is number else '—' }}</td></tr>
         {% endif %}{% endfor %}
       </tbody></table></div>
     {% endif %}
@@ -357,7 +364,15 @@
     </svg>
     <p class="pj-legend"><i class="pj-fair"></i>Base value <i class="pj-disc"></i>Bear <i class="pj-entry"></i>Bull <i class="pj-price"></i>Price when saved · {{ c.first }} to {{ c.last }}</p>
     {% endif %}
-    <p class="bdx-note">Every saved valuation keeps its inputs and assumptions, so a change in value can always be traced to new filed results or to a changed assumption.</p>
+    {% if vh.count > 2 %}
+    <details class="bdx-detail"><summary>More saved estimates · latest {{ vh.series|length }}</summary>
+      <div class="hm-wrap" tabindex="0" role="region" aria-label="Recent model estimates"><table class="hm-table bdx-table">
+        <thead><tr><th>Saved</th><th>Period</th><th>Primary model</th><th>Base</th><th>Overview</th><th>Discount rate</th></tr></thead>
+        <tbody>{% for row in vh.series|reverse %}<tr><td>{{ (row.saved_at or 'Undated')[:10] }}</td><td>{{ row.period_end }}</td><td>{{ row.method|upper }} v{{ row.version or '?' }}</td><td>{{ usd(row.base) }}</td><td>{{ usd(row.overview) if row.overview is number else 'Not recorded' }}</td><td>{{ '%.2f%%'|format(row.assumptions.discount*100) if row.assumptions.discount is number else '—' }}</td></tr>{% endfor %}</tbody>
+      </table></div>
+    </details>
+    {% endif %}
+    <p class="bdx-note">Older records may contain only the primary estimate. Missing Overview values stay unfilled. Compare the same model version and share basis.</p>
     {% else %}<p class="bdx-note">{{ (vh.reason if vh else None) or 'Saved valuation history is unavailable.' }}</p>{% endif %}
   </details>
   {% set hc = d.history %}

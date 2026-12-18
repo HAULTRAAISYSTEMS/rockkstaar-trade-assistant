@@ -545,6 +545,7 @@ def inputs(ticker, fund, quarters, release, *, today, bars=None):
             "filed_basis": filed_basis, "share_basis_verified": bool(cover and not class_evidence),
             "class_evidence": class_evidence, "payout_basis": payout_basis,
             "supplement_url": latest.get("supplement_url"),
+            "securities_checked": latest.get("securities_checked"),
             "aged_share_count": aged,
             "cash_disclosure": cash_disclosure,
             "debt_basis": latest.get("debt_basis"), "debt_disclosure": latest.get("debt_disclosure"),
@@ -654,6 +655,8 @@ def model_confidence(data, values, *, pending=False, version=iv.VERSION, termina
             reasons.append("Disclosed capitalized software spending is incomplete")
         if data.get("operating_margin") is not None and data["operating_margin"] <= 0:
             reasons.append("Positive terminal operating profit depends on an improvement in margins")
+        if data.get("securities_checked") and data.get("short_term_investments") is None:
+            reasons.append("The filing’s marketable securities could not be verified against total current assets")
         if iv.positive(data.get("short_term_investments")) and not data.get("bridge_investments"):
             reasons.append("Investment income and marketable securities require a separate equity-bridge reconciliation")
         if data.get("beta") is None or not data.get("risk_free"):
@@ -754,9 +757,16 @@ def record(conn, ticker, model, *, release=None, now=None):
     if release.get("evidence"):
         evidence_inputs.append(release["evidence"])
     evidence_inputs.append([data.get("class_evidence"), data.get("payout_basis"), data.get("supplement_url")])
+    if data.get("securities_checked"):
+        evidence_inputs.append("current assets reconciliation")
     evidence = hub.digest(evidence_inputs)
     market_evidence = (bool(model["capital_cost"]["market_equity"]), bool(data.get("risk_free")))
-    key = hub.digest([evidence, market_evidence])
+    # A changed Treasury rate or normalized owner-cash history changes the
+    # estimate even with the same filing. A quote tick alone must not.
+    import valuation_blend
+    signature = hub.digest([evidence, market_evidence, valuation_blend.VERSION,
+                            (data.get("risk_free") or {}).get("rate"), model["defaults"],
+                            [h.get("fcf_margin") for h in (data.get("historical") or [])[:4]]])
     point = {"version": iv.VERSION, "period_end": data["period_end"], "method": model["method"],
              "values": {k: v["value"] for k, v in model["scenarios"].items()}, "price": quote["price"] if quote["current"] else None,
              "margin_of_safety": model["scenarios"]["base"]["market_comparison"]["margin_of_safety"],
@@ -764,15 +774,23 @@ def record(conn, ticker, model, *, release=None, now=None):
              "failure": model["scenarios"]["base"].get("reason"),
              "inputs": data, "quote": quote, "assumptions": model["defaults"],
              "capital_cost": model["capital_cost"], "release": release, "evidence": evidence,
-             "market_evidence": market_evidence}
-    sid = f"{KIND}|{ticker}|{key}"
+             "market_evidence": market_evidence, "signature": signature}
     previous = latest(conn, ticker)
-    if previous and previous["id"] == sid:
+    if previous and previous.get("signature") == signature:
         return previous
+    # A → B → A must leave A as the newest record. Concurrent refreshes of
+    # the same predecessor still share an idempotency key.
+    key = hub.digest([signature, (previous or {}).get("id")])
+    sid = f"{KIND}|{ticker}|{key}"
     if previous and previous.get("evidence") == evidence and previous.get("market_evidence"):
         if any(old and not new for old, new in zip(previous["market_evidence"], market_evidence)):
             # An outage does not replace better evidence for the same financial revision.
             return previous
+    if model["available"] and not release.get("pending"):
+        try:
+            point["overview"] = valuation_blend.snapshot(data, point["assumptions"]["base"])
+        except (ArithmeticError, KeyError, ValueError, TypeError):
+            logger.warning("Could not freeze Overview for %s", ticker, exc_info=True)
     if quote.get("current") and not release.get("pending") and not data.get("missing"):
         import valuation_outcomes
         point["forecast_record"] = valuation_outcomes.freeze(data, model["defaults"], quote, now)
@@ -796,14 +814,15 @@ def change(before, after):
         return None
     if split_since_filing(before["inputs"]["shares"], after["inputs"]["shares"]) != 1:
         return None
-    fields = ("revenue", "initial_margin", "fcf", "sbc", "cash", "bridge_investments", "debt",
+    fields = ("revenue", "operating_income", "operating_margin", "normalized_operating_margin",
+              "initial_margin", "fcf", "sbc", "cash", "bridge_investments", "debt",
               "finance_lease_debt", "minority_claims", "shares", "earnings", "equity", "dividends")
     inputs_changed = [{"field": k, "before": before["inputs"].get(k), "after": after["inputs"].get(k)}
                       for k in fields if before["inputs"].get(k) != after["inputs"].get(k)]
     old_model, new_model = before["assumptions"]["base"], after["assumptions"]["base"]
     assumptions = [{"field": k, "before": old_model.get(k), "after": new_model.get(k)}
                    for k in sorted(old_model.keys() | new_model.keys()) if old_model.get(k) != new_model.get(k)]
-    same_version = before.get("version") == after.get("version")
+    same_version = before.get("version") == after.get("version") == iv.VERSION
     bridge = iv.project(after["inputs"], old_model)["value"] if same_version else None
     return {"previous": a, "current": b, "difference": b - a,
             "direction": "increased" if b - a >= .005 else "decreased" if a - b >= .005 else "unchanged",
@@ -861,6 +880,11 @@ def cached(conn, tickers, quotes=None, *, today=None, zone_settings=None, snapsh
         confidence = model_confidence(data, point["values"], pending=point["release"].get("pending"),
                                       version=point.get("version"), terminal_share=point.get("terminal_share"),
                                       failure=point.get("failure"))
+        if (ticker == "KLAC" and data.get("filed_basis") and data.get("short_term_investments") is None
+                and not data.get("securities_checked")):
+            current = False
+            confidence = {"level": "low", "reasons": confidence["reasons"] +
+                          ["Refresh SEC filings to verify marketable securities before relying on this saved estimate"]}
         if confidence["level"] not in ("medium", "high"):
             z = iv.classify(None, None, bands)
         financial_current = (current and point.get("version") == iv.VERSION

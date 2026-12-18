@@ -9,6 +9,11 @@ D = "{http://xbrl.org/2006/xbrldi}"
 PREFERRED = {"PreferredStockCarryingValue", "PreferredStockValue", "PreferredStockCarryingAmount"}
 
 
+_KLA_SECURITIES = "DebtSecuritiesAvailableForSaleAndEquitySecuritiesFairValue"
+_CURRENT_ASSETS = ("CashAndCashEquivalentsAtCarryingValue", "AccountsReceivableNetCurrent",
+                   "InventoryNet", "OtherAssetsCurrent", "AssetsCurrent")
+
+
 def instance(body, cik, row):
     """Require the same issuer, fiscal period, form and unit. Never sum mixed dimensions."""
     if b"<!DOCTYPE" in body or b"<!ENTITY" in body or b"\0" in body:
@@ -41,6 +46,7 @@ def instance(body, cik, row):
         instant = c.findtext(X + "period/" + X + "instant")
         contexts[c.get("id")] = (member, instant)
     end = row["period_end"]
+    assets = {}
     for f in root:
         ctx = contexts.get(f.get("contextRef"))
         if not ctx:
@@ -54,6 +60,10 @@ def instance(body, cik, row):
         if not when or not re.fullmatch(r"\d+(?:\.0+)?", value):
             continue
         amount = int(value.split(".")[0])
+        if not member and when == end and unit == "USD" and int(cik) == 319201:
+            if ((name in _CURRENT_ASSETS and re.fullmatch(r"\{https?://fasb.org/us-gaap/\d{4}", ns))
+                    or (name == _KLA_SECURITIES and ns == "{http://www.kla-tencor.com/" + end.replace("-", ""))):
+                assets.setdefault(name, set()).add(amount)
         if not member and name in PREFERRED and unit == "USD" and when == end:
             preferred.add(amount)
         if member and unit == "shares":
@@ -64,6 +74,13 @@ def instance(body, cik, row):
     if cover.get("DocumentPeriodEndDate") != end or cover.get("DocumentType") != row["form"]:
         return {}
     out = {"preferred": preferred.pop()} if len(preferred) == 1 else {}
+    # KLA's custom concept includes equity securities. The AFS debt note
+    # alone is a different population. Require the entire current-asset tie.
+    keys = (*_CURRENT_ASSETS, _KLA_SECURITIES)
+    if all(len(assets.get(k, ())) == 1 for k in keys):
+        cash, ar, inventory, other, total, investments = (next(iter(assets[k])) for k in keys)
+        if cash == row.get("cash") and cash + ar + inventory + other + investments == total:
+            out["short_term_investments"] = investments
     if len(classes) != 1 or len(balances) < 2:
         return out
     day, reported = next(iter(classes.items()))
@@ -86,11 +103,23 @@ def supplement(ticker, cik, row):
 
     need_classes = not row.get("common_shares") and not row.get("cover_shares") and row.get("diluted_shares")
     need_pref = row.get("preferred_dividends") and row.get("preferred") is None
-    if not (need_classes or need_pref) or not row.get("url"):
+    need_assets = str(cik).lstrip("0") == "319201" and row.get("short_term_investments") is None
+    if need_assets:
+        row["securities_checked"] = True
+    if not (need_classes or need_pref or need_assets) or not row.get("url"):
         return
-    doc = filing_signals.fetch_filing_signals(ticker).get("latest_financial_report") or {}
-    url = doc.get("url", "")
-    if not (url.startswith(row["url"]) and doc.get("period_end") == row["period_end"]
+    if need_assets:
+        # Use the accession chosen by the quarter extractor, even if a
+        # newer filing has appeared in the submissions feed.
+        if not re.fullmatch(r"https://www\.sec\.gov/Archives/edgar/data/319201/\d{18}/", row["url"]):
+            return
+        url = row["url"] + "klac-" + row["period_end"].replace("-", "") + ".htm"
+    else:
+        doc = filing_signals.fetch_filing_signals(ticker).get("latest_financial_report") or {}
+        if doc.get("period_end") != row["period_end"]:
+            return
+        url = doc.get("url", "")
+    if not (url.startswith(row["url"])
             and re.fullmatch(r"https://www\.sec\.gov/Archives/edgar/data/\d+/\d{18}/[\w.-]+\.html?", url)):
         return
     xml = "_".join(url.rsplit(".", 1)) + ".xml"
@@ -108,6 +137,12 @@ def supplement(ticker, cik, row):
                     if len(body) > 24 * 1024 * 1024:
                         return
                 extra = instance(body, cik, row)
+            if need_assets and "short_term_investments" in extra:
+                row["short_term_investments"] = extra["short_term_investments"]
+                row.setdefault("fact_sources", {})["short_term_investments"] = {
+                    "value": extra["short_term_investments"], "tag": "klac:" + _KLA_SECURITIES,
+                    "end": row["period_end"], "filed": row["filed"], "url": xml,
+                    "unit": "USD", "form": row["form"], "accn": (row["fact_sources"].get("cash") or {}).get("accn")}
             if need_pref and "preferred" in extra:
                 row["preferred"] = extra["preferred"]
             if need_classes and extra.get("class_count"):

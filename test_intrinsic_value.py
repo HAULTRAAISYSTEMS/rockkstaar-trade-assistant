@@ -545,3 +545,14 @@ def test_open_valuation_upgrades_only_the_requested_filing_snapshot(db, monkeypa
     new = hub.quarters("TSLA", conn=db, refresh=True, fetch=lambda _: (quarters(), [], "high"))
     assert new["schema"] == hub.QUARTERS_SCHEMA
     assert not hub.quarters("TSLA", conn=db, valuation=True, upgrade_schema=True).get("valuation_refresh_pending")
+
+
+def test_same_period_treasury_rate_reversal_restores_current_estimate(db):
+    inputs = data()
+    quote = research.market(QUOTE, TODAY)
+    for rate in (.04, .05, .04, .04):
+        research.observe(db, "FIX", dict(inputs, risk_free={"rate": rate}), quote)
+    points = research.history(db, "FIX")
+    assert [p["inputs"]["risk_free"]["rate"] for p in points] == [.04, .05, .04]
+    assert points[0]["values"] == points[-1]["values"] != points[1]["values"]
+    assert research.latest(db, "FIX")["id"] == points[-1]["id"]

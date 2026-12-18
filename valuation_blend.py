@@ -9,6 +9,23 @@ import future_projection as fp
 import intrinsic_value as iv
 
 
+VERSION = 1  # Bump when method selection or weights change.
+
+
+def snapshot(data, base):
+    """Freeze the default Overview estimate once, without a quote or user overrides."""
+    if not data.get("filed_basis") or data.get("missing") or data.get("currency") != "USD":
+        return None
+    from buy_decision import owner_earnings_value
+    owner = owner_earnings_value(data, base["discount"], base["growth"]) if data["method"] == "fcff" else {}
+    projection = combine(fp.build(data, base), data, owner)
+    if not projection.get("components"):
+        return None
+    return {"version": VERSION, "value": projection["fair"][0],
+            "components": [{k: m[k] for k in ("key", "label", "weight", "value")}
+                           for m in projection["components"]]}
+
+
 def _cash_path(proj, initial, flows, bridge):
     """Roll operating value forward ex cash flow. Retain each undistributed dollar once."""
     operating = initial - bridge
