@@ -179,11 +179,11 @@
         (c.claim ? '<p>' + WA.esc(c.claim) + '</p>' : '') +
         (c.evidence_gap ? '<p class="wa-note">' + WA.esc(c.evidence_gap) + '</p>' : '') +
         (c.computed_peer ? '<details open><summary>App-calculated SEC peer evidence</summary>' +
-          (c.computed_peer.subject ? '<p>' + WA.esc(c.computed_peer.metric.replaceAll('_', ' ') + ' · ' + c.computed_peer.method) + '</p>' +
+          (c.computed_peer.subject ? '<p>' + WA.esc((c.computed_peer.metric_label || c.computed_peer.metric.replaceAll('_', ' ')) + ' · ' + (c.computed_peer.method || '')) + '</p>' +
             [c.computed_peer.subject, ...(c.computed_peer.peers || [])].map(p => '<p><b>' + WA.esc(p.ticker + ': ' + p.average_pct + '%') + '</b> · ' +
-              WA.esc(p.periods.map(y => y.end + ': ' + y.pct + '%').join(' · ')) + ' · ' + sourceLink(p) + '</p>').join('') : '') +
-          (c.computed_peer.available ? '<p>Named sample median: ' + WA.esc(c.computed_peer.sample_median_pct + '% · spread ' + c.computed_peer.spread_pp + ' pp') + '</p>' :
-            '<p>' + WA.esc(c.computed_peer.reason || 'Comparison unavailable') + '</p>') + '</details>' : '') +
+              WA.esc(p.periods.map(y => y.end + ': ' + y.pct + '%').join(' · ')) + ' · ' + sourceLink(p) + (p.additional_sources || []).map(s => ' · Prior balance: ' + sourceLink(s)).join('') + '</p>').join('') : '') +
+          (c.computed_peer.comparison_available || c.computed_peer.available ? '<p>Named sample median: ' + WA.esc(c.computed_peer.sample_median_pct + '% · spread ' + c.computed_peer.spread_pp + ' pp') + '</p>' :
+            '') + (c.computed_peer.reason ? '<p>' + WA.esc(c.computed_peer.reason) + '</p>' : '') + '</details>' : '') +
         (c.peer_comparison ? '<p><b>Peer comparison (AI-reported):</b> ' + WA.esc(c.peer_comparison.metric + ': issuer ' + c.peer_comparison.issuer_value_pct + '% vs ' + c.peer_comparison.peer_ticker + ' ' + c.peer_comparison.peer_value_pct + '%; issuer ' + c.peer_comparison.issuer_period_start + ' to ' + c.peer_comparison.issuer_period_end + '; peer ' + c.peer_comparison.peer_period_start + ' to ' + c.peer_comparison.peer_period_end) + '</p>' : '') +
         (c.source_quote ? '<p><b>Filing excerpt:</b> ' + WA.esc(c.source_quote) + '</p>' : '') +
         (c.source_date ? '<span>' + (c.date_status === 'computed_filing_dates' ? 'SEC comparison filing date: ' : c.date_status === 'matches_issuer_filing_date' ? 'Matched SEC filing date: ' : c.date_status === 'date_mismatch' ? 'Filing date mismatch: ' : 'AI-reported source date: ') + WA.esc(c.source_date) + '</span> ' : '') +
