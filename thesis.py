@@ -560,6 +560,11 @@ def build_targets(data: dict, ticker: str, basis: str = "auto") -> dict:
 
     Returns {"available": bool, ...} — always safe to render.
     """
+    import financial_consistency as consistency
+    assessment = consistency.audit(data)
+    if assessment["blocking"]:
+        return {"available": False, "note": consistency.note(assessment), "financial_consistency": assessment}
+    data = consistency.masked(data, assessment)
     history = _history_series(data)
     valuation = data.get("valuation") or {}
     price = valuation.get("price")

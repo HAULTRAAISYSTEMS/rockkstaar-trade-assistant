@@ -19,6 +19,7 @@ from __future__ import annotations
 import os
 
 import mcff_policy as policy
+import financial_consistency as consistency
 import mcff_periods as periods
 
 GATES = ("moat", "ceo", "financials", "future")
@@ -55,6 +56,8 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
         mode = "shadow"
     report = fund.get("reconciliation") if mode != "legacy" else None
     rubric = fund.get("industry_rubric") or {}
+    assessment = consistency.audit(fund)
+    base["financial_consistency"] = assessment
     from research_monitor import disclosures
     material = disclosures(fund, days=400, today=today)
     base.update(disclosures=material[-12:],
@@ -125,7 +128,8 @@ def financials_gate(fund: dict | None, *, fetched_at: str | None = None, thresho
     # Low coverage may describe a partial company filing; it cannot pass the investment gate.
     passed = False if flags else (score >= threshold if coverage >= 0.6 else None)
     # Re-fetching identical facts must not expire an approval. New facts must.
-    blocked = (report or {}).get("blocked_rows") or []
+    blocked = list((report or {}).get("blocked_rows") or [])
+    blocked.extend(assessment["blocking"])
     if report and (report.get("security") != fund.get("ticker") or report.get("version") != 2):
         blocked = ["invalid security or evidence version"]
     if mode == "strict" and (not report or len(evidence) != scored or

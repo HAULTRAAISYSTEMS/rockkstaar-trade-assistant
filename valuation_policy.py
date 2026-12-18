@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 
 import intrinsic_value as iv
 
-VERSION = "4.0.0"
+VERSION = "4.1.0"
 FILING_AGE = 135
 QUOTE_AGE = 3
 
@@ -63,6 +63,8 @@ def model_contract(point, full, decision, *, today=None):
             and not inp.get("missing") and p.get("financial_current") is True
             and iv.recent(fetched_day(p.get("as_of")), today, FILING_AGE)):
         gaps.append("FILING_OR_SHARE_BASIS_UNVERIFIED")
+    if (inp.get("financial_consistency") or {}).get("blocking"):
+        gaps.append("FINANCIAL_RECONCILIATION_REQUIRED")
     if (d.get("confidence") or {}).get("level") not in ("medium", "high"):
         gaps.append("VALUATION_CONFIDENCE_LOW")
     spread = number(d.get("spread"))
