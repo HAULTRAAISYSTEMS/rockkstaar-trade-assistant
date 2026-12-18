@@ -102,6 +102,8 @@ class IntegrationTest(unittest.TestCase):
         # transports when available, so other tests cannot inherit state.
         from contextlib import ExitStack
         with ExitStack() as stack:
+            import logging
+            stack.callback(logging.setLogRecordFactory, logging.getLogRecordFactory())
             stack.enter_context(patch.object(data_health, "guard", ProviderGuard()))
             stack.enter_context(patch.object(data_health, "_installed", False))
             observe = stack.enter_context(patch.object(data_health, "_observe"))

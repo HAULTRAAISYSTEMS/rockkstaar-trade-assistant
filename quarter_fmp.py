@@ -63,7 +63,7 @@ def _get_detail(endpoint, params=None, ticker=""):
             elif code == 401:
                 return None, "FMP rejected the API key (cooldown)"
             elif code == 429:
-                reasons.append("FMP rate limited (cooldown)")
+                return None, "FMP rate limited (cooldown)"
             else:
                 reasons.append(f"network error ({type(exc).__name__})")
             continue
@@ -72,6 +72,8 @@ def _get_detail(endpoint, params=None, ticker=""):
             continue
         if resp.status_code == 401:
             return None, "FMP rejected the API key"
+        if resp.status_code == 429:
+            return None, "FMP rate limited"
         if resp.status_code != 200:
             reasons.append(f"FMP returned HTTP {resp.status_code}")
             continue
@@ -87,7 +89,7 @@ def _get_detail(endpoint, params=None, ticker=""):
             msg = str(data.get("Error Message") or data.get("error"))
             reasons.append("your FMP plan does not include this data"
                            if "premium" in msg.lower() or "subscription" in msg.lower()
-                           or "exclusive" in msg.lower() else f"FMP: {msg[:120]}")
+                           or "exclusive" in msg.lower() else "FMP refused financial data")
             continue
         if isinstance(data, list) and not data:
             reasons.append("FMP has no rows for this symbol")

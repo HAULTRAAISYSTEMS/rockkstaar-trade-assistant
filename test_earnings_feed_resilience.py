@@ -286,6 +286,7 @@ class TestFMPIsTheSecondSource:
         monkeypatch.setattr(ie, "_earnings_from_nasdaq", lambda *a, **k: [])
 
         class _R:
+            status_code = 200
             def raise_for_status(self): pass
             def json(self): return TestFMPIsTheSecondSource._payload(today)
         import requests
@@ -302,13 +303,14 @@ class TestFMPIsTheSecondSource:
         monkeypatch.setenv("FMP_API_KEY", "key")
 
         class _R:
+            status_code = 200
             def raise_for_status(self): pass
             def json(self): return {"Error Message": "Exclusive Endpoint"}
         import requests
         monkeypatch.setattr(requests, "get", lambda *a, **k: _R())
         rows, note = ie._earnings_from_fmp(ie._today_et())
         assert rows == []
-        assert "refused" in note and "Exclusive" in note
+        assert "refused" in note and "Exclusive Endpoint" not in note
 
     def test_no_key_says_so(self, monkeypatch):
         import intel_engine as ie

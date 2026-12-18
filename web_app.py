@@ -1,4 +1,6 @@
 """Application entry point that registers modular Live Research features."""
+from provider_redaction import install as _install_redaction
+_install_redaction()
 import app as legacy
 from live_research_routes import create_live_research_blueprint
 from stock_research_integration import install_stock_research

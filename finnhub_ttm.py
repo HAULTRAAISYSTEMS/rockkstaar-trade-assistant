@@ -152,7 +152,11 @@ def _finnhub_get(path: str, params: dict) -> dict | list | None:
             return None
         return resp.json()
     except Exception as exc:
-        logger.warning("finnhub_ttm: request error %s: %s", path, exc)
+        code = getattr(exc, "provider_status", None)
+        if code == 403:
+            return {"_gated": True, "_status": 403}
+        if not getattr(exc, "provider_cooldown", False):
+            logger.warning("finnhub_ttm: request error %s: %s", path, type(exc).__name__)
         return None
 
 
