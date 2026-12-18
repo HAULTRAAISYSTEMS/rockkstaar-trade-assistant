@@ -210,6 +210,9 @@
 .tw-dollar-line strong {color:var(--tone);font:700 clamp(30px,3vw,42px)/1 var(--font-mono,monospace);letter-spacing:-.06em;overflow-wrap:anywhere}
 .tw-dollar-line span {font-size:14px;line-height:1.35;color:#d2deed}
 .tw-dollar-line b {color:#fff}
+.tw-dollar .tw-received {margin:10px 0 0;font-size:14px;line-height:1.5;color:#d2deed;overflow-wrap:anywhere}
+.tw-received b {color:var(--tone);font-variant-numeric:tabular-nums}
+.tw-dollar:not([data-side]) .tw-received,.tw-dollar[data-side=missing] .tw-received {display:none}
 .tw-dollar-info {justify-content:space-between;color:#afc2d6;font-size:12px}
 .tw-dollar-info b {color:var(--tone);font-size:13px}
 .tw-dollar-track {background:linear-gradient(90deg,#68d2eb70,#b7d0ee60 50%,#ffae6877);height:4px;position:relative;margin:16px 6px 12px;border-radius:4px}

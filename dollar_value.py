@@ -184,7 +184,7 @@ def describe(point, *, hypothetical=False):
     has_confidence = confidence in ("medium", "high")
     quote_current = bool(point.get("quote_current", point.get("current")))
     supported = bool(base and price and quote_current and has_confidence and point.get("decision_current")
-                     and not point.get("estimate_source"))
+                     and point.get("comparison_ready", True) and not point.get("estimate_source"))
     comparison = measures(price, base) if supported else {}
     quality = point.get("quality")
     from valuation_policy import alert_target

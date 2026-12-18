@@ -15,7 +15,8 @@
   </ol>
   <p class="bdx-note">The white line marks $1 of value for $1 paid. Lower is cheaper.{% if t.cheaper_live %} Cheaper with a trustworthy valuation: {{ t.cheaper_live|join(', ') }}.{% endif %}</p>
   {% else %}
-  <p class="bdx-note">No peer has a saved valuation yet.</p>
+  <p class="bdx-note">Too few verified valuations for a comparison.</p>
   {% endif %}
+  {% if t.withheld %}<p class="bdx-note">Comparison withheld for {{ t.withheld|join(', ') }}. Check valuation confidence and data freshness.</p>{% endif %}
   {% if t.unvalued %}<p class="bdx-note">Not valued yet: {% for p in t.unvalued %}<a href="/thesis?ticker={{ p }}">{{ p }}</a>{{ ', ' if not loop.last }}{% endfor %}. Open one to value it.</p>{% endif %}
 </div>

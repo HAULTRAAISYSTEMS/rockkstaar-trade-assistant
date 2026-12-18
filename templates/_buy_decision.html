@@ -12,6 +12,7 @@
 {% set margin = d.margin_of_safety_target if d.margin_of_safety_target is number else 0.2 %}
 {% set adr = d.adr.illustration if d.adr else none %}
 {% set fair = adr.fair if adr else (d.fair_value or d.central) %}
+{% set comparable = d.cents_fair is number and not (adr or approximate_cash or d.cash_scenario) %}
 {% set cut = d.discounted_buy if act else (adr.discount if adr else (math.discount if math else none)) %}
 {% set goal = d.entry_20 if act else (adr.entry if adr else (math.entry if math else none)) %}
 {% set gs = d.gates or [] %}
@@ -52,16 +53,19 @@
         The model uses {{ 'about ' if approximate_cash else '' }}{{ usd(d.audit.cash/1e9) }}B in cash and ${{ '%.3f'|format(d.audit.debt/1e9) }}B in debt.
         <a href="{{ disclosure.url }}" target="_blank" rel="noopener">SEC filing · {{ disclosure.period_end }} ↗</a></p>
       {% endif %}
-      {% if fair is number and fair > 0 and not approximate_cash %}
+      {% if comparable and fair is number and fair > 0 %}
       <div class="tw-dollar" data-dollar-fair="{{ fair }}" data-dollar-mode="{{ 'entry' if act else 'scenario' }}">
         <div class="tw-dollar-line">
           <strong data-paid>—</strong>
-          <span>for every <b>$1</b> of<br>{{ 'ADR scenario value' if adr else 'estimated value' }}</span>
+          <span>paid per <b>$1</b> of<br>estimated value</span>
         </div>
+        <p class="tw-received">Each $1 invested buys <b data-received>—</b> of estimated business value.</p>
         <div class="tw-dollar-track" aria-hidden="true"><i></i></div>
         <div class="tw-dollar-info"><b data-relation>Waiting for a market quote</b>
-          <span>{{ 'Price ÷ ADR scenario' if adr else ('Price ÷ owner cash estimate' if d.cash_scenario else ('Price ÷ blended value' if d.blended else 'Price ÷ fair value')) }}</span></div>
+          <span>{{ 'Price ÷ blended value' if d.blended else 'Price ÷ fair value' }}</span></div>
       </div>
+      {% elif fair and not d.building %}
+      <p class="bdx-note">Dollar comparison withheld. {% if not d.entry_policy or not d.entry_policy.quote_ready %}A current quote is required.{% elif lvl == 'low' %}Valuation confidence is low. Review the evidence below.{% else %}The estimate still needs verification.{% endif %}</p>
       {% endif %}
       {% if act and d.expected is number %}
         <div class="tw-return"><strong>{{ pct(d.expected) }}</strong> projected per year over 5 years</div>
@@ -109,9 +113,14 @@
     <section class="tw-checks">
       <div class="tw-check-head">
         <h3>M.C.F.F. verdict</h3>
-        <a href="/wealth/research/{{ ticker }}">{{ (judged ~ ' of 4 M.C.F.F. gates pass') if gs else 'M.C.F.F. not run yet' }}{% if gs and (judged + bad|length) < 4 %} · {{ 4 - judged - bad|length }} pending{% endif %}{% if gs and d.quality == 'Insufficient evidence' and not bad %} · saved check is out of date, re-run{% endif %} ↗</a>
+        <a href="/wealth/research/{{ ticker }}">{{ (judged ~ ' of 4 M.C.F.F. gates pass') if gs else 'M.C.F.F. not run yet' }}{% if gs and (judged + bad|length) < 4 %} · {{ 4 - judged - bad|length }} pending{% endif %}{% if judged == 4 and d.quality == 'Insufficient evidence' %} · saved check is out of date, re-run{% endif %} ↗</a>
       </div>
-      {% if gs %}<div class="tw-gates">
+      {% if gs %}
+      <p class="bdx-note">{% if bad %}Long-term screen failed on {{ bad|join(', ') }}.
+        {% elif judged == 4 and d.quality == 'Qualifies' %}Passes your long-term ownership screen. Check the price and expected return separately.
+        {% else %}Long-term ownership is undecided. All four checks need current evidence.
+        {% endif %}</p>
+      <div class="tw-gates">
       {% for g in gs %}
         <a href="/wealth/research/{{ ticker }}" class="{{ 'pass' if g.passed is sameas true else ('fail' if g.passed is sameas false else 'pending') }}">
           <span>{{ g.name }}</span> <b>{{ '%g'|format(g.score) if g.score is number and g.passed is boolean else '—' }}<small>/10</small></b>
@@ -294,7 +303,7 @@
     <div class="bdx-case__out" data-case-out>
       <div><span>Your verdict</span><b data-k="verdict_label">{{ d.verdict_label }}</b></div>
       <div><span>Central value</span><b data-k="central">{{ usd(d.central) }}</b></div>
-      <div><span>Per $1</span><b data-k="cents_central">{% if d.cents_central %}{{ '%.0f'|format(d.cents_central) }}¢{% else %}—{% endif %}</b></div>
+      {% if comparable %}<div><span>Per $1</span><b data-k="cents_central">{% if d.cents_central %}{{ '%.0f'|format(d.cents_central) }}¢{% else %}—{% endif %}</b></div>{% endif %}
       <div><span>5-yr return</span><b data-k="expected">{{ pct(d.expected) }}</b></div>
       {% if act %}<div><span>Buy below</span><b data-k="buy_below">{{ usd(d.buy_below) }}</b></div>{% endif %}
     </div>
