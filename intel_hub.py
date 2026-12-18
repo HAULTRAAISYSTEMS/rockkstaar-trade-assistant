@@ -721,6 +721,8 @@ def quarters(ticker: str, *, conn=None, refresh: bool = False, background: bool 
                 rows = snap["data"].get("quarters") or []
                 obsolete |= bool(rows and rows[-1].get("cash_tag") == COMBINED_CASH
                                  and "cash_disclosure" not in rows[-1])
+                if t == "KLAC" and rows and rows[-1].get("source") == "SEC XBRL":
+                    obsolete |= rows[-1].get("short_term_investments") is None and "securities_checked" not in rows[-1]
             # Only Visa needs to retire snapshots without the conversion note.
             if t == "V" and snap and upgrade_schema:
                 rows = snap["data"].get("quarters") or []

@@ -46,10 +46,17 @@ def classify(before, after, *, price_before=None, price_after=None, gates_before
         v1 = _num(((after or {}).get("values") or {}).get("base"))
     except AttributeError:
         v0 = v1 = None
-    if v0 is None or v1 is None or v0 <= 0:
+    if v0 is None or v1 is None or v0 <= 0 or v1 <= 0:
         return {"kind": "unknown", "label": "No comparison yet",
                 "summary": "Two comparable saved valuations are needed to say what changed.",
                 "reasons": [], "gate_moves": []}
+    import intrinsic_research as ir
+    if (before.get("version") != after.get("version") or before.get("method") != after.get("method")
+            or ir.split_since_filing((before.get("inputs") or {}).get("shares"),
+                                     (after.get("inputs") or {}).get("shares")) != 1):
+        return {"kind": "incomparable", "label": "Different valuation basis",
+                "summary": "The model, method or share basis changed. A direct comparison could misstate the change in the business.",
+                "reasons": [], "gate_moves": [], "fundamental": "unknown", "value_change": None}
     p0 = _num(price_before if price_before is not None else (before or {}).get("price"))
     p1 = _num(price_after if price_after is not None else (after or {}).get("price"))
     dv = v1 / v0 - 1
@@ -59,7 +66,6 @@ def classify(before, after, *, price_before=None, price_after=None, gates_before
     cheaper = disc0 is not None and disc1 is not None and disc1 <= disc0 * (1 - MATERIAL)
     pricier = disc0 is not None and disc1 is not None and disc1 >= disc0 * (1 + MATERIAL)
 
-    import intrinsic_research as ir
     try:
         bridge = ir.change(before, after) or {}
     except Exception:
@@ -72,21 +78,25 @@ def classify(before, after, *, price_before=None, price_after=None, gates_before
     assumptions_drive = (input_fx is not None and assump_fx is not None
                          and abs(assump_fx) > abs(input_fx) and abs(assump_fx) / v0 >= MATERIAL)
 
-    reasons = [f"Intrinsic value (base) {v0:,.2f} → {v1:,.2f} ({_pct(dv)})."]
+    same_period = bool(before.get("period_end") and before.get("period_end") == after.get("period_end"))
+    reasons = [f"Primary model (base) ${v0:,.2f} → ${v1:,.2f} ({_pct(dv)})."]
+    old_overview = _num((before.get("overview") or {}).get("value"))
+    new_overview = _num((after.get("overview") or {}).get("value"))
+    if old_overview and new_overview:
+        reasons.append(f"Saved Overview ${old_overview:,.2f} → ${new_overview:,.2f} "
+                       f"({_pct(new_overview / old_overview - 1)}).")
     if dp is not None:
-        reasons.append(f"Price {p0:,.2f} → {p1:,.2f} ({_pct(dp)}). Price paid per $1 of value "
-                       f"{disc0:.2f} → {disc1:.2f}.")
+        reasons.append(f"Price ${p0:,.2f} → ${p1:,.2f} ({_pct(dp)}).")
     else:
         reasons.append("The earlier price was not saved, so the price move cannot be compared.")
     if input_fx is not None and assump_fx is not None:
-        reasons.append(f"Of the value change, new filed results account for {input_fx:+,.2f} and changed "
-                       f"assumptions for {assump_fx:+,.2f}.")
+        source = "Revised inputs for the same period" if same_period else "Updated financial inputs"
+        reasons.append(f"{source} account for ${input_fx:+,.2f} per share and changed assumptions for ${assump_fx:+,.2f}.")
     elif bridge:
         reasons.append("The value change cannot be split because the model version changed.")
-    moved = [c["field"] for c in (bridge.get("inputs_changed") or [])
-             if c["field"] in ("revenue", "fcf", "initial_margin", "earnings")]
+    moved = [c["field"].replace("_", " ") for c in (bridge.get("inputs_changed") or [])]
     if moved:
-        reasons.append("Filed figures that changed: " + ", ".join(moved) + ".")
+        reasons.append("Changed inputs · " + ", ".join(moved) + ".")
 
     gate_moves = _gate_moves(gates_before, gates_after)
     for g in gate_moves:
@@ -127,8 +137,20 @@ def classify(before, after, *, price_before=None, price_after=None, gates_before
         kind, label = "unchanged", "No material change"
         summary = "Value and price moved less than 3%."
         fundamental = "none"
-    if assumptions_drive and kind in ("better", "better_and_cheaper"):
-        summary += " Most of the rise comes from changed assumptions, not new results, so treat it with care."
+    if not gate_fell and abs(v1 - v0) >= .005:
+        if not bridge or input_fx is None:
+            kind, label, fundamental = "unknown", "Estimate changed", "unknown"
+            summary = "The saved evidence is insufficient to isolate the cause."
+        elif assumptions_drive or (assump_fx is not None and abs(assump_fx) > abs(input_fx)):
+            kind, label, fundamental = "assumptions", "Assumptions changed", "unknown"
+            summary = "The estimate moved mainly because of changed assumptions. Check growth, margins and discount rates."
+        elif same_period:
+            kind, label, fundamental = "revision", "Same period revised", "unknown"
+            summary = "The estimates cover the same financial period. Check the revised inputs before drawing conclusions about business performance."
+    if (old_overview and new_overview and abs(new_overview - old_overview) >= .005
+            and abs(v1 - v0) < .005 and not gate_fell):
+        kind, label, fundamental = "blend", "Overview estimate revised", "unknown"
+        summary = "The primary estimate held steady. Compare the secondary method and its weight below."
     return {"kind": kind, "label": label, "summary": summary, "reasons": reasons,
             "fundamental": fundamental, "value_change": dv, "price_change": dp,
             "discount_before": disc0, "discount_after": disc1, "gate_moves": gate_moves,
@@ -141,10 +163,15 @@ def series(points, limit=24):
     for p in (points or [])[-limit:]:
         v = p.get("values") or {}
         a = (p.get("assumptions") or {}).get("base") or {}
+        overview = p.get("overview") or {}
+        inputs = p.get("inputs") or {}
         out.append({"period_end": p.get("period_end"), "saved_at": p.get("created_at"),
+                    "overview": overview.get("value"), "components": overview.get("components") or [],
+                    "bridge_investments": inputs.get("bridge_investments"), "shares": inputs.get("shares"),
+                    "beta": inputs.get("beta"), "risk_free": (inputs.get("risk_free") or {}).get("rate"),
                     "bear": v.get("bear"), "base": v.get("base"), "bull": v.get("bull"),
                     "price": p.get("price"), "method": p.get("method"), "version": p.get("version"),
-                    "assumptions": {k: a.get(k) for k in ("growth", "margin", "discount", "terminal_growth", "terminal_multiple")
+                    "assumptions": {k: a.get(k) for k in ("growth", "margin", "discount", "terminal", "terminal_multiple")
                                     if a.get(k) is not None}})
     return out
 
@@ -163,7 +190,9 @@ def chart(rows, width=640, height=170, pad=8):
         pts = [f"{x(i):.1f},{y(r[key]):.1f}" for i, r in enumerate(rows) if r.get(key) is not None]
         return " ".join(pts) if len(pts) > 1 else ""
     return {"width": width, "height": height, "base": line("base"), "bear": line("bear"), "bull": line("bull"),
-            "price": line("price"), "low": lo, "high": hi, "first": rows[0].get("period_end"), "last": rows[-1].get("period_end")}
+            "price": line("price"), "low": lo, "high": hi,
+            "first": str(rows[0].get("saved_at") or rows[0].get("period_end"))[:10],
+            "last": str(rows[-1].get("saved_at") or rows[-1].get("period_end"))[:10]}
 
 
 def view(conn, ticker, price=None, gates=None):
@@ -177,10 +206,15 @@ def view(conn, ticker, price=None, gates=None):
     if not pts:
         return {"available": False, "reason": "No valuation has been saved for this company yet."}
     cur = pts[-1]
-    prev = next((p for p in reversed(pts[:-1]) if p.get("period_end") != cur.get("period_end")), None) \
-        or (pts[-2] if len(pts) > 1 else None)
+    prev = pts[-2] if len(pts) > 1 else None
     change = classify(prev, cur, price_before=(prev or {}).get("price"),
                       price_after=price if price else cur.get("price")) if prev else None
     rows = series(pts)
-    return {"available": True, "series": rows, "chart": chart(rows), "count": len(pts), "change": change,
+    # Do not connect per-share points across a possible split or a model migration.
+    start = 0
+    for i, (a, b) in enumerate(zip(rows, rows[1:]), 1):
+        if (a["method"] != b["method"] or a["version"] != b["version"]
+                or ir.split_since_filing(a["shares"], b["shares"]) != 1):
+            start = i
+    return {"available": True, "series": rows, "chart": chart(rows[start:]), "count": len(pts), "change": change,
             "previous": series([prev])[0] if prev else None, "current": series([cur])[0]}

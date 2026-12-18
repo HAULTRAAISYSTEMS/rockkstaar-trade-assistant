@@ -33,6 +33,18 @@ def audit(full, price):
                diluted=iv.positive(d.get("reported_diluted_shares")), shares=shares,
                ending=iv.positive(d.get("period_end_shares")), corroborated=d.get("cover_matches_end"),
                aligned=d.get("diluted_basis_aligned"), terminal_share=iv.number(full.get("terminal_share")))
+    out.update(cash=iv.number(d.get("cash")), debt=iv.number(d.get("debt")),
+               investments=iv.number(d.get("bridge_investments")),
+               unverified_securities=d.get("securities_checked") and d.get("short_term_investments") is None,
+               investment_income_removed=d.get("after_tax_investment_interest") is not None,
+               supplement=d.get("supplement_url") if str(d.get("supplement_url")).startswith("https://www.sec.gov/") else None)
+    cycle = d.get("cycle") or {}
+    quartiles = cycle.get("operating_quartiles") or []
+    if (len(quartiles) == 3 and iv.number(quartiles[1]) is not None and iv.number(d.get("operating_margin")) is not None
+            and iv.number(base.get("margin")) is not None):
+        out.update(margin_years=len(cycle.get("years") or []), median_margin=quartiles[1],
+                   trailing_margin=d["operating_margin"], target_margin=base["margin"])
+    out.update(costs=full.get("capital_cost") or {}, discount=iv.number(base.get("discount")))
     disclosure = d.get("cash_disclosure")
     if disclosure:
         out.update(cash_disclosure=disclosure, cash=d["cash"], debt=d["debt"],

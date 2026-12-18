@@ -605,6 +605,12 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
             aligned[field] = [by_end.get(end) for end in timeline]
         return aligned
 
+    import annual_filings
+    result["annual_statement"] = annual_filings.from_companyfacts(all_facts, _currency)
+    # Prefer a cross-footed statement to summing footnote expenses that
+    # may already be included in cost of sales, R&D and SG&A.
+    reconciled = (result["annual_statement"] or {}).get("reconciled_operations", {})
+
     # ── 4. Income statement ──────────────────────────────────────────────────
     # US-GAAP names first, then IFRS equivalents (for 20-F filers like TSM)
     _REV_CONCEPTS_LONG = ["RevenueFromContractWithCustomerExcludingAssessedTax",
@@ -711,6 +717,14 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
 
     if _fill_gaps(_gp_a, _diff(_rev_a, _cor_a), _plausible_gp):
         derived_lines.append("gross profit = revenue - cost of revenue")
+
+    def _reconciled_oi(i):
+        year = reconciled.get(_timeline[i])
+        if year and year["revenue"] == _rev_a[i]:
+            return year["operating_income"]
+
+    if _fill_gaps(_oi_a, _reconciled_oi, _plausible_oi):
+        derived_lines.append("operating income = pretax income + interest expense − other income − debt extinguishment gains (losses), checked against operating costs")
     if _fill_gaps(_oi_a, _diff(_rev_a, _tce_a), _plausible_oi):
         derived_lines.append("operating income = revenue - total costs and expenses")
     if _fill_gaps(_oi_a, _diff(_gp_a, _opx_a), _plausible_oi):
@@ -996,10 +1010,10 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
                                      "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"], n=20))
     _sbc_long = dict(_annual_dated(["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"],
                                    n=20, merge=True, keep_stale=True))
-    # Retain the accession with the annual facts so the thesis can detect
-    # newly filed statements even while the 24-hour scorecard is cached.
-    import annual_filings
-    result["annual_statement"] = annual_filings.from_companyfacts(all_facts, _currency)
+    annual_sales = dict(rev_d)
+    for end, year in reconciled.items():
+        if annual_sales.get(end) == year["revenue"]:
+            _oi_long.setdefault(end, year["operating_income"])
     result["business_history"] = [
         {"period_end": end, "revenue": revenue, "cfo": long_cfo.get(end),
          "operating_income": _oi_long.get(end), "da": _da_long.get(end), "cash": _cash_long.get(end),
@@ -2634,7 +2648,9 @@ def score_fundamentals(raw: dict) -> dict:
             "label": "Cash covers 1+ yr of debt obligations",
             "condition": cash_covers_debt,
             "points": 2,
-            "display_value": (f"{_fmt(liquid0)} vs {_fmt(near_term_debt)} due"
+            "display_value": (f"{_fmt(liquid0)} vs {_fmt(near_term_debt)} "
+                              + ("due" if _cover_period and cash_cover_basis == "debt due within a year" else cash_cover_basis)
+                              + (f" · prior balance {_cover_period}" if _cover_period and _cover_period != v(_balance_ends) else "")
                               if liquid0 is not None and near_term_debt is not None else "N/A"),
             "metadata": _meta("cash_covers_debt"),
         },
@@ -3271,7 +3287,7 @@ def _total_borrowings(raw: dict):
     return lt
 
 
-SCORECARD_VERSION = "2026-12-17.5"   # shared versioned industry rubric and evidence contract
+SCORECARD_VERSION = "2026-12-18.1"   # reconciled operating subtotals and dated liquidity
 
 # The unit buckets in EDGAR are keyed by currency. Everything read only "USD",
 # so a filer that reports in its own currency lost every figure with no USD

@@ -20,12 +20,25 @@
   {% if a.owner is number %}
   <p>Trailing 12 months · free cash flow {{ billions(a.fcf) }} minus stock pay {{ billions(a.sbc) }} = {{ billions(a.owner) }}. This owner cash measure differs from the normalized estimate and forecast cash flows.</p>
   {% endif %}
+  {% if a.cash is number and a.debt is number %}
+  <p>Balance sheet · cash {{ billions(a.cash) }}{% if a.investments is number %} + marketable securities {{ billions(a.investments) }}{% endif %} − debt {{ billions(a.debt) }} before other claims.
+    {% if a.supplement %}<a href="{{ a.supplement }}" target="_blank" rel="noopener">Check the filing</a>{% endif %}</p>
+  {% if a.unverified_securities %}<p class="bdx-compromised">Marketable securities could not be reconciled to current assets. The DCF excludes them. Research only.</p>
+  {% elif a.investments and not a.investment_income_removed and d.owner and d.owner.value %}
+  <p class="bdx-note">The DCF adds securities to equity. Owner cash already includes investment income, so this method excludes the separate asset adjustment.</p>{% endif %}
+  {% endif %}
   {% if a.current and a.diluted %}
   <p>Outstanding {{ '%.3f'|format(a.current/1e9) }}B on {{ a.share_date or a.period }} · diluted quarterly average {{ '%.3f'|format(a.diluted/1e9) }}B · model uses {{ '%.3f'|format(a.shares/1e9) }}B.</p>
   {% if a.ending and a.corroborated %}<p>Quarter-end outstanding shares of {{ '%.3f'|format(a.ending/1e9) }}B agree with the filing cover within 1%.</p>{% endif %}
   {% if not a.aligned %}<p class="bdx-note">These share counts measure different periods. Check the EPS note for restricted awards, issuance and splits before relying on the denominator.</p>{% endif %}
   {% endif %}
   {% if a.source %}<a href="{{ a.source }}" target="_blank" rel="noopener">SEC filing{% if a.filed %} · {{ a.filed }}{% endif %}</a>{% endif %}
+  {% if a.margin_years %}
+  <p>Base operating margin · 75% weight on the {{ a.margin_years }}-year median ({{ '%.2f%%'|format(a.median_margin*100) }}) and 25% on the trailing year ({{ '%.2f%%'|format(a.trailing_margin*100) }}). The model uses {{ '%.2f%%'|format(a.target_margin*100) }} after limits.</p>
+  {% endif %}
+  {% if a.discount is number and a.costs and a.costs.risk_free is number and a.costs.beta is number %}
+  <p>Saved discount rate · {{ '%.2f%%'|format(a.discount*100) }}. Risk-free rate {{ '%.2f%%'|format(a.costs.risk_free*100) }} ({{ a.costs.risk_free_source }}{% if a.costs.risk_free_as_of %} · {{ a.costs.risk_free_as_of }}{% endif %}). Beta {{ '%.2f'|format(a.costs.beta) }} ({{ a.costs.beta_source }}).</p>
+  {% endif %}
   {% if a.grid %}
   {% if d.blended %}<p class="bdx-note">This table checks the primary DCF before weighting. The headline also includes the second method.</p>{% endif %}
   <div class="ve-cases">

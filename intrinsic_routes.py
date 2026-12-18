@@ -197,6 +197,9 @@ def install(bp, *, uid, fundamentals_lookup, price_lookup, bars_lookup, mcff_for
             rows = q.get("quarters") or []
             if rows and (not previous or previous.get("version") != iv.VERSION
                          or prior.get("quarter_schema") != q.get("schema")
+                         or prior.get("securities_checked") != rows[-1].get("securities_checked")
+                         or (rows[-1].get("securities_checked") and
+                             prior.get("short_term_investments") != rows[-1].get("short_term_investments"))
                          or prior.get("period_end") != rows[-1].get("period_end")
                          or prior.get("filed") != rows[-1].get("filed")
                          or prior.get("missing")):

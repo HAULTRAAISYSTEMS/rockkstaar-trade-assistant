@@ -48,6 +48,7 @@ def test_large_price_drop_without_filed_change_is_labelled_fear_not_fundamentals
 def test_value_falls_with_price_is_a_value_trap_not_a_bargain():
     b = real(price=100)
     a = real(price=70, scale_fcf=0.6, scale_rev=0.9)
+    b["period_end"] = "2026-06-30"
     assert a["values"]["base"] < b["values"]["base"] * 0.97
     r = tc.classify(b, a)
     assert r["kind"] == "cheaper_but_worse" and r["fundamental"] == "deterioration" and "value trap" in r["summary"]
@@ -56,6 +57,7 @@ def test_value_falls_with_price_is_a_value_trap_not_a_bargain():
 def test_value_rises_and_price_per_value_falls_is_better_and_cheaper():
     b = real(price=100)
     a = real(price=95, scale_fcf=1.4, scale_rev=1.1)
+    b["period_end"] = "2026-06-30"
     assert a["values"]["base"] > b["values"]["base"] * 1.03
     r = tc.classify(b, a)
     assert r["kind"] == "better_and_cheaper" and r["fundamental"] == "improvement"
@@ -65,6 +67,7 @@ def test_value_rises_and_price_per_value_falls_is_better_and_cheaper():
 def test_value_rises_but_price_rose_faster_is_better_not_cheaper():
     b = real(price=100)
     a = real(price=1000, scale_fcf=1.4, scale_rev=1.1)
+    b["period_end"] = "2026-06-30"
     r = tc.classify(b, a)
     assert r["kind"] == "better"
 
@@ -89,7 +92,8 @@ def test_assumption_driven_rise_is_flagged():
     a = real(price=100, growth_bump=0.06)           # same filed figures, bolder assumption
     assert a["values"]["base"] > b["values"]["base"] * 1.03
     r = tc.classify(b, a)
-    assert r["kind"] in ("better", "better_and_cheaper") and r["assumptions_drive"]
+    assert r["kind"] == "assumptions" and r["assumptions_drive"]
+    assert r["fundamental"] == "unknown"
     assert "changed assumptions" in r["summary"]
 
 
@@ -103,3 +107,12 @@ def test_missing_data_is_named_not_filled():
 def test_series_keeps_period_values_and_assumptions():
     s = tc.series([real(price=90), real(price=95, scale_rev=1.2)])
     assert s[1]["base"] > s[0]["base"] and "growth" in s[1]["assumptions"]
+
+
+def test_blend_only_change_is_visible_even_when_primary_is_unchanged():
+    current = real()
+    previous = dict(current, overview={"value": 80})
+    newer = dict(current, overview={"value": 85})
+    result = tc.classify(previous, newer)
+    assert result["kind"] == "blend" and result["fundamental"] == "unknown"
+    assert any("$80.00 → $85.00" in reason for reason in result["reasons"])

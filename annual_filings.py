@@ -38,7 +38,15 @@ INSTANTS = set(DEBT_PARTS).union(*BALANCES.values())
 # Peer-only concepts must not silently change the primary statement aggregates.
 PEER_EQUITY = ("EquityAttributableToOwnersOfParent",)
 INSTANTS = INSTANTS.union(PEER_EQUITY)
-TAGS = INSTANTS.union(*FLOWS.values())
+# Reconstruct a missing operating subtotal only when two independent
+# calculations agree in the same US-GAAP statement, period and unit.
+_PRETAX = "IncomeLossFromContinuingOperationsBeforeIncomeTaxesExtraordinaryItemsNoncontrollingInterest"
+_EBIT_LINES = (_PRETAX, "OtherNonoperatingIncomeExpense", "CostOfRevenue",
+               "ResearchAndDevelopmentExpense", "SellingGeneralAndAdministrativeExpense")
+_EBIT_OPTIONAL = ("InterestExpenseNonoperating", "InterestExpense", "GainsLossesOnExtinguishmentOfDebt",
+                  "GoodwillAndIntangibleAssetImpairment", "GoodwillImpairmentLoss")
+_RECONCILED = "Pretax + interest expense − other nonoperating income − debt extinguishment gain (loss)"
+TAGS = INSTANTS.union(*FLOWS.values(), _EBIT_LINES, _EBIT_OPTIONAL)
 PEER_TAGS = set(FLOWS["revenue"] + FLOWS["operating_income"] + FLOWS["net_income"] +
                 FLOWS["cfo"] + BALANCES["cash"] + BALANCES["equity"] + PEER_EQUITY)
 
@@ -77,6 +85,37 @@ def _statement(by_end, currency, accession, filed, form):
                 "period_end": years[0]["period_end"], "years": years[:3]}
 
 
+def _reconcile_operating_income(facts):
+    """Never sum overlapping footnote costs. Verify EBIT from both sides."""
+    if any(facts.get(t) for t in FLOWS["operating_income"]):
+        return None
+    revenue_tag = next((t for t in FLOWS["revenue"] if facts.get(t)), None)
+    if not revenue_tag or not all(facts.get(t) for t in _EBIT_LINES):
+        return None
+    lines = {tag: facts[tag] for tag in (revenue_tag, *_EBIT_LINES, *_EBIT_OPTIONAL) if facts.get(tag)}
+    if any(len(values) != 1 for values in lines.values()):
+        return None
+    starts = {start for values in lines.values() for start, _ in values}
+    if len(starts) != 1:
+        return None
+    v = {tag: next(iter(values))[1] for tag, values in lines.items()}
+    interest = v.get("InterestExpenseNonoperating", v.get("InterestExpense"))
+    if interest is None:
+        return None
+    profit = (v[_PRETAX] + interest - v["OtherNonoperatingIncomeExpense"]
+              - v.get("GainsLossesOnExtinguishmentOfDebt", 0))
+    subtotal = (v[revenue_tag] - v["CostOfRevenue"] - v["ResearchAndDevelopmentExpense"]
+                - v["SellingGeneralAndAdministrativeExpense"])
+    # Some filings embed impairment in the three expense categories. A
+    # separate charge is only deducted if the resulting subtotal ties.
+    separate = subtotal - profit
+    if separate and separate not in (v.get("GoodwillAndIntangibleAssetImpairment"),
+                                     v.get("GoodwillImpairmentLoss")):
+        return None
+    return {"start": starts.pop(), "revenue": v[revenue_tag], "operating_income": profit,
+            "separate_impairment": separate, "operating_income_basis": _RECONCILED}
+
+
 def from_companyfacts(namespaces, currency):
     """Use a single report's comparatives, including retrospective split adjustments."""
     groups = {}
@@ -96,13 +135,33 @@ def from_companyfacts(namespaces, currency):
                 if isinstance(value, (int, float)) and math.isfinite(value):
                     group = groups.setdefault((filed, acc, form), {})
                     group.setdefault(end, defaultdict(set))[tag].add(value)
-                    if tag in PEER_TAGS:
+                    if tag in PEER_TAGS or tag in _EBIT_LINES or tag in _EBIT_OPTIONAL:
                         comparable[(filed, acc, form)][(ns, end)][tag].add((f.get("start"), value))
     statements = [_statement(data, currency, acc, filed, form)
                   for (filed, acc, form), data in groups.items()]
     statement = max(filter(None, statements), key=lambda s: (s["period_end"], s["filed"], s["accession"]), default=None)
     if statement:
         by_period = comparable[(statement["filed"], statement["accession"], statement["form"])]
+        # Use the newest disclosure of each year for long-run margins.
+        # Peer evidence must still come entirely from the chosen 10-K.
+        reconciled, seen = {}, set()
+        for (filed, acc, _), periods in sorted(comparable.items(), reverse=True):
+            for (ns, end), facts in periods.items():
+                if ns != "us-gaap" or end in seen or not any(facts.get(t) for t in FLOWS["revenue"]):
+                    continue
+                seen.add(end)
+                match = _reconcile_operating_income(facts)
+                if match:
+                    reconciled[end] = dict(match, accession=acc, filed=filed)
+        if reconciled:
+            statement["reconciled_operations"] = reconciled
+        for year in statement["years"]:
+            end = year["period_end"]
+            match = reconciled.get(end)
+            if (match and match["accession"] == statement["accession"] and year["operating_income"] is None
+                    and match["revenue"] == year["revenue"]):
+                year.update(operating_income=match["operating_income"], operating_income_basis=_RECONCILED)
+                by_period[("us-gaap", end)][_RECONCILED] = {(match["start"], match["operating_income"])}
         statement["comparable_metrics"] = _comparable_metrics(statement, by_period, comparable)
         statement["comparable_metrics_version"] = 2
     return statement
@@ -116,7 +175,7 @@ def _comparable_metrics(statement, by_period, all_reports):
     out = {}
     latest = (statement["filed"], statement["accession"], statement["form"])
     policies = (
-        ("operating_margin", FLOWS["operating_income"], FLOWS["revenue"], False, False),
+        ("operating_margin", FLOWS["operating_income"] + (_RECONCILED,), FLOWS["revenue"], False, False),
         ("operating_cash_margin", FLOWS["cfo"], FLOWS["revenue"], False, False),
         ("end_equity_roe", ("NetIncomeLoss",), ("StockholdersEquity",), True, False),
         ("end_equity_roe", ("ProfitLoss",), ("Equity",), True, False),
