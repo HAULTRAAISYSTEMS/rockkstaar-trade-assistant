@@ -35,7 +35,12 @@ DEBT_PARTS = ("LongTermDebtNoncurrent", "LongTermDebtCurrent", "DebtCurrent",
               "ShortTermBorrowings", "CommercialPaper", "CurrentPortionOfLongtermBorrowings",
               "NoncurrentPortionOfNoncurrentBondsIssued", "LongtermBorrowings")
 INSTANTS = set(DEBT_PARTS).union(*BALANCES.values())
+# Peer-only concepts must not silently change the primary statement aggregates.
+PEER_EQUITY = ("EquityAttributableToOwnersOfParent",)
+INSTANTS = INSTANTS.union(PEER_EQUITY)
 TAGS = INSTANTS.union(*FLOWS.values())
+PEER_TAGS = set(FLOWS["revenue"] + FLOWS["operating_income"] + FLOWS["net_income"] +
+                FLOWS["cfo"] + BALANCES["cash"] + BALANCES["equity"] + PEER_EQUITY)
 
 
 def _valid_period(tag, start, end):
@@ -91,38 +96,86 @@ def from_companyfacts(namespaces, currency):
                 if isinstance(value, (int, float)) and math.isfinite(value):
                     group = groups.setdefault((filed, acc, form), {})
                     group.setdefault(end, defaultdict(set))[tag].add(value)
-                    if tag in FLOWS["revenue"] + FLOWS["operating_income"] + FLOWS["net_income"] + BALANCES["equity"]:
+                    if tag in PEER_TAGS:
                         comparable[(filed, acc, form)][(ns, end)][tag].add((f.get("start"), value))
     statements = [_statement(data, currency, acc, filed, form)
                   for (filed, acc, form), data in groups.items()]
     statement = max(filter(None, statements), key=lambda s: (s["period_end"], s["filed"], s["accession"]), default=None)
     if statement:
         by_period = comparable[(statement["filed"], statement["accession"], statement["form"])]
-        statement["comparable_metrics"] = _comparable_metrics(statement, by_period)
+        statement["comparable_metrics"] = _comparable_metrics(statement, by_period, comparable)
+        statement["comparable_metrics_version"] = 2
     return statement
 
 
-def _comparable_metrics(statement, by_period):
-    """Exact co-period, single-namespace facts for independent ratio comparisons."""
+def _comparable_metrics(statement, by_period, all_reports):
+    """Require exact periods and consistent concepts across all three years.
+    Only a missing instant balance may come from an earlier accession, and only
+    if that report independently agrees with the latest annual numerator.
+    """
     out = {}
-    for metric, numerator, denominator in (
-        ("operating_margin", FLOWS["operating_income"], FLOWS["revenue"]),
-        ("end_equity_roe", FLOWS["net_income"], BALANCES["equity"]),
-    ):
+    latest = (statement["filed"], statement["accession"], statement["form"])
+    policies = (
+        ("operating_margin", FLOWS["operating_income"], FLOWS["revenue"], False, False),
+        ("operating_cash_margin", FLOWS["cfo"], FLOWS["revenue"], False, False),
+        ("end_equity_roe", ("NetIncomeLoss",), ("StockholdersEquity",), True, False),
+        ("end_equity_roe", ("ProfitLoss",), ("Equity",), True, False),
+        ("end_equity_roe", ("ProfitLossAttributableToOwnersOfParent",), PEER_EQUITY, True, False),
+        ("cash_burn_to_cash", FLOWS["cfo"], BALANCES["cash"], True, True),
+    )
+    older = sorted((k for k in all_reports if k[0] < latest[0]), reverse=True)
+
+    def single(facts, tag):
+        values = facts.get(tag, ())
+        return next(iter(values)) if len(values) == 1 else None
+
+    for metric, numerators, denominators, instant, burn in policies:
+        if metric in out:
+            continue
         for ns in ("us-gaap", "ifrs-full"):
-            rows = []
-            for year in statement["years"]:
-                end = year["period_end"]
-                facts = by_period.get((ns, end), {})
-                def pick(tags):
-                    return next((next(iter(facts[t])) for t in tags if len(facts.get(t, ())) == 1), None)
-                a, b = pick(numerator), pick(denominator)
-                if not a or not b or b[1] <= 0 or (metric == "operating_margin" and a[0] != b[0]):
+            if metric == "end_equity_roe" and (ns == "us-gaap") != (numerators == ("NetIncomeLoss",)):
+                continue
+            for ntag in numerators:
+                for dtag in denominators:
+                    rows = []
+                    for year in statement["years"]:
+                        end = year["period_end"]
+                        facts = by_period.get((ns, end), {})
+                        a, b = single(facts, ntag), single(facts, dtag)
+                        balance_source = latest
+                        if not a or not 330 <= (date.fromisoformat(end) - date.fromisoformat(a[0])).days <= 400:
+                            break
+                        # Do not replace an ambiguous disclosed balance with an older one.
+                        if instant and b is None and not facts.get(dtag):
+                            for k in older:
+                                old = all_reports[k].get((ns, end), {})
+                                if not old.get(dtag):
+                                    continue
+                                # Only the most recent prior disclosure of this balance is eligible.
+                                if single(old, ntag) == a:
+                                    b = single(old, dtag)
+                                    balance_source = k
+                                break
+                        if not b or b[1] <= 0 or (not instant and a[0] != b[0]):
+                            break
+                        if instant and b[0]:
+                            break
+                        if burn and a[1] >= 0:
+                            break
+                        pct = 100 * (-a[1] if burn else a[1]) / b[1]
+                        if not math.isfinite(pct):
+                            break
+                        rows.append({"start": a[0], "end": end, "pct": round(pct, 6),
+                                     "namespace": ns, "numerator": a[1], "denominator": b[1],
+                                     "numerator_tag": ntag, "denominator_tag": dtag,
+                                     "balance_accession": balance_source[1], "balance_filed": balance_source[0],
+                                     "balance_form": balance_source[2]})
+                    if len(rows) == 3:
+                        out[metric] = rows
+                        break
+                if metric in out:
                     break
-                rows.append({"start": a[0], "end": end, "pct": round(100*a[1]/b[1], 6),
-                             "namespace": ns, "numerator": a[1], "denominator": b[1]})
-            if len(rows) == 3:
-                out[metric] = rows
+            if metric in out:
                 break
     return out
 

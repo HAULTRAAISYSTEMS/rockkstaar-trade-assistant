@@ -10,7 +10,7 @@ import re
 from mcff_policy import day, number, source_url
 from research_monitor import _sec_url
 
-VERSION = "2.1.5"
+VERSION = "2.1.6"
 CRITERIA = {
     "moat": {
         "pricing": "Pricing power and switching costs",
@@ -118,6 +118,7 @@ def context(fund, today=None):
     return {"version": VERSION, "criterion_contract": 3, "issuer_symbol": fund.get("ticker"),
             "industry_kind": (fund.get("industry_rubric") or {}).get("kind"),
             "annual_statement": fund.get("annual_statement"),
+            "issuer_profile": fund.get("issuer_profile"),
             "issuer_cik": str(cik) if str(cik).isdigit() else None,
             "period_comparisons": metric_context(fund), "documents": docs,
             "review_documents": {g: suggested(g, {"documents": docs}) for g in CRITERIA}}
@@ -172,9 +173,10 @@ def research_score(gate, raw, retrieved, ctx=None):
         computed = None
         if computed_contract and gate == "moat" and key == "economics":
             computed = ctx.get("peer_financials") or {}
-            if computed.get("available"):
+            if computed.get("available") and not computed.get("context_only"):
                 subject = computed["subject"]
-                sources = [subject, *computed["peers"]]
+                primary = [subject, *computed["peers"]]
+                sources = [*primary, *(s for p in primary for s in p.get("additional_sources", []))]
                 urls = [p["url"] for p in sources]
                 for p in sources:
                     all_found[p["url"]] = {"url": p["url"], "label": p["label"]}
@@ -184,6 +186,8 @@ def research_score(gate, raw, retrieved, ctx=None):
                 r = {**r, "source_date": subject["filed"]}
             else:
                 gap = computed.get("reason") or "Independent annual peer research is required."
+                if computed.get("context_only"):
+                    claim = ""
         elif current_contract and gate == "moat" and key == "economics":
             detail = peer_comparison(r, ctx.get("issuer_symbol"), all_found, found)
             if (detail and detail["issuer_url"] in urls
@@ -202,7 +206,7 @@ def research_score(gate, raw, retrieved, ctx=None):
         valid = bool(not gap and claim and len(claim.split()) >= 4 and urls and dated and dated <= date.today()
                      and date_status != "date_mismatch" and points is not None and 0 <= points <= 2.5
                      and (points * 2).is_integer())
-        if computed and computed.get("available"):
+        if computed and computed.get("available") and not computed.get("context_only"):
             date_status = "computed_filing_dates"
         if valid:
             for u in urls:
