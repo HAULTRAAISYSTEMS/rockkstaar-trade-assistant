@@ -482,3 +482,35 @@ def test_ten_year_return_is_the_value_gap_over_ten_years():
     r = bd.ten_year_return(100.0, 200.0, 0.10)
     assert abs(r - ((1.10) * 2 ** 0.1 - 1)) < 1e-12
     assert bd.ten_year_return(None, 200.0, 0.10) is None and bd.ten_year_return(100.0, 0, 0.10) is None
+
+
+def _verdict_text(gates, quality):
+    import re
+    from unittest.mock import patch
+    import test_value_zones as tvz
+    import intrinsic_research as ir
+    legacy, client = tvz._client()
+    oe = bd.owner_earnings_value(INPUTS, .09, .10)["value"]
+    pt = point(value=oe, price=oe * .6)
+    pt["quality"] = quality
+    ctx = {"point": pt, "full": full_for(oe), "methods": {"rows": []}}
+    with patch.object(legacy, "_auth_required", return_value=False), \
+            patch.object(legacy, "_thesis_methods_context", return_value=ctx), \
+            patch.object(ir, "saved_gates", return_value=gates):
+        html = client.get("/api/thesis/decision/ACME").get_json()["html"]
+    return " ".join(re.sub("<[^>]*>", "", html).split())
+
+
+def test_verdict_says_not_run_when_nothing_is_saved():
+    assert "M.C.F.F. not run yet" in _verdict_text([], "Insufficient evidence")
+
+
+def test_verdict_flags_an_out_of_date_saved_check_even_when_all_gates_passed():
+    gates = [{"key": k, "name": k.title(), "score": 8.0, "passed": True} for k in ("moat", "ceo", "financials", "future")]
+    text = _verdict_text(gates, "Insufficient evidence")
+    assert "4 of 4 M.C.F.F. gates pass" in text and "out of date, re-run" in text
+
+
+def test_verdict_has_no_stale_note_when_the_saved_check_is_current():
+    gates = [{"key": k, "name": k.title(), "score": 8.0, "passed": True} for k in ("moat", "ceo", "financials", "future")]
+    assert "out of date" not in _verdict_text(gates, "Qualifies")
