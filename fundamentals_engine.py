@@ -1157,11 +1157,15 @@ def _fmp_get(endpoint: str, params: dict | None = None, ticker: str = "") -> lis
                 data = resp.json()
                 # FMP returns {"Error Message": "..."} on bad key / no access
                 if isinstance(data, dict) and "Error Message" in data:
-                    logger.warning("FMP error (%s): %s", endpoint, data["Error Message"])
-                    return None
+                    logger.warning("FMP refused data (%s)", endpoint)
+                    continue
                 return data
+            if resp.status_code in (401, 429):
+                return None
             logger.warning("FMP API %d for %s (base: %s)", resp.status_code, endpoint, base)
         except Exception as exc:
+            if getattr(exc, "provider_status", None) in (401, 429):
+                return None
             if not getattr(exc, "provider_cooldown", False):
                 logger.warning("FMP request error (%s @ %s): %s", endpoint, base, type(exc).__name__)
     return None

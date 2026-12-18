@@ -18,11 +18,13 @@ import time
 from datetime import datetime, timezone
 from urllib.parse import urlsplit
 from provider_guard import guard, blocked_error
+from provider_redaction import redact, install as install_redaction
 
 logger = logging.getLogger(__name__)
 
 # host suffix → (provider key, label, what it feeds)
 PROVIDERS = [
+    ("alpaca.markets", "alpaca", "Alpaca", "Market bars and quotes"),
     ("finnhub.io", "finnhub", "Finnhub", "Quotes, financials, news"),
     ("polygon.io", "polygon", "Polygon", "Market data, news"),
     ("nasdaq.com", "nasdaq", "Nasdaq", "Market calendars"),
@@ -68,7 +70,7 @@ def record(provider: str, ok: bool, status: int | None = None, error: str = "",
         else:
             s["fail_count"] += 1
             s["last_fail"] = now
-            s["last_error"] = (error or (f"HTTP {status}" if status else "error"))[:160]
+            s["last_error"] = redact(error or (f"HTTP {status}" if status else "error"))[:160]
             if status == 429:
                 s["rate_limited"] += 1
         due = now - _flushed.get(provider, 0) >= FLUSH_EVERY
@@ -95,6 +97,7 @@ def _observe(url, status=None, exc=None):
 def install() -> None:
     """Wrap requests and httpx once. Safe to call more than once."""
     global _installed
+    install_redaction()
     if _installed:
         return
     _installed = True
@@ -263,11 +266,14 @@ def status(now: float | None = None) -> list[dict]:
         last_ok = max(filter(None, [db.get("last_ok"), mine.get("last_ok")]), default=None)
         last_fail = max(filter(None, [db.get("last_fail"), mine.get("last_fail")]), default=None)
         err = mine.get("last_error") if (mine.get("last_fail") or 0) >= (db.get("last_fail") or 0) else db.get("last_error")
+        current = classify(last_ok, last_fail, now)
+        if guard.provider_remaining(key) > 0 and current == "ok":
+            current = "degraded"
         out.append({"key": key, "label": label, "feeds": feeds,
-                    "state": classify(last_ok, last_fail, now),
+                    "state": current,
                     "last_ok": _iso(last_ok), "last_fail": _iso(last_fail),
                     "ok_ago": _ago(last_ok, now), "fail_ago": _ago(last_fail, now),
-                    "last_error": err or "",
+                    "last_error": redact(err or ""),
                     "ok_count": (db.get("ok_count") or 0) + (mine.get("ok_count") or 0),
                     "fail_count": (db.get("fail_count") or 0) + (mine.get("fail_count") or 0),
                     "rate_limited": (db.get("rate_limited") or 0) + (mine.get("rate_limited") or 0),

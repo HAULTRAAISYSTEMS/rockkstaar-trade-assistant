@@ -193,7 +193,7 @@ def _cget(key: str):
             count = sum(len(data.get(bucket) or []) for bucket in ("today", "tomorrow", "this_week", "coming_up"))
             if count == 0:
                 ttl = min(ttl, 300)
-            elif (data.get("meta") or {}).get("stale_fallback"):
+            elif (data.get("meta") or {}).get("stale_fallback") or (data.get("meta") or {}).get("market_wide_incomplete"):
                 ttl = min(ttl, 900)       # showing a saved slate: keep trying for a fresh one
         if e and (_time.monotonic() - e["ts"]) < ttl:
             return e["data"]
@@ -1144,9 +1144,10 @@ def _earnings_from_finnhub(
         with _fh_urlopen(url, timeout=8) as resp:
             data = json.loads(resp.read().decode())
     except RuntimeError as exc:
-        return [], [str(exc)]
+        from provider_redaction import redact
+        return [], [redact(exc)]
     except Exception as exc:
-        return [], [f"finnhub/earnings bulk: {exc}"]
+        return [], [f"finnhub/earnings bulk: {type(exc).__name__}"]
 
     results: list[dict] = []
     for e in data.get("earningsCalendar", []):
@@ -1242,27 +1243,12 @@ def _earnings_from_fmp(today: date, horizon_days: int = 7) -> tuple[list[dict], 
         return [], "no FMP_API_KEY"
 
     to_d = (today + timedelta(days=horizon_days)).isoformat()
-    try:
-        import requests as _requests
-        resp = _requests.get(
-            "https://financialmodelingprep.com/api/v3/earning_calendar",
-            params={"from": today.isoformat(), "to": to_d, "apikey": key},
-            timeout=10,
-        )
-        resp.raise_for_status()
-        payload = resp.json()
-    except Exception as exc:
-        logger.warning("intel/earnings fmp calendar failed: %s", exc)
-        return [], f"fmp error: {type(exc).__name__}"
-
-    if not isinstance(payload, list):
-        # FMP returns a dict with an "Error Message" when a plan does not
-        # cover an endpoint. Say which rather than reporting an empty week.
-        note = ""
-        if isinstance(payload, dict):
-            note = str(payload.get("Error Message") or payload.get("message") or "")[:120]
-        logger.warning("intel/earnings fmp calendar refused: %s", note or payload)
-        return [], f"fmp refused: {note}" if note else "fmp returned no list"
+    import requests as _requests
+    from provider_calendar import fetch
+    payload, reason = fetch(_requests.get, key, today.isoformat(), to_d)
+    if payload is None:
+        logger.warning("intel/earnings fmp calendar unavailable: %s", reason)
+        return [], reason
 
     rows: list[dict] = []
     for item in payload:
@@ -1304,7 +1290,7 @@ def _earnings_from_fmp(today: date, horizon_days: int = 7) -> tuple[list[dict], 
 
 
 def _earnings_finnhub_direct(today: date, exclude: set, horizon_days: int = 7) -> list[dict]:
-    """One market-wide Finnhub calendar call outside the shared cooldown."""
+    """Compatibility helper; respects the shared HTTP guard."""
     try:
         from finnhub_ttm import _finnhub_get
         import earnings_timing
@@ -1393,6 +1379,9 @@ def _snapshot_items(today: date, wl_set: set, present: set) -> tuple[list[dict],
         if not t or t in seen or d < today:
             continue
         item = dict(raw)
+        item["stale"] = True
+        item["snapshot_date"] = saved.isoformat()
+        item["eps_provider_pair"] = False
         item["days_away"] = (d - today).days
         item["date_label"] = _date_label(d, today)
         item["on_watchlist"] = t in wl_set
@@ -1435,10 +1424,6 @@ def _market_wide_earnings(today: date, wl_set: set, exclude: set) -> tuple[list[
 
     fallback, errs = _earnings_from_finnhub(
         [], key, today, set(exclude), market_wide=True, horizon_days=7)
-    if not fallback and _fh_is_rate_limited():
-        # The 30-minute pause after a 429 elsewhere would leave the calendar
-        # empty for half an hour; this is one call, so try it once directly.
-        fallback = _earnings_finnhub_direct(today, set(exclude), horizon_days=7)
     # Finnhub's calendar carries no market cap, so the Large/Mid tier test the
     # Nasdaq path applies cannot be reproduced. A published consensus is the
     # closest honest proxy for "a company followed by enough people to belong
@@ -1452,7 +1437,7 @@ def _market_wide_earnings(today: date, wl_set: set, exclude: set) -> tuple[list[
         "intel/earnings: Nasdaq returned nothing — fell back to Finnhub "
         "(%d rows, %d kept)%s", len(fallback), len(covered),
         f" errors={errs}" if errs else "")
-    return covered, "finnhub_marketwide"
+    return covered, "finnhub_marketwide" if fallback else "none"
 
 
 def fetch_earnings_calendar(tickers: Optional[list[str]] = None) -> dict:
@@ -1832,6 +1817,7 @@ def fetch_earnings_calendar(tickers: Optional[list[str]] = None) -> dict:
         nasdaq_found += 1
     meta["nasdaq_found"] = nasdaq_found
     meta["market_wide_source"] = market_source
+    meta["market_wide_incomplete"] = not bool(nasdaq_found)
     if nasdaq_found:
         meta["earnings_source_used"] = meta.get("earnings_source_used", "") + f"+{market_source}"
         logger.info("intel/earnings market-wide via %s: %d items added",
@@ -3021,6 +3007,7 @@ def get_intel_summary() -> dict:
             "tickers_checked":      earn_meta.get("tickers_checked", 0),
             "earnings_source_used": earn_meta.get("earnings_source_used", "—"),
             "stale_fallback":       earn_meta.get("stale_fallback"),
+            "market_wide_incomplete": bool(earn_meta.get("market_wide_incomplete") or not _earn),
             "earnings_errors":      earn_meta.get("earnings_errors", []),
             "earnings_count":       sum(len(v) for v in earn_buckets.values()),
             "overrides_injected":   earn_meta.get("overrides_injected", 0),
