@@ -12,6 +12,27 @@ gate undecided (None), never passed.
 from __future__ import annotations
 
 MIN_YEARS = 5
+# Thresholds by kind of business (industry_rubric.classify). Margins that fit a software company would fail a
+# grocer or a steelmaker, and bank or REIT results are not measured by operating margin or free cash flow at all.
+PROFILES = {
+    "standard": dict(label="General operating company", avg_margin=.15, min_margin=.08, fcf_years=1.0, worst_drop=-.10,
+                     growth=.05, growth_years=.70, latest_growth=True, margin_slip=.10),
+    "retail": dict(label="Retail / consumer staples", avg_margin=.03, min_margin=.015, fcf_years=1.0, worst_drop=-.05,
+                   growth=.03, growth_years=.70, latest_growth=True, margin_slip=.03),
+    "cyclical": dict(label="Cyclical industrial / commodity", avg_margin=.08, min_margin=.0, fcf_years=.80, worst_drop=-.25,
+                     growth=.03, growth_years=.50, latest_growth=False, margin_slip=.15),
+    "utility": dict(label="Utility", avg_margin=.10, min_margin=.05, fcf_years=None, worst_drop=-.10,
+                    growth=.02, growth_years=.70, latest_growth=False, margin_slip=.05),
+    "financial": dict(label="Bank / insurer / lender", roe_avg=.10, roe_min=.05, equity_growth=True),
+}
+KIND_TO_PROFILE = {"standard": "standard", "software": "standard", "semis": "standard", "healthcare": "standard",
+                   "payments": "standard", "retail": "retail", "cyclical": "cyclical", "utility": "utility",
+                   "bank": "financial", "insurer": "financial", "capital_markets": "financial"}
+# Kinds with no rule set yet are left undecided rather than judged by the wrong yardstick.
+NO_RULES = {"reit": "REITs are judged on funds from operations, which are not in the cached history",
+            "captive": "captive-finance industrials mix two business models",
+            "biotech": "loss-making biotechs have no earnings history to test",
+            "unsupported": "this is not an operating company"}
 RULES = {
     "moat": "Average operating margin at least 15%, never below 8%, free cash flow positive every year, and no revenue drop worse than 10%.",
     "ceo": "Diluted share count grew no faster than 2% a year, and free cash flow summed over the period is positive. This is a capital-allocation proxy only; it does not judge the person.",
@@ -33,47 +54,28 @@ def years(fund):
         cfo, capex = _num(row.get("cfo")), _num(row.get("capex"))
         if not rev or rev <= 0 or op is None or cfo is None or capex is None:
             continue
-        out.append({"revenue": rev, "op_margin": op / rev, "fcf": cfo - abs(capex),
-                    "shares": _num(row.get("diluted_shares")), "end": row.get("period_end")})
+        out.append({"revenue": rev, "op_margin": op / rev, "fcf": cfo - abs(capex), "cfo": cfo,
+                    "shares": _num(row.get("diluted_shares")), "end": row.get("period_end"),
+                    "net_income": _num(row.get("net_income_num", row.get("net_income"))),
+                    "equity": _num(row.get("equity", row.get("total_equity")))})
+    return out[:7]
+
+
+def fin_years(fund):
+    """Annual rows for banks and insurers: net income and equity (newest first). Revenue need not exist."""
+    out = []
+    for row in (fund or {}).get("business_history") or []:
+        ni = _num(row.get("net_income_num", row.get("net_income")))
+        eq = _num(row.get("equity", row.get("total_equity")))
+        if ni is None or not eq or eq <= 0:
+            continue
+        out.append({"net_income": ni, "equity": eq, "roe": ni / eq, "shares": _num(row.get("diluted_shares")),
+                    "end": row.get("period_end")})
     return out[:7]
 
 
 def _result(passed, score, reasons):
     return {"passed": passed, "score": score, "reasons": reasons}
-
-
-def _moat(ys):
-    margins = [y["op_margin"] for y in ys]
-    avg = sum(margins) / len(margins)
-    worst_drop = min((a["revenue"] / b["revenue"] - 1 for a, b in zip(ys, ys[1:])), default=0)
-    tests = [(avg >= .15, f"average operating margin {avg:.0%} (needs 15%)"),
-             (min(margins) >= .08, f"lowest operating margin {min(margins):.0%} (needs 8%)"),
-             (all(y["fcf"] > 0 for y in ys), "free cash flow positive every year"),
-             (worst_drop >= -.10, f"worst revenue change {worst_drop:+.0%} (needs no drop worse than 10%)")]
-    return _grade(tests)
-
-
-def _ceo(ys):
-    sh = [y["shares"] for y in ys]
-    if any(s is None or s <= 0 for s in sh):
-        return _result(None, None, ["diluted share counts are missing for some years"])
-    n = len(ys) - 1
-    cagr = (sh[0] / sh[-1]) ** (1 / n) - 1
-    total = sum(y["fcf"] for y in ys)
-    return _grade([(cagr <= .02, f"share count change {cagr:+.1%} a year (needs 2% or less)"),
-                   (total > 0, "free cash flow positive over the period")])
-
-
-def _future(ys):
-    n = len(ys) - 1
-    growth = [a["revenue"] / b["revenue"] - 1 for a, b in zip(ys, ys[1:])]
-    cagr = (ys[0]["revenue"] / ys[-1]["revenue"]) ** (1 / n) - 1
-    margins = [y["op_margin"] for y in ys]
-    avg = sum(margins) / len(margins)
-    return _grade([(cagr >= .05, f"revenue growth {cagr:+.1%} a year (needs 5%)"),
-                   (sum(g > 0 for g in growth) / len(growth) >= .70, "revenue grew in at least 70% of years"),
-                   (growth[0] > 0, f"latest-year revenue change {growth[0]:+.0%}"),
-                   (margins[0] >= avg - .10, f"latest operating margin {margins[0]:.0%} vs average {avg:.0%}")])
 
 
 def _grade(tests):
@@ -82,19 +84,108 @@ def _grade(tests):
                    [("pass: " if passed else "fail: ") + text for passed, text in tests])
 
 
-def screen(fund, financials=None):
-    """{gates: {key: {passed, score, reasons}}, status, failed, rules}.
+def _dilution(sh, n):
+    if any(s is None or s <= 0 for s in sh):
+        return None
+    return (sh[0] / sh[-1]) ** (1 / n) - 1
 
-    status is "all_pass", "concerns" (a rule failed) or "undecided" (not enough data).
+
+def _moat(ys, p):
+    margins = [y["op_margin"] for y in ys]
+    avg = sum(margins) / len(margins)
+    worst_drop = min((a["revenue"] / b["revenue"] - 1 for a, b in zip(ys, ys[1:])), default=0)
+    tests = [(avg >= p["avg_margin"], f"average operating margin {avg:.1%} (needs {p['avg_margin']:.1%})"),
+             (min(margins) >= p["min_margin"], f"lowest operating margin {min(margins):.1%} (needs {p['min_margin']:.1%})"),
+             (worst_drop >= p["worst_drop"], f"worst revenue change {worst_drop:+.0%} (needs no drop worse than {-p['worst_drop']:.0%})")]
+    if p["fcf_years"] is not None:
+        share = sum(y["fcf"] > 0 for y in ys) / len(ys)
+        tests.append((share >= p["fcf_years"], f"free cash flow positive in {share:.0%} of years (needs {p['fcf_years']:.0%})"))
+    else:
+        tests.append((all(y["cfo"] > 0 for y in ys), "operating cash flow positive every year (capital spending is expected)"))
+    return _grade(tests)
+
+
+def _ceo(ys, p):
+    n = len(ys) - 1
+    cagr = _dilution([y["shares"] for y in ys], n)
+    if cagr is None:
+        return _result(None, None, ["diluted share counts are missing for some years"])
+    tests = [(cagr <= .02, f"share count change {cagr:+.1%} a year (needs 2% or less)")]
+    if p["fcf_years"] is not None:
+        tests.append((sum(y["fcf"] for y in ys) > 0, "free cash flow positive over the period"))
+    else:
+        tests.append((sum(y["cfo"] for y in ys) > 0, "operating cash flow positive over the period"))
+    return _grade(tests)
+
+
+def _future(ys, p):
+    n = len(ys) - 1
+    growth = [a["revenue"] / b["revenue"] - 1 for a, b in zip(ys, ys[1:])]
+    cagr = (ys[0]["revenue"] / ys[-1]["revenue"]) ** (1 / n) - 1
+    margins = [y["op_margin"] for y in ys]
+    avg = sum(margins) / len(margins)
+    share = sum(g > 0 for g in growth) / len(growth)
+    tests = [(cagr >= p["growth"], f"revenue growth {cagr:+.1%} a year (needs {p['growth']:.0%})"),
+             (share >= p["growth_years"], f"revenue grew in {share:.0%} of years (needs {p['growth_years']:.0%})"),
+             (margins[0] >= avg - p["margin_slip"], f"latest operating margin {margins[0]:.1%} vs average {avg:.1%}")]
+    if p["latest_growth"]:
+        tests.insert(2, (growth[0] > 0, f"latest-year revenue change {growth[0]:+.0%}"))
+    return _grade(tests)
+
+
+def _financial(fund, p):
+    """Banks and insurers: return on equity, equity growth, dilution. No operating margin or free cash flow."""
+    ys = fin_years(fund)
+    if len(ys) < MIN_YEARS:
+        why = [f"only {len(ys)} fiscal years with net income and equity in the cached history; {MIN_YEARS} are needed"]
+        return {k: _result(None, None, why) for k in ("moat", "ceo", "future")}
+    roes = [y["roe"] for y in ys]
+    avg = sum(roes) / len(roes)
+    n = len(ys) - 1
+    book_cagr = (ys[0]["equity"] / ys[-1]["equity"]) ** (1 / n) - 1
+    moat = _grade([(avg >= p["roe_avg"], f"average return on equity {avg:.1%} (needs {p['roe_avg']:.0%})"),
+                   (min(roes) >= p["roe_min"], f"lowest return on equity {min(roes):.1%} (needs {p['roe_min']:.0%})")])
+    cagr = _dilution([y["shares"] for y in ys], n)
+    ceo = (_result(None, None, ["diluted share counts are missing for some years"]) if cagr is None else
+           _grade([(cagr <= .02, f"share count change {cagr:+.1%} a year (needs 2% or less)"),
+                   (sum(y["net_income"] for y in ys) > 0, "net income positive over the period")]))
+    future = _grade([(book_cagr >= .03, f"book equity growth {book_cagr:+.1%} a year (needs 3%)"),
+                     (ys[0]["roe"] >= avg - .05, f"latest return on equity {ys[0]['roe']:.1%} vs average {avg:.1%}")])
+    return {"moat": moat, "ceo": ceo, "future": future}
+
+
+def kind_of(fund, ticker=None):
+    try:
+        import industry_rubric
+        return industry_rubric.classify(fund, ticker)
+    except Exception:
+        return "standard"
+
+
+def screen(fund, financials=None, ticker=None):
+    """{gates, status, failed, undecided, rules, profile}.
+
+    status is "all_pass", "concerns" (a rule failed) or "undecided" (not enough data or no rules for this kind of business).
     ``financials`` is the existing deterministic gate result ({"passed": bool|None, "score": ...}).
     """
-    ys = years(fund)
+    kind = kind_of(fund, ticker)
+    name = KIND_TO_PROFILE.get(kind)
     gates = {}
-    if len(ys) >= MIN_YEARS:
-        gates["moat"], gates["ceo"], gates["future"] = _moat(ys), _ceo(ys), _future(ys)
-    else:
-        why = [f"only {len(ys)} usable fiscal years of filed history; {MIN_YEARS} are needed"]
+    if name is None:
+        why = [NO_RULES.get(kind, "no rule set exists for this kind of business yet")]
         gates.update({k: _result(None, None, why) for k in ("moat", "ceo", "future")})
+        profile = {"kind": kind, "label": kind}
+    elif name == "financial":
+        gates.update(_financial(fund, PROFILES[name]))
+        profile = {"kind": kind, "label": PROFILES[name]["label"], "rules": "financial"}
+    else:
+        p, ys = PROFILES[name], years(fund)
+        if len(ys) >= MIN_YEARS:
+            gates["moat"], gates["ceo"], gates["future"] = _moat(ys, p), _ceo(ys, p), _future(ys, p)
+        else:
+            why = [f"only {len(ys)} usable fiscal years of filed history; {MIN_YEARS} are needed"]
+            gates.update({k: _result(None, None, why) for k in ("moat", "ceo", "future")})
+        profile = {"kind": kind, "label": p["label"], "rules": name}
     f = financials or {}
     gates["financials"] = _result(f.get("passed") if isinstance(f.get("passed"), bool) else None,
                                   _num(f.get("score")), ["Fundamentals Engine scorecard from SEC filings"])
@@ -103,4 +194,6 @@ def screen(fund, financials=None):
     undecided = [LABELS[k] for k, g in gates.items() if g["passed"] is None]
     status = "concerns" if failed else "undecided" if undecided else "all_pass"
     return {"gates": gates, "status": status, "failed": failed, "undecided": undecided, "rules": RULES,
-            "note": "Automatic screen from reported numbers only. It cannot judge moat quality, management character or disruption risk."}
+            "profile": profile,
+            "note": "Automatic screen from reported numbers only, using rules for " + profile["label"].lower() +
+                    ". It cannot judge moat quality, management character or disruption risk."}
