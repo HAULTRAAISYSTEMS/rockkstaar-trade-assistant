@@ -150,3 +150,16 @@ def test_pre_industry_cached_scorecard_cannot_pass():
     fund.pop("industry_rubric")
     fund["scorecard_version"] = "2026-12-17.2"
     assert mc.financials_gate(fund)["passed"] is not True
+
+
+def test_interest_expense_tags_match_between_the_engine_and_the_evidence_check():
+    """A filer that tags gross interest as InterestExpenseDebt must not lose its grade to a tag-list mismatch."""
+    import industry_rubric as rubric
+    import wealth_sec_evidence as evidence
+    engine = set(rubric.EXTRA_TAGS["interest_expense"])
+    verifier = set(evidence.FACT_TAGS["interest_expense"])
+    for tag in ("InterestExpenseDebt", "InterestAndDebtExpense", "InterestExpenseLongTermDebt"):
+        assert tag in engine
+    assert "InterestIncomeExpenseNet" not in engine and "InterestIncomeExpenseNonoperatingNet" not in engine
+    if verifier is not None:
+        assert {"InterestExpenseDebt", "InterestAndDebtExpense"} <= verifier
