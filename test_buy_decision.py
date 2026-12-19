@@ -514,3 +514,9 @@ def test_verdict_flags_an_out_of_date_saved_check_even_when_all_gates_passed():
 def test_verdict_has_no_stale_note_when_the_saved_check_is_current():
     gates = [{"key": k, "name": k.title(), "score": 8.0, "passed": True} for k in ("moat", "ceo", "financials", "future")]
     assert "out of date" not in _verdict_text(gates, "Qualifies")
+
+
+def test_mcff_panel_explains_what_not_verified_means_and_what_counts():
+    html = open("templates/_mcff_panel.html", encoding="utf-8").read()
+    assert "How to read this:" in html and "Claim not verified" in html
+    assert "Nothing here counts toward the M.C.F.F. pass until you open the source" in html

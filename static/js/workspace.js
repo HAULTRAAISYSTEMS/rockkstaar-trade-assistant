@@ -36,6 +36,14 @@
     const t = new URLSearchParams(location.search).get('ticker');
     if (t) rememberTicker(t, (document.querySelector('[data-company-name]') || {}).dataset?.companyName);
   } catch (_) {}
+  // A tool matches when the query starts one of its words. Substring matching
+  // across the joined title and description made "app" match "RoadmAP Plan",
+  // which hid the AppLovin ticker (APP).
+  function toolMatches(anchor, lower) {
+    const parts = Array.from(anchor.children).map(n => n.textContent || '');
+    const text = (parts.length ? parts.join(' ') : anchor.textContent || '').toLowerCase();
+    return text.split(/[^a-z0-9.$&-]+/).some(word => word.startsWith(lower)) || text.includes(lower) && lower.includes(' ');
+  }
   // The research page's own ticker box gets the same list as a dropdown.
   const labTicker = document.getElementById('lab-ticker');
   if (labTicker && recentList().length) {
@@ -210,7 +218,7 @@
       const value = parsed.topic ? parsed.company : raw;
       const lower = raw.toLowerCase();
       const symbol = value.replace(/^\$/, '').toUpperCase();
-      const matchesTool = !parsed.topic && destinations.some(a => a.textContent.toLowerCase().includes(lower));
+      const matchesTool = !parsed.topic && destinations.some(a => toolMatches(a, lower));
       jumpsBox.hidden = true; jumpsBox.replaceChildren();
       ticker.hidden = !/^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol) || (matchesTool && !value.startsWith('$'));
       const exact = !ticker.hidden;
@@ -230,7 +238,7 @@
         ticker.href = companyUrl(symbol);
         ticker.querySelector('strong').textContent = 'Research ' + symbol;
       }
-      destinations.forEach(a => { a.hidden = parsed.topic ? true : !a.textContent.toLowerCase().includes(lower); });
+      destinations.forEach(a => { a.hidden = parsed.topic ? true : !toolMatches(a, lower); });
       clearTimeout(searchTimer);
       pendingSearch?.abort();
       remote.replaceChildren();

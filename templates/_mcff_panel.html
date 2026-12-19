@@ -170,7 +170,7 @@
     const followup = {complete: 'Automatic focused follow-up completed the available source matches.',
       incomplete: 'Automatic focused follow-up attempted; some criteria still need evidence.',
       budget_limited: 'Automatic focused follow-up skipped to stay within the estimated daily AI budget.'};
-    return (followup[x.followup_status] ? '<p><b>Follow-up:</b> ' + WA.esc(followup[x.followup_status]) + '</p>' : '') + (x.research_warning ? '<p class="wa-note"><b>Research status:</b> ' + WA.esc(x.research_warning) + '</p>' : '') + (x.confidence ? '<p>AI evidence confidence: ' + WA.esc(x.confidence) + '</p>' : '') + (criteria.length ? '<p><b>Research coverage: ' + n + '/' + criteria.length +
+    return (followup[x.followup_status] ? '<p><b>Follow-up:</b> ' + WA.esc(followup[x.followup_status]) + '</p>' : '') + (x.research_warning ? '<p class="wa-note"><b>Research status:</b> ' + WA.esc(x.research_warning) + '</p>' : '') + (x.confidence ? '<p>AI evidence confidence: ' + WA.esc(x.confidence) + '</p>' : '') + (criteria.length ? '<p class="wa-note wa-legend"><b>How to read this:</b> The AI drafted these notes from filings. “Source matched” means the link it cited was found. “Claim not verified” means nobody has checked the claim against the filing yet. Nothing here counts toward the M.C.F.F. pass until you open the source, check it, add the date you checked, and confirm.</p><p><b>Research coverage: ' + n + '/' + criteria.length +
       ' criteria with matched sources.</b> ' + (x.criteria_score != null ?
       'Criterion total: ' + WA.esc(x.criteria_score) + '/10 (AI interpretation; not verified).' :
       'Incomplete research; displayed score is an unverified draft, not a criterion grade.') + '</p><ul class="wa-check">' +
