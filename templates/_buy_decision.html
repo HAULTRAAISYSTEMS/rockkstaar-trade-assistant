@@ -111,6 +111,18 @@
         <h3>M.C.F.F. verdict</h3>
         <a href="/wealth/research/{{ ticker }}">{{ (judged ~ ' of 4 M.C.F.F. gates pass') if gs else 'M.C.F.F. not run yet' }}{% if gs and (judged + bad|length) < 4 %} · {{ 4 - judged - bad|length }} pending{% endif %}{% if gs and d.quality == 'Insufficient evidence' and not bad %} · saved check is out of date, re-run{% endif %} ↗</a>
       </div>
+      {% set am = d.auto_mcff %}
+      {% if am %}<div class="tw-auto">
+        <p class="bdx-note"><b>Automatic screen, no AI:</b>
+          {% if am.status == 'all_pass' %}all four checks pass on reported numbers. Provisional until you confirm your own M.C.F.F.
+          {% elif am.status == 'concerns' %}concerns on {{ am.failed|join(', ') }}.
+          {% else %}undecided: {{ am.undecided|join(', ') }} lack enough filed history.{% endif %}</p>
+        <details><summary>See each rule</summary><ul>
+          {% for key, g in am.gates.items() %}<li><b>{{ key|capitalize }}</b>
+            {{ 'passes' if g.passed is sameas true else ('fails' if g.passed is sameas false else 'undecided') }}
+            {% if g.reasons %}<small>· {{ g.reasons|join('; ') }}</small>{% endif %}</li>{% endfor %}
+        </ul><p class="bdx-note">{{ am.note }}</p></details>
+      </div>{% endif %}
       {% if gs %}<div class="tw-gates">
       {% for g in gs %}
         <a href="/wealth/research/{{ ticker }}" class="{{ 'pass' if g.passed is sameas true else ('fail' if g.passed is sameas false else 'pending') }}">
