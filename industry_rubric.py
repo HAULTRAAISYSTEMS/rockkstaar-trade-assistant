@@ -37,7 +37,9 @@ FLAG_OFF = {
 # Map SEC concepts to annual raw fields. Use exact, named lines; no estimated
 # FFO, regulatory capital or subscription revenue from generic accounting data.
 EXTRA_TAGS = {
-    "interest_expense": ("InterestExpenseNonOperating", "InterestExpense", "InterestExpenseBorrowings"),
+    # Gross interest on borrowings only. Net interest (income less expense) is a different number and is not accepted.
+    "interest_expense": ("InterestExpenseNonOperating", "InterestExpense", "InterestExpenseBorrowings",
+                         "InterestExpenseDebt", "InterestAndDebtExpense", "InterestExpenseLongTermDebt"),
     "inventory": ("InventoryNet", "Inventories"),
     "research_expense": ("ResearchAndDevelopmentExpense", "ResearchAndDevelopmentExpenseExcludingAcquiredInProcessCost"),
     "insurance_premiums": ("PremiumsEarnedNet", "PremiumsEarnedNetPropertyAndCasualty"),
