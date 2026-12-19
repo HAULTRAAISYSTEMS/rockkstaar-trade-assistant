@@ -1000,10 +1000,36 @@ def saved_gates(conn, user, ticker):
             for k, name in GATE_NAMES]
 
 
+AUTO_QUALITY = "Auto-screened"
+
+
+def auto_screen(conn, ticker):
+    """Provisional M.C.F.F. screen from cached SEC annual history, or None when nothing is cached."""
+    try:
+        import auto_mcff
+        import wealth_mcff
+        row = conn.execute("SELECT data_json, fetched_at FROM fundamentals_cache WHERE ticker = ?", (ticker,)).fetchone()
+        if not row:
+            return None
+        fund = json.loads(row["data_json"] if hasattr(row, "keys") else row[0]) or {}
+        fetched = row["fetched_at"] if hasattr(row, "keys") else row[1]
+        return auto_mcff.screen(fund, wealth_mcff.financials_gate(fund, fetched_at=fetched))
+    except Exception as exc:
+        logger.debug("auto M.C.F.F. screen %s: %s", ticker, exc)
+        return None
+
+
 def apply_quality(conn, user, points, *, snapshots=None):
     quality = saved_quality(conn, user, points, include_scores=True)
     for ticker, point in points.items():
         point["quality"], point["quality_score"] = quality.get(ticker, ("Insufficient evidence", None))
+        if point["quality"] == "Insufficient evidence" and conn is not None:
+            # No current confirmed M.C.F.F.: run the free, rule-based screen. A full pass is
+            # provisional only; it never confirms the investor's own M.C.F.F.
+            auto = auto_screen(conn, ticker)
+            point["auto_mcff"] = auto
+            if auto and auto["status"] == "all_pass":
+                point["quality"] = AUTO_QUALITY
         unify(conn, user, ticker, point, full=(snapshots or {}).get(ticker))
         point["actionable"] = entry_ready(point)
         point["accumulation"] = iv.zone_class(point.get("class")) in iv.ACCUMULATION_CLASSES and point["actionable"]

@@ -379,7 +379,8 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
     quality = point.get("quality") or "Insufficient evidence"
     saved = point.get("model_confidence") or point.get("confidence") or {}
     reasons = list(saved.get("reasons") or [])
-    out = {"hurdle": h, "price": price, "price_as_of": point.get("price_as_of"), "quality": quality,
+    out = {"auto_mcff": point.get("auto_mcff"),
+           "hurdle": h, "price": price, "price_as_of": point.get("price_as_of"), "quality": quality,
            "methods": [], "notes": [], "discount": r}
 
     estimates = []
@@ -570,11 +571,14 @@ def decide(*, point, full, methods=None, hurdle_rate=HURDLE_DEFAULT, margin_of_s
         out["case_base"] = {"growth": g, "margin": _n(base.get("margin")), "discount": r}
 
     qualifies = quality == "Qualifies"
+    # The automatic, rule-based screen passed but the investor has not confirmed M.C.F.F.: the price
+    # direction can show, never Strong buy or Load, and never a buy permission (see _finish).
+    provisional = quality == "Auto-screened"
     covered = bool(bear_v and price <= bear_v)               # price at or below the bear-case value
     out["thesis_compromised"] = quality == "Does not qualify"
     if out["thesis_compromised"]:
         verdict = "quality"
-    elif not qualifies:
+    elif not qualifies and not provisional:
         verdict = "withheld"
         out["notes"].append("Complete all four M.C.F.F. checks before using entry prices.")
     elif expected is None:
@@ -617,6 +621,11 @@ def _finish(out, *, point=None, full=None):
         out["verdict"] = "withheld"
         out["notes"].append("Entry withheld: " + ", ".join(auth["reason_codes"]))
     label, text = VERDICTS[out["verdict"]]
+    shown = out.get("research_verdict") or out["verdict"]
+    if out.get("quality") == "Auto-screened" and shown in VERDICTS and shown not in ("withheld", "nodata", "quality"):
+        label = "Provisional · " + VERDICTS[shown][0]
+        text = ("The automatic screen of reported numbers passed, so this is the price direction only. Confirm your own "
+                "M.C.F.F. to unlock entry prices and alerts.")
     if out["verdict"] == "withheld" and out.get("quality") == "Insufficient evidence":
         label, text = "Research incomplete", "All four M.C.F.F. checks need supporting evidence before entry prices are available."
     if out["verdict"] == "nodata" and out.get("target_math"):
