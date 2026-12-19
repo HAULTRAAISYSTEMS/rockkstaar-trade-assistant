@@ -100,3 +100,62 @@ def test_apply_quality_sets_the_provisional_label_and_keeps_the_screen_details()
         wealth_mcff.financials_gate = orig
     assert pts["GOOD"]["quality"] == "Auto-screened" and pts["GOOD"]["auto_mcff"]["status"] == "all_pass"
     assert pts["NONE"]["quality"] == "Insufficient evidence" and not pts["NONE"].get("auto_mcff")
+
+
+def _kind(f, industry, **extra):
+    return dict(f, sector="x", industry=industry, **extra)
+
+
+def test_a_thin_margin_retailer_passes_under_retail_rules_but_not_general_rules():
+    thin = fund(growth=.05, op=.045)
+    assert am.screen(thin, PASS)["gates"]["moat"]["passed"] is False                       # general rules
+    out = am.screen(_kind(thin, "Grocery Stores"), PASS)
+    assert out["profile"]["kind"] == "retail" and out["gates"]["moat"]["passed"] is True
+    assert am.screen(_kind(fund(growth=.05, op=.01), "Grocery Stores"), PASS)["gates"]["moat"]["passed"] is False   # still fails when too thin
+
+
+def test_a_cyclical_can_have_a_down_year_but_not_a_loss_making_one():
+    dip = fund(growth=.06, op=.12)
+    dip["business_history"][2]["revenue"] *= .80            # a 20% down year inside the cycle
+    dip["business_history"][2]["operating_income"] = dip["business_history"][2]["revenue"] * .03
+    assert am.screen(dip, PASS)["gates"]["moat"]["passed"] is False                        # general rules reject it
+    assert am.screen(_kind(dip, "Steel"), PASS)["gates"]["moat"]["passed"] is True
+    loss = fund(growth=.06, op=.12)
+    loss["business_history"][2]["operating_income"] = -50
+    assert am.screen(_kind(loss, "Steel"), PASS)["gates"]["moat"]["passed"] is False
+
+
+def test_a_utility_with_heavy_capex_is_not_failed_for_negative_free_cash_flow():
+    f = fund(growth=.04, op=.18, cfo=300, capex=-600)
+    assert am.screen(f, PASS)["gates"]["moat"]["passed"] is False
+    out = am.screen(_kind(f, "Utilities - Regulated Electric"), PASS)
+    assert out["profile"]["kind"] == "utility" and out["gates"]["moat"]["passed"] is True
+
+
+def bank_fund(roe=.12, n=6, equity_growth=.05, with_equity=True):
+    rows = []
+    for i in range(n):
+        eq = 1000 * (1 + equity_growth) ** (n - 1 - i)
+        row = {"period_end": f"{2026 - i}-12-31", "net_income": eq * roe, "diluted_shares": 100.0}
+        if with_equity:
+            row["equity"] = eq
+        rows.append(row)
+    return {"business_history": rows, "industry": "Banks - Regional", "sector": "Financial Services"}
+
+
+def test_banks_are_judged_on_return_on_equity_not_operating_margin():
+    good = am.screen(bank_fund(), PASS)
+    assert good["profile"]["kind"] == "bank" and good["status"] == "all_pass"
+    weak = am.screen(bank_fund(roe=.04), PASS)
+    assert weak["gates"]["moat"]["passed"] is False and weak["status"] == "concerns"
+
+
+def test_a_bank_without_equity_history_is_undecided_not_passed():
+    out = am.screen(bank_fund(with_equity=False), PASS)
+    assert out["status"] == "undecided" and out["gates"]["moat"]["passed"] is None
+
+
+def test_kinds_with_no_rules_are_undecided_instead_of_judged_by_the_wrong_yardstick():
+    out = am.screen(_kind(fund(), "REIT - Industrial"), PASS)
+    assert out["profile"]["kind"] == "reit" and out["status"] == "undecided"
+    assert any("funds from operations" in r for r in out["gates"]["moat"]["reasons"])

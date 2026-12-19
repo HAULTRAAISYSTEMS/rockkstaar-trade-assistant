@@ -1006,6 +1006,9 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
                                   n=20, merge=True, keep_stale=True))
     _da_long = dict(_annual_dated(["DepreciationDepletionAndAmortization", "DepreciationAndAmortization",
                                    "DepreciationAmortizationAndAccretionNet"], n=20, merge=True, keep_stale=True))
+    # Book equity by year: banks and insurers are judged on return on equity.
+    _eq_long = dict(_annual_dated(["StockholdersEquity",
+                                   "StockholdersEquityIncludingPortionAttributableToNoncontrollingInterest"], n=20))
     _cash_long = dict(_annual_dated(["CashAndCashEquivalentsAtCarryingValue", "CashAndCashEquivalents",
                                      "CashCashEquivalentsRestrictedCashAndRestrictedCashEquivalents"], n=20))
     _sbc_long = dict(_annual_dated(["ShareBasedCompensation", "AllocatedShareBasedCompensationExpense"],
@@ -1019,7 +1022,7 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
          "operating_income": _oi_long.get(end), "da": _da_long.get(end), "cash": _cash_long.get(end),
          "sbc": _sbc_long.get(end),
          "capex": long_capex.get(end), "diluted_shares": _long_shares.get(end),
-         "net_income": _ni_long.get(end), "gross_profit": _gp_long.get(end),
+         "net_income": _ni_long.get(end), "gross_profit": _gp_long.get(end), "equity": _eq_long.get(end),
          "receivables": _ar_long.get(end), "debt": _debt_long.get(end),
          "income_tax": _tax_long.get(end)}
         for end, revenue in rev_d
