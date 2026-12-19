@@ -1013,7 +1013,7 @@ def auto_screen(conn, ticker):
             return None
         fund = json.loads(row["data_json"] if hasattr(row, "keys") else row[0]) or {}
         fetched = row["fetched_at"] if hasattr(row, "keys") else row[1]
-        return auto_mcff.screen(fund, wealth_mcff.financials_gate(fund, fetched_at=fetched))
+        return auto_mcff.screen(fund, wealth_mcff.financials_gate(fund, fetched_at=fetched), ticker=ticker)
     except Exception as exc:
         logger.debug("auto M.C.F.F. screen %s: %s", ticker, exc)
         return None
