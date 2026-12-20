@@ -64,7 +64,7 @@
     const destinations = Array.from(dialog.querySelectorAll('[data-workspace-destination]'));
     const key = 'tradestaar.workspaceMode.' + dialog.dataset.user;
     const links = () => Array.from(resultList.querySelectorAll('a')).filter(a => !a.hidden);
-    let lastOpener, searchTimer, pendingSearch, searching = false, enterWaiting = false;
+    let lastOpener, searchTimer, pendingSearch, searching = false, enterWaiting = false, enterTimer, lookupTimedOut = false;
     try {
       const saved = localStorage.getItem(key);
       if ([...mode.options].some(option => option.value === saved)) mode.value = saved;
@@ -250,6 +250,9 @@
       searchTimer = setTimeout(async () => {
         const request = new AbortController();
         pendingSearch = request;
+        // A slow or hung name lookup must never freeze the dialog: give up after 6 s.
+        lookupTimedOut = false;
+        const giveUp = setTimeout(() => { lookupTimedOut = true; request.abort(); }, 6000);
         try {
           const response = await fetch('/api/symbols/search?q=' + encodeURIComponent(value), {signal: request.signal});
           if (!response.ok) throw new Error('search ' + response.status);
@@ -274,8 +277,9 @@
           });
           emptyState();
         } catch (_) {
-          if (exact && looksLikeName && !request.signal.aborted) renderJumps(symbol, '', parsed.topic);
+          if (exact && looksLikeName && (!request.signal.aborted || lookupTimedOut)) renderJumps(symbol, '', parsed.topic);
         } finally {
+          clearTimeout(giveUp);
           if (pendingSearch === request) {
             searching = false;
             // Enter pressed while the name was still being looked up.
@@ -340,6 +344,7 @@
     });
     document.getElementById('workspace-search-close').addEventListener('click', () => dialog.close());
     dialog.addEventListener('close', () => {
+      enterWaiting = false; clearTimeout(enterTimer);
       clearTimeout(searchTimer);
       pendingSearch?.abort();
       lastOpener?.focus();
@@ -352,7 +357,13 @@
     dialog.addEventListener('keydown', event => {
       if (event.target === mode) return;
       const items = links();
-      if (event.key === 'Enter' && event.target === query && searching) { event.preventDefault(); enterWaiting = true; return; }
+      if (event.key === 'Enter' && event.target === query && searching) {
+        // Wait briefly for the company-name lookup, then open the first result anyway.
+        event.preventDefault(); enterWaiting = true;
+        clearTimeout(enterTimer);
+        enterTimer = setTimeout(() => { if (enterWaiting && dialog.open) { enterWaiting = false; links()[0]?.click(); } }, 2500);
+        return;
+      }
       if (event.key === 'Enter' && event.target === query && items.length) { event.preventDefault(); items[0].click(); }
       if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && items.length) {
         event.preventDefault();

@@ -13,3 +13,10 @@ test('A ticker is not mistaken for a tool name hidden inside joined words', () =
   assert.equal(toolMatches(roadmap, 'plan'), true);
   assert.equal(toolMatches(roadmap, 'millionaire roadmap'), true);
 });
+
+test('A slow company lookup cannot freeze the search box: it times out and Enter stops waiting', () => {
+  assert.match(source, /setTimeout\(\(\) => \{ lookupTimedOut = true; request\.abort\(\); \}, 6000\)/);
+  assert.match(source, /clearTimeout\(giveUp\)/);
+  assert.match(source, /enterTimer = setTimeout\(\(\) => \{ if \(enterWaiting && dialog\.open\)[^}]*links\(\)\[0\]\?\.click\(\)/);
+  assert.match(source, /enterWaiting = false; clearTimeout\(enterTimer\)/);
+});
