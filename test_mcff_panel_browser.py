@@ -36,7 +36,7 @@ def test_save_drafts_and_confirm_one_gate_in_chromium(env):
             draft = {"score": 8, "evidence": "Switching requires extensive retraining.",
                      "sources": [{"label": "Report", "url": "https://www.sec.gov/Archives/report.htm"}]}
             return route.fulfill(json={"ok": True, "drafts": dict.fromkeys(("moat", "ceo", "future"), draft)})
-        if req.method == "POST":
+        if req.method == "POST" and not url.endswith("/check-claims"):   # read-only comparison, not a save
             posts.append((url, req.post_data_json))
         result = a.open(url, method=req.method, json=req.post_data_json)
         route.fulfill(status=result.status_code, json=result.get_json())

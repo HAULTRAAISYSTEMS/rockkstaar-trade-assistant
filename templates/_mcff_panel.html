@@ -48,7 +48,7 @@
     const d = await WA.api('/api/wealth/mcff/' + encodeURIComponent(T));
     AI = !!d.ai_available;
     if (!d.ok) { root.innerHTML = '<section class="wa-card"><p class="wa-msg err">' + WA.esc(d.error || 'Could not load.') + '</p></section>'; return; }
-    M = d; render(); autoDraft(false, false, true); loadBudget();
+    M = d; render(); autoDraft(false, false, true); loadBudget(); loadAuto(); runClaims();
   }
   // AI fills every gate you have not scored yet. Shown as a draft; it counts
   // only after you press Confirm.
@@ -82,6 +82,50 @@
       const d = await WA.api('/api/wealth/mcff/ai-budget', 'POST', {cap: v});
       if (d.ok) { BUDGET = d; showBudget(); } else alert(d.error);
     });
+  }
+  // Numbers in each draft vs the filed figures. Never marks anything verified.
+  const CLAIM_LABEL = {matches: 'Agrees with the filed figures', differs: 'Differs from the filed figures', not_checked: 'Nothing filed to compare with'};
+  let claimTimer = null;
+  function runClaims() {
+    clearTimeout(claimTimer);
+    claimTimer = setTimeout(async () => {
+      const texts = {};
+      root.querySelectorAll('.wa-gate[data-g]').forEach(sec => {
+        const ev = sec.querySelector('[name=evidence]'), rk = sec.querySelector('[name=risks]');
+        if (ev) texts[sec.dataset.g] = (ev.value || '') + '\n' + ((rk && rk.value) || '');
+      });
+      if (!Object.keys(texts).length) return;
+      let d;
+      try { d = await WA.api('/api/wealth/mcff/' + encodeURIComponent(T) + '/check-claims', 'POST', {texts}); } catch (e) { return; }
+      if (!d || !d.ok) return;
+      root.querySelectorAll('.wa-gate[data-g]').forEach(sec => {
+        const box = sec.querySelector('[data-claims]'), r = (d.checks || {})[sec.dataset.g];
+        if (!box || !r) return;
+        const rows = (r.claims || []).filter(c => c.status !== 'not_checked' || r.claims.length <= 3);
+        const bad = (r.claims || []).filter(c => c.status === 'differs').length;
+        box.innerHTML = (rows.length || (r.conflicts || []).length)
+          ? '<details class="wa-note"' + (bad || (r.conflicts || []).length ? ' open' : '') + '><summary><b>Numbers in this draft vs filings</b>' +
+            (bad ? ' · <span class="dn">' + bad + ' differ</span>' : ' · none differ') + '</summary><ul>' +
+            (r.conflicts || []).map(x => '<li class="dn">' + WA.esc(x) + '</li>').join('') +
+            rows.map(c => '<li><b>' + WA.esc(c.metric) + ' ' + WA.esc(c.claim) + '</b> — <span class="' + (c.status === 'differs' ? 'dn' : c.status === 'matches' ? 'up' : 'muted') + '">' +
+              CLAIM_LABEL[c.status] + '</span>. ' + WA.esc(c.detail) + '</li>').join('') +
+            '</ul><span class="muted">Agreeing with the data on this page is not verification. Read the filing before you confirm.</span></details>'
+          : '';
+      });
+    }, 250);
+  }
+  async function loadAuto() {
+    const el = root.querySelector('[data-auto]');
+    if (!el) return;
+    try {
+      const d = await WA.api('/api/wealth/mcff/auto', 'GET');
+      if (!d.ok) return;
+      el.innerHTML = ' · Auto-research ' + (d.enabled ? 'on' : 'off') + ' · this month <b>$' + d.spent.toFixed(2) + '</b> of $' + d.cap.toFixed(2) +
+        ' · <button type="button" class="wa-link" data-auto-toggle>' + (d.enabled ? 'turn off' : 'turn on') + '</button>';
+      el.querySelector('[data-auto-toggle]').addEventListener('click', async () => {
+        await WA.api('/api/wealth/mcff/auto', 'POST', {enabled: !d.enabled}); loadAuto();
+      });
+    } catch (e) {}
   }
   async function loadBudget() {
     if (!AI) return;
@@ -225,6 +269,7 @@
     sec.querySelector('.wa-sig')?.remove();
     sec.querySelector('[name=evidence]').value = plain(x.evidence);
     sec.querySelector('[name=risks]').value = plain(x.risks);
+    runClaims();
     const srcBox = sec.querySelector('[name=sources]');
     if (srcBox) srcBox.value = (x.sources || []).map(o => o.label + ' | ' + o.url).join('\n');
     if (x.confidence) sec.querySelector('[name=confidence]').value = x.confidence;
@@ -259,6 +304,7 @@
       '<div class="wa-form" style="grid-template-columns:1fr 1fr;margin-top:8px">' +
       '<label class="wide" style="grid-column:1/-1">Evidence<textarea name="evidence" placeholder="What supports this score?">' + WA.esc(plain(r.evidence)) + '</textarea></label>' +
       '<label class="wide" style="grid-column:1/-1">Risks<textarea name="risks" style="min-height:60px" placeholder="What would make you wrong?">' + WA.esc(plain(r.risks)) + '</textarea></label>' +
+      '<div class="wa-claims" data-claims style="grid-column:1/-1"></div>' +
       '<label class="wide" style="grid-column:1/-1">Supporting documents · one per line, “label | https://…”<textarea name="sources" style="min-height:52px" placeholder="10-K Item 1 | https://www.sec.gov/…">' + WA.esc(srcs) + '</textarea></label>' +
       '<label>Investor confidence<select name="confidence"><option value="">—</option>' + ['low', 'medium', 'high'].map(c => '<option ' + (r.confidence === c ? 'selected' : '') + '>' + c + '</option>').join('') + '</select></label>' +
       '<label>Date you checked the sources<input type="date" name="verified_on" value="' + WA.esc(r.verified_on || '') + '"></label>' +
@@ -397,7 +443,7 @@
       (M.price != null ? ' · ' + WA.money(M.price) + ' <span class="muted">(' + WA.esc(M.price_source || '') + (M.price_as_of ? ' · ' + WA.esc(M.price_as_of) : '') + ')</span>' : ' · no price') +
       '<br>' + ev.reasons.map(WA.esc).join(' ') + '<br><span class="muted">' + WA.esc(v.zone_text) + '</span></div>' +
       (AI ? '<div class="wa-ai-run"><select class="wa-input" data-depth title="Quick uses Claude Haiku; Deep uses Claude Sonnet"><option value="quick">Quick · Haiku</option><option value="deep">Deep · Sonnet</option></select>' +
-        '<button type="button" class="wa-btn" data-research>✦ Run AI research</button><span class="wa-note" data-budget></span></div>' : '') +
+        '<button type="button" class="wa-btn" data-research>✦ Run AI research</button><span class="wa-note" data-budget></span><span class="wa-note" data-auto></span></div>' : '') +
       '</div>';
     const auth = v.entry_policy || {};
     h += '<details class="wa-card"><summary>Entry decision evidence · ' + (auth.buy_allowed ? 'Eligible' : 'Not eligible') + '</summary><p class="wa-note">' +
@@ -459,6 +505,7 @@
       load(0);
     }
     bindV2();
+    root.querySelectorAll('.wa-gate textarea[name=evidence], .wa-gate textarea[name=risks]').forEach(t => t.addEventListener('input', runClaims));
     root.querySelectorAll('.wa-gate input[type=range]').forEach(rg => rg.addEventListener('input', () => { rg.closest('.wa-gate').querySelector('[data-score-out]').textContent = (+rg.value).toFixed(1); rg.dataset.touched = '1'; }));
     root.querySelectorAll('[data-draft]').forEach(b => b.addEventListener('click', () => {
       b.disabled = true;

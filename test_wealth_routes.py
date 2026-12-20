@@ -760,3 +760,77 @@ def test_scenario_years_save_on_their_own(env):
     assert after["research"]["moat"]["evidence"] == "mine" and after["research"]["moat"]["score"] == 8
     panel = open("templates/_mcff_panel.html", encoding="utf-8").read()
     assert "function scenarioInput()" in panel and "/assumptions'" in panel and "data-years" in panel
+
+
+def _auto(app):
+    return next(b for b in app.blueprints.values() if hasattr(b, "auto_sweep")).auto_sweep
+
+
+def _auto_env(sourced_env, monkeypatch):
+    import database
+    import wealth_routes
+    import mcff_intelligence as mi
+    from test_mcff_followup import draft
+    calls = []
+
+    def research(t, m, depth, *, gates, focus):
+        calls.append(t)
+        return {"ok": True, "cost": .04, "drafts": {g: draft(g, list(mi.CRITERIA[g]), quote=True) for g in gates}}
+    monkeypatch.setattr(wealth_routes, "_anthropic_research", research)
+    monkeypatch.setattr(database, "get_user_tracked_tickers", lambda uid: ["KLAC"])
+    app, *_ = sourced_env
+    return app, calls
+
+
+def test_auto_sweep_drafts_a_due_stock_once_and_never_confirms(sourced_env, monkeypatch):
+    import database
+    import wealth_store
+    app, calls = _auto_env(sourced_env, monkeypatch)
+    log = _auto(app)(1)
+    assert log["ran"] == ["KLAC"] and calls == ["KLAC"]
+    spent = database.get_user_setting(1, "mcff_auto_month")
+    assert '"spent": 0.04' in spent or '"spent": 0.0' in spent
+    # drafts waiting for the investor; nothing counted
+    a = client(app, 1)
+    cached = a.post("/api/wealth/mcff/KLAC/autodraft", json={"all": True, "cache_only": True}).get_json()
+    assert cached["ok"] and cached["cached"] and set(cached["drafts"]) == {"moat", "ceo", "future"}
+    m = a.get("/api/wealth/mcff/KLAC").get_json()
+    assert not any(m["evaluation"]["gates"][g]["counted"] for g in ("moat", "ceo", "future"))
+    assert (wealth_store.get_research(1, "KLAC") or {}).get("moat") is None
+    # second sweep: current, no second paid call
+    again = _auto(app)(1)
+    assert again["ran"] == [] and again["skipped"]["KLAC"] == "current" and calls == ["KLAC"]
+
+
+def test_auto_sweep_respects_off_switch_and_monthly_cap(sourced_env, monkeypatch):
+    import database
+    app, calls = _auto_env(sourced_env, monkeypatch)
+    a = client(app, 1)
+    assert a.post("/api/wealth/mcff/auto", json={"enabled": False}).get_json()["enabled"] is False
+    assert _auto(app)(1).get("off") and calls == []
+    a.post("/api/wealth/mcff/auto", json={"enabled": True, "cap": 5})
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    import mcff_auto
+    now = datetime.now(ZoneInfo("America/New_York"))
+    database.set_user_setting(1, mcff_auto.MONTH_KEY, mcff_auto.add_spend(None, now, 4.99))
+    log = _auto(app)(1)
+    assert "monthly limit" in log.get("stopped", "") and calls == []
+    assert a.post("/api/wealth/mcff/auto", json={"cap": 1000}).status_code == 400
+
+
+def test_auto_sweep_skips_a_stock_whose_gates_you_confirmed(sourced_env, monkeypatch):
+    import mcff_auto
+    app, calls = _auto_env(sourced_env, monkeypatch)
+    import wealth_routes  # noqa: F401
+    monkeypatch.setattr(mcff_auto, "uncounted", lambda gates: [])
+    assert _auto(app)(1)["skipped"]["KLAC"] == "confirmed" and calls == []
+
+
+def test_check_claims_route_compares_text_with_filed_figures(env):
+    app, *_ = env
+    a = client(app, 1)
+    r = a.post("/api/wealth/mcff/KLAC/check-claims",
+               json={"texts": {"moat": "Operating margin is 25%.", "bogus": "x"}}).get_json()
+    assert r["ok"] and set(r["checks"]) == {"moat"}
+    assert client(app, 1).post("/api/wealth/mcff/KLAC/check-claims", json={}).get_json()["checks"] == {}
