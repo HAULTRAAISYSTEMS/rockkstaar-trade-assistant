@@ -610,8 +610,8 @@ def value_log(user_id: int, scope: str, limit: int = 3650) -> list[dict]:
 def ai_job_start(job_id: str, user_id: int, ticker: str, started: float) -> None:
     conn = get_db()
     try:
-        # Keep 8 days: the 7-day research cache and the daily spend limit both read these rows.
-        conn.execute("DELETE FROM wa_ai_jobs WHERE started < ?", (started - 8 * 86400,))
+        # Keep 100 days: the 90-day research cache and the daily spend limit both read these rows.
+        conn.execute("DELETE FROM wa_ai_jobs WHERE started < ?", (started - 100 * 86400,))
         conn.execute("INSERT INTO wa_ai_jobs (id, user_id, ticker, status, result, started) VALUES (?, ?, ?, 'running', NULL, ?)",
                      (job_id, user_id, ticker, started))
         conn.commit()

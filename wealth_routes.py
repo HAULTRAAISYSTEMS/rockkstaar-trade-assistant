@@ -7,6 +7,9 @@ belong to that user.
 from __future__ import annotations
 
 import hmac
+import json
+import os
+import sys
 import logging
 import re
 import threading
@@ -2528,6 +2531,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         return bool(os.environ.get("ANTHROPIC_API_KEY"))
 
     _JOBS_LOCK = threading.Lock()
+    _DRAFT_CACHE_DAYS = 90
 
     def _real_drafts(cached):
         """Saved drafts minus placeholder grades an earlier run wrote for a
@@ -2623,7 +2627,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
     def mcff_autodraft(ticker):
         """Start (or reuse) AI research for the judged gates. Returns at once:
         {pending, job} while it runs; the page polls the status route.
-        Results are kept 7 days. Page loads only read that cache (cache_only):
+        Results are kept 90 days (a new filing or rubric change replaces them sooner). Page loads only read that cache (cache_only):
         a paid run starts only from a button. Drafts never count until confirmed."""
         import time as _time
         import uuid as _uuid
@@ -2642,10 +2646,10 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
         depth = body.get("depth") if body.get("depth") in ("quick", "deep") else "quick"
         from research_monitor import draft_basis
         basis = draft_basis(m["evaluation"]["gates"]["financials"], depth)
-        # A run is reused for 7 days only on the same financial evidence and depth, unless
+        # A run is reused for 90 days only on the same financial evidence and depth, unless
         # "Run AI research" asks for a fresh one.
         if not body.get("refresh"):
-            cached = _real_drafts(wealth_store.ai_job_latest(user_id, t, now - 7 * 86400, basis=basis))
+            cached = _real_drafts(wealth_store.ai_job_latest(user_id, t, now - _DRAFT_CACHE_DAYS * 86400, basis=basis))
             if cached and all(g in cached for g in want):
                 return jsonify({"ok": True, "drafts": {g: cached[g] for g in want}, "cached": True})
         if body.get("cache_only"):
@@ -2656,7 +2660,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                 return jsonify({"ok": False, "pending": True, "job": running})
             # A run may have finished between the cache check above and here.
             if not body.get("refresh"):
-                cached = _real_drafts(wealth_store.ai_job_latest(user_id, t, now - 7 * 86400, basis=basis))
+                cached = _real_drafts(wealth_store.ai_job_latest(user_id, t, now - _DRAFT_CACHE_DAYS * 86400, basis=basis))
                 if cached and all(g in cached for g in want):
                     return jsonify({"ok": True, "drafts": {g: cached[g] for g in want}, "cached": True})
             budget = _ai_budget(user_id)
@@ -2679,6 +2683,166 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                 logger.warning("mcff ai job save %s: %s", t, exc)
         threading.Thread(target=run, daemon=True, name=f"mcff-ai-{t}").start()
         return jsonify({"ok": False, "pending": True, "job": jid})
+
+    # ── Automatic AI research (holdings + watchlist, capped) ─────────────
+    def _auto_tickers(user_id):
+        import database as _db
+        import mcff_auto
+        try:
+            held = [h["ticker"] for h in broker_holdings_for(user_id)]
+        except Exception:
+            logger.warning("mcff auto: holdings unavailable", exc_info=True)
+            held = []
+        return mcff_auto.pick(held, _db.get_user_tracked_tickers(user_id))
+
+    def _auto_status(user_id):
+        import database as _db
+        import mcff_auto
+        from datetime import datetime as _dt
+        from zoneinfo import ZoneInfo
+        now = _dt.now(ZoneInfo("America/New_York"))
+        return {"enabled": mcff_auto.enabled(_db.get_user_setting(user_id, mcff_auto.ENABLED_KEY)),
+                "cap": mcff_auto.monthly_cap(_db.get_user_setting(user_id, mcff_auto.CAP_KEY)),
+                "spent": round(mcff_auto.spent_this_month(_db.get_user_setting(user_id, mcff_auto.MONTH_KEY), now), 4),
+                "refresh_days": mcff_auto.REFRESH_DAYS}
+
+    def _auto_sweep(user_id, *, limit=None):
+        """Draft the judged gates for a few due stocks. Writes drafts only: nothing is
+        confirmed here, buy zones stay withheld until you confirm, and the monthly and
+        daily limits are checked before every paid run."""
+        import time as _time
+        import uuid as _uuid
+        import database as _db
+        import mcff_auto
+        import mcff_research
+        from datetime import datetime as _dt
+        from research_monitor import draft_basis
+        from zoneinfo import ZoneInfo
+        limit = limit or mcff_auto.MAX_PER_SWEEP
+        log = {"ran": [], "skipped": {}}
+        if not mcff_auto.enabled(_db.get_user_setting(user_id, mcff_auto.ENABLED_KEY)):
+            log["off"] = True
+            return log
+        for t in _auto_tickers(user_id):
+            if len(log["ran"]) >= limit:
+                break
+            now_dt = _dt.now(ZoneInfo("America/New_York"))
+            try:
+                m = mcff_for(user_id, t, fair=False)
+                gates = m["evaluation"]["gates"]
+                want = mcff_auto.uncounted(gates)
+                if not want:
+                    log["skipped"][t] = "confirmed"
+                    continue
+                fin = gates["financials"]
+                filing = mcff_auto.latest_periodic_filing(fin.get("research_context"))
+                record = mcff_auto.parse_record(_db.get_user_setting(user_id, mcff_auto.RECORD_PREFIX + t))
+                ok_due, why = mcff_auto.due(record, filing, now_dt.date())
+                if not ok_due:
+                    log["skipped"][t] = why
+                    continue
+                basis = draft_basis(fin, "quick")
+                now = _time.time()
+                cached = _real_drafts(wealth_store.ai_job_latest(user_id, t, now - _DRAFT_CACHE_DAYS * 86400, basis=basis))
+                if cached and all(g in cached for g in want):
+                    _db.set_user_setting(user_id, mcff_auto.RECORD_PREFIX + t,
+                                         json.dumps({"at": now_dt.date().isoformat(), "filing": filing}))
+                    log["skipped"][t] = "draft already saved"
+                    continue
+                estimate = mcff_research.ESTIMATE["quick"]
+                month_raw = _db.get_user_setting(user_id, mcff_auto.MONTH_KEY)
+                cap = mcff_auto.monthly_cap(_db.get_user_setting(user_id, mcff_auto.CAP_KEY))
+                if not mcff_auto.room(mcff_auto.spent_this_month(month_raw, now_dt), cap, estimate):
+                    log["stopped"] = f"monthly limit ${cap:.2f} reached"
+                    break
+                budget = _ai_budget(user_id)
+                if budget["spent"] + estimate > budget["cap"]:
+                    log["stopped"] = "daily AI limit reached"
+                    break
+                with _JOBS_LOCK:
+                    if wealth_store.ai_job_running(user_id, t, now - mcff_research.JOB_TTL):
+                        log["skipped"][t] = "already running"
+                        continue
+                    jid = _uuid.uuid4().hex[:12]
+                    wealth_store.ai_job_start(jid, user_id, t, now)
+                res = {"ok": False, "drafts": {}}
+                try:
+                    res = _ai_work(t, m, want, "quick", available=max(0, budget["cap"] - budget["spent"]))
+                except Exception as exc:
+                    logger.warning("mcff auto %s: %s", t, exc)
+                    res = {"ok": False, "drafts": {}, "error": _ai_error(exc)}
+                wealth_store.ai_job_finish(jid, {**res, "evidence_basis": basis, "depth": "quick", "auto": True})
+                cost = float(res.get("cost") or 0)
+                _db.set_user_setting(user_id, mcff_auto.MONTH_KEY, mcff_auto.add_spend(month_raw, now_dt, cost))
+                if res.get("drafts"):
+                    _db.set_user_setting(user_id, mcff_auto.RECORD_PREFIX + t,
+                                         json.dumps({"at": now_dt.date().isoformat(), "filing": filing}))
+                    log["ran"].append(t)
+                else:
+                    _db.set_user_setting(user_id, mcff_auto.RECORD_PREFIX + t,
+                                         json.dumps({**record, "failed": now_dt.date().isoformat()}))
+                    log["skipped"][t] = "no draft produced"
+            except Exception:
+                logger.warning("mcff auto %s failed", t, exc_info=True)
+                log["skipped"][t] = "error"
+        return log
+
+    @bp.route("/api/wealth/mcff/auto", methods=["GET", "POST"])
+    def mcff_auto_settings():
+        import database as _db
+        import mcff_auto
+        user_id = uid()
+        if request.method == "POST":
+            body = request.get_json(silent=True) or {}
+            if "enabled" in body:
+                _db.set_user_setting(user_id, mcff_auto.ENABLED_KEY, "1" if body.get("enabled") else "0")
+            if "cap" in body:
+                try:
+                    cap = float(body.get("cap"))
+                except (TypeError, ValueError):
+                    return jsonify({"ok": False, "error": "Enter a dollar amount."}), 400
+                lo, hi = mcff_auto.CAP_RANGE
+                if not lo <= cap <= hi:
+                    return jsonify({"ok": False, "error": f"Monthly limit must be between ${lo:.0f} and ${hi:.0f}."}), 400
+                _db.set_user_setting(user_id, mcff_auto.CAP_KEY, f"{cap:.2f}")
+        return jsonify({"ok": True, **_auto_status(user_id)})
+
+    @bp.post("/api/wealth/mcff/<ticker>/check-claims")
+    def mcff_check_claims(ticker):
+        """Compare the numbers in each gate's text with the filed figures. Free: no AI call."""
+        import mcff_claims
+        uid()
+        body = request.get_json(silent=True) or {}
+        texts = {g: str(v or "")[:6000] for g, v in (body.get("texts") or {}).items() if g in ("moat", "ceo", "future")}
+        fund, _fin = review_inputs(_tk(ticker))
+        return jsonify({"ok": True, "checks": mcff_claims.check(texts, fund)})
+
+    def _auto_loop():
+        """Every 6 hours, draft a few due stocks. One sweep per hour across workers."""
+        import time as _time
+        import database as _db
+        import mcff_auto
+        _time.sleep(600)
+        while True:
+            try:
+                conn = _db.get_db()
+                try:
+                    users = [r["user_id"] for r in conn.execute("SELECT DISTINCT user_id FROM watchlists").fetchall()]
+                finally:
+                    conn.close()
+                for u in users:
+                    last = float(_db.get_user_setting(u, "mcff_auto_sweep_at", "0") or 0)
+                    if _time.time() - last < 3600:
+                        continue
+                    _db.set_user_setting(u, "mcff_auto_sweep_at", str(_time.time()))
+                    _auto_sweep(u)
+            except Exception:
+                logger.warning("mcff auto loop", exc_info=True)
+            _time.sleep(6 * 3600)
+
+    bp.auto_sweep = _auto_sweep          # lets tests and a manual trigger reach it
+    if os.environ.get("MCFF_AUTO_RUN", "1") == "1" and "pytest" not in sys.modules:
+        threading.Thread(target=_auto_loop, daemon=True, name="mcff-auto").start()
 
     # ── Why-I-own-it journal ────────────────────────────────────────────
     def _journal_decision(user_id, t):
