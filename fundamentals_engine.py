@@ -3404,10 +3404,76 @@ def _build_statements(raw: dict) -> list:
     return statements
 
 
+STALE_OK_HOURS = 24 * 7      # a day-old scorecard beats a 30 s wait; a week-old one does not
+_INFLIGHT: dict[str, "_threading.Lock"] = {}
+_INFLIGHT_GUARD = _threading.Lock()
+_REFRESHING: set[str] = set()
+_REFRESH_SLOTS = _threading.BoundedSemaphore(2)
+
+
+def _ticker_lock(ticker: str):
+    with _INFLIGHT_GUARD:
+        return _INFLIGHT.setdefault(ticker, _threading.Lock())
+
+
+def _background_refresh(ticker: str) -> bool:
+    """Reload one company's fundamentals off the request path. False if one is already running
+    or two others are busy, so a burst of page views never piles up SEC downloads."""
+    with _INFLIGHT_GUARD:
+        if ticker in _REFRESHING or not _REFRESH_SLOTS.acquire(blocking=False):
+            return False
+        _REFRESHING.add(ticker)
+
+    def work():
+        try:
+            with _ticker_lock(ticker):
+                _get_fundamentals_cold(ticker, False)
+        except Exception:
+            logger.warning("background fundamentals refresh failed for %s", ticker, exc_info=True)
+        finally:
+            with _INFLIGHT_GUARD:
+                _REFRESHING.discard(ticker)
+            _REFRESH_SLOTS.release()
+    _threading.Thread(target=work, daemon=True, name=f"fund-refresh-{ticker}").start()
+    return True
+
+
 def get_fundamentals(ticker: str, force_refresh: bool = False) -> dict:
+    """Cache front door.
+
+    Fresh (under 24 h): returned as is. Older but under a week and built by the current scorecard:
+    returned at once, marked {"_cache": {"stale": True, ...}}, and refreshed in the background so the
+    next view is current. Nothing cached, a refresh asked for, or a scorecard from an older build:
+    one load per company at a time (a second tab waits for the first instead of repeating the SEC
+    download), then the same answer from the cache."""
+    ticker = ticker.upper().strip()
+    if not force_refresh:
+        try:
+            from database import get_fundamentals_cache, get_fundamentals_cache_aged
+            fresh = get_fundamentals_cache(ticker)
+            if fresh and fresh.get("scorecard_version") == SCORECARD_VERSION:
+                return fresh
+            aged = None if fresh else get_fundamentals_cache_aged(ticker)
+            if aged and aged[0].get("scorecard_version") == SCORECARD_VERSION and aged[1] <= STALE_OK_HOURS:
+                refreshing = _background_refresh(ticker) or ticker in _REFRESHING
+                return {**aged[0], "_cache": {"stale": True, "age_hours": round(aged[1], 1), "refreshing": refreshing}}
+        except Exception as e:
+            logger.debug("fundamentals cache read error: %s", e)
+    with _ticker_lock(ticker):
+        if not force_refresh:
+            try:
+                from database import get_fundamentals_cache
+                again = get_fundamentals_cache(ticker)
+                if again and again.get("scorecard_version") == SCORECARD_VERSION:
+                    return again          # the load that held the lock just filled it
+            except Exception:
+                pass
+        return _get_fundamentals_cold(ticker, force_refresh)
+
+
+def _get_fundamentals_cold(ticker: str, force_refresh: bool = False) -> dict:
     """
-    Main entry point. Returns fully scored fundamentals dict for ticker.
-    Uses 24-hr cache unless force_refresh=True.
+    Full load. Returns fully scored fundamentals dict for ticker.
 
     Pipeline:
       1. fetch_fundamentals_raw()      — historical annual arrays from EDGAR/FMP/yfinance

@@ -2840,9 +2840,52 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
                 logger.warning("mcff auto loop", exc_info=True)
             _time.sleep(6 * 3600)
 
+    def _warm_loop():
+        """Every 6 hours reload due holdings/watchlist fundamentals, one at a time, so pages open from cache."""
+        import time as _time
+        import database as _db
+        import fundamentals_engine as _fe
+        import fundamentals_warm as _warm
+        import intel_engine as _intel
+
+        def busy():
+            try:
+                if _intel._fh_is_rate_limited():
+                    return True
+            except Exception:
+                pass
+            if not _fe.EDGAR_FACTS_GATE.acquire(blocking=False):
+                return True                  # someone is downloading filings right now
+            _fe.EDGAR_FACTS_GATE.release()
+            return False
+
+        _time.sleep(900)
+        while True:
+            try:
+                conn = _db.get_db()
+                try:
+                    users = [r["user_id"] for r in conn.execute("SELECT DISTINCT user_id FROM watchlists").fetchall()]
+                finally:
+                    conn.close()
+                names = []
+                for u in users:
+                    names += _auto_tickers(u)
+                due = _warm.pick(names, _db.get_fundamentals_cache_aged, _fe.SCORECARD_VERSION)
+                def load(t):
+                    aged = _db.get_fundamentals_cache_aged(t)      # the other worker may have just done it
+                    if aged and aged[1] < _warm.WARM_AFTER_HOURS and aged[0].get("scorecard_version") == _fe.SCORECARD_VERSION:
+                        return
+                    _fe._get_fundamentals_cold(t, False)
+                _warm.run(due, load=load, busy=busy, sleep=_time.sleep)
+            except Exception:
+                logger.warning("fundamentals warm loop", exc_info=True)
+            _time.sleep(6 * 3600)
+
     bp.auto_sweep = _auto_sweep          # lets tests and a manual trigger reach it
     if os.environ.get("MCFF_AUTO_RUN", "1") == "1" and "pytest" not in sys.modules:
         threading.Thread(target=_auto_loop, daemon=True, name="mcff-auto").start()
+    if os.environ.get("FUNDAMENTALS_WARM", "1") == "1" and "pytest" not in sys.modules:
+        threading.Thread(target=_warm_loop, daemon=True, name="fundamentals-warm").start()
 
     # ── Why-I-own-it journal ────────────────────────────────────────────
     def _journal_decision(user_id, t):
