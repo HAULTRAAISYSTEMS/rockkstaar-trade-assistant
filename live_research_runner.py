@@ -209,6 +209,21 @@ def main():
     except Exception as exc:
         print(json.dumps({"earnings_scanner_error": type(exc).__name__}))
     return 0
+def _arm_watchdog(seconds: float, on_expire=None):
+    """Hard stop. SIGALRM only runs between Python steps, so a call stuck inside
+    the database driver or a socket can sit past the deadline (runs of 6+ minutes
+    were seen against a 270 s limit). This timer ends the process itself."""
+    import threading
+
+    def _kill():
+        print(json.dumps({"run_killed": f"no exit {seconds:.0f}s after start"}), flush=True)
+        os._exit(1)
+    timer = threading.Timer(seconds, on_expire or _kill)
+    timer.daemon = True
+    timer.start()
+    return timer
+
+
 def _run_with_deadline(seconds: int = 270) -> int:
     """Run main(), but never past `seconds`. The job fires every 5 minutes;
     a run hung on a network fetch used to sit for 35+ minutes holding a
@@ -219,6 +234,7 @@ def _run_with_deadline(seconds: int = 270) -> int:
         raise TimeoutError(f"live research run exceeded {seconds}s")
     signal.signal(signal.SIGALRM, _expired)
     signal.alarm(seconds)
+    watchdog = _arm_watchdog(seconds + 25)
     try:
         return main()
     except TimeoutError as exc:
@@ -226,5 +242,6 @@ def _run_with_deadline(seconds: int = 270) -> int:
         return 1
     finally:
         signal.alarm(0)
+        watchdog.cancel()
 
 if __name__=="__main__": raise SystemExit(_run_with_deadline())
