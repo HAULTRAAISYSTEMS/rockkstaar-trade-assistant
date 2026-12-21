@@ -61,9 +61,22 @@
       methods.map(m => (m.key === 'dcf' ? 'Traditional DCF' : m.label) + ' ' + price(m.value)).join(' · ') ||
       legacy.note || 'Comparable inputs unavailable.');
 
-    function add(label, value, basis, inputs) {
+    const range = legacy.range;
+    if (range) {
+      add('Fair value range', null, 'Lowest to highest method', price(range.low) + ' – ' + price(range.high) +
+        ' · base ' + price(range.base) + ' · low from ' + (range.low_from || 'a method') +
+        ', high from ' + (range.high_from || 'a method') + '. ' + range.note, price(range.low) + ' – ' + price(range.high));
+    }
+    const pay = legacy.stock_pay;
+    if (pay) {
+      add('Stock pay check', null, 'Stock-based compensation vs free cash flow', pay.line +
+        (pay.owner_value ? ' · value after stock pay ' + price(pay.owner_value) : '') +
+        '. Shown for information; the fair price above is unchanged.', pay.line);
+    }
+
+    function add(label, value, basis, inputs, display) {
       const row = document.createElement('article');
-      for (const [tag, text] of [['h3', label], ['strong', price(value)], ['small', basis], ['p', inputs]]) {
+      for (const [tag, text] of [['h3', label], ['strong', display || price(value)], ['small', basis], ['p', inputs]]) {
         const part = document.createElement(tag);
         part.textContent = text;
         row.append(part);

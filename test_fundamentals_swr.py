@@ -111,3 +111,18 @@ def test_report_card_says_when_it_is_showing_saved_data():
     import report_card
     assert "30 hours old" in report_card._stale_note({"_cache": {"stale": True, "age_hours": 30.0, "refreshing": True}})
     assert report_card._stale_note({}) is None
+
+
+def test_step_timer_records_each_step_and_flags_slow_ones(caplog):
+    import logging
+    import fundamentals_engine as fe
+    t = fe._StepTimer("ZZZ")
+    with t.step("a"):
+        pass
+    with t.step("a"):
+        pass
+    t.steps["slow"] = 5.0
+    with caplog.at_level(logging.INFO, logger=fe.logger.name):
+        s = t.log()
+    assert set(s["steps_s"]) == {"a", "slow"} and s["total_s"] >= 0
+    assert "slow=5.0s" in caplog.text

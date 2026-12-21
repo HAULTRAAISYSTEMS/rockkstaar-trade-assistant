@@ -398,6 +398,9 @@ def _analyze(fair, fund, price, raw, quality, previous, today):
         "reverse": {"implied": implied, "delivered": delivered, "line": rline},
         "multiples": multiples(fund, price, inputs, anchors),
         "profile": profile, "cyclical": fair.get("cyclical"), "basis_note": fair.get("basis_note"),
+        # Shown beside the fair value; neither moves the zone or the fair value.
+        "range": ({**fair["range"], "base": base, "base_fmt": _money(base)} if fair.get("range") else None),
+        "stock_pay": fair.get("stock_pay"),
         "change": change, "snapshot": snapshot,
         "peers": {"available": False,
                   "note": "Competitor comparison needs a peer list and peer fundamentals — not wired yet. "

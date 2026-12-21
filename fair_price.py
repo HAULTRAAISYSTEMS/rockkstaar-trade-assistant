@@ -107,10 +107,56 @@ def dcf_value(fcf_ps, growth, cash_ps, years=10):
     return pv + (cash_ps or 0.0)
 
 
+def stock_comp_view(sbc, fcf, revenue, shares, growth, cash_ps, model_fcf=None) -> dict | None:
+    """What stock-based pay takes out of free cash flow. None when the filing
+    gave no stock-pay figure (never guessed)."""
+    sbc, fcf, rev = _f(sbc), _f(fcf), _f(revenue)
+    if sbc is None or sbc <= 0:
+        return None
+    out = {"sbc": sbc, "pct_revenue": (sbc / rev) if rev and rev > 0 else None,
+           "pct_fcf": (sbc / fcf) if fcf and fcf > 0 else None}
+    owner = (fcf - sbc) if fcf is not None else None
+    out["owner_fcf"] = owner
+    # The value after stock pay uses the same cash flow the Cash flow method
+    # uses, so the two differ only by the stock pay taken out.
+    base = _f(model_fcf) if _f(model_fcf) is not None else fcf
+    model_owner = (base - sbc) if base is not None else None
+    out["owner_value"] = (dcf_value(model_owner / shares, growth, cash_ps)
+                          if model_owner and model_owner > 0 and shares else None)
+    pct = out["pct_fcf"]
+    if pct is None:
+        out["tone"] = "warn"
+        out["line"] = (f"{out['pct_revenue'] * 100:.1f}% of revenue; free cash flow too small to compare"
+                       if out["pct_revenue"] is not None else "reported; free cash flow too small to compare")
+    else:
+        out["tone"] = "pos" if pct < 0.10 else "warn" if pct < 0.25 else "neg"
+        out["line"] = (f"{pct * 100:.0f}% of free cash flow"
+                       + (f" ({out['pct_revenue'] * 100:.1f}% of revenue)" if out["pct_revenue"] is not None else "")
+                       + ("; cash flow after stock pay is negative" if owner is not None and owner <= 0 else ""))
+    return out
+
+
+def fair_range(methods, fair, stock_pay=None) -> dict | None:
+    """Low / base / high from the methods already run. It is the spread between
+    methods, not a forecast, and it needs two answers to mean anything."""
+    vals = [m["value"] for m in methods if m.get("value")]
+    owner = (stock_pay or {}).get("owner_value")
+    low_vals = vals + ([owner] if owner else [])
+    if len(vals) < 2 and not owner:
+        return None
+    low, high = min(low_vals), max(vals)
+    names = {m["value"]: m["label"] for m in methods}
+    return {"low": low, "base": fair, "high": high,
+            "low_fmt": _money(low), "base_fmt": _money(fair), "high_fmt": _money(high),
+            "low_from": ("Cash flow after stock pay" if owner and owner == low else names.get(low)),
+            "high_from": names.get(high),
+            "note": "Spread between the valuation methods, not a forecast."}
+
+
 def build(*, price, shares, growth, net_income, fcf, revenue=None, net_margins=None,
           fcf_margins=None, cash_ps=0.0, own_history_price=None, own_history_label=None,
           sector=None, industry=None, quality=None, delivered_growth=None,
-          implied_growth=None, trailing_pe=None) -> dict:
+          implied_growth=None, trailing_pe=None, sbc=None, reported_fcf=None) -> dict:
     price, shares = _f(price), _f(shares)
     if not shares or shares <= 0:
         return {"available": False, "note": "Share count unavailable — no per-share value."}
@@ -165,6 +211,11 @@ def build(*, price, shares, growth, net_income, fcf, revenue=None, net_margins=N
             verdict = "BUY ZONE"
         else:
             verdict = "DEEP VALUE"
+    # Stock pay is a real cost paid in shares, and free cash flow does not
+    # count it. Showing it never moves the fair price or the verdict; it only
+    # widens the low end of the range when cash flow after stock pay is lower.
+    stock_pay = stock_comp_view(sbc, reported_fcf if _f(reported_fcf) is not None else fc, rev, shares, g, cash_ps, model_fcf=fc)
+    rng = fair_range(methods, fair, stock_pay)
     peg_today = None
     tpe = _f(trailing_pe)
     if tpe and tpe > 0 and g and g > 0:
@@ -197,12 +248,14 @@ def build(*, price, shares, growth, net_income, fcf, revenue=None, net_margins=N
         need = f"{ig * 100:+.0f}%" if ig <= 1.0 else "over +100% (earnings too low for this model)"
         checks.append({"label": "Price needs vs delivered", "value": f"{need} vs {dg * 100:+.0f}%/yr",
                        "tone": "neg" if ig > dg + 0.10 else "warn" if ig > dg else "pos"})
+    if stock_pay:
+        checks.append({"label": "Stock pay", "value": stock_pay["line"], "tone": stock_pay["tone"]})
     if cyc:
         checks.append({"label": "Cycle", "value": "cyclical — valued on average margins" if basis_note else "cyclical",
                        "tone": "warn"})
     return {"available": True, "price": price, "fair": fair, "fair_fmt": _money(fair),
             "verdict": verdict, "line": line, "confidence": confidence,
-            "methods": methods, "spread": spread,
+            "methods": methods, "spread": spread, "range": rng, "stock_pay": stock_pay,
             "margin_of_safety": mos, "margin_why": mos_why,
             "ladder": {"start": start, "add": add, "load": load,
                        "start_fmt": _money(start), "add_fmt": _money(add), "load_fmt": _money(load)},
@@ -255,7 +308,8 @@ def from_fundamentals(fund: dict | None, ticker: str, price: float | None, *, ba
                     own_history_price=oh, own_history_label=oh_label, sector=data.get("sector"),
                     industry=data.get("industry"), quality=quality,
                     delivered_growth=t.get("growth_history"), implied_growth=ig,
-                    trailing_pe=val.get("pe"))
+                    trailing_pe=val.get("pe"), sbc=_f((hist[0] if hist else {}).get("sbc_num")),
+                    reported_fcf=_f((hist[0] if hist else {}).get("fcf_num")))
         if out.get("available"):
             # Anchors for the Scenarios helper: what the price needs, what the
             # company delivered, and where its own P/E has traded.
