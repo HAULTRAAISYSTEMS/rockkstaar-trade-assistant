@@ -1099,6 +1099,14 @@ def _cash_hint(data: dict, m: dict) -> float | None:
     return cps * sh if cps and sh else None
 
 
+def _stale_note(data):
+    c = (data or {}).get("_cache") or {}
+    if not c.get("stale"):
+        return None
+    return (f"Shown from saved filing data {c.get('age_hours', 0):.0f} hours old"
+            + ("; a fresh copy is loading, refresh in a minute." if c.get("refreshing") else "."))
+
+
 def build(data: dict, zone: dict | None = None, peers: dict | None = None, metric: dict | None = None,
           methods: list[dict] | None = None) -> dict:
     try:
@@ -1153,7 +1161,7 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
         cur = (data or {}).get("currency") or "USD"
         return {"available": True, "ticker": (data or {}).get("ticker"), "headline": headline,
                 "financial_consistency": reconciliation,
-                "source_note": " ".join(x for x in (consistency.note(reconciliation), consistency.chart_note(reconciliation),
+                "source_note": " ".join(x for x in (consistency.note(reconciliation), consistency.chart_note(reconciliation), _stale_note(data),
                     (data or {}).get("data_source_note"),
                     f"Figures are in {cur}, the company's reporting currency." if cur != "USD" else None) if x) or None,
                 "business_note": ({"bank": "Graded as a bank: return on equity, net margin, capital cushion, book value, efficiency, "

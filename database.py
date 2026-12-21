@@ -3796,6 +3796,27 @@ def get_fundamentals_cache(ticker: str) -> dict | None:
         return None
 
 
+def get_fundamentals_cache_aged(ticker: str):
+    """(data, age_hours) for the cached fundamentals whatever their age, or None.
+
+    get_fundamentals_cache stops serving after 24 hours; this lets the engine show the
+    last good scorecard at once while a fresh one loads in the background."""
+    conn = get_db()
+    row = conn.execute(
+        "SELECT data_json, fetched_at FROM fundamentals_cache WHERE ticker = ?",
+        (ticker.upper(),),
+    ).fetchone()
+    conn.close()
+    if not row:
+        return None
+    try:
+        import json as _json
+        age = (datetime.now() - datetime.fromisoformat(row["fetched_at"])).total_seconds() / 3600
+        return _json.loads(row["data_json"]), max(0.0, age)
+    except Exception:
+        return None
+
+
 def save_fundamentals_cache(ticker: str, data: dict) -> None:
     """Upsert fundamentals data into cache with current timestamp."""
     import json as _json
