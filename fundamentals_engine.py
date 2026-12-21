@@ -13,6 +13,7 @@ from __future__ import annotations
 import logging
 import math
 import os
+import time
 from datetime import date, datetime
 import requests as _req_module
 from typing import Any
@@ -3471,6 +3472,40 @@ def get_fundamentals(ticker: str, force_refresh: bool = False) -> dict:
         return _get_fundamentals_cold(ticker, force_refresh)
 
 
+class _StepTimer:
+    """Wall time of each cold-load step, so a slow company page can be traced
+    to the step that made it slow (SEC download, filing index, Finnhub, prices)."""
+    SLOW_STEP = 3.0
+    SLOW_TOTAL = 8.0
+
+    def __init__(self, ticker):
+        self.ticker, self.steps, self._t0 = ticker, {}, time.monotonic()
+
+    def step(self, name):
+        timer = self
+
+        class _Ctx:
+            def __enter__(self_):
+                self_.t = time.monotonic()
+
+            def __exit__(self_, *exc):
+                timer.steps[name] = round(timer.steps.get(name, 0.0) + time.monotonic() - self_.t, 2)
+                return False
+        return _Ctx()
+
+    def summary(self):
+        total = round(time.monotonic() - self._t0, 2)
+        return {"total_s": total, "steps_s": dict(self.steps)}
+
+    def log(self):
+        s = self.summary()
+        slow = s["total_s"] >= self.SLOW_TOTAL or any(v >= self.SLOW_STEP for v in self.steps.values())
+        (logger.info if slow else logger.debug)(
+            "fundamentals load %s total=%.1fs steps=%s", self.ticker, s["total_s"],
+            ", ".join(f"{k}={v:.1f}s" for k, v in sorted(self.steps.items(), key=lambda kv: -kv[1])))
+        return s
+
+
 def _get_fundamentals_cold(ticker: str, force_refresh: bool = False) -> dict:
     """
     Full load. Returns fully scored fundamentals dict for ticker.
@@ -3482,6 +3517,7 @@ def _get_fundamentals_cold(ticker: str, force_refresh: bool = False) -> dict:
     """
     ticker = ticker.upper().strip()
     _EDGAR_BUSY.skipped = False
+    timer = _StepTimer(ticker)
 
     # ── Cache check ──────────────────────────────────────────────────────────
     if not force_refresh:
@@ -3500,7 +3536,8 @@ def _get_fundamentals_cold(ticker: str, force_refresh: bool = False) -> dict:
             logger.debug("fundamentals cache read error: %s", e)
 
     # ── Step 1: fetch historical annual data ──────────────────────────────────
-    raw = fetch_fundamentals_raw(ticker)
+    with timer.step("sec_statements"):
+        raw = fetch_fundamentals_raw(ticker)
 
     # ── Step 1b: what the company had to disclose ────────────────────────────
     # Never fatal: a page whose statements loaded fine should still render if
@@ -3508,7 +3545,8 @@ def _get_fundamentals_cold(ticker: str, force_refresh: bool = False) -> dict:
     try:
         from filing_signals import fetch_filing_signals
         if isinstance(raw, dict):
-            raw["_filing_signals"] = fetch_filing_signals(ticker, force_refresh=force_refresh)
+            with timer.step("filing_index"):
+                raw["_filing_signals"] = fetch_filing_signals(ticker, force_refresh=force_refresh)
             issuer = raw["_filing_signals"].get("issuer_profile") or {}
             if issuer.get("cik") and evidence.cik_id(issuer["cik"]) == evidence.cik_id(raw.get("cik")):
                 raw["issuer_profile"] = issuer
@@ -3521,7 +3559,8 @@ def _get_fundamentals_cold(ticker: str, force_refresh: bool = False) -> dict:
     try:
         from finnhub_ttm import fetch_finnhub_metrics, fetch_finnhub_quote
         from valuation import build_valuation
-        _metrics = fetch_finnhub_metrics(ticker, force_refresh=force_refresh) or {}
+        with timer.step("finnhub_metrics"):
+            _metrics = fetch_finnhub_metrics(ticker, force_refresh=force_refresh) or {}
         if isinstance(raw, dict):
             raw["_valuation"] = build_valuation(
                 _metrics.get("_raw_metric") or {}, fetch_finnhub_quote(ticker),
@@ -3542,7 +3581,8 @@ def _get_fundamentals_cold(ticker: str, force_refresh: bool = False) -> dict:
         if (isinstance(raw, dict)
                 and (raw.get("currency") or "USD") == "USD"
                 and (raw.get("_valuation") or {}).get("available")):
-            _bars, _ = fetch_chart_bars(ticker, "1d", "5y")
+            with timer.step("price_bars"):
+                _bars, _ = fetch_chart_bars(ticker, "1d", "5y")
             _val = raw["_valuation"]
             _shares = [x for x in (raw.get("diluted_shares") or []) if x]
             raw["_valuation_history"] = build_history(
@@ -3563,7 +3603,8 @@ def _get_fundamentals_cold(ticker: str, force_refresh: bool = False) -> dict:
     # ── Step 2: augment with Finnhub TTM data ─────────────────────────────────
     try:
         from finnhub_ttm import build_fundamentals_data
-        raw = build_fundamentals_data(ticker, raw=raw, force_refresh=force_refresh)
+        with timer.step("finnhub_ttm"):
+            raw = build_fundamentals_data(ticker, raw=raw, force_refresh=force_refresh)
         logger.debug(
             "fundamentals  TTM augmentation complete  ticker=%s  "
             "gm_ttm=%s  fcf_ttm=%s",
@@ -3590,18 +3631,21 @@ def _get_fundamentals_cold(ticker: str, force_refresh: bool = False) -> dict:
     try:
         from finnhub_annual import cross_check
         from finnhub_ttm import fetch_finnhub_annual
-        raw = cross_check(raw, fetch_finnhub_annual(ticker))
+        with timer.step("annual_cross_check"):
+            raw = cross_check(raw, fetch_finnhub_annual(ticker))
     except Exception as exc:
         logger.debug("fundamentals annual cross-check unavailable for %s: %s", ticker, exc)
 
     # ── Step 3: score ─────────────────────────────────────────────────────────
-    result = score_fundamentals(raw)
+    with timer.step("scoring"):
+        result = score_fundamentals(raw)
     metric = (locals().get("_metrics") or {}).get("_raw_metric") or {}
     result["capital"]["current_shares"] = _current_shares(locals().get("_metrics"))
     result["capital"]["beta"] = metric.get("beta")
     result["scorecard_version"] = SCORECARD_VERSION
     result["source_notes"] = raw.get("_source_notes", [])
     result["fiscal_period_ends"] = raw.get("fiscal_period_ends", [])
+    result["load_timing"] = timer.log()
 
     # ── Save to cache ─────────────────────────────────────────────────────────
     # Not when EDGAR was skipped only because the download slot was busy: that
