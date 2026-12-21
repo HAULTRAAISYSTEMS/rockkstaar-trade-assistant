@@ -221,7 +221,7 @@ class TestMigrationsRunThemselves:
     def test_startup_runs_them(self):
         from pathlib import Path
         src = Path("app.py").read_text()
-        boot = src[src.index("    init_db()"):][:1400]
+        boot = src[src.index("import startup_schema"):][:2200]
         assert "run_migrations" in boot
 
     def test_a_failed_migration_does_not_crash_the_process(self):

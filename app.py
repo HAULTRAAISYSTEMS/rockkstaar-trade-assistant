@@ -927,8 +927,23 @@ def debug_status():
 # Wrapped in try/except so a slow or unavailable DB (e.g. PG cold start on
 # Render) does not crash the import and prevent gunicorn from binding its port.
 # ---------------------------------------------------------------------------
+def _core_tables_present():
+    from database import get_db as _gd
+    _c = _gd()
+    try:
+        _c.execute("SELECT 1 FROM users LIMIT 1")
+        _c.execute("SELECT 1 FROM settings LIMIT 1")
+        return True
+    except Exception:
+        return False
+    finally:
+        _c.close()
+
+
 try:
-    init_db()
+    import startup_schema as _startup_schema
+    if _startup_schema.run(init_db, schema_present=_core_tables_present, production=_is_production) == "degraded":
+        _startup_schema.retry_in_background(init_db)
 except Exception as _init_err:
     logger.error("init_db failed at startup: %s — will retry on first request", _init_err)
     if _is_production:
