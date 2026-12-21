@@ -1122,7 +1122,7 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
                                 + ": their cash flow swings with loans, deposits and claims, not with how well they earn."}
         elif (data.get("industry_rubric") or {}).get("kind") == "reit":
             growth["fcf_ps"] = {"available": False, "reason": "Use reported FFO for REIT earnings quality."}
-        q = (data or {}).get("quarterly") or {}
+        q = (consistency.masked(data, reconciliation) or {}).get("quarterly") or {}
         dots = {"revenue": quarter_dots(q.get("revenue")), "net_income": quarter_dots(q.get("net_income"))}
         if growth["eps"].get("available"):
             tn = _eps_tax_note(ys, growth["eps"], (data or {}).get("currency"))
@@ -1153,7 +1153,7 @@ def build(data: dict, zone: dict | None = None, peers: dict | None = None, metri
         cur = (data or {}).get("currency") or "USD"
         return {"available": True, "ticker": (data or {}).get("ticker"), "headline": headline,
                 "financial_consistency": reconciliation,
-                "source_note": " ".join(x for x in (consistency.note(reconciliation),
+                "source_note": " ".join(x for x in (consistency.note(reconciliation), consistency.chart_note(reconciliation),
                     (data or {}).get("data_source_note"),
                     f"Figures are in {cur}, the company's reporting currency." if cur != "USD" else None) if x) or None,
                 "business_note": ({"bank": "Graded as a bank: return on equity, net margin, capital cushion, book value, efficiency, "
