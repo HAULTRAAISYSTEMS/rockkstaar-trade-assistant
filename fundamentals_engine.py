@@ -19,6 +19,7 @@ import requests as _req_module
 from typing import Any
 
 from fundamentals_charts import build_charts
+import fact_repair
 import financial_evidence as evidence
 import industry_rubric as rubric
 from mcff_periods import consecutive, years_between
@@ -491,12 +492,16 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
                             or _units.get(_per_share_unit)
                             or _units.get("shares")
                             or [])
+                # A filer can state the whole year under a quarter-length period
+                # (L3Harris FY2025 revenue); it counts only when other filed
+                # numbers prove it is the year (fact_repair).
+                _year_total, _ = fact_repair.year_totals(usd_vals)
                 annual = [
                     v for v in usd_vals
                     if v.get("form") in ("10-K", "20-F", "40-F", "10-K/A", "20-F/A", "40-F/A")
                     and "end" in v and evidence.number(v.get("val")) is not None
                     and (not v.get("filed") or v["end"] <= v["filed"] <= date.today().isoformat())
-                    and _is_annual_period(v)
+                    and (_is_annual_period(v) or id(v) in _year_total)
                 ]
                 if not annual:
                     continue
