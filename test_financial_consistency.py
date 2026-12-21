@@ -62,11 +62,35 @@ class FinancialConsistency(unittest.TestCase):
         rows[0]["currency"] = "EUR"
         self.assertFalse(fc.audit(f, rows)["blocking"])
 
-    def test_quarterly_chart_conflict(self):
+    def test_quarterly_chart_conflict_hides_the_dots_not_the_filed_year(self):
         f = fixture()
         f["quarterly"] = {"revenue": [{"end": d, "val": 50}
             for d in ("2025-04-30", "2025-07-31", "2025-10-31", END)]}
-        self.assertTrue(fc.audit(f)["blocking"])
+        a = fc.audit(f)
+        self.assertFalse(a["blocking"])                       # does not withhold the grade
+        self.assertEqual(a["status"], "consistent")           # annual figures agree with the filing
+        self.assertEqual(len(a["chart_withheld"]), 1)
+        self.assertIn("did not add up", fc.chart_note(a))
+        m = fc.masked(f, a)
+        self.assertEqual(m["quarterly"]["revenue"], [])       # the wrong dots are not shown
+        self.assertEqual(m["business_history"][0]["revenue"], 100)   # filed annual figure untouched
+        self.assertEqual(m["history"][0]["revenue_num"], 100)
+
+    def test_quarterly_conflict_in_one_year_leaves_other_years_dots(self):
+        f = fixture()
+        earlier = [{"end": "2024-04-30", "val": 25}, {"end": "2024-07-31", "val": 25}]
+        f["quarterly"] = {"revenue": earlier + [{"end": d, "val": 50}
+            for d in ("2025-04-30", "2025-07-31", "2025-10-31", END)]}
+        m = fc.masked(f)
+        self.assertEqual(m["quarterly"]["revenue"], earlier)
+
+    def test_a_real_annual_conflict_still_blocks_even_with_a_chart_conflict(self):
+        f = fixture()
+        f["business_history"][0]["revenue"] = 110
+        f["quarterly"] = {"revenue": [{"end": d, "val": 50}
+            for d in ("2025-04-30", "2025-07-31", "2025-10-31", END)]}
+        a = fc.audit(f)
+        self.assertTrue(a["blocking"]) and self.assertEqual(a["status"], "review")
 
     def test_no_provenance_not_assessed(self):
         f = fixture()
@@ -83,3 +107,29 @@ class FinancialConsistency(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ReportCardKeepsItsGrade(unittest.TestCase):
+    def build(self, quarterly):
+        f = fixture()
+        f["industry_rubric"] = {"eligible": True, "score_percent": 82, "version": "3.0.0", "coverage": 1.0,
+                                "kind": "operating", "blocked_rows": [], "missing_required": [], "unverified_required": []}
+        f["quarterly"] = {"revenue": quarterly}
+        return report_card.build(f)
+
+    def test_chart_only_conflict_does_not_withhold_the_grade(self):
+        bad = [{"end": d, "val": 50} for d in ("2025-04-30", "2025-07-31", "2025-10-31", END)]
+        card = self.build(bad)
+        self.assertTrue(card["available"])
+        self.assertTrue(card["grade"]["available"], card["grade"].get("text"))
+        self.assertIn("did not add up", card["source_note"])
+        self.assertFalse(card["financial_consistency"]["blocking"])
+
+    def test_annual_conflict_still_withholds_it(self):
+        f = fixture()
+        f["business_history"][0]["revenue"] = 110
+        f["industry_rubric"] = {"eligible": True, "score_percent": 82, "version": "3.0.0", "coverage": 1.0,
+                                "kind": "operating", "blocked_rows": [], "missing_required": [], "unverified_required": []}
+        card = report_card.build(f)
+        self.assertFalse((card.get("grade") or {}).get("available"))      # no letter shown
+        self.assertTrue(fc.audit(f)["blocking"])

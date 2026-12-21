@@ -76,8 +76,15 @@ def audit(fund, tail=None):
     metrics = report.get("metrics") or {}
     ends = sorted(set(short) | set(long) | {e for e in fund.get("fiscal_period_ends") or [] if day(e)}, reverse=True)
     recent = set(ends[:3])
-    def add(key, end, reason, left=None, right=None):
+    def add(key, end, reason, left=None, right=None, chart_start=None):
         item = {"metric":key, "period_end":end, "reason":reason, "left":left, "right":right}
+        if chart_start:
+            # The quarterly dots are a display-only series built from 10-Q facts. When they do not
+            # add up to the filed year, the dots are withheld; the annual figure was checked against
+            # the 10-K itself and stays in force, so the grade and valuation are not blocked by it.
+            item.update(scope="quarterly_chart", start=chart_start)
+            result["issues"].append(item)
+            return
         result["issues"].append(item)
         if end in recent:
             result["blocking"].append(f"{key.replace('_', ' ')} · {end}: {reason}")
@@ -110,7 +117,8 @@ def audit(fund, tail=None):
                     if all(v is not None for v in values):
                         result["checked"] += 1
                         if differs(sum(values), verified):
-                            add(key, end, "Quarterly chart differs from the same fiscal-year filing", sum(values), verified)
+                            add(key, end, "Quarterly chart differs from the same fiscal-year filing", sum(values), verified,
+                                chart_start=check["selected"]["period_start"])
             # Compare only a consecutive, filed trailing year ending on this
             # fiscal year; an interim TTM ending later is a different observation.
             if key in QUARTER_FIELDS and tail and len(tail) == 4 and tail[-1].get("period_end") == end:
@@ -126,19 +134,32 @@ def audit(fund, tail=None):
                         if differs(total, verified):
                             add(key, end, "Filed trailing quarters differ from the same fiscal-year filing", total, verified)
     result["blocking"] = list(dict.fromkeys(result["blocking"]))
-    result["status"] = "review" if result["issues"] or result["blocking"] else "consistent" if result["checked"] else "not_assessed"
+    result["chart_withheld"] = [i for i in result["issues"] if i.get("scope") == "quarterly_chart"]
+    firm = [i for i in result["issues"] if i.get("scope") != "quarterly_chart"]
+    result["status"] = "review" if firm or result["blocking"] else "consistent" if result["checked"] else "not_assessed"
     return result
 
 
 def masked(fund, consistency=None):
-    """Return a research copy with disputed annual fields withheld, never zero-filled."""
+    """Return a research copy with disputed annual fields withheld, never zero-filled.
+    Quarterly dots that do not add up to the filed year are dropped for that year only."""
     fund = fund or {}
     a = consistency if consistency is not None else audit(fund)
-    bad = {(r["period_end"], r["metric"]) for r in a["issues"]}
-    if not bad:
+    bad = {(r["period_end"], r["metric"]) for r in a["issues"] if r.get("scope") != "quarterly_chart"}
+    chart = [r for r in a["issues"] if r.get("scope") == "quarterly_chart"]
+    if not bad and not chart:
         return fund
     out = dict(fund)
+    if chart and isinstance(fund.get("quarterly"), dict):
+        quarterly = {}
+        for key, rows in fund["quarterly"].items():
+            spans = [(day(r["start"]), day(r["period_end"])) for r in chart if r["metric"] == key]
+            quarterly[key] = [q for q in rows if not any(
+                lo and hi and day(q.get("end")) and lo < day(q["end"]) <= hi for lo, hi in spans)] if isinstance(rows, list) else rows
+        out["quarterly"] = quarterly
     for name, index in (("history", 0), ("business_history", 1)):
+        if not bad:
+            break
         rows = []
         for row in fund.get(name) or []:
             if not isinstance(row, dict):
@@ -171,3 +192,13 @@ def note(assessment):
     if assessment.get("blocking"):
         return "Financial reconciliation needs review: " + "; ".join(assessment["blocking"][:4]) + "."
     return None
+
+
+def chart_note(assessment):
+    """Plain-language line for quarterly dots that were hidden (display only)."""
+    hidden = (assessment or {}).get("chart_withheld") or []
+    if not hidden:
+        return None
+    parts = [f"{h['metric'].replace('_', ' ')} for the year ended {h['period_end']}" for h in hidden[:3]]
+    return ("Quarterly dots hidden for " + "; ".join(parts) + ": the four quarters did not add up to the annual "
+            "filing. The annual figures were checked against the filing itself and are unaffected.")
