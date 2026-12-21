@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import os
+import time
 import re
 from urllib.parse import urlparse
 from uuid import uuid4
@@ -728,7 +729,17 @@ def _save_fundamentals_snapshot(conn, ticker: str, snap: dict, now) -> None:
     conn.commit()
 
 
-def deliver_fundamentals_alerts(conn=None, *, now=None, loader=None) -> dict:
+def _rotated(items, now):
+    """The same list starting one place further on every 5-minute run."""
+    items = list(items)
+    if not items:
+        return items
+    shift = int(now.timestamp() // 300) % len(items)
+    return items[shift:] + items[:shift]
+
+
+def deliver_fundamentals_alerts(conn=None, *, now=None, loader=None, budget_seconds: float = 120.0,
+                                 clock=None) -> dict:
     """Notify on material fundamentals changes for watched companies.
 
     `loader(ticker) -> (data, comparison)` is injectable so this can be
@@ -774,7 +785,18 @@ def deliver_fundamentals_alerts(conn=None, *, now=None, loader=None) -> dict:
         wanted = sorted({t for pref in prefs
                          for t in _watched_universe(conn, int(pref["user_id"]))})
         fresh: dict = {}
+        # This runs every 5 minutes and a company that has to be loaded from
+        # scratch takes seconds, so the sweep has a time budget and starts at a
+        # different company each run. Without it, a long watch list kept the job
+        # running past its own deadline and the same first names were the only
+        # ones ever checked.
+        _clock = clock or time.monotonic
+        _started = _clock()
+        wanted = _rotated(wanted, now)
         for ticker in wanted:
+            if _clock() - _started > budget_seconds:
+                result["sweep_cut_short"] = True
+                break
             try:
                 data, comparison = load(ticker)
             except Exception as exc:
