@@ -6,6 +6,28 @@
   #tab-mcff .wa-note, #tab-mcff .wa-check li, #tab-mcff .wa-check li p,
   #tab-mcff [data-draft-note] p { color: #b8c8da; }
   #tab-mcff .wa-check a { color: #9ce9f3; text-decoration: underline; }
+  #tab-mcff .mw{margin:0 0 12px}
+  #tab-mcff .mw-head{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:baseline;justify-content:space-between}
+  #tab-mcff .mw-head h2{margin:0}
+  #tab-mcff .mw-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:8px;margin-top:10px}
+  #tab-mcff .mw-card{border:1px solid rgba(157,237,255,.16);border-left-width:3px;border-radius:12px;padding:8px 10px;background:rgba(4,15,32,.5)}
+  #tab-mcff .mw-card.rule_pass{border-left-color:var(--cc-accent,#5be0a0)}
+  #tab-mcff .mw-card.rule_fail{border-left-color:#f0b24a}
+  #tab-mcff .mw-card.undecided{border-left-color:#7d8da3}
+  #tab-mcff .mw-card summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;gap:8px;align-items:baseline;min-height:36px}
+  #tab-mcff .mw-card summary::-webkit-details-marker{display:none}
+  #tab-mcff .mw-card summary b{font-size:14px}
+  #tab-mcff .mw-chip{font-size:11px;letter-spacing:.04em;text-transform:uppercase;white-space:nowrap}
+  #tab-mcff .mw-chip.rule_pass{color:var(--cc-accent,#5be0a0)}
+  #tab-mcff .mw-chip.rule_fail{color:#f0b24a}
+  #tab-mcff .mw-chip.undecided{color:#9fb0c4}
+  #tab-mcff .mw-tests{list-style:none;margin:6px 0 0;padding:0}
+  #tab-mcff .mw-tests li{display:flex;gap:6px;font-size:12px;line-height:1.45;margin:3px 0;color:#b8c8da}
+  #tab-mcff .mw-tests i{font-style:normal;font-weight:700;flex:0 0 14px}
+  #tab-mcff .mw-tests li.ok i{color:var(--cc-accent,#5be0a0)}
+  #tab-mcff .mw-tests li.no i{color:#f0b24a}
+  #tab-mcff .mw-mine{margin:8px 0 0;font-size:12px;color:#d9e6f5}
+  #tab-mcff .mw-feeds{margin:8px 0 0;padding-left:16px;font-size:12px;color:#b8c8da}
 </style>
 <div id="tab-mcff" class="tab-pane wa fa-mcff" {% if request.args.get('tab') != 'mcff' %}style="display:none"{% endif %}>
   {% if ticker %}
@@ -392,6 +414,37 @@
       (c.actual_fmt ? '<span class="m2-now ' + (c.ok === true ? 'up' : c.ok === false ? 'dn' : 'muted') + '">' + (c.ok === true ? '✓ ' : c.ok === false ? '✕ ' : '') + WA.esc(c.actual_fmt) + '</span>' : '<span></span>') +
       '<button type="button" class="wa-link" data-check-del aria-label="Remove">✕</button></div>';
   }
+  // Free, no-AI walk-through: each gate's rule, the real numbers, and where your own call stands.
+  function walkCard() {
+    const W = M.walkthrough;
+    if (!W || !W.cards) return '';
+    const word = {rule_pass: 'Rule passes', rule_fail: 'Rule concern', undecided: 'Not enough data'};
+    const mine = {confirmed: 'Confirmed by you', draft: 'Data draft ready', open: 'Your call', automatic: 'Automatic'};
+    const cards = W.cards.map(c => {
+      const tests = (c.tests || []).length ? '<ul class="mw-tests">' + c.tests.map(t =>
+        '<li class="' + (t.ok ? 'ok' : 'no') + '"><i>' + (t.ok ? '✓' : '✗') + '</i><span>' + WA.esc(t.text) + '</span></li>').join('') + '</ul>' :
+        '<ul class="mw-tests">' + (c.reasons || []).map(x => '<li><i>·</i><span>' + WA.esc(x) + '</span></li>').join('') + '</ul>';
+      const judges = c.judges ? '<p class="wa-note"><b>Rules cannot see:</b> ' + WA.esc(c.judges) + '</p>' : '';
+      const go = c.key === 'financials' ? '' : ' <a href="#" data-walk-go="' + c.key + '">Open the ' + WA.esc(c.label) + ' gate ↓</a>';
+      return '<details class="mw-card ' + c.verdict + '"' + (c.verdict !== 'rule_pass' ? ' open' : '') + '><summary><b>' + WA.esc(c.label) +
+        '</b><span class="mw-chip ' + c.verdict + '">' + word[c.verdict] + (c.score != null ? ' · ' + (+c.score).toFixed(1) + '/10' : '') + '</span></summary>' +
+        '<p class="wa-note">Free rule: ' + WA.esc(c.rule) + '</p>' + tests + judges +
+        '<p class="mw-mine"><b>' + mine[c.yours.state] + '.</b> ' + WA.esc(c.yours.text) + go + '</p></details>';
+    }).join('');
+    const kind = W.profile && W.profile.label ? ' · rules for ' + WA.esc(W.profile.label.toLowerCase()) : '';
+    return '<section class="wa-card mw" data-walk><div class="mw-head"><h2>Walk-through <small>free · no AI' + kind + '</small></h2></div>' +
+      '<div class="mw-grid">' + cards + '</div><ul class="mw-feeds">' + (W.feeds || []).map(x => '<li>' + WA.esc(x) + '</li>').join('') + '</ul></section>';
+  }
+  if (!window.__mwBound) {
+    window.__mwBound = true;
+    document.addEventListener('click', e => {
+      const a = e.target.closest && e.target.closest('[data-walk-go]');
+      if (!a) return;
+      e.preventDefault();
+      const el = document.querySelector('#tab-mcff [data-g="' + a.dataset.walkGo + '"]');
+      if (el) el.scrollIntoView({behavior: 'smooth', block: 'start'});
+    });
+  }
   function v2Card() {
     const V = M.v2;
     if (!V || !V.available) return '';
@@ -445,6 +498,7 @@
       (AI ? '<div class="wa-ai-run"><select class="wa-input" data-depth title="Quick uses Claude Haiku; Deep uses Claude Sonnet"><option value="quick">Quick · Haiku</option><option value="deep">Deep · Sonnet</option></select>' +
         '<button type="button" class="wa-btn" data-research>✦ Run AI research</button><span class="wa-note" data-budget></span><span class="wa-note" data-auto></span></div>' : '') +
       '</div>';
+    h += walkCard();
     const auth = v.entry_policy || {};
     h += '<details class="wa-card"><summary>Entry decision evidence · ' + (auth.buy_allowed ? 'Eligible' : 'Not eligible') + '</summary><p class="wa-note">' +
       ['Investor maximum: ' + (auth.investor_high != null ? WA.money(auth.investor_high) : 'not set'),

@@ -1914,6 +1914,12 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             logger.debug("mcff history %s: %s", ticker, exc)
             hist = []
         v2 = mcff_history.build(hist, ev, research, fund)
+        try:
+            import auto_mcff
+            walk = auto_mcff.walkthrough(auto_mcff.screen(fund, fin, ticker=ticker), ev, drafts)
+        except Exception as exc:
+            logger.debug("mcff walkthrough %s: %s", ticker, exc)
+            walk = None
         import mcff_validation
         validation_shadow = None
         if mcff_validation.enabled():
@@ -1923,7 +1929,7 @@ def create_wealth_blueprint(*, current_user, price_lookup=None, bars_lookup=None
             except Exception as exc:
                 logger.warning("mcff shadow comparison unavailable %s: %s", ticker, type(exc).__name__)
         return {"ticker": ticker, "company": (fund or {}).get("company_name"), "sector": (fund or {}).get("sector"),
-                "fair_price": fair, "v2": v2, "validation_shadow": validation_shadow,
+                "fair_price": fair, "v2": v2, "walkthrough": walk, "validation_shadow": validation_shadow,
                 "price": price, "price_source": q.get("source"), "price_as_of": q.get("as_of"), "pe": pe,
                 "value_zone": zone, "evaluation": ev, "research": research, "intrinsic": modeled,
                 "assumptions": merged, "defaults": defaults,
