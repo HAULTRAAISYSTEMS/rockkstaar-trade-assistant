@@ -65,11 +65,48 @@
       ${learn('shares', card)}</div>`;
   }
 
+  function checkRow(c, card, study) {
+    const dot = c.available ? (c.points === 2 ? '●●' : c.points === 1 ? '●○' : '○○') : '–';
+    return `<li class="rc-check ${c.available ? 'tone-' + c.tone : 'is-na'}"><details${study ? ' open' : ''}>
+      <summary><i aria-hidden="true">${dot}</i><b>${esc(c.label)}</b><strong>${esc(c.value)}</strong></summary>
+      <div class="rc-check-more"><p>${esc(c.text)}</p>${c.used ? `<small>${esc(c.used)}</small>` : ''}${learn(c.key, card)}</div></details></li>`;
+  }
+
+  // Short on purpose: one strip of dots, what fails first with one line each, the
+  // passes folded away. Tap a line for the numbers behind it.
   function checksHtml(card) {
-    return card.checks.map(c => `<li class="rc-check ${c.available ? 'tone-' + c.tone : 'is-na'}">
-      <i aria-hidden="true">${c.available ? (c.points === 2 ? '●●' : c.points === 1 ? '●○' : '○○') : '–'}</i>
-      <div><b>${esc(c.label)}</b><p>${esc(c.text)}</p>${c.used ? `<small>${esc(c.used)}</small>` : ''}${learn(c.key, card)}</div>
-      <strong>${esc(c.value)}</strong></li>`).join('');
+    const study = store.get('rc-study') === '1';
+    const all = card.checks || [];
+    const kind = c => !c.available ? 'na' : c.tone === 'good' ? 'good' : c.tone === 'bad' ? 'bad' : 'mid';
+    const by = {bad: [], mid: [], good: [], na: []};
+    all.forEach(c => by[kind(c)].push(c));
+    const list = rows => `<ul class="rc-checks">${rows.map(c => checkRow(c, card, study)).join('')}</ul>`;
+    const words = {bad: 'fail', mid: 'mixed', good: 'pass', na: 'not available'};
+    const tally = Object.keys(words).filter(k => by[k].length).map(k => `<b class="${k}">${by[k].length} ${words[k]}</b>`).join(' · ');
+    const strip = all.map(c => `<span class="s ${kind(c)}" title="${esc(c.label)}"></span>`).join('');
+    const attention = by.bad.concat(by.mid);
+    const group = (rows, text, cls) => rows.length ? `<details class="rc-group ${cls}"${study ? ' open' : ''}><summary>${text}</summary>${list(rows)}</details>` : '';
+    return `<div class="rc-strip" role="img" aria-label="${esc(tally.replace(/<[^>]+>/g, ''))}">${strip}</div><p class="rc-tally">${tally}</p>
+      ${attention.length ? `<p class="rc-sub">Needs attention</p>${list(attention)}` : '<p class="rc-ok">✓ Every check that could be run passes.</p>'}
+      ${group(by.good, `${by.good.length} passing`, 'is-pass')}${group(by.na, `${by.na.length} not available`, 'is-na')}`;
+  }
+
+  // Today's price on a line against the good price and the fair value. Dashed when
+  // the levels are a research estimate rather than a verified entry.
+  function rulerHtml(q) {
+    const r = q.ruler;
+    if (!r) return q.price === 'unclear' ? '<p class="rc-muted rc-ruler-none">No fair value yet, so there is no good price to mark. The row above shows only the quality.</p>' : '';
+    const lo = Math.min(r.price, r.good) * 0.9, hi = Math.max(r.price, r.fair) * 1.1, span = (hi - lo) || 1;
+    const at = v => Math.max(0, Math.min(100, (v - lo) / span * 100)).toFixed(1);
+    const label = {good: 'In the good-price zone', fair: 'Near fair value', high: 'Above fair value'}[r.where];
+    return `<div class="rc-ruler ${r.verified ? 'is-verified' : 'is-research'} where-${esc(r.where)}" role="img" aria-label="${esc(label + ': ' + r.price_fmt + ' against fair value ' + r.fair_fmt)}">
+      <div class="rc-ruler-head"><b>${esc(label)}</b><small>${esc(r.gap_fmt)}</small></div>
+      <div class="rc-ruler-track"><i class="z-good" style="left:0;width:${at(r.good)}%"></i><i class="z-fair" style="left:${at(r.good)}%;width:${(at(r.fair) - at(r.good)).toFixed(1)}%"></i><i class="z-high" style="left:${at(r.fair)}%;right:0"></i>
+        <span class="tick" style="left:${at(r.good)}%"><em>Good price</em><u>${esc(r.good_fmt)}</u></span>
+        <span class="tick" style="left:${at(r.fair)}%;--lift:${at(r.fair) - at(r.good) < 24 ? 1 : 0}"><em>Fair value</em><u>${esc(r.fair_fmt)}</u></span>
+        <span class="pin" style="left:${at(r.price)}%"><em>Today</em><u>${esc(r.price_fmt)}</u></span></div>
+      <small class="rc-ruler-note">${r.verified ? 'Good price is the verified entry ceiling.' : `Research levels: fair value from the models, good price = fair value less a ${esc(r.margin_fmt || '25%')} margin of safety. Not a verified buy price.`}</small>
+    </div>`;
   }
 
   function quadrantHtml(card) {
@@ -78,8 +115,11 @@
     const rows = ['great', 'okay', 'weak'], cols = ['good', 'fair', 'high'];
     const rl = {great: 'Great (A–B)', okay: 'Average (C)', weak: 'Weak (D–F)'}, cl = {good: 'Good price', fair: 'Fair price', high: 'Pricey'};
     const grid = `<div class="rc-quad" role="img" aria-label="${esc(q.title)}"><span></span>${cols.map(c => `<span class="h">${cl[c]}</span>`).join('')}` +
-      rows.map(r => `<span class="h r">${rl[r]}</span>` + cols.map(c => `<span class="cell ${r === q.quality && c === q.price ? 'is-here' : ''} q-${r}-${c}">${r === q.quality && c === q.price ? '●' : ''}</span>`).join('')).join('') + '</div>';
-    return `<div class="rc-quad-wrap">${grid}<div><b class="tone-${esc(q.tone)}">${esc(q.title)}</b>${q.cents_fmt ? `<p class="rc-cents"><strong>${esc(q.cents_fmt)}</strong> per $1 of fair value · ${esc(q.discount_fmt)}</p>` : ''}<p>${esc(q.text)}</p>
+      rows.map(r => `<span class="h r">${rl[r]}</span>` + cols.map(c => {
+        const here = r === q.quality && c === q.price, hint = !here && r === q.quality && q.price === 'unclear' && c === q.price_hint;
+        return `<span class="cell ${here ? 'is-here' : hint ? 'is-hint' : ''} q-${r}-${c}" ${hint ? 'title="Research estimate, not a verified buy price"' : ''}>${here ? '●' : hint ? '◌' : ''}</span>`;
+      }).join('')).join('') + '</div>';
+    return `${rulerHtml(q)}<div class="rc-quad-wrap">${grid}<div><b class="tone-${esc(q.tone)}">${esc(q.title)}</b>${q.cents_fmt ? `<p class="rc-cents"><strong>${esc(q.cents_fmt)}</strong> per $1 of fair value · ${esc(q.discount_fmt)}</p>` : ''}<p>${esc(q.text)}</p>
       <small>Price zone: ${esc(q.zone_label || '')}${q.basis ? ' · ' + esc(q.basis) : ''}${q.caveat ? ' · ' + esc(q.caveat) : ''}</small>
       ${confidenceHtml(q.confidence)}</div></div>`;
   }
@@ -123,7 +163,7 @@
         <div class="rc-qtr">${dots(card.dots.revenue, 'Sales · last 8 quarters vs a year earlier')}${dots(card.dots.net_income, 'Profit · last 8 quarters vs a year earlier')}${learn('quarters', card)}</div></section>
       <section id="rc-shares"><h4 class="rc-h">How many shares? Buybacks or dilution?</h4>${sharesHtml(card)}</section>
       <div class="rc-split">
-        <section><h4 class="rc-h">Is it a good company? <em>Grade ${esc(g.letter || '—')}</em></h4><ul class="rc-checks">${checksHtml(card)}</ul></section>
+        <section><h4 class="rc-h">Is it a good company? <em>Grade ${esc(g.letter || '—')}</em></h4><div class="rc-checkblock">${checksHtml(card)}</div></section>
         <section><h4 class="rc-h">Good company vs good price</h4>${quadrantHtml(card)}
           <h4 class="rc-h">Red flags</h4>${flagsHtml(card)}</section>
       </div>
@@ -138,6 +178,7 @@
       const on = store.get('rc-study') !== '1';
       store.set('rc-study', on ? '1' : '0');
       node.querySelector('.rc-card').classList.toggle('rc--study', on);
+      node.querySelectorAll('.rc-checkblock details').forEach(d => { d.open = on; });
       e.currentTarget.setAttribute('aria-pressed', String(on));
     });
   }

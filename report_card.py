@@ -947,14 +947,45 @@ def price_confidence(zone: dict, data: dict | None = None, g: dict | None = None
             "methods": [{"name": n, "fair": b, "fair_fmt": f"${b:,.2f}"} for n, b, _ in votes]}
 
 
+def _price_ruler(zone: dict, methods: list | None, verified: bool) -> dict | None:
+    """Today's price against a good price and a fair value, for the price ruler.
+
+    Fair value: the zone's own value, else the middle of the methods that ran.
+    Good price: the verified entry ceiling when there is one, else fair value
+    less the standard margin of safety, shown as a research level, never a buy
+    price. None when there is no price or no fair value to measure against."""
+    price = _num(zone.get("price"))
+    fair = _num(zone.get("value"))
+    if not fair:
+        votes = sorted(v for v in (_num((m or {}).get("fair")) for m in (methods or [])) if v)
+        fair = votes[len(votes) // 2] if votes else None
+    if not price or not fair or price <= 0 or fair <= 0:
+        return None
+    try:
+        import thesis
+        margin = thesis.MARGIN_OF_SAFETY
+    except Exception:
+        margin = 0.25
+    ceiling = _num((zone.get("entry_policy") or {}).get("entry_ceiling"))
+    good = ceiling if verified and ceiling else fair * (1 - margin)
+    good = min(good, fair)
+    where = "good" if price <= good else "fair" if price <= fair * 1.10 else "high"
+    return {"price": price, "fair": fair, "good": good, "where": where, "verified": bool(verified and ceiling),
+            "price_fmt": f"${price:,.2f}", "fair_fmt": f"${fair:,.2f}", "good_fmt": f"${good:,.2f}",
+            "margin_fmt": f"{margin * 100:.0f}%",
+            "gap_fmt": (f"{abs(price / fair - 1) * 100:.0f}% {'above' if price > fair else 'below'} fair value")}
+
+
 def quadrant(g: dict, zone: dict | None, data: dict | None = None, methods: list[dict] | None = None) -> dict:
     if not g.get("available"):
         return {"available": False, "text": "Needs a quality grade first."}
     if not zone or not zone.get("available"):
         return {"available": False, "text": "Price zone unavailable right now."}
     if "actionable" in zone and not zone["actionable"]:
+        ruler = _price_ruler(zone, methods, verified=False)
         return {"available": True, "title": "Valuation research only", "tone": "wait",
-                "quality": g["tier"], "price": "unclear", "zone_label": zone.get("zone_label"),
+                "quality": g["tier"], "price": "unclear", "price_hint": (ruler or {}).get("where"), "ruler": ruler,
+                "zone_label": zone.get("zone_label"),
                 "confidence": zone.get("confidence") or {"level": "insufficient", "reasons": []},
                 "text": "An actionable entry requires verified intrinsic valuation and all four M.C.F.F. gates."}
     z = zone.get("zone")
@@ -987,6 +1018,7 @@ def quadrant(g: dict, zone: dict | None, data: dict | None = None, methods: list
     import dollar_value
     pd = dollar_value.from_zone(zone)
     return {"available": True, "title": title, "text": text, "tone": tone, "quality": tier, "price": price_tier,
+            "ruler": _price_ruler(zone, methods, verified=True),
             "cents_fmt": pd["cents_fmt"] if pd else None, "discount_fmt": pd["discount_fmt"] if pd else None,
             "zone_label": zone.get("zone_label"), "basis": zone.get("basis"), "confidence": conf,
             "caveat": " ".join(x for x in (

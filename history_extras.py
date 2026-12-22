@@ -21,6 +21,8 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
+import fact_repair
+
 _ANNUAL_FORMS = ("10-K", "20-F", "40-F")
 _QUARTER_FORMS = ("10-Q",)
 
@@ -130,10 +132,14 @@ def quarterly(facts: list[dict], annual: dict | None = None, n: int = 12) -> lis
     quarters are known it is derived as the year less those three, and marked.
     """
     q: dict[str, dict] = {}
+    # A 10-K can carry the whole year under a three-month period; that is not a quarter.
+    _year, _copy = fact_repair.year_totals(facts)
     for f in facts or []:
         if f.get("form") not in _QUARTER_FORMS + _ANNUAL_FORMS or not isinstance(f.get("val"), (int, float)):
             continue
         if not 80 <= _days(f) <= 100:
+            continue
+        if id(f) in _year or id(f) in _copy:
             continue
         cur = q.get(f["end"])
         if cur is None or str(f.get("filed", "")) > str(cur.get("filed", "")):
