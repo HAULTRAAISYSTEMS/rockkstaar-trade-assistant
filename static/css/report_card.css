@@ -144,22 +144,27 @@
 .rc-group > .rc-checks { margin-top: .4rem; }
 
 /* Price ruler: today's price against the good price and fair value. */
-.rc-ruler { position: relative; margin: 0 0 1rem; padding: .7rem 1.7rem 3.3rem; border: 1px solid var(--rc-line); border-radius: 12px; background: #090c0f; min-width: 0; }
-.rc-ruler-head { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .2rem .8rem; margin-inline: -1rem; }
+.rc-ruler { margin: 0 0 1rem; padding: .7rem 1.1rem .7rem; border: 1px solid var(--rc-line); border-radius: 12px; background: #090c0f; min-width: 0; overflow: hidden; }
+.rc-ruler-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .2rem .8rem; }
 .rc-ruler-head b { font: 800 .88rem var(--font-display, system-ui); }
 .rc-ruler.where-good .rc-ruler-head b { color: var(--rc-good); } .rc-ruler.where-fair .rc-ruler-head b { color: var(--rc-mid); } .rc-ruler.where-high .rc-ruler-head b { color: var(--rc-bad); }
-.rc-ruler-track { position: relative; height: 10px; margin-top: 3.4rem; border-radius: 99px; }
+/* Everything stacks in normal flow: header, then labels above the bar, the bar, the Today pin below it, then the note. */
+.rc-ruler-stage { position: relative; margin: .5rem .35rem 0; padding: calc(2.9rem + var(--lift, 0) * 1.9rem) 0 3rem; }
+.rc-ruler-track { position: relative; height: 10px; border-radius: 99px; }
 .rc-ruler-track > i { position: absolute; top: 0; bottom: 0; }
 .rc-ruler-track .z-good { background: rgba(46,230,166,.6); border-radius: 99px 0 0 99px; } .rc-ruler-track .z-fair { background: rgba(229,185,79,.55); } .rc-ruler-track .z-high { background: rgba(255,107,107,.5); border-radius: 0 99px 99px 0; }
 .rc-ruler.is-research .rc-ruler-track > i { opacity: .6; background-image: repeating-linear-gradient(135deg, transparent 0 4px, rgba(0,0,0,.28) 4px 6px); }
 .rc-ruler .tick, .rc-ruler .pin { position: absolute; transform: translateX(-50%); text-align: center; white-space: nowrap; }
+.rc-ruler .edge-l { transform: none; text-align: left; } .rc-ruler .edge-r { transform: translateX(-100%); text-align: right; }
 .rc-ruler .tick { bottom: 100%; }
-.rc-ruler .tick::after { content: ""; display: block; width: 1px; height: calc(6px + var(--lift, 0) * 1.9rem); margin: 2px auto 0; background: #8b96a2; }
+.rc-ruler .tick::after { content: ""; display: block; width: 1px; height: calc(6px + var(--lift, 0) * 1.9rem); margin: 2px 0 0; background: #8b96a2; margin-inline: auto; }
+.rc-ruler .tick.edge-l::after { margin-inline: 0; } .rc-ruler .tick.edge-r::after { margin-inline: auto 0; }
 .rc-ruler .pin { top: 100%; padding-top: 3px; }
 .rc-ruler .pin::before { content: ""; display: block; width: 0; height: 0; margin: 0 auto 2px; border: 6px solid transparent; border-top: 0; border-bottom-color: #fff; }
-.rc-ruler em { display: block; color: #66717d; font: 700 .5rem var(--font-mono, monospace); font-style: normal; letter-spacing: .08em; text-transform: uppercase; }
+.rc-ruler .pin.edge-l::before { margin-inline: 0; } .rc-ruler .pin.edge-r::before { margin-inline: auto 0; }
+.rc-ruler em { display: block; color: #8b96a2; font: 700 .5rem var(--font-mono, monospace); font-style: normal; letter-spacing: .08em; text-transform: uppercase; }
 .rc-ruler u { color: #e8eaec; font: 800 .76rem var(--font-mono, monospace); text-decoration: none; }
 .rc-ruler .pin u { color: #fff; font-size: .86rem; }
-.rc-ruler-note { position: absolute; left: .8rem; right: .8rem; bottom: .5rem; color: #66717d; font-size: .64rem; line-height: 1.25; }
+.rc-ruler-note { display: block; margin-top: .2rem; color: #8b96a2; font-size: .64rem; line-height: 1.35; }
 .rc-ruler-none { margin: 0 0 .8rem; }
 .rc-quad .cell.is-hint { outline: 2px dashed rgba(255,255,255,.85); outline-offset: -2px; }

@@ -12881,6 +12881,27 @@ def _symbol_search_results(q: str) -> list:
                         break
         except Exception as exc:
             logger.debug("symbol search %r failed: %s", q, exc)
+    # Merge in the SEC directory (no key, no cost): it finds a short ticker like DE that the outside service ranks low or
+    # misses, and every company by name when that service is down or unconfigured.
+    try:
+        import company_directory
+        local = company_directory.search(q)
+        local_ready = company_directory.ready()
+    except Exception as exc:
+        logger.debug("company directory %r failed: %s", q, exc)
+        local, local_ready = [], False
+    if local:
+        have = {r["symbol"] for r in results}
+        by_sym = {r["symbol"]: r for r in local}
+        for r in results:                       # fill a missing name from the SEC list
+            if not r.get("name") and by_sym.get(r["symbol"]):
+                r["name"] = by_sym[r["symbol"]]["name"]
+        up_q = q.upper().replace(" ", "")
+        front = [r for r in local if r["symbol"] == up_q or r["symbol"].startswith(up_q)] if " " not in q else []
+        tail = [r for r in local if r not in front]
+        results = ([r for r in front if r["symbol"] not in {x["symbol"] for x in results}] + results
+                   + [r for r in tail if r["symbol"] not in have])[:12]
+        results.sort(key=lambda r: r["symbol"] != up_q)           # exact ticker stays first
     # An exact ticker ranks first. When nothing matched at all, offer the
     # typed text as a ticker so an unlisted symbol can still be opened (a
     # company word like "apple" with real matches doesn't get a fake one).
@@ -12891,7 +12912,8 @@ def _symbol_search_results(q: str) -> list:
         results = exact + rest if (exact or rest) else [{"symbol": up, "name": "", "type": ""}]
     if len(_SYMBOL_SEARCH) > 2000:
         _SYMBOL_SEARCH.clear()
-    _SYMBOL_SEARCH[key] = (_time.time(), results)
+    if local_ready:                     # do not cache an answer made before the directory finished loading
+        _SYMBOL_SEARCH[key] = (_time.time(), results)
     return results
 
 
