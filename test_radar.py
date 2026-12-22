@@ -183,6 +183,11 @@ def _scanner(clock, quotes, news=None, halts=HALTS):
 def test_scanner_passes_snapshot_and_view(monkeypatch):
     t = [1000.0]
     monkeypatch.setattr(radar, "session_fraction", lambda now: 30 / 390)
+    # Relative volume reads the real clock (a thin 1e5 volume looks heavy 10 minutes after the open), so pin it to a
+    # fixed 30 minutes into the session. Otherwise this test only passes outside market hours.
+    import radar_data as _rd
+    monkeypatch.setattr(_rd, "relative_volume",
+                        lambda vol, avg, now, profile=None: (round(vol / (avg * 30 / 390), 2), "test basis") if vol and avg else (None, "none"))
     quotes = {"ABCD": quote(4.4, 4.0, 3e6, 1e6), "EFGH": quote(7.0, 5.0, 4e6, 5e5),
               "BIGG": quote(150.0, 120.0, 9e6, 1e6), "FLAT": quote(3.0, 3.0, 1e5, 1e6)}
     now = datetime.now(timezone.utc)
