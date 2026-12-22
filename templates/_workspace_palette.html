@@ -11,6 +11,12 @@
     <div id="workspace-company-results" class="workspace-company-results"></div>
     {% for endpoint, title, description, mode in [
       ('liquidity_page', 'Command Center', 'Market briefing and what changed', 'trade'),
+      ('radar_page', 'Radar', 'Setups and signals worth watching', 'trade'),
+      ('dashboard', 'Setups Board', 'Browse ranked trade setups', 'trade'),
+      ('journal', 'Journal', 'Log trades and lessons', 'trade'),
+      ('paper_trading', 'Paper Trading', 'Practice without real money', 'trade'),
+      ('risk_settings', 'Risk Settings', 'Size and risk per trade', 'trade'),
+      ('tradestaar_ai', 'AI Coach', 'Ask and test your ideas', 'trade'),
       ('terminal', 'Terminal', 'Charts, watchlists and trade planning', 'trade'),
       ('trading_lab_page', 'Trading Lab', 'Backtest strategies after fill costs', 'trade'),
       ('setup_pipeline', 'Setup Pipeline', 'Ranked trade setups', 'trade'),
@@ -37,11 +43,14 @@
       ('wealth.research_list_page', 'M.C.F.F. Buy Zones', 'Your value research watchlist', 'invest'),
       ('discount_scanner', 'Discount Scanner', 'Quality stocks ranked by cents per $1 of fair value', 'invest'),
       ('schwab_account', 'Schwab Accounts', 'Account sync and preferences', 'invest'),
+      ('brokers_page', 'Brokers', 'Schwab and other brokers', 'invest'),
+      ('wealth.valuation_page', 'Valuation', 'Fair value, DCF, scenarios and zones', 'research'),
       ('wealth.legacy_page', 'Legacy Center', 'Net worth and a long-term wealth target', 'legacy'),
       ('wealth.roadmap_page', 'Millionaire Roadmap', 'Plan milestones and simulate growth', 'legacy'),
       ('wealth.planner_page', 'Contributions', 'Contribution schedule and IRA limits', 'legacy'),
       ('learn_review', 'Review Queue', 'Recall what you learned', ''),
       ('learn_index', 'Learning Center', 'Build your market knowledge', ''),
+      ('learn_paths', 'Learning Paths', 'Follow a guided sequence', ''),
       ('browser_push.settings', 'Browser Alerts', 'Device push notifications and quiet hours', ''),
       ('account', 'Account', 'Profile and settings', ''),
       ('account_security', 'Account Security', 'Two-factor authentication', '')

@@ -44,6 +44,14 @@
     const text = (parts.length ? parts.join(' ') : anchor.textContent || '').toLowerCase();
     return text.split(/[^a-z0-9.$&-]+/).some(word => word.startsWith(lower)) || text.includes(lower) && lower.includes(' ');
   }
+  // True when the typed word (4+ letters) is exactly one of a tool's title words, e.g. "radar" or "macro".
+  function toolTitleWord(lower, tools) {
+    if (lower.replace(/^\$/, '').length < 4 || lower.startsWith('$')) return false;
+    return tools.some(a => {
+      const title = (a.children[0] ? a.children[0].textContent : '').toLowerCase();
+      return title.split(/[^a-z0-9.&-]+/).includes(lower);
+    });
+  }
   // The research page's own ticker box gets the same list as a dropdown.
   const labTicker = document.getElementById('lab-ticker');
   if (labTicker && recentList().length) {
@@ -218,7 +226,10 @@
       const value = parsed.topic ? parsed.company : raw;
       const lower = raw.toLowerCase();
       const symbol = value.replace(/^\$/, '').toUpperCase();
-      const matchesTool = !parsed.topic && destinations.some(a => toolMatches(a, lower));
+      // A short ticker-like entry ("de", "cat", "ter") is a company first. Tools only win when the whole word is a
+      // tool's own title word ("radar", "macro"), never because it starts one or sits in a description ("device").
+      const tickerLike = /^\$?[A-Za-z]{1,5}$/.test(raw);
+      const matchesTool = !parsed.topic && (tickerLike ? toolTitleWord(lower, destinations) : destinations.some(a => toolMatches(a, lower)));
       jumpsBox.hidden = true; jumpsBox.replaceChildren();
       ticker.hidden = !/^[A-Z][A-Z0-9.-]{0,9}$/.test(symbol) || (matchesTool && !value.startsWith('$'));
       const exact = !ticker.hidden;

@@ -99,12 +99,15 @@
     const lo = Math.min(r.price, r.good) * 0.9, hi = Math.max(r.price, r.fair) * 1.1, span = (hi - lo) || 1;
     const at = v => Math.max(0, Math.min(100, (v - lo) / span * 100)).toFixed(1);
     const label = {good: 'In the good-price zone', fair: 'Near fair value', high: 'Above fair value'}[r.where];
+    // Labels near the ends hang inward so they never run off the card; two close ticks stack at different heights.
+    const edge = v => (+at(v) < 14 ? ' edge-l' : +at(v) > 86 ? ' edge-r' : '');
+    const lift = (at(r.fair) - at(r.good)) < 24 ? 1 : 0;
     return `<div class="rc-ruler ${r.verified ? 'is-verified' : 'is-research'} where-${esc(r.where)}" role="img" aria-label="${esc(label + ': ' + r.price_fmt + ' against fair value ' + r.fair_fmt)}">
       <div class="rc-ruler-head"><b>${esc(label)}</b><small>${esc(r.gap_fmt)}</small></div>
-      <div class="rc-ruler-track"><i class="z-good" style="left:0;width:${at(r.good)}%"></i><i class="z-fair" style="left:${at(r.good)}%;width:${(at(r.fair) - at(r.good)).toFixed(1)}%"></i><i class="z-high" style="left:${at(r.fair)}%;right:0"></i>
-        <span class="tick" style="left:${at(r.good)}%"><em>Good price</em><u>${esc(r.good_fmt)}</u></span>
-        <span class="tick" style="left:${at(r.fair)}%;--lift:${at(r.fair) - at(r.good) < 24 ? 1 : 0}"><em>Fair value</em><u>${esc(r.fair_fmt)}</u></span>
-        <span class="pin" style="left:${at(r.price)}%"><em>Today</em><u>${esc(r.price_fmt)}</u></span></div>
+      <div class="rc-ruler-stage" style="--lift:${lift}"><div class="rc-ruler-track"><i class="z-good" style="left:0;width:${at(r.good)}%"></i><i class="z-fair" style="left:${at(r.good)}%;width:${(at(r.fair) - at(r.good)).toFixed(1)}%"></i><i class="z-high" style="left:${at(r.fair)}%;right:0"></i>
+        <span class="tick${edge(r.good)}" style="left:${at(r.good)}%;--lift:0"><em>Good price</em><u>${esc(r.good_fmt)}</u></span>
+        <span class="tick${edge(r.fair)}" style="left:${at(r.fair)}%;--lift:${lift}"><em>Fair value</em><u>${esc(r.fair_fmt)}</u></span>
+        <span class="pin${edge(r.price)}" style="left:${at(r.price)}%"><em>Today</em><u>${esc(r.price_fmt)}</u></span></div></div>
       <small class="rc-ruler-note">${r.verified ? 'Good price is the verified entry ceiling.' : `Research levels: fair value from the models, good price = fair value less a ${esc(r.margin_fmt || '25%')} margin of safety. Not a verified buy price.`}</small>
     </div>`;
   }

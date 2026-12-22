@@ -74,3 +74,22 @@ test('with no fair value the card says so instead of drawing a ruler', () => {
   assert.match(html, /No fair value yet/);
   assert.doesNotMatch(html, /class="rc-ruler /);
 });
+
+test('ruler labels never collide: stacked in flow, edge labels hang inward, note is not absolutely placed', () => {
+  const html = render({...base(), quadrant: {available: true, quality: 'weak', price: 'unclear', price_hint: 'high', title: 'Valuation research only', tone: 'mid', text: 't',
+    ruler: {price: 612, fair: 238.34, good: 178.76, where: 'high', verified: false, margin_fmt: '25%', price_fmt: '$612.00', fair_fmt: '$238.34', good_fmt: '$178.76', gap_fmt: '157% above fair value'}}});
+  assert.match(html, /class="rc-ruler-stage" style="--lift:1"/);       // good and fair are close: fair label lifts
+  assert.match(html, /class="tick edge-l"[^>]*><em>Good price/);          // left-edge label hangs inward
+  assert.match(html, /class="pin edge-r"[^>]*><em>Today/);                // right-edge pin hangs inward
+  const css = fs.readFileSync(path.join(__dirname, '../../static/css/report_card.css'), 'utf8');
+  const note = css.match(/\.rc-ruler-note \{[^}]*\}/)[0];
+  assert.doesNotMatch(note, /position:\s*absolute/);
+  assert.match(css, /\.rc-ruler-stage \{[^}]*padding: calc\(2\.9rem/);
+});
+
+test('ruler in the middle needs no edge alignment and no lift when levels are far apart', () => {
+  const html = render({...base(), quadrant: {available: true, quality: 'great', price: 'fair', title: 'x', tone: 'good', text: 't',
+    ruler: {price: 200, fair: 200, good: 100, where: 'fair', verified: true, margin_fmt: '25%', price_fmt: '$200', fair_fmt: '$200', good_fmt: '$100', gap_fmt: 'at fair value'}}});
+  assert.match(html, /rc-ruler-stage" style="--lift:0"/);
+  assert.match(html, /class="pin"/);
+});
