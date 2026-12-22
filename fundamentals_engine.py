@@ -152,6 +152,16 @@ def _period_days(fact: dict) -> int:
         return 0
 
 
+def _agrees(a, b, tolerance: float = 0.02) -> bool:
+    """Two reported amounts for the same year that are within 2% are the same figure for scoring purposes."""
+    try:
+        a, b = float(a), float(b)
+    except (TypeError, ValueError):
+        return True            # not comparable: leave the earlier concept in place
+    scale = max(abs(a), abs(b))
+    return scale == 0 or abs(a - b) <= tolerance * scale
+
+
 def _is_annual_period(fact: dict) -> bool:
     """True for balance-sheet instants and for full-year duration facts.
 
@@ -448,7 +458,7 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
 
     # ── 3. Helper: extract up to n annual values, most recent first ──────────
     def _annual_dated(concepts, n: int = 5, merge: bool = False,
-                      same_filing: bool = False, keep_stale: bool = False):
+                      same_filing: bool = False, keep_stale: bool = False, latest_wins: bool = False):
         """Try each concept in order; return (period_end, value) newest-first.
 
         ``same_filing`` keeps only the facts carried by the single newest
@@ -534,9 +544,18 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
                     sorted_vals = sorted(by_end.values(),
                                          key=lambda x: x["end"], reverse=True)
                     return [(v["end"], v["val"]) for v in sorted_vals[:n]]
-                # Earlier concepts win outright; later ones only fill gaps.
+                # Earlier concepts win outright; later ones only fill gaps. The one exception is a year where two
+                # concepts state materially different amounts: the figure from the most recently filed report is the
+                # company's current presentation of that year (Mastercard's FY2021 10-K tags gross revenue under one
+                # name while every later report states net revenue under another; Pfizer and Southern now report total
+                # revenues where older filings tagged customer-contract revenue), so it replaces the older concept's.
                 for _end, _fact in by_end.items():
-                    collected.setdefault(_end, _fact)
+                    _held = collected.get(_end)
+                    if _held is None:
+                        collected[_end] = _fact
+                    elif (latest_wins and str(_fact.get("filed") or "") > str(_held.get("filed") or "")
+                          and not _agrees(_held.get("val"), _fact.get("val"))):
+                        collected[_end] = _fact
         if not collected:
             return []
         sorted_vals = sorted(collected.values(), key=lambda x: x["end"], reverse=True)
@@ -627,7 +646,9 @@ def _fetch_fundamentals_edgar(ticker: str) -> dict | None:
                    # IFRS equivalents
                    "Revenue", "RevenueFromContractWithCustomer", "RevenueFromContractsWithCustomers",
                    "SalesRevenueFromContractsWithCustomers"]
-    rev_d = _annual_dated(_REV_CONCEPTS_LONG, n=20, merge=True)
+    # Revenue tags are renames and re-presentations of one line, so the latest report's figure for a year wins when they
+    # disagree. Profit tags (net income, profit incl. minority interest) are different measures and never use this.
+    rev_d = _annual_dated(_REV_CONCEPTS_LONG, n=20, merge=True, latest_wins=True)
     gp_d  = _annual_dated(["GrossProfit",
                    "GrossProfitLoss"], merge=True)       # IFRS
     oi_d  = _annual_dated(["OperatingIncomeLoss",
