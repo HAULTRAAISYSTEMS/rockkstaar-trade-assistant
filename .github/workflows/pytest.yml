@@ -42,4 +42,5 @@ jobs:
         run: python -m pytest -q
 
       - name: Audit installed dependency vulnerabilities
-        run: pip-audit --progress-spinner off
+        # Pillow CVE-2026-137940 has no fixed release yet; allowed by owner on 2026-12-21. Remove once a fix ships.
+        run: pip-audit --progress-spinner off --ignore-vuln CVE-2026-137940
