@@ -74,14 +74,16 @@ def fin_years(fund):
     return out[:7]
 
 
-def _result(passed, score, reasons):
-    return {"passed": passed, "score": score, "reasons": reasons}
+def _result(passed, score, reasons, tests=None):
+    return {"passed": passed, "score": score, "reasons": reasons,
+            "tests": tests if tests is not None else []}
 
 
 def _grade(tests):
     ok = sum(1 for passed, _ in tests if passed)
     return _result(ok == len(tests), round(10 * ok / len(tests), 1),
-                   [("pass: " if passed else "fail: ") + text for passed, text in tests])
+                   [("pass: " if passed else "fail: ") + text for passed, text in tests],
+                   [{"ok": bool(passed), "text": text} for passed, text in tests])
 
 
 def _dilution(sh, n):
@@ -197,3 +199,55 @@ def screen(fund, financials=None, ticker=None):
             "profile": profile,
             "note": "Automatic screen from reported numbers only, using rules for " + profile["label"].lower() +
                     ". It cannot judge moat quality, management character or disruption risk."}
+
+
+# What the numbers cannot tell you. Shown beside each free rule so the walkthrough is honest about the part that is still yours to decide.
+JUDGES = {
+    "moat": "Why the margins are high: pricing power, switching costs, network effects, patents, scale. A margin rule cannot tell a lasting moat from a good few years.",
+    "ceo": "Character and record: honesty with shareholders, insider ownership, acquisitions that paid off. Share count and cash flow are only a proxy for this.",
+    "financials": "",
+    "future": "Whether demand lasts 10 to 20 years and whether new technology or rivals could replace the product.",
+}
+ORDER = ("moat", "ceo", "financials", "future")
+
+
+def walkthrough(scr, evaluation=None, drafts=None):
+    """Step-by-step view of the free screen for the M.C.F.F. panel: per gate the rule, each test with the real number,
+    the rule verdict, what the rule cannot judge, and where the investor's own call stands.
+
+    Built from the same ``screen`` result the valuation and thesis pages read, so all of them agree. The rule verdict is
+    provisional; only the investor's confirmed judgment (``evaluation``) counts toward a buy zone.
+    """
+    if not scr:
+        return None
+    ev_gates = (evaluation or {}).get("gates") or {}
+    cards = []
+    for key in ORDER:
+        g = (scr.get("gates") or {}).get(key) or {}
+        verdict = "undecided" if g.get("passed") is None else "rule_pass" if g["passed"] else "rule_fail"
+        if key == "financials":
+            yours = {"state": "automatic", "text": "Decided automatically from SEC filings. Nothing to confirm."}
+        else:
+            e = ev_gates.get(key) or {}
+            draft = (drafts or {}).get(key) or {}
+            if e.get("counted") and e.get("score") is not None:
+                yours = {"state": "confirmed", "score": e.get("score"), "passed": e.get("passed"),
+                         "text": "You confirmed this gate, so it counts."}
+            elif draft.get("available"):
+                yours = {"state": "draft", "score": draft.get("score"),
+                         "text": "A free data draft is ready. Read it, then confirm or change it."}
+            else:
+                yours = {"state": "open", "text": "Not confirmed yet. It does not count toward a buy zone."}
+        cards.append({"key": key, "label": LABELS[key], "rule": RULES.get(key, ""), "verdict": verdict,
+                      "score": g.get("score"), "tests": g.get("tests") or [],
+                      "reasons": g.get("reasons") or [], "judges": JUDGES.get(key, ""), "yours": yours})
+    open_gates = [c["label"] for c in cards if c["yours"]["state"] in ("open", "draft")]
+    feeds = ["Valuation and the thesis page read these same four verdicts."]
+    if scr.get("status") == "all_pass" and open_gates:
+        feeds.append("All four rules pass, so valuation labels quality Auto-screened until you confirm "
+                     + ", ".join(open_gates) + ".")
+    elif scr.get("status") == "concerns":
+        feeds.append("Rule concerns on " + ", ".join(scr.get("failed") or []) + ". These are flags to look at, not a final no.")
+    feeds.append("Buy zones need your confirmed Moat, CEO and Future. The free screen never unlocks a buy.")
+    return {"status": scr.get("status"), "profile": scr.get("profile"), "cards": cards, "open": open_gates,
+            "feeds": feeds, "note": scr.get("note")}

@@ -120,8 +120,9 @@
         <details><summary>See each rule</summary><ul>
           {% for key, g in am.gates.items() %}<li><b>{{ key|capitalize }}</b>
             {{ 'passes' if g.passed is sameas true else ('fails' if g.passed is sameas false else 'undecided') }}
-            {% if g.reasons %}<small>· {{ g.reasons|join('; ') }}</small>{% endif %}</li>{% endfor %}
-        </ul><p class="bdx-note">{{ am.note }}</p></details>
+            {% if g.tests %}<ul class="tw-auto-tests" style="list-style:none;margin:2px 0 4px;padding-left:0">{% for t in g.tests %}<li>{{ '✓' if t.ok else '✗' }} {{ t.text }}</li>{% endfor %}</ul>
+            {% elif g.reasons %}<small>· {{ g.reasons|join('; ') }}</small>{% endif %}</li>{% endfor %}
+        </ul><p class="bdx-note">{{ am.note }} <a href="/wealth/research/{{ ticker }}">Full walk-through ↗</a></p></details>
       </div>{% endif %}
       {% if gs %}<div class="tw-gates">
       {% for g in gs %}
