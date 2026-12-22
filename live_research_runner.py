@@ -137,21 +137,65 @@ def run(tickers: Iterable[str]|None=None, *, discovery_fetchers=None):
         conn.commit(); return total
     finally: conn.close()
 
+class _RunExpired(TimeoutError):
+    """The whole-run deadline passed (distinct from a single slow network call timing out)."""
+
+
+_STARTED = {"at": None}
+SOFT_BUDGET = 150        # seconds; no new step starts after this, the rest wait for the next run
+
+
+def _elapsed() -> float:
+    import time
+    return 0.0 if _STARTED["at"] is None else time.monotonic() - _STARTED["at"]
+
+
+def _step(name, fn, timings):
+    """Run one job step if there is time left, print how long it took, never let one step stop the others."""
+    import time
+    if _elapsed() > SOFT_BUDGET:
+        timings[name] = "skipped"
+        print(json.dumps({"step_skipped": name, "after_seconds": round(_elapsed())}), flush=True)
+        return
+    t = time.monotonic()
+    try:
+        fn()
+    except _RunExpired:
+        raise
+    except Exception as exc:
+        print(json.dumps({f"{name}_error": type(exc).__name__}), flush=True)
+    timings[name] = round(time.monotonic() - t, 1)
+
+
+def _rotated_steps(steps, now=None):
+    """The steps after the main sweep start at a different one every five minutes, so a slow day can't starve the same ones."""
+    from datetime import datetime, timezone
+    if not steps:
+        return []
+    k = int((now or datetime.now(timezone.utc)).timestamp() // 300) % len(steps)
+    return steps[k:] + steps[:k]
+
+
 def main():
+    import time
+    _STARTED["at"] = time.monotonic()
     parser=argparse.ArgumentParser(description="Discover market catalysts and create draft-only Live Research suggestions")
     parser.add_argument("--tickers",help="Comma-separated priority ticker override"); args=parser.parse_args()
     tickers=[x.strip().upper() for x in args.tickers.split(",") if x.strip()] if args.tickers else None
-    # Uptime first: this cron job runs outside the web service, so it is what
-    # can tell the owner (Telegram) that the site is down — and back up.
-    try:
+    timings={}
+
+    def uptime():
+        # Uptime first: this cron job runs outside the web service, so it is what
+        # can tell the owner (Telegram) that the site is down, and back up.
         import uptime_watchdog
         print(json.dumps({"uptime": uptime_watchdog.run()}, sort_keys=True))
-    except Exception as exc:
-        print(json.dumps({"uptime_error": type(exc).__name__}))
-    result=run(tickers); print(json.dumps(result,sort_keys=True))
-    # Market-wide SEC Form 4 feed (open-market buys/sells for every ticker),
-    # then alerts for new buys on someone's watchlist or strong/cluster buys.
-    try:
+
+    def sweep():
+        result=run(tickers); print(json.dumps(result,sort_keys=True))
+
+    def insider():
+        # Market-wide SEC Form 4 feed (open-market buys/sells for every ticker),
+        # then alerts for new buys on someone's watchlist or strong/cluster buys.
         import insider_feed
         from datetime import datetime as _dt, timezone as _tz
         from schwab import quotes_user_id
@@ -166,16 +210,14 @@ def main():
             conn.commit()
         finally: conn.close()
         print(json.dumps({"insider_feed": feed, "insider_alerts": len(fired)}, sort_keys=True, default=str))
-    except Exception as exc:
-        print(json.dumps({"insider_feed_error": type(exc).__name__}))
-    try:
+
+    def ipo():
         import ipo_refresh
         print(json.dumps({"ipo_intelligence": ipo_refresh.run()}, sort_keys=True))
-    except Exception as exc:
-        print(json.dumps({"ipo_intelligence_error": type(exc).__name__}))
-    # Weekly Research Memory recall: due questions to each user's devices,
-    # and to Telegram for the owner. Self-gated on day/hour; once per day.
-    try:
+
+    def recall():
+        # Weekly Research Memory recall: due questions to each user's devices,
+        # and to Telegram for the owner. Self-gated on day/hour; once per day.
         import memory_edge
         from schwab import quotes_user_id
         owner=quotes_user_id(); conn=get_db()
@@ -183,32 +225,36 @@ def main():
         finally: conn.close()
         pings={str(u): memory_edge.recall_ping(u, telegram=None if u==owner else (lambda text: False)).get("reason","sent") for u in users}
         print(json.dumps({"recall": pings}, sort_keys=True))
-    except Exception as exc:
-        print(json.dumps({"recall_error": type(exc).__name__}))
-    # Daily value-zone scan (after the close): watchlist names that moved
-    # into Accumulate / Load the boat, one digest per user.
-    try:
+
+    def zones():
+        # Daily value-zone scan (after the close): watchlist names that moved
+        # into Accumulate / Load the boat, one digest per user.
         import value_zone_scan
         print(json.dumps({"value_zones": value_zone_scan.run()}, sort_keys=True, default=str))
-    except Exception as exc:
-        print(json.dumps({"value_zones_error": type(exc).__name__}))
-    # Notification inbox: fresh news on followed tickers and big market
-    # headlines, earnings today/tomorrow and results, economic releases.
-    try:
+
+    def inbox():
+        # Notification inbox: fresh news on followed tickers and big market
+        # headlines, earnings today/tomorrow and results, economic releases.
         import inbox_feeds
         print(json.dumps({"inbox_feeds": inbox_feeds.run()}, sort_keys=True, default=str))
-    except Exception as exc:
-        print(json.dumps({"inbox_feeds_error": type(exc).__name__}))
-    # Earnings results backstop. The web process checks every minute around
-    # release windows; this pass makes sure a stalled or restarting web
-    # worker can't leave a result unsent. Notifications are keyed per fiscal
-    # period, so both running never sends twice.
-    try:
+
+    def earnings():
+        # Earnings results backstop. The web process checks every minute around
+        # release windows; this pass makes sure a stalled or restarting web
+        # worker can't leave a result unsent. Notifications are keyed per fiscal
+        # period, so both running never sends twice.
         import earnings_scanner
         print(json.dumps({"earnings_scanner": earnings_scanner.run_once()}, sort_keys=True, default=str))
-    except Exception as exc:
-        print(json.dumps({"earnings_scanner_error": type(exc).__name__}))
+
+    _step("uptime", uptime, timings)
+    _step("sweep", sweep, timings)
+    for name, fn in _rotated_steps([("insider", insider), ("ipo", ipo), ("recall", recall), ("zones", zones),
+                                     ("inbox", inbox), ("earnings", earnings)]):
+        _step(name, fn, timings)
+    print(json.dumps({"run_seconds": round(_elapsed(), 1), "steps": timings}, sort_keys=True), flush=True)
     return 0
+
+
 def _arm_watchdog(seconds: float, on_expire=None):
     """Hard stop. SIGALRM only runs between Python steps, so a call stuck inside
     the database driver or a socket can sit past the deadline (runs of 6+ minutes
@@ -224,14 +270,14 @@ def _arm_watchdog(seconds: float, on_expire=None):
     return timer
 
 
-def _run_with_deadline(seconds: int = 270) -> int:
+def _run_with_deadline(seconds: int = 210) -> int:
     """Run main(), but never past `seconds`. The job fires every 5 minutes;
     a run hung on a network fetch used to sit for 35+ minutes holding a
     database transaction (and its locks) open, freezing the web app."""
     import signal
 
     def _expired(signum, frame):
-        raise TimeoutError(f"live research run exceeded {seconds}s")
+        raise _RunExpired(f"live research run exceeded {seconds}s")
     signal.signal(signal.SIGALRM, _expired)
     signal.alarm(seconds)
     watchdog = _arm_watchdog(seconds + 25)
