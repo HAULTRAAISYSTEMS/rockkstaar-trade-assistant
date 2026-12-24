@@ -1809,7 +1809,10 @@ _LQ_YAHOO_ATTEMPTED: dict = {}  # sym -> last fallback attempt, including failur
 # iteration" inside the background thread, which died silently every cycle —
 # so the feed never filled under real traffic. Every access goes through this.
 _LQ_LOCK = threading.Lock()
-_LQ_STATE: dict = {"at": 0.0, "refreshing": False, "feed": None}
+_LQ_STATE: dict = {"at": 0.0, "refreshing": False, "feed": None, "started_at": 0.0, "gen": 0, "stage": ""}
+# One refresh normally takes a second or two. If the thread has not finished after this long it is stuck inside a provider
+# call, and a new one must be allowed to start, or the whole feed stays empty until the web service restarts.
+_LQ_STUCK_S = 30
 
 
 def _alpaca_ts(value) -> int | None:
@@ -2024,6 +2027,7 @@ def _refresh_live_quotes() -> bool:
     if not wanted:
         return False
     quotes = {}
+    _LQ_STATE["stage"] = "schwab"
     # 1. Schwab: real-time, every exchange, pre/post included. Needs the
     #    owner's Schwab connection with Market Data access.
     try:
@@ -2034,6 +2038,7 @@ def _refresh_live_quotes() -> bool:
     #    feed sees one exchange: before the open its "latest trade" can be an
     #    hour old, which is a stale print, not a live one — drop those.
     rest = [s for s in wanted if s not in quotes]
+    _LQ_STATE["stage"] = "alpaca"
     if rest:
         try:
             session = pulse_session()
@@ -2082,6 +2087,7 @@ def _refresh_live_quotes() -> bool:
     # fall through to Yahoo; cover a full watchlist screen then.
     yahoo_max = _LQ_YAHOO_MAX * 4 if pulse_session() in ("pre", "post", "overnight") else _LQ_YAHOO_MAX
     missing = [s for s in wanted if s not in quotes]
+    _LQ_STATE["stage"] = "yahoo"
     if missing:
         # Apply per-symbol cadence before the batch cap. Oldest attempts go
         # first, even when another screen continually requests its symbols.
@@ -2098,8 +2104,14 @@ def _refresh_live_quotes() -> bool:
         try:
             from concurrent.futures import ThreadPoolExecutor
             if batch:
-                with ThreadPoolExecutor(max_workers=6) as ex:
-                    list(ex.map(_fetch_live_quote, batch))
+                # Not `with`: leaving a with-block waits for every call, so one hung request would hold the whole
+                # refresh forever. Wait a bounded time, then carry on with what has answered.
+                from concurrent.futures import wait as _wait
+                ex = ThreadPoolExecutor(max_workers=6)
+                try:
+                    _wait([ex.submit(_fetch_live_quote, sym) for sym in batch], timeout=20)
+                finally:
+                    ex.shutdown(wait=False, cancel_futures=True)
         except Exception as exc:
             logger.debug("live quotes (yahoo) failed: %s", exc)
         # A successful per-symbol cache can serve names outside this batch;
@@ -2117,6 +2129,7 @@ def _refresh_live_quotes() -> bool:
         y = quotes.get(s)
         if not y or (not y.get("ext") and (y.get("epoch") or 0) < (q.get("epoch") or 0)):
             quotes[s] = q
+    _LQ_STATE["stage"] = "merge"
     stamp = _time.time()
     session_now = pulse_session()
     for s, q in quotes.items():
@@ -2166,8 +2179,14 @@ def live_quotes(symbols) -> dict:
     with _LQ_LOCK:
         for s in syms:
             _LQ_WANTED[s] = now
-    if now - _LQ_STATE["at"] >= _LQ_TTL_S and not _LQ_STATE["refreshing"]:
+    stuck = _LQ_STATE["refreshing"] and now - (_LQ_STATE.get("started_at") or 0) > _LQ_STUCK_S
+    if now - _LQ_STATE["at"] >= _LQ_TTL_S and (not _LQ_STATE["refreshing"] or stuck):
+        if stuck:
+            logger.warning("live quotes refresh stuck %.0fs in stage %r; starting a new one",
+                           now - _LQ_STATE["started_at"], _LQ_STATE.get("stage"))
+        _LQ_STATE["gen"] = gen = (_LQ_STATE.get("gen") or 0) + 1
         _LQ_STATE["refreshing"] = True
+        _LQ_STATE["started_at"] = now
         _LQ_STATE["at"] = now
 
         def _work():
@@ -2182,7 +2201,8 @@ def live_quotes(symbols) -> dict:
                 _LQ_STATE["last_error"] = f"{type(exc).__name__}: {exc}"[:200]
                 logger.warning("live quotes refresh failed: %s", exc, exc_info=True)
             finally:
-                _LQ_STATE["refreshing"] = False
+                if _LQ_STATE.get("gen") == gen:       # a replaced (stuck) thread must not clear its successor's flag
+                    _LQ_STATE["refreshing"] = False
         _th.Thread(target=_work, daemon=True, name="live_quotes").start()
     _lq_share_read(now)
     out = {}
@@ -2207,6 +2227,8 @@ def live_quotes_status() -> dict:
         "last_refresh_ok_s_ago": round(now - last_ok, 1) if last_ok else None,
         "last_error": _LQ_STATE.get("last_error") or "",
         "refreshing": bool(_LQ_STATE.get("refreshing")),
+        "refreshing_for_s": round(now - _LQ_STATE["started_at"], 1) if _LQ_STATE.get("refreshing") and _LQ_STATE.get("started_at") else 0,
+        "refresh_stage": _LQ_STATE.get("stage") or "",
         "symbols_wanted": _LQ_STATE.get("wanted", 0),
         "symbols_unanswered": _LQ_STATE.get("unanswered", 0),
         "quotes_by_source": _LQ_STATE.get("sources") or {},
