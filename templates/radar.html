@@ -30,6 +30,7 @@
     <button type="button" role="tab" class="rd-tab is-on" data-mode="five" aria-selected="true">Five-Pillar <b data-count="five">0</b></button>
   </nav>
 
+  <div class="rd-settings">
   <details class="rd-criteria" id="rd-criteria">
     <summary><span id="rd-crit-label">Five-Pillar</span> criteria <span id="rd-crit-sum">${{ '%g'|format(criteria.price_min) }}–${{ '%g'|format(criteria.price_max) }} · +{{ '%g'|format(criteria.gain_min) }}% · {{ '%g'|format(criteria.rvol_min) }}x vol · float &lt; {{ '%g'|format(criteria.float_max_m) }}M · news {{ criteria.news_hours }}h</span></summary>
     <form id="rd-crit-form" class="rd-crit-grid">
@@ -68,25 +69,7 @@
       <p class="rd-fine">Alerts go to your Tradestaar inbox and, if you've turned on phone/browser push, arrive even when Radar isn't open. Desktop notifications and sounds work while this page is open. These are experimental detection rules, not trading signals.</p>
     </form>
   </details>
-
-  <section class="rd-news rd-before" id="rd-before" aria-labelledby="rd-before-h">
-    <div class="rd-news-head">
-      <h2 id="rd-before-h">Breaking before the move</h2>
-      <span class="rd-muted">Fresh news scoring 40+ on a stock in your price range that has moved less than 2% since Tradestaar saw it.</span>
-    </div>
-    <ul class="rd-news-list" id="rd-before-list" aria-live="polite"><li class="rd-empty">Waiting for news…</li></ul>
-  </section>
-
-  <section class="rd-news" id="rd-feed" aria-labelledby="rd-feed-h">
-    <div class="rd-news-head">
-      <h2 id="rd-feed-h">Breaking news · live</h2>
-      <span class="rd-chip rd-news-state" id="rd-news-state" data-state="missing">News stream …</span>
-      <label class="rd-check"><input type="checkbox" id="rd-news-range"> Only my price range</label>
-      <label class="rd-check"><input type="checkbox" id="rd-news-sound"> Sound on new 60+ stories</label>
-    </div>
-    <ul class="rd-news-list rd-feed-list" id="rd-feed-list" aria-live="polite"><li class="rd-empty">Waiting for news…</li></ul>
-    <p class="rd-fine" id="rd-news-note">Benzinga newswire via Alpaca's real-time stream. Catalyst scores measure the strength of the news by the rules shown on each story; they are not a probability that the price rises. Recycled stories and mover lists are marked and left out of the score.</p>
-  </section>
+  </div>
 
   <section class="rd-run" id="rd-run" aria-labelledby="rd-run-h">
     <div class="rd-run-head">
@@ -132,6 +115,25 @@
       <p class="rd-fine">From Nasdaq Trader's halt feed, checked once a minute.</p>
     </aside>
   </div>
+
+  <section class="rd-news rd-before" id="rd-before" aria-labelledby="rd-before-h">
+    <div class="rd-news-head">
+      <h2 id="rd-before-h">Breaking before the move</h2>
+      <span class="rd-muted">Fresh news scoring 40+ on a stock in your price range that has moved less than 2% since Tradestaar saw it.</span>
+    </div>
+    <ul class="rd-news-list" id="rd-before-list" aria-live="polite"><li class="rd-empty">Waiting for news…</li></ul>
+  </section>
+
+  <section class="rd-news" id="rd-feed" aria-labelledby="rd-feed-h">
+    <div class="rd-news-head">
+      <h2 id="rd-feed-h">Breaking news · live</h2>
+      <span class="rd-chip rd-news-state" id="rd-news-state" data-state="missing">News stream …</span>
+      <label class="rd-check"><input type="checkbox" id="rd-news-range"> Only my price range</label>
+      <label class="rd-check"><input type="checkbox" id="rd-news-sound"> Sound on new 60+ stories</label>
+    </div>
+    <ul class="rd-news-list rd-feed-list" id="rd-feed-list" aria-live="polite"><li class="rd-empty">Waiting for news…</li></ul>
+    <p class="rd-fine" id="rd-news-note">Benzinga newswire via Alpaca's real-time stream. Catalyst scores measure the strength of the news by the rules shown on each story; they are not a probability that the price rises. Recycled stories and mover lists are marked and left out of the score.</p>
+  </section>
 
   <section class="rd-news rd-perf" id="rd-perf" aria-labelledby="rd-perf-h">
     <div class="rd-news-head">

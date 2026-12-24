@@ -295,3 +295,92 @@ th[aria-sort="descending"]::after{content:" ▼";font-size:.7em}
 }
 .rd-sample { display:flex; align-items:center; flex-wrap:wrap; gap:.45rem; margin-top:.5rem; }
 .rd-sample a { padding:.3rem .55rem; border:1px solid #275169; border-radius:1rem; background:#091726; color:#a4e3ff; font-size:.8rem; }
+
+/* ── Radar redesign: one accent, readable rows, short on a phone ───────────
+   Cyan is the only accent. Green and red mean up and down. Amber is kept for
+   warnings only, and the magenta that marked full matches is now the accent. */
+.rd{--rd-mag:var(--rd-cyan)}
+.rd-chip--hot{border-color:var(--rd-cyan);color:var(--rd-cyan)}
+.rd-head{padding-bottom:.4rem;border-bottom:1px solid var(--rd-line)}
+.rd-tabs{display:flex;gap:.4rem;margin:.2rem 0 .9rem;flex-wrap:wrap}
+.rd-tab{border:1px solid var(--rd-line);background:var(--rd-panel);color:var(--rd-mute);border-radius:999px;padding:.5rem 1rem;font-weight:700;cursor:pointer}
+.rd-tab b{margin-left:.4rem;color:var(--rd-ink);font-family:"IBM Plex Mono",monospace}
+.rd-tab.is-on{color:#041018;background:var(--rd-cyan);border-color:var(--rd-cyan)}
+.rd-tab.is-on b{color:#041018}
+.rd-settings{display:grid;gap:.5rem;margin-bottom:.9rem}
+.rd-settings .rd-criteria{margin-bottom:0}
+
+/* The scan: each stock is a card row. Symbol and move lead, the catalyst gets
+   room to read, and the five pillars show which one failed (P G V F C). */
+.rd-table{border-collapse:separate;border-spacing:0 .35rem}
+.rd-table thead th{border-bottom:1px solid var(--rd-line);padding:.35rem .6rem;z-index:2}
+.rd-table td,.rd-table th[scope=row]{border-bottom:0;padding:.7rem .6rem;vertical-align:middle;background:rgba(255,255,255,.025)}
+.rd-table tbody td:first-child,.rd-table tbody th:first-child{border-radius:10px 0 0 10px}
+.rd-table tbody td:last-child{border-radius:0 10px 10px 0}
+.rd-row{box-shadow:inset 3px 0 0 transparent}
+.rd-row th:first-child{box-shadow:inset 3px 0 0 rgba(141,155,176,.35)}
+.rd-row[data-score="5"] th:first-child{box-shadow:inset 3px 0 0 var(--rd-cyan)}
+.rd-row[data-score="4"] th:first-child{box-shadow:inset 3px 0 0 rgba(53,224,255,.55)}
+.rd-row[data-score="3"] th:first-child{box-shadow:inset 3px 0 0 rgba(53,224,255,.3)}
+.rd-row.is-match td,.rd-row.is-match th{background:rgba(53,224,255,.08)}
+.rd-row.is-match{background:none}
+.rd-row:hover td,.rd-row:hover th{background:rgba(53,224,255,.1)}
+.rd-sym a{font-size:1.05rem;letter-spacing:.02em}
+.rd-tag{display:inline-block;margin:.25rem 0 0;font-size:.6rem;letter-spacing:.06em}
+.rd-sym{display:flex;flex-direction:column;align-items:flex-start}
+.rd-tag--run{background:rgba(53,224,255,.16);color:var(--rd-cyan);border:1px solid rgba(53,224,255,.4)}
+.rd-price{font-weight:700}
+.rd-gain{font-weight:700;font-size:1rem}
+.rd-cat{min-width:260px;max-width:440px;width:34%}
+.rd-cat-box{display:flex;flex-direction:column;gap:.15rem;white-space:normal}
+.rd-cat-h{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;line-height:1.3;text-decoration:none;font-weight:600}
+.rd-cat-h:hover{color:var(--rd-cyan);text-decoration:underline}
+.rd-cat-s{color:var(--rd-mute);font-size:.72rem}
+.rd-pillbox{display:inline-flex;align-items:center;gap:.22rem}
+.rd-pill{width:1.15rem;height:1.15rem;border-radius:5px;display:inline-flex;align-items:center;justify-content:center;
+  font:700 .62rem "IBM Plex Mono",monospace;line-height:1;color:var(--rd-mute);background:transparent}
+.rd-pill.is-pass{background:var(--rd-up);border-color:var(--rd-up);color:#04140c}
+.rd-pill.is-fail{background:rgba(255,107,122,.14);border-color:var(--rd-down);color:var(--rd-down)}
+.rd-pill.is-nodata{background:rgba(141,155,176,.12);border-style:dashed;color:var(--rd-mute)}
+.rd-legend .rd-pill{width:.75rem;height:.75rem;font-size:0}
+.rd-score{margin-left:.45rem;font-size:.9rem}
+.rd-partial{margin-left:.35rem;color:var(--rd-amber);font:700 .62rem "IBM Plex Mono",monospace;letter-spacing:.06em;text-transform:uppercase}
+.rd-spread{white-space:normal!important;min-width:5.5rem}
+.rd-spread small{display:block;font-size:.68rem}
+.rd-spread.is-wide,.rd-spread.is-unreliable{color:var(--rd-amber)}
+.rd-hint{display:none}
+
+/* Side column */
+.rd-side{position:sticky;top:.8rem;max-height:calc(100vh - 1.6rem);overflow-y:auto}
+.rd-side h2{margin-top:1rem;padding-top:.7rem;border-top:1px solid var(--rd-line)}
+.rd-side h2:first-child{margin-top:0;padding-top:0;border-top:0}
+.rd-sources{gap:.5rem}
+.rd-src{padding:.4rem .5rem;border-radius:8px;background:rgba(255,255,255,.03)}
+.rd-src.is-none .rd-src-state,.rd-src.is-nodata .rd-src-state{color:var(--rd-mute)}
+.rd-top li{border-radius:8px}
+
+/* Running now and the news panels share one card style */
+.rd-run,.rd-news{border-radius:14px}
+.rd-run-head,.rd-news-head{display:flex;flex-wrap:wrap;align-items:baseline;gap:.4rem .8rem}
+.rd-legend{font-size:.74rem}
+
+/* Phone: stacked cards, no sideways scrolling */
+@media (max-width:760px){
+  .rd-table,.rd-table tbody{display:block}
+  .rd-table thead{display:none}
+  .rd-table-wrap{overflow:visible}
+  .rd-table tbody tr.rd-row{display:grid;grid-template-columns:1fr auto auto;gap:.35rem .8rem;align-items:center;
+    padding:.7rem .75rem;margin-bottom:.5rem;border-radius:12px;background:rgba(255,255,255,.03);border:1px solid rgba(255,255,255,.06);position:relative}
+  .rd-row[data-score="5"]{border-color:rgba(53,224,255,.5)}
+  .rd-table td,.rd-table th[scope=row]{display:block;padding:0;background:none!important;border-radius:0!important;box-shadow:none!important}
+  .rd-row .rd-sym{grid-column:1;flex-direction:row;align-items:center;gap:.5rem}
+  .rd-row .rd-price{grid-column:2;text-align:right}
+  .rd-row .rd-gain{grid-column:3;text-align:right}
+  .rd-row .rd-cat{grid-column:1/-1;min-width:0;max-width:none;width:auto;white-space:normal!important;overflow:visible;text-overflow:clip}
+  .rd-row .rd-cat small{display:block}
+  .rd-row .rd-pills{grid-column:1/-1}
+  .rd-row td[data-l]{grid-column:auto;font-size:.76rem;text-align:left!important;color:var(--rd-mute)}
+  .rd-row td[data-l]::before{content:attr(data-l) " ";font-size:.64rem;text-transform:uppercase;letter-spacing:.06em;opacity:.8}
+  .rd-row .rd-spread{min-width:0}
+  .rd-side{position:static;max-height:none;overflow:visible}
+}
