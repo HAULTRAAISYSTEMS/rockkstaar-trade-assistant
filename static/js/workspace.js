@@ -391,7 +391,7 @@
   }
   const badge = document.getElementById('nav-live-indicator');
   const label = document.getElementById('nav-live-label');
-  let pending = false;
+  let pending = false, known = false;       // known: a real answer has been shown, keep it through a failed check
   async function updateSession() {
     if (!badge || !label || document.hidden || pending) return;
     pending = true;
@@ -404,8 +404,12 @@
       label.textContent = status.label || 'SCHEDULE UNAVAILABLE';
       badge.dataset.session = status.session || 'unknown';
       badge.title = (status.basis || '') + (status.early_close ? ' · Early close today' : '');
+      known = !!status.known;
     } catch (_) {
-      label.textContent = 'SCHEDULE UNAVAILABLE'; badge.dataset.session = 'unknown';
+      // A failed check (a deploy restarting, a dropped connection) is not "the schedule is unavailable". Keep the last
+      // real answer, say we are reconnecting only if there never was one, and try again soon instead of in a minute.
+      if (!known) { label.textContent = 'CHECKING SESSION…'; badge.dataset.session = 'unknown'; }
+      setTimeout(updateSession, 10000);
     } finally { clearTimeout(timeout); pending = false; }
   }
   updateSession(); setInterval(updateSession, 60000);
