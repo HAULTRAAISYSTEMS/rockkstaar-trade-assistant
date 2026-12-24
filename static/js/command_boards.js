@@ -1,6 +1,7 @@
 /* Command Center: the sections added inside existing cards.
 
-   AI Market Briefing  → "Where money moved today" (sector heatmap, /api/today/breadth)
+   AI Market Briefing  → "Where money moved today" (one-line leader and laggard from /api/today/breadth;
+                          the sector tiles themselves are in the Market panel, never shown twice)
                          "Your holdings vs their sector" (money strip moves + sector fund
                           + M.C.F.F. status)
    Economy & Markets   → "What the data moves" (10Y, dollar, oil, gold, bitcoin with a
@@ -26,17 +27,20 @@
       if (!rows.length) { box.innerHTML = '<span class="cc-empty">Sector quotes unavailable right now.</span>'; return; }
       sectors = {};
       rows.forEach(function (r) { sectors[r.symbol] = r.change_pct; });
-      var max = Math.max(1, Math.max.apply(null, rows.map(function (r) { return Math.abs(r.change_pct); })));
-      box.innerHTML = rows.map(function (r) {
-        var a = Math.min(1, Math.abs(r.change_pct) / max);       // strength of the colour
-        var c = r.change_pct > 0.05 ? '46,245,154' : r.change_pct < -0.05 ? '255,84,112' : '143,176,200';
-        return '<a class="cb-tile ' + tone(r.change_pct) + '" href="/stock/' + encodeURIComponent(r.symbol) + '" title="' + esc(r.name) + ' (' + esc(r.symbol) + ')"' +
-          ' style="background:rgba(' + c + ',' + (0.1 + a * 0.38).toFixed(2) + ');border-color:rgba(' + c + ',' + (0.25 + a * 0.5).toFixed(2) + ')">' +
-          '<b>' + esc(r.symbol) + '</b><span>' + esc(r.name) + '</span><em>' + pct(r.change_pct) + '</em></a>';
-      }).join('');
+      // The tiles themselves live in the Market panel (one copy of each sector). Here: only who led and who lagged.
+      var lead = rows[0], lag = rows[rows.length - 1];
+      box.innerHTML = '<span class="cb-lead ' + tone(lead.change_pct) + '"><b>' + esc(lead.symbol) + '</b> ' + pct(lead.change_pct) + ' <i>leads</i></span>' +
+        '<span class="cb-lag ' + tone(lag.change_pct) + '"><b>' + esc(lag.symbol) + '</b> ' + pct(lag.change_pct) + ' <i>lags</i></span>' +
+        '<button type="button" class="cb-go" data-cb-go>See every sector ↓</button>';
+      var go = box.querySelector('[data-cb-go]');
+      if (go) go.addEventListener('click', function () {
+        var m = document.querySelector('#cmd27-mode [data-mode="market"]');
+        if (m && m.getAttribute('aria-pressed') !== 'true') m.click();       // the panel is only open in Market mode
+        var panel = $('globe-intelligence');
+        if (panel) setTimeout(function () { panel.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 60);
+      });
       var note = $('cb-heat-note');
-      if (note && d) note.textContent = d.advancing + ' of ' + d.total + ' up · lead ' + rows[0].symbol + ' ' + pct(rows[0].change_pct, 1) +
-        ', lag ' + rows[rows.length - 1].symbol + ' ' + pct(rows[rows.length - 1].change_pct, 1);
+      if (note && d) note.textContent = d.advancing + ' of ' + d.total + ' up';
       if (lastHold) holdings(lastHold);
     });
   }

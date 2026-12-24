@@ -380,7 +380,8 @@
       {# The story above, shown: where money moved, and how your holdings did against their sector (command_boards.js). #}
       <div class="cb-block" id="cb-heat-wrap">
         <h3 class="cb-lbl">Where money moved today <small id="cb-heat-note"></small></h3>
-        <div class="cb-heat" id="cb-heat"><span class="cc-empty">Reading sector funds…</span></div>
+        {# One sector view only: the full tiles live in the Market panel below. This block is its one-line takeaway. #}
+        <p class="cb-heat" id="cb-heat"><span class="cc-empty">Reading sector funds…</span></p>
       </div>
       <div class="cb-block" id="cb-hold-wrap" hidden>
         <h3 class="cb-lbl">Your holdings vs their sector</h3>
