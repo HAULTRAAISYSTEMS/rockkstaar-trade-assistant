@@ -100,10 +100,21 @@ class TestSayingWhenItRunsOut:
     def test_the_horizon_is_the_last_date(self):
         assert ie.STATIC_ECON_HORIZON == max(r[0] for r in ie._STATIC_ECON)
 
-    def test_full_coverage_stops_before_the_fed_only_tail(self):
-        """Past that date it is FOMC meetings and nothing else, which would
-        read as a quiet couple of months rather than a gap."""
-        assert ie.STATIC_ECON_FULL_THROUGH < ie.STATIC_ECON_HORIZON
+    def test_full_coverage_never_passes_the_horizon_and_reaches_late_2027(self):
+        """Full coverage is the last non-FOMC row. It may equal the horizon once the statistical agencies
+        have published as far as the Fed; if it falls short, the tail is FOMC only and reads as a quiet
+        stretch rather than a gap, so the page must say it has run out."""
+        assert ie.STATIC_ECON_FULL_THROUGH <= ie.STATIC_ECON_HORIZON
+        assert ie.STATIC_ECON_FULL_THROUGH >= "2027-12-01"
+
+    def test_every_release_day_is_a_weekday_and_2027_has_each_monthly_release(self):
+        from datetime import date as _d
+        rows = [r for r in ie._STATIC_ECON if r[0].startswith("2027")]
+        assert all(_d.fromisoformat(r[0]).weekday() < 5 for r in rows)
+        for name in ("Non-Farm Payrolls (NFP)", "Consumer Price Index (CPI)", "Producer Price Index (PPI)",
+                     "Retail Sales (MoM)", "PCE Price Index"):
+            months = {r[0][:7] for r in rows if r[2] == name}
+            assert len(months) == 12, (name, sorted(months))
 
     def test_coverage_is_reported_for_today(self):
         cover = ie.static_econ_coverage()
@@ -204,3 +215,10 @@ class TestTheDotPlotIsItsOwnEvent:
 
     def test_the_decision_still_reads_as_the_decision(self):
         assert "rate move possible" in ie._econ_reason("FOMC Interest Rate Decision")
+
+
+def test_session_chip_keeps_its_last_answer_when_one_check_fails():
+    js = open("static/js/workspace.js").read()
+    fail = js[js.index("catch (_) {", js.index("async function updateSession")):js.index("finally { clearTimeout(timeout)")]
+    assert "SCHEDULE UNAVAILABLE" not in fail      # a failed fetch must not claim the schedule is unavailable
+    assert "if (!known)" in fail and "setTimeout(updateSession" in fail
