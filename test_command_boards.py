@@ -53,3 +53,13 @@ def test_sections_live_inside_the_existing_cards():
     js = open("static/js/command_boards.js", encoding="utf-8").read()
     for url in ("/api/today/breadth", "/api/command/macro", "/api/command/movers", "/api/command/holding-sectors", "/api/wealth/mcff-status"):
         assert url in js
+
+
+def test_sector_tiles_are_shown_once_the_briefing_only_summarises_them():
+    import pathlib
+    js = pathlib.Path("static/js/command_boards.js").read_text()
+    css = pathlib.Path("static/css/command_center_picture.css").read_text()
+    page = pathlib.Path("templates/liquidity.html").read_text()
+    assert "cb-tile" not in js and "cb-tile" not in css       # no second grid of the same eleven sector funds
+    assert "data-cb-go" in js and 'id="globe-intelligence"' in page   # the pointer to the one copy exists
+    assert 'id="cb-heat"' in page
