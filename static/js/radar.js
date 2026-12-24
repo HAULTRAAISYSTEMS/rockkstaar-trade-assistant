@@ -57,9 +57,16 @@
     return v >= 1e6 ? (v / 1e6).toFixed(1) + 'M' : v >= 1e3 ? Math.round(v / 1e3) + 'K' : String(v);
   }
 
+  var PILLETTER = {price: 'P', gain: 'G', rvol: 'V', float: 'F', catalyst: 'C'};
+  function rvolText(v) {
+    v = Number(v);
+    return (v >= 1000 ? (v / 1000).toFixed(1) + 'K' : v.toFixed(1)) + 'x';
+  }
+
   function row(r, now) {
     var tr = el('tr', 'rd-row' + (r.full_match ? ' is-match' : '') + (r.halted ? ' is-halted' : '') + (r.symbol === focus ? ' is-focus' : ''));
     tr.dataset.sym = r.symbol;
+    tr.dataset.score = String(r.score === undefined || r.score === null ? 0 : r.score);
     tr.addEventListener('click', function (e) {
       var link = e.target.closest('a');
       if (link && !link.closest('.rd-sym')) return;          // headline links keep their own target
@@ -81,32 +88,37 @@
     if (r.name) sym.title = r.name;
     tr.appendChild(sym);
     var prev = last[r.symbol];
-    var price = el('td', 'rd-num', money(r.price));
+    var price = el('td', 'rd-num rd-price', money(r.price));
     if (prev && prev.price !== r.price) price.classList.add(r.price > prev.price ? 'flash-up' : 'flash-down');
     tr.appendChild(price);
-    tr.appendChild(el('td', 'rd-num ' + ((r.gain_pct || 0) >= 0 ? 'up' : 'down'), pct(r.gain_pct)));
-    var rv = el('td', 'rd-num', r.rvol === null || r.rvol === undefined ? '—' : Number(r.rvol).toFixed(1) + 'x');
+    tr.appendChild(el('td', 'rd-num rd-gain ' + ((r.gain_pct || 0) >= 0 ? 'up' : 'down'), pct(r.gain_pct)));
+    var rv = el('td', 'rd-num', r.rvol === null || r.rvol === undefined ? '—' : rvolText(r.rvol));
+    rv.dataset.l = 'Rel vol';
     rv.title = 'Volume ' + shares(r.volume) + ' vs 10-day average ' + shares(r.avg10_volume) + ' (' + (r.rvol_basis || '') + ')';
     tr.appendChild(rv);
     var fl = el('td', 'rd-num rd-muted');
+    fl.dataset.l = 'Float';
     if (r.float_basis === 'float') { fl.textContent = shares(r.float_display); fl.title = 'Float (Yahoo Finance)'; }
     else if (r.float_basis === 'outstanding') { fl.textContent = '≤' + shares(r.float_display); fl.title = 'Float unavailable; shares outstanding (SEC cover page) is ' + shares(r.float_display) + ', and float can only be lower'; }
     else if (r.float_basis === 'outstanding_over') { fl.textContent = '? (' + shares(r.float_display) + ' out.)'; fl.title = 'Float unknown; ' + shares(r.float_display) + ' shares outstanding (SEC). Unknown never counts as a pass.'; }
     else { fl.textContent = 'unknown'; fl.title = 'Float not loaded yet. Unknown never counts as a pass.'; }
     tr.appendChild(fl);
     var cat = el('td', 'rd-cat');
+    var catBox = el('div', 'rd-cat-box');
+    cat.appendChild(catBox);
     if (r.catalyst && r.catalyst.roundup_only) {
-      cat.appendChild(el('span', 'rd-muted', 'only in mover lists — no company news'));
+      catBox.appendChild(el('span', 'rd-muted', 'only in mover lists — no company news'));
     } else if (r.catalyst && r.catalyst.headline) {
-      var link = el('a', null, r.catalyst.headline);
+      var link = el('a', 'rd-cat-h', r.catalyst.headline);
       if (r.catalyst.url) { link.href = r.catalyst.url; link.target = '_blank'; link.rel = 'noopener'; }
-      cat.appendChild(link);
+      link.title = r.catalyst.headline;
+      catBox.appendChild(link);
       var t = Date.parse(r.catalyst.published_at);
-      cat.appendChild(el('small', null, ' ' + (r.catalyst.source || '') + (t ? ' · ' + age((now - t) / 1000) + ' ago' : '')));
+      catBox.appendChild(el('small', 'rd-cat-s', (r.catalyst.source || '') + (t ? ' · ' + age((now - t) / 1000) + ' ago' : '')));
     } else if (r.catalyst && r.catalyst.lookup_failed) {
-      cat.appendChild(el('span', 'rd-warn', 'news lookup failed — retrying'));
+      catBox.appendChild(el('span', 'rd-warn', 'news lookup failed — retrying'));
     } else {
-      cat.appendChild(el('span', 'rd-muted', r.pillars && r.pillars.catalyst === 'fail' ? 'no news in window' : 'checking news…'));
+      catBox.appendChild(el('span', 'rd-muted', r.pillars && r.pillars.catalyst === 'fail' ? 'no news in window' : 'checking news…'));
     }
     tr.appendChild(cat);
     var cell = el('td', 'rd-pills');
@@ -114,7 +126,7 @@
     cell.appendChild(pills);
     PILLARS.forEach(function (k) {
       var st = (r.pillars || {})[k] || 'nodata';
-      var p = el('span', 'rd-pill is-' + st);
+      var p = el('span', 'rd-pill is-' + st, PILLETTER[k]);
       p.title = NAMES[k] + ': ' + WORD[st];
       p.setAttribute('aria-label', NAMES[k] + ' ' + WORD[st]);
       pills.appendChild(p);
@@ -126,11 +138,13 @@
     var sp = el('td', 'rd-num rd-muted rd-spread is-' + (r.spread_state || 'none'),
       r.spread_pct === null || r.spread_pct === undefined ? '—' : Number(r.spread_pct).toFixed(2) + '%');
     if (SPREADWORD[r.spread_state]) { sp.appendChild(el('small', null, ' ' + SPREADWORD[r.spread_state])); }
+    sp.dataset.l = 'Spread';
     tr.appendChild(sp);
     var ageSec = r.quote_epoch ? now / 1000 - r.quote_epoch : null;
     var closed = r.session === 'closed';
     var ag = el('td', 'rd-num rd-age' + (closed ? ' is-closed' : ageSec !== null && ageSec > 120 ? ' is-stale' : ''),
       closed ? 'closed · ' + age(ageSec) : age(ageSec));
+    ag.dataset.l = 'Quote';
     ag.title = r.quote_source || 'Time since this quote last traded or updated';
     tr.appendChild(ag);
     return tr;

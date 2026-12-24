@@ -623,6 +623,58 @@ def fetch_quotes(symbols: list[str], user_id: int | None = None,
     return out
 
 
+_PH_STATE = {"blocked_until": 0.0, "last_error": ""}
+
+
+def fetch_daily_closes(symbol: str, days: int = 90, user_id: int | None = None) -> list[float]:
+    """Daily closes (oldest first) from Schwab's price-history endpoint, or [].
+
+    Read-only market data, the same entitlement as real-time quotes. Never
+    raises; a failure backs the endpoint off for five minutes without touching
+    the quote feed's own back-off.
+    """
+    import urllib.request
+    import urllib.error
+    from urllib.parse import urlencode
+    if not symbol or time.time() < _PH_STATE["blocked_until"]:
+        return []
+    uid = quotes_user_id() if user_id is None else user_id
+    try:
+        tokens = load_tokens(uid)
+    except Exception:
+        tokens = None
+    if not tokens:
+        return []
+    url = f"{_BASE_MARKET}/pricehistory?" + urlencode({
+        "symbol": symbol, "periodType": "year", "period": 2 if days > 300 else 1,
+        "frequencyType": "daily", "frequency": 1, "needExtendedHoursData": "false"})
+    req = urllib.request.Request(url, headers={
+        "Authorization": f"Bearer {tokens['access_token']}", "Accept": "application/json"})
+    try:
+        with urllib.request.urlopen(req, timeout=8) as resp:
+            payload = json.loads(resp.read()) or {}
+    except urllib.error.HTTPError as e:
+        _PH_STATE["blocked_until"] = time.time() + _MD_BACKOFF_S
+        _PH_STATE["last_error"] = f"HTTP {e.code}"
+        logger.warning("schwab price history HTTP %s for %s — backing off", e.code, symbol)
+        return []
+    except Exception as exc:
+        _PH_STATE["blocked_until"] = time.time() + 30
+        _PH_STATE["last_error"] = type(exc).__name__
+        return []
+    _PH_STATE["last_error"] = ""
+    candles = payload.get("candles") if isinstance(payload, dict) else None
+    closes = []
+    for c in candles or []:
+        try:
+            v = float(c["close"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if v > 0:
+            closes.append(v)
+    return closes[-days:] if days and len(closes) > days else closes
+
+
 # ── Read-only data fetchers ───────────────────────────────────────────────────
 
 def fetch_accounts(user_id: int = 1) -> list[dict]:

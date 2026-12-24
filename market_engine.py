@@ -323,7 +323,43 @@ def _fetch_prices_chart(tickers: list[str], period: str = "60d") -> dict[str, li
         except Exception:
             pass  # timeout — return whatever we collected so far
 
+    # Yahoo is the first choice but is often refused from a cloud host. For the
+    # few symbols it left empty, ask the sources already on this account.
+    missing = [t for t in tickers if not result.get(t)]
+    if missing:
+        days = _period_days(period)
+        with ThreadPoolExecutor(max_workers=min(len(missing), 4)) as pool:
+            for t, closes in zip(missing, pool.map(lambda x: _backup_daily_closes(x, days), missing)):
+                if closes:
+                    result[t] = closes
     return result
+
+
+# Index symbols Yahoo spells with a caret, as Schwab spells them.
+_SCHWAB_INDEX = {"^VIX": "$VIX"}
+
+
+def _period_days(period: str) -> int:
+    """'60d' -> 60, '1mo' -> 32, '2y' -> 740. 90 when unrecognised."""
+    import re as _re
+    m = _re.fullmatch(r"(\d+)(d|mo|y)", str(period or "").strip().lower())
+    if not m:
+        return 90
+    n, unit = int(m.group(1)), m.group(2)
+    return n if unit == "d" else n * 32 if unit == "mo" else n * 370
+
+
+def _backup_daily_closes(ticker: str, days: int) -> list[float]:
+    """Daily closes from Schwab (VIX) or Alpaca (liquid ETFs); [] if neither has it."""
+    try:
+        if ticker in _SCHWAB_INDEX:
+            import schwab
+            return schwab.fetch_daily_closes(_SCHWAB_INDEX[ticker], days)
+        import market_data
+        return market_data.daily_closes_fallback(ticker, days)
+    except Exception as exc:
+        logger.debug("backup daily closes %s: %s", ticker, exc)
+        return []
 
 
 def _fetch_vix_quote() -> dict:
@@ -397,7 +433,24 @@ def _fetch_vix_quote() -> dict:
                 continue
     except Exception as exc:
         logger.debug("market_engine VIX quote unavailable: %s", exc)
-    return {}
+    return _schwab_vix_quote()
+
+
+def _schwab_vix_quote() -> dict:
+    """The VIX from Schwab's real-time index quote, in the same shape; {} if unavailable."""
+    try:
+        import schwab
+        entry = (schwab.fetch_quotes(["$VIX"], fields="quote") or {}).get("$VIX")
+        q = schwab.parse_quote_entry(entry) if entry else None
+        if not q or not q.get("price"):
+            return {}
+        dt = datetime.fromtimestamp(q["epoch"], tz=timezone.utc)
+        return {"level": float(q["price"]), "as_of": dt.isoformat(),
+                "as_of_label": dt.astimezone(ZoneInfo("America/New_York")).strftime("%I:%M %p ET").lstrip("0"),
+                "source": "Schwab VIX quote"}
+    except Exception as exc:
+        logger.debug("schwab VIX quote unavailable: %s", exc)
+        return {}
 
 
 def _pct_change(prices: list[float], lookback: int) -> Optional[float]:
