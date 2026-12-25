@@ -144,3 +144,23 @@ def overlap(candidate, peer, positions, snapshots, total_value=None):
     return {"rows": rows[:30], "shared_pct": round(sum(r["shared_pct"] for r in rows), 2) if target and other else None,
             "candidate": candidate, "peer": peer, "position_count": len(positions),
             "sources": {t: {k: s[k] for k in ("as_of", "source", "coverage_pct")} for t, s in snapshots.items()}}
+
+
+# Funds the globe cannot pin stock-by-stock, with the plain reason. Shown instead of a bare "not available".
+NO_STOCK_PINS = {
+    **{t: "holds U.S. Treasury or corporate bonds, not stocks" for t in ("TLT", "IEF", "HYG")},
+    "GLD": "holds physical gold, not stocks", "SLV": "holds physical silver, not stocks",
+    "USO": "holds oil futures, not stocks",
+    **{t: "holds stocks listed outside the U.S., and the globe pins U.S.-listed stocks only"
+       for t in ("EWJ", "FXI", "VEA", "VWO")},
+}
+
+
+def no_holdings_reason(fund, configured, failed):
+    """Honest one-line reason a fund shows no pins. Never implies data exists."""
+    if fund in NO_STOCK_PINS:
+        return f"{fund} {NO_STOCK_PINS[fund]}, so there is nothing to pin. Its price still moves on the globe."
+    if configured and failed:
+        return (f"{fund}'s issuer file could not be verified right now (missing, out of date or dated in the "
+                "future), so no holdings are shown rather than guessed.")
+    return f"No verified holdings feed is connected for {fund} yet, so none are shown rather than guessed."
