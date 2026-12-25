@@ -36,3 +36,10 @@ body:has(#lab) #ask-fab{display:none!important}
 .lab-mcap strong{color:#e8edf2;font:700 14px var(--font-mono,monospace)}
 .lab-mcap em{padding:1px 6px;border:1px solid #34404c;border-radius:999px;font-style:normal;font-size:11px;color:#9aa5b1}
 .lab-mcap small{display:none}
+
+/* What the company does, beside its name. Text comes only from the company profile; with none, the block stays hidden. */
+#lab .lab-what{flex:1 1 300px;max-width:560px;min-width:0;padding:12px 16px;border-left:2px solid var(--gold);background:linear-gradient(90deg,rgba(255,255,255,.04),transparent)}
+#lab .lab-what p{margin:4px 0 2px;font-size:13px;line-height:1.55;color:var(--paper);display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden}
+#lab .lab-what p.is-open{display:block;-webkit-line-clamp:unset}
+#lab button.lab-more{background:none;border:0;padding:4px 0;min-height:32px;color:var(--gold);font-size:12px;font-weight:600}
+@media(max-width:700px){#lab .lab-what{flex-basis:100%;max-width:none;padding:10px 12px}}
