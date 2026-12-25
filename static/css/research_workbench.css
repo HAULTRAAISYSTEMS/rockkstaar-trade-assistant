@@ -43,3 +43,24 @@ body:has(#lab) #ask-fab{display:none!important}
 #lab .lab-what p.is-open{display:block;-webkit-line-clamp:unset}
 #lab button.lab-more{background:none;border:0;padding:4px 0;min-height:32px;color:var(--gold);font-size:12px;font-weight:600}
 @media(max-width:700px){#lab .lab-what{flex-basis:100%;max-width:none;padding:10px 12px}}
+
+/* Facts from the SEC record, and the revenue mix. One accent; bar shades are the accent at falling opacity. */
+#lab .lab-facts{display:flex;flex-wrap:wrap;gap:6px 8px;margin-top:8px}
+#lab .lab-fact{display:inline-flex;align-items:baseline;gap:6px;padding:4px 10px;border:1px solid var(--line);border-radius:99px;font-size:12px;color:var(--paper);white-space:nowrap}
+#lab .lab-fact small{font:600 9px var(--font-mono,monospace);letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+#lab .lab-fact--src{color:var(--gold);border-color:transparent;padding-left:2px}
+#lab .lab-mix{margin-top:20px}
+#lab .lab-mix-tabs{display:flex;gap:6px;margin:10px 0 12px;flex-wrap:wrap}
+#lab button.lab-mix-tab{background:transparent;color:var(--dim);border-color:var(--line);padding:4px 12px;min-height:36px;font-size:12px}
+#lab button.lab-mix-tab[aria-pressed=true]{color:var(--gold);border-color:var(--gold)}
+#lab .lab-mix-axis{display:block;margin:6px 0 12px;font-size:13px;color:var(--dim)}
+#lab .lab-mixbar{display:flex;height:14px;border-radius:7px;overflow:hidden;background:#1a222c;gap:2px}
+#lab .lab-mixbar i{display:block;height:100%;background:var(--gold);min-width:2px}
+#lab .lab-mix-rows{list-style:none;margin:14px 0 8px;padding:0;display:grid;gap:2px}
+#lab .lab-mix-rows li{display:grid;grid-template-columns:14px minmax(0,1fr) 44px 86px 92px;gap:10px;align-items:baseline;padding:7px 0;border-bottom:1px solid #222d39;font-size:13px}
+#lab .lab-mix-rows li span:nth-of-type(2),#lab .lab-mix-rows li span:nth-of-type(3){text-align:right;font-family:var(--font-mono,monospace)}
+#lab .lab-mix-rows b{font-weight:600;color:var(--paper);overflow-wrap:anywhere}
+#lab .lab-mix-dot{width:10px;height:10px;border-radius:3px;background:var(--gold);align-self:center}
+#lab .lab-mix-rows em{font-style:normal;font-size:11px;text-align:right;font-family:var(--font-mono,monospace)}
+#lab .lab-mix-rows em.up{color:#46e39a}#lab .lab-mix-rows em.down{color:#ff6b7a}
+@media(max-width:700px){#lab .lab-mix-rows li{grid-template-columns:14px minmax(0,1fr) 40px 74px}#lab .lab-mix-rows em{grid-column:2/-1;text-align:left}#lab .lab-fact{white-space:normal}}

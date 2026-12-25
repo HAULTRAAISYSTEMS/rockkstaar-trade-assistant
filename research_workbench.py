@@ -17,7 +17,7 @@ _SLOTS = BoundedSemaphore(6)
 _LOCK = Lock()
 _JOBS = {}
 _RETRY_TTL = 20   # a section with nothing in it is asked for again soon, not held for its normal life
-_TTL = {'snapshot': 30, 'financials': 3600, 'quarter': 900, 'earnings': 900, 'benchmarks': 30, 'ttm': 900, 'marketcap': 900}
+_TTL = {'snapshot': 30, 'financials': 3600, 'quarter': 900, 'earnings': 900, 'benchmarks': 30, 'ttm': 900, 'marketcap': 900, 'profile': 3600}
 
 
 def symbol(value):
@@ -27,7 +27,48 @@ def symbol(value):
     return value
 
 
+MIX_TOP = 8
+
+
+def mix_view(raw):
+    """The reported revenue breakdown, reduced for display.
+
+    Keeps the latest year of each breakdown the filing itself validated (members
+    add up to reported revenue). Members past the top few are summed into one
+    labelled "All other" row from the filing's own numbers; nothing is estimated.
+    """
+    raw = raw if isinstance(raw, dict) else {}
+    out = {'available': bool(raw.get('available')), 'pending': bool(raw.get('pending')),
+           'note': raw.get('note') or '', 'form': raw.get('form'), 'filed': raw.get('filed'),
+           'source': raw.get('source'), 'axes': []}
+    if not out['available']:
+        return out
+    for axis in raw.get('axes') or []:
+        years = axis.get('years') or []
+        if not years:
+            continue
+        y = years[0]
+        members = [m for m in (y.get('members') or []) if isinstance(m.get('value'), (int, float)) and m['value'] > 0]
+        total = y.get('total')
+        if not members or not isinstance(total, (int, float)) or total <= 0:
+            continue
+        shown = [{'name': m['name'], 'value': m['value'], 'share': m['value'] / total, 'yoy': m.get('yoy')}
+                 for m in members[:MIX_TOP]]
+        rest = members[MIX_TOP:]
+        if rest:
+            value = sum(m['value'] for m in rest)
+            shown.append({'name': 'All other', 'value': value, 'share': value / total, 'yoy': None})
+        out['axes'].append({'axis': axis.get('axis'), 'period_end': y.get('period_end'), 'total': total, 'members': shown})
+    out['available'] = bool(out['axes'])
+    return out
+
+
 def _load(ticker, part, force):
+    if part == 'profile':
+        import company_facts
+        import intel_hub
+        return {'facts': company_facts.fetch(ticker),
+                'mix': mix_view(intel_hub.segments(ticker, background=True))}
     if part == 'marketcap':
         from company_market_cap import fetch_market_cap
         return fetch_market_cap(ticker)
@@ -92,6 +133,9 @@ def _has_nothing(part, data):
         return True
     if part == 'ttm' and data.get('computed') is False:
         return True
+    if part == 'profile':
+        mix = data.get('mix') or {}
+        return bool(mix.get('pending')) or (not mix.get('available') and not (data.get('facts') or {}).get('available'))
     if part == 'snapshot':
         return not (data.get('valuation') or {}).get('price') and 'quote' in (data.get('unavailable') or [])
     return False
