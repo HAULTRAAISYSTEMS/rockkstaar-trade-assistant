@@ -143,3 +143,11 @@ def test_financials_report_card_sees_the_long_history(monkeypatch):
     assert r.status_code == 200
     assert isinstance(seen["hist"], list) and seen["hist"][0]["period_end"] == "2025-12-31"
     assert isinstance(r.get_json()["data"]["business_history"], dict)   # the overview still gets its rows
+
+
+def test_header_has_a_what_it_does_block_beside_the_name():
+    import pathlib
+    root = pathlib.Path(__file__).parent
+    html = (root / "templates/research_workbench.html").read_text()
+    assert 'id="lab-what"' in html and "WHAT IT DOES" in html and 'id="lab-what-more"' in html
+    assert html.index('id="lab-sector"') < html.index('id="lab-what"') < html.index('id="lab-quote"')
