@@ -11656,11 +11656,17 @@ def api_globe_members():
         if not re.fullmatch(r"[A-Z][A-Z0-9.-]{0,9}", fund):
             return jsonify(error="Invalid ETF symbol."), 400
         snap = load_snapshots([fund]).get(fund)
+        failed = False
         if not snap:
-            fetched, _, _ = refresh([fund], include_public=True)
+            fetched, errs, _ = refresh([fund], include_public=True)
             snap = fetched.get(fund)
+            failed = fund in errs
+            if failed:
+                logger.warning("Globe holdings feed for %s failed: %s", fund, errs.get(fund))
         if not snap:
-            return jsonify(error=f"No verified holdings available for {fund}. Choose another fund or a watchlist."), 404
+            from wealth_etf_ingestion import configured_feeds
+            reason = gi.no_holdings_reason(fund, fund in configured_feeds(include_public=True), failed)
+            return jsonify(error=f"{reason} Choose another fund or a watchlist."), 404
         info = {k: snap[k] for k in ("source", "as_of", "coverage_pct")}
         info["name"] = fund
         members = sorted(snap["constituents"], key=lambda m: -m["weight_pct"])

@@ -26,6 +26,9 @@ PUBLIC_EQUITY_FEEDS = {
     "IGV": {"url": "https://www.ishares.com/us/products/239771/ishares-expanded-techsoftware-sector-etf/latest-holdings.csv",
             "hostname": "www.ishares.com", "identifier": "iShares Expanded Tech-Software Sector ETF",
             "source": "iShares · published equity holdings", "format": "ishares_equities"},
+    "ITA": {"url": "https://www.ishares.com/us/products/239502/ishares-us-aerospace-defense-etf/latest-holdings.csv",
+            "hostname": "www.ishares.com", "identifier": "iShares U.S. Aerospace & Defense ETF",
+            "source": "iShares · published equity holdings", "format": "ishares_equities"},
 }
 
 
