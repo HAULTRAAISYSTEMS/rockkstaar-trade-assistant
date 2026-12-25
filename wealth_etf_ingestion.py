@@ -29,6 +29,9 @@ PUBLIC_EQUITY_FEEDS = {
     "ITA": {"url": "https://www.ishares.com/us/products/239502/ishares-us-aerospace-defense-etf/latest-holdings.csv",
             "hostname": "www.ishares.com", "identifier": "iShares U.S. Aerospace & Defense ETF",
             "source": "iShares · published equity holdings", "format": "ishares_equities"},
+    "CIBR": {"url": "https://www.ftportfolios.com/retail/etf/etfholdings.aspx?Ticker=CIBR",
+             "hostname": "www.ftportfolios.com", "identifier": "First Trust Nasdaq Cybersecurity ETF (CIBR)",
+             "source": "First Trust · published holdings", "format": "firsttrust_html"},
 }
 
 
@@ -115,6 +118,22 @@ def _ishares_equities(content, identifier):
     return {"as_of": datetime.strptime(as_of, "%b %d, %Y").date().isoformat(), "constituents": constituents}
 
 
+def _firsttrust_html(content, identifier):
+    """First Trust's dated holdings page. The page must name this exact fund and carry an as-of date."""
+    text = content.decode("utf-8", "replace")
+    title = re.search(r"<title>\s*(.*?)\s*</title>", text, re.S)
+    date = re.search(r"Holdings of the Fund as of (\d{2}/\d{2}/\d{4})", text)
+    if not title or title[1].strip() != identifier or not date:
+        raise ValueError("Issuer security identifier mismatch")
+    header = text.find("fundSilverGridHeader")
+    rows = re.findall(r"<tr[^>]*>\s*<td>[^<]*</td>\s*<td>([A-Z][A-Z0-9.-]{0,9})</td>"
+                      r"(?:\s*<td[^>]*>[^<]*</td>){4}\s*<td[^>]*>([\d.]+)%</td>", text[header:])
+    if not rows:
+        raise ValueError("Missing dated issuer holdings")
+    return {"as_of": datetime.strptime(date[1], "%m/%d/%Y").date().isoformat(),
+            "constituents": [{"ticker": t, "weight_pct": float(w)} for t, w in rows]}
+
+
 def _amplify_top10(content, identifier):
     text = content.decode("utf-8")
     symbol = re.escape(identifier)
@@ -155,7 +174,7 @@ def fetch_issuer_snapshots(tickers, *, fetch=None, include_public=False):
             response.raise_for_status()
             if len(response.content) > 2000000:
                 raise ValueError("Issuer response too large")
-            parser = {"spdr_equities": _spdr_equities, "ishares_equities": _ishares_equities, "amplify_top10": _amplify_top10}.get(cfg.get("format"))
+            parser = {"spdr_equities": _spdr_equities, "ishares_equities": _ishares_equities, "amplify_top10": _amplify_top10, "firsttrust_html": _firsttrust_html}.get(cfg.get("format"))
             if parser and include_public and cfg == PUBLIC_EQUITY_FEEDS.get(ticker):
                 data = parser(response.content, identifier)
             else:
