@@ -54,7 +54,9 @@ def row(h: dict, bt: dict | None, limit: float | None) -> dict:
     shares = _num(h.get("shares")) or 0.0
     cost = _num(h.get("cost_basis"))
     divs = _num(h.get("dividends")) or 0.0
-    price = _num(bt.get("price")) if bt.get("intrinsic") else (_num(h.get("price")) or _num(bt.get("price")))
+    # The valuation's own quote wins so margin of safety uses one price. When it has none (thin data),
+    # show the price implied by the broker position (market value / shares) instead of a blank.
+    price = (_num(bt.get("price")) or _num(h.get("price"))) if bt.get("intrinsic") else (_num(h.get("price")) or _num(bt.get("price")))
     avg = cost / shares if cost is not None and shares else None
     adj = (cost - divs) / shares if cost is not None and shares else None
     fair = _num(bt.get("fair")) if bt.get("available") else None
