@@ -165,3 +165,23 @@ def test_price_above_fair_value_reads_as_a_premium_not_negative_margin():
     h = vs.build([vs.snapshot(period_end="2026-09-30", price=368.12, fair=130.17)])
     assert h["rows"][0]["mos_label"] == "premium" and h["rows"][0]["mos_fmt"] == "183%"
     assert pv.row(_h(150.0), _bt(150.0), 10.0)["mos_fmt"] == "50% premium"
+
+
+def test_intrinsic_row_without_a_quote_shows_the_broker_position_price_not_a_blank():
+    bt = {"intrinsic": True, "available": False, "price": None}
+    r = pv.row(_h(140.87, cost=3475.5, shares=10.0), bt, None)
+    assert r["price"] == 140.87 and r["price_fmt"] != "—" and r["gain_fmt"] != "—"
+    assert r["fair"] is None and r["mos_fmt"] == "—"          # no fair value, so still no margin of safety
+
+
+def test_intrinsic_valuation_quote_still_wins_so_margin_of_safety_uses_one_price():
+    bt = {"intrinsic": True, "available": True, "fair": 200.0, "price": 150.0}
+    assert pv.row(_h(140.0), bt, None)["price"] == 150.0
+
+
+def test_panel_styles_ship_with_the_panel_on_every_page_that_shows_it():
+    import pathlib
+    slot = pathlib.Path("templates/_portfolio_valuation_slot.html").read_text()
+    css = pathlib.Path("static/css/portfolio_valuation.css").read_text()
+    assert "css/portfolio_valuation.css" in slot and ".pv-sum" in css and ".pv-table" in css
+    assert ".pv-table" not in pathlib.Path("static/css/wealth.css").read_text()
