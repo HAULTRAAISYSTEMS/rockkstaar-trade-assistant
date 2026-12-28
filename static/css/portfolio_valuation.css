@@ -19,3 +19,5 @@
 .pv-sum b{display:block;margin-top:2px;overflow-wrap:anywhere}
 .pv-table td:last-child{min-width:240px}
 .pv .wa-note{color:#8d97a3;font:500 12px var(--font-ui);margin:8px 0}
+.pv-table td:last-child{white-space:normal;min-width:260px;max-width:380px}
+.pv-table td:last-child small{white-space:normal;line-height:1.35}

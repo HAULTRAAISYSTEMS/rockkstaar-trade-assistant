@@ -185,3 +185,14 @@ def test_panel_styles_ship_with_the_panel_on_every_page_that_shows_it():
     css = pathlib.Path("static/css/portfolio_valuation.css").read_text()
     assert "css/portfolio_valuation.css" in slot and ".pv-sum" in css and ".pv-table" in css
     assert ".pv-table" not in pathlib.Path("static/css/wealth.css").read_text()
+
+
+def test_small_gains_show_a_decimal_instead_of_plus_or_minus_zero():
+    assert pv._gain(348.11, 347.55) == "+0.2%" and pv._gain(181.48, 181.70) == "-0.1%"
+    assert pv._gain(140.87, 165.28) == "-15%" and pv._gain(None, 10) == "—"
+
+
+def test_the_last_column_wraps_so_the_cost_note_is_never_clipped():
+    import pathlib
+    css = pathlib.Path("static/css/portfolio_valuation.css").read_text()
+    assert "td:last-child{white-space:normal" in css

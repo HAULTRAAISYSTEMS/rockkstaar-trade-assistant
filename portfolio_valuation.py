@@ -49,6 +49,14 @@ def action(*, zone, confidence, thesis_status, weight, limit, mcff_ok, qualified
     return "research", "No valuation yet", "No base-case fair value for this stock."
 
 
+def _gain(price, avg):
+    """Gain against cost; one decimal under 1% so a small move never reads as +0% or -0%."""
+    if not price or not avg:
+        return "—"
+    g = price / avg - 1
+    return f"{g:+.1%}" if abs(g) < 0.01 else f"{g:+.0%}"
+
+
 def row(h: dict, bt: dict | None, limit: float | None) -> dict:
     bt = bt or {}
     shares = _num(h.get("shares")) or 0.0
@@ -83,7 +91,7 @@ def row(h: dict, bt: dict | None, limit: float | None) -> dict:
             "avg_cost": avg, "avg_cost_fmt": _money(avg),
             "adj_cost": adj, "adj_cost_fmt": _money(adj) if divs else "—", "dividends_fmt": _money(divs) if divs else "",
             "price": price, "price_fmt": _money(price),
-            "gain_fmt": f"{price / avg - 1:+.0%}" if price and avg else "—",
+            "gain_fmt": _gain(price, avg),
             "fair": fair, "fair_fmt": _money(fair),
             "bear_fmt": (scen.get("bear") or {}).get("value_fmt", "—"), "bull_fmt": (scen.get("bull") or {}).get("value_fmt", "—"),
             "mos": (1 - price / fair) if price and fair else None,
