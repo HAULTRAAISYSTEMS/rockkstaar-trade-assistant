@@ -362,6 +362,41 @@ def judged_gate(name, entry, threshold=None, *, basis=None, latest=None, today=N
             "verified_on": e.get("verified_on")}
 
 
+def _provisional(gates, research, drafts, th):
+    """Plain what-if for gates that do not count yet. Never changes a gate's pass/fail or the status:
+    it only says what the saved or drafted score would do if you verified and confirmed it as it stands."""
+    parts, would_fail, unknown = [], False, False
+    for g in policy.JUDGED:
+        gate = gates[g]
+        if gate["counted"]:
+            parts.append(f"{GATE_LABELS[g]} {'passes' if gate['passed'] else 'fails'} (confirmed {gate['score']:.1f}, needs {th[g]:.1f})")
+            would_fail = would_fail or gate["passed"] is False
+            continue
+        saved = _f((research.get(g) or {}).get("score"))
+        draft = _f(((drafts or {}).get(g) or {}).get("score")) if ((drafts or {}).get(g) or {}).get("available") else None
+        score = saved if saved is not None else draft
+        gate["next_step"] = ("To count it: " + gate["review_issue"]) if gate.get("review_issue") and saved is not None else \
+            "To count it: save a score, your reason, a document link and the date you checked it, then confirm."
+        if score is None:
+            unknown = True
+            parts.append(f"{GATE_LABELS[g]} has no score yet")
+            continue
+        ok = score >= th[g]
+        gate["preview"] = {"score": score, "threshold": th[g], "would_pass": ok}
+        parts.append(f"{GATE_LABELS[g]} {score:.1f} would {'pass' if ok else 'fail'} (needs {th[g]:.1f})")
+        would_fail = would_fail or not ok
+    fin = gates["financials"]
+    if fin.get("passed") is False:
+        return None
+    if all(gates[g]["counted"] for g in policy.JUDGED):
+        return None
+    head = "Not counted yet. If you verified and confirmed these as they stand: "
+    tail = (" The stock would still fail." if would_fail else
+            " Nothing there would fail it, but the missing gates must be confirmed first." if not unknown else
+            " Some gates still have no score.")
+    return {"text": head + "; ".join(parts) + "." + tail, "would_fail": would_fail, "unknown": unknown}
+
+
 def evaluate(research: dict | None, fin_gate: dict, *, price: float | None, value_zone: dict | None,
              drafts: dict | None = None, today=None) -> dict:
     research = research or {}
@@ -389,6 +424,7 @@ def evaluate(research: dict | None, fin_gate: dict, *, price: float | None, valu
              for g in GATES}
     failed = [GATE_LABELS[g] for g in GATES if gates[g]["passed"] is False]
     incomplete = [GATE_LABELS[g] for g in GATES if gates[g]["passed"] is None]
+    provisional = _provisional(gates, research, drafts, th)
     price = _f(price)
     low, high = _f(research.get("buy_low")), _f(research.get("buy_high"))
     if failed:
@@ -410,6 +446,8 @@ def evaluate(research: dict | None, fin_gate: dict, *, price: float | None, valu
               "valuation": {"price": price, "in_zone": None, "zone_text": reason, "zone_source": None,
                             "buy_low": low, "buy_high": high, "investor_high": high,
                             "value_zone": (value_zone or {}).get("zone")}}
+    if provisional:
+        result["provisional"] = provisional
     pending = [g for g in policy.JUDGED if (research.get(g) or {}).get("score") is None
                and ((drafts or {}).get(g) or {}).get("available")]
     if pending:

@@ -198,3 +198,38 @@ def test_scenario_years_are_bounded_even_without_clean_research():
     assert mc.scenarios(150, 30, assumptions)[1]["years"] == 5
     assumptions["years"] = 999
     assert mc.scenarios(150, 30, assumptions)[1]["years"] == 20
+
+
+def _fin():
+    return mc.financials_gate(FUND)
+
+
+def test_unconfirmed_drafts_get_a_plain_what_if_but_never_count():
+    fin = _fin()
+    drafts = {"moat": {"available": True, "score": 5.5}, "ceo": {"available": True, "score": 6.0},
+              "future": {"available": True, "score": 6.5}}
+    ev = mc.evaluate({}, fin, price=10, value_zone=None, drafts=drafts)
+    assert ev["status"] == mc.INSUFFICIENT                       # unchanged: unverified drafts never decide
+    assert all(ev["gates"][g]["passed"] is None for g in ("moat", "ceo", "future"))
+    text = ev["provisional"]["text"]
+    assert "Moat 5.5 would fail (needs 7.0)" in text and "CEO 6.0 would pass (needs 6.0)" in text
+    assert "Future 6.5 would fail (needs 7.0)" in text and "Not counted yet" in text and "would still fail" in text
+    assert ev["provisional"]["would_fail"] is True
+    assert ev["gates"]["moat"]["preview"] == {"score": 5.5, "threshold": 7.0, "would_pass": False}
+    assert ev["gates"]["moat"]["next_step"].startswith("To count it:")
+
+
+def test_what_if_says_so_when_nothing_would_fail_and_when_scores_are_missing():
+    fin = _fin()
+    good = {g: {"available": True, "score": 8.0} for g in ("moat", "ceo", "future")}
+    ev = mc.evaluate({}, fin, price=10, value_zone=None, drafts=good)
+    assert ev["provisional"]["would_fail"] is False and "must be confirmed first" in ev["provisional"]["text"]
+    none = mc.evaluate({}, fin, price=10, value_zone=None, drafts={})
+    assert none["provisional"]["unknown"] is True and "no score yet" in none["provisional"]["text"]
+
+
+def test_no_what_if_when_everything_is_confirmed_or_financials_already_fail():
+    fin = _fin()
+    assert "provisional" not in mc.evaluate(research(8, buy_high=150), fin, price=140, value_zone=None)
+    bad = dict(fin, passed=False, blocking_flags=["x"])
+    assert "provisional" not in mc.evaluate({}, bad, price=10, value_zone=None, drafts={})

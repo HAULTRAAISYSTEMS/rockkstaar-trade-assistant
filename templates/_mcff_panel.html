@@ -321,6 +321,7 @@
     const aiOff = (!AI && useDraft) ? '<p class="wa-note">AI drafts are off on this server (no Anthropic API key), so this is the numbers-only draft.</p>' : '';
     return '<section class="wa-card wa-gate' + (useDraft ? ' is-draft' : '') + '" data-g="' + g + '"' + (useDraft ? ' data-unconfirmed="1"' : '') + '><span class="n">' + n + '/4</span><h2>' + M.labels[g] + origin + '</h2>' +
       '<p class="wa-note" style="margin:-4px 0 10px">' + WA.esc(M.prompts[g]) + '</p>' +
+      (ev.preview ? '<p class="wa-note" data-preview>Draft ' + (+ev.preview.score).toFixed(1) + ' would <b class="' + (ev.preview.would_pass ? 'up' : 'dn') + '">' + (ev.preview.would_pass ? 'pass' : 'fail') + '</b> (needs ' + (+ev.preview.threshold).toFixed(1) + '). ' + WA.esc(ev.next_step || '') + '</p>' : (ev.next_step ? '<p class="wa-note" data-preview>' + WA.esc(ev.next_step) + '</p>' : '')) +
       '<div class="wa-gate-score"><b data-score-out>' + (r.score != null ? (+r.score).toFixed(1) : '—') + '</b><span data-verdict class="' + (ev.passed === true ? 'up' : ev.passed === false ? 'dn' : 'muted') + '">' + (ev.passed === true ? 'passes' : ev.passed === false ? 'fails' : 'not scored') + ' · needs ' + ev.threshold + '</span></div>' +
       (ev.counted && saved.verified_on ? '<p class="wa-note">Confirmed evidence checked ' + WA.esc(saved.verified_on) + '</p>' : '') + sig + aiOff + (g === 'future' ? intrinsicEvidence('future') : '') + '<input type="range" class="wa-range" min="0" max="10" step="0.5" name="score" value="' + (r.score != null ? r.score : 5) + '" aria-label="' + M.labels[g] + ' score">' +
       '<div class="wa-form" style="grid-template-columns:1fr 1fr;margin-top:8px">' +
@@ -494,7 +495,7 @@
     const ev = M.evaluation, v = ev.valuation, r = M.research || {}, A = M.assumptions;
     let h = '<div class="wa-status-banner ' + CLS[ev.status] + '"><span class="st">' + ev.status + '</span><div class="why"><b>' + WA.esc(M.company || T) + '</b>' +
       (M.price != null ? ' · ' + WA.money(M.price) + ' <span class="muted">(' + WA.esc(M.price_source || '') + (M.price_as_of ? ' · ' + WA.esc(M.price_as_of) : '') + ')</span>' : ' · no price') +
-      '<br>' + ev.reasons.map(WA.esc).join(' ') + '<br><span class="muted">' + WA.esc(v.zone_text) + '</span></div>' +
+      '<br>' + ev.reasons.map(WA.esc).join(' ') + (ev.provisional ? '<br><span class="muted" data-provisional>' + WA.esc(ev.provisional.text) + '</span>' : '') + '<br><span class="muted">' + WA.esc(v.zone_text) + '</span></div>' +
       (AI ? '<div class="wa-ai-run"><select class="wa-input" data-depth title="Quick uses Claude Haiku; Deep uses Claude Sonnet"><option value="quick">Quick · Haiku</option><option value="deep">Deep · Sonnet</option></select>' +
         '<button type="button" class="wa-btn" data-research>✦ Run AI research</button><span class="wa-note" data-budget></span><span class="wa-note" data-auto></span></div>' : '') +
       '</div>';
