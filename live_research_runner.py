@@ -62,12 +62,21 @@ def run(tickers: Iterable[str]|None=None, *, discovery_fetchers=None):
             _merge(total, ingest(items, actor, conn), "discovery:")
         except Exception as exc: total["provider_failures"].append("discovery:"+type(exc).__name__)
         _checkpoint(conn)
-        for ticker in priority:
+        # Headlines are the slow part: with Finnhub/Polygon rate-limiting, each
+        # ticker walks the whole backup chain (several seconds). Stop starting
+        # new tickers once the sweep's time share is spent (the rest are picked
+        # up next run, the list starts at a different place each time), so the
+        # later steps and a clean exit still fit inside the run's hard limit.
+        skipped=0
+        for idx, ticker in enumerate(_rotated_for_budget(priority)):
+            if _elapsed() > SWEEP_BUDGET:
+                skipped=len(priority)-idx; break
             try:
                 news=fetch_headlines(ticker); items=finnhub_articles_to_items(ticker,_company_name(ticker),news.articles)
                 _merge(total, ingest(items,actor,conn),ticker+":")
             except Exception as exc: total["provider_failures"].append(ticker+":"+type(exc).__name__)
             _checkpoint(conn)
+        if skipped: total["provider_failures"].append(f"sweep_budget:{skipped}_tickers_deferred")
         try:
             gate=autopublish.auto_publish(conn, actor)
             total["auto_publish_enabled"]=gate["enabled"]; total["auto_published"]=gate["published"]
@@ -143,6 +152,16 @@ class _RunExpired(TimeoutError):
 
 _STARTED = {"at": None}
 SOFT_BUDGET = 150        # seconds; no new step starts after this, the rest wait for the next run
+SWEEP_BUDGET = 90        # seconds; the headline loop stops starting new tickers after this
+
+
+def _rotated_for_budget(tickers, now=None):
+    """Start the ticker list at a different place every 5 minutes, so a cut-off run doesn't always drop the same names."""
+    import time
+    if not tickers:
+        return []
+    k = int((now if now is not None else time.time()) // 300) % len(tickers)
+    return list(tickers[k:]) + list(tickers[:k])
 
 
 def _elapsed() -> float:

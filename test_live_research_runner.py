@@ -25,3 +25,18 @@ def test_runner_provider_failure_is_contained(monkeypatch):
     result=runner.run(["NVDA"]); assert result["drafts_created"]==0 and result["provider_failures"]==["NVDA:RuntimeError"] and conn.committed and conn.closed
 
 def test_default_universe_includes_nvda(monkeypatch): monkeypatch.delenv("LIVE_RESEARCH_TICKERS",raising=False); assert "NVDA" in runner._tickers_from_env()
+
+def test_sweep_stops_starting_tickers_after_budget(monkeypatch):
+    conn=FakeConn(); seen=[]
+    monkeypatch.setattr(runner,"get_db",lambda:conn); monkeypatch.setattr(runner,"discover_market_news",empty_discovery)
+    monkeypatch.setattr(runner,"ingest",lambda *a,**k:{"created":0,"duplicates":0,"skipped":0,"errors":[]})
+    clock={"t":0.0}
+    def slow(ticker): seen.append(ticker); clock["t"]+=40; return News()
+    monkeypatch.setattr(runner,"fetch_headlines",slow); monkeypatch.setattr(runner,"_elapsed",lambda:clock["t"])
+    result=runner.run(["A","B","C","D","E"])
+    assert len(seen)==3 and result["provider_failures"]==["sweep_budget:2_tickers_deferred"] and conn.committed and conn.closed
+
+def test_rotated_for_budget_covers_every_ticker_across_runs():
+    names=["A","B","C"]
+    firsts={runner._rotated_for_budget(names, now=i*300)[0] for i in range(3)}
+    assert firsts==set(names) and sorted(runner._rotated_for_budget(names, now=300))==names
